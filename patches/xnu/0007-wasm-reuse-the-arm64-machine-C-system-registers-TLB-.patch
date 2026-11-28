@@ -1,0 +1,426 @@
+From 82354ed04f7bfd0e79342f0e21abb7b7aa114ff7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 14:03:58 -0800
+Subject: [PATCH 7/8] wasm: reuse the arm64 machine C (system registers, TLB
+ ops, serial)
+
+- proc_reg.h: MRS/MSR become the host's system-register model
+- tlb.h: tlbi/dsb through __XNU_TLBI*/__XNU_DSB; on wasm the host gets TLB
+  invalidations (user address spaces live in the CPU emulator's soft MMU)
+- arm64/machine_routines.c: no asm timebase fence on wasm
+- arm/cpu_data.h: exception_stack_pointer() from the machine layer
+- pexpert/arm/pe_serial.c: the host console is the serial device
+---
+ osfmk/arm/cpu_data.h           |  3 ++
+ osfmk/arm64/machine_routines.c |  2 +
+ osfmk/arm64/proc_reg.h         |  6 +++
+ osfmk/arm64/tlb.h              | 92 ++++++++++++++++++++--------------
+ pexpert/arm/pe_serial.c        | 66 ++++++++++++++++++++++++
+ 5 files changed, 132 insertions(+), 37 deletions(-)
+
+diff --git a/osfmk/arm/cpu_data.h b/osfmk/arm/cpu_data.h
+index 06089d7..5d1ac06 100644
+--- a/osfmk/arm/cpu_data.h
++++ b/osfmk/arm/cpu_data.h
+@@ -135,6 +135,9 @@ exception_stack_pointer(void)
+ 	return result;
+ }
+ 
++#elif defined(__XNU_WASM__)
++/* wasm: one linear stack; the machine layer reports the CPU's exception stack */
++extern vm_offset_t exception_stack_pointer(void);
+ #endif /* defined(__arm64__) */
+ 
+ #define getCpuDatap()            current_thread()->machine.CpuDatap
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+index 4ea7174..bea8ec0 100644
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -2473,6 +2473,7 @@ void
+ ml_memory_to_timebase_fence(void)
+ {
+ 	__builtin_arm_dmb(DMB_SY);
++#if !defined(__XNU_WASM__) /* wasm: the fence above orders memory and timebase */
+ 	const uint64_t take_backwards_branch = 0;
+ 	asm volatile (
+         "1:"
+@@ -2482,6 +2483,7 @@ ml_memory_to_timebase_fence(void)
+                 : [take_backwards_branch] "r"(&take_backwards_branch)
+                 : "x0"
+         );
++#endif
+ 
+ 	/* throwaway read to prevent ml_get_speculative_timebase() reordering */
+ 	(void)ml_get_hwclock();
+diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
+index 2b6d723..0e142af 100644
+--- a/osfmk/arm64/proc_reg.h
++++ b/osfmk/arm64/proc_reg.h
+@@ -3598,8 +3598,14 @@ nop
+ 
+ #endif /* __ASSEMBLER__ */
+ 
++#if defined(__XNU_WASM__)
++/* wasm: system registers are the host's model (xnu_host.rsr64/wsr64) */
++#define MSR(reg, src)  __builtin_arm_wsr64(reg, (src))
++#define MRS(dest, reg) ((dest) = (__typeof__(dest))__builtin_arm_rsr64(reg))
++#else
+ #define MSR(reg, src)  __asm__ volatile ("msr " reg ", %0" :: "r" (src))
+ #define MRS(dest, reg) __asm__ volatile ("mrs %0, " reg : "=r" (dest))
++#endif
+ 
+ #if XNU_MONITOR
+ #define __ARM_PTE_PHYSMAP__ 1
+diff --git a/osfmk/arm64/tlb.h b/osfmk/arm64/tlb.h
+index c0154ab..6aef324 100644
+--- a/osfmk/arm64/tlb.h
++++ b/osfmk/arm64/tlb.h
+@@ -29,6 +29,24 @@
+ #pragma once
+ 
+ #include <arm64/proc_reg.h>
++
++/*
++ * TLB maintenance instructions. On wasm the kernel has no MMU (identity
++ * kernel memory); user address spaces live in the CPU emulator's soft MMU,
++ * so invalidations go to the host (xnu_host.tlbi), which forwards them for
++ * user ASIDs.
++ */
++#if defined(__XNU_WASM__)
++__attribute__((import_module("xnu_host"), import_name("tlbi")))
++extern void __xnu_wasm_tlbi(const char *op, uint64_t operand);
++#define __XNU_TLBI0(op)    __xnu_wasm_tlbi(op, 0)
++#define __XNU_TLBI1(op, v) __xnu_wasm_tlbi(op, (uint64_t)(v))
++#define __XNU_DSB(op)      __atomic_thread_fence(__ATOMIC_SEQ_CST)
++#else
++#define __XNU_TLBI0(op)    asm volatile ("tlbi " op)
++#define __XNU_TLBI1(op, v) asm volatile ("tlbi " op ", %0" : : "r"(v))
++#define __XNU_DSB(op)      asm volatile ("dsb " op:::"memory")
++#endif
+ #include <machine/atomic.h>
+ 
+ #define tlbi_addr(x) ((((x) >> 12) & TLBI_ADDR_MASK) << TLBI_ADDR_SHIFT)
+@@ -52,7 +70,7 @@ static inline void
+ sync_tlb_flush(void)
+ {
+ #if HAS_FEAT_XS
+-	asm volatile ("dsb ishnxs":::"memory");
++	__XNU_DSB("ishnxs");
+ #else
+ 	__builtin_arm_dsb(DSB_ISH);
+ #endif /* HAS_FEAT_XS */
+@@ -63,7 +81,7 @@ static inline void
+ sync_tlb_flush_local(void)
+ {
+ #if HAS_FEAT_XS
+-	asm volatile ("dsb nshnxs":::"memory");
++	__XNU_DSB("nshnxs");
+ #else
+ 	__builtin_arm_dsb(DSB_NSH);
+ #endif /* HAS_FEAT_XS */
+@@ -92,7 +110,7 @@ arm64_sync_tlb(bool strong __unused)
+ static inline void
+ flush_mmu_tlb_async(void)
+ {
+-	asm volatile ("tlbi vmalle1is");
++	__XNU_TLBI0("vmalle1is");
+ }
+ 
+ static inline void
+@@ -112,9 +130,9 @@ static inline void
+ flush_core_tlb_async(void)
+ {
+ #if HAS_FEAT_XS
+-	asm volatile ("tlbi vmalle1nxs");
++	__XNU_TLBI0("vmalle1nxs");
+ #else
+-	asm volatile ("tlbi vmalle1");
++	__XNU_TLBI0("vmalle1");
+ #endif /* HAS_FEAT_XS */
+ }
+ 
+@@ -157,22 +175,22 @@ flush_mmu_tlb_allentries_async(uint64_t start, uint64_t end, uint64_t pmap_page_
+ 		for (; start < end; start += (pmap_page_size / 4096)) {
+ #if HAS_FEAT_XS
+ 			if (__probable(!strong)) {
+-				asm volatile ("tlbi vaale1isnxs, %0" : : "r"(start));
++				__XNU_TLBI1("vaale1isnxs", start);
+ 			} else
+ #endif /* HAS_FEAT_XS */
+ 			{
+-				asm volatile ("tlbi vaale1is, %0" : : "r"(start));
++				__XNU_TLBI1("vaale1is", start);
+ 			}
+ 		}
+ 	} else {
+ 		for (; start < end; start += (pmap_page_size / 4096)) {
+ #if HAS_FEAT_XS
+ 			if (__probable(!strong)) {
+-				asm volatile ("tlbi vaae1isnxs, %0" : : "r"(start));
++				__XNU_TLBI1("vaae1isnxs", start);
+ 			} else
+ #endif /* HAS_FEAT_XS */
+ 			{
+-				asm volatile ("tlbi vaae1is, %0" : : "r"(start));
++				__XNU_TLBI1("vaae1is", start);
+ 			}
+ 		}
+ 	}
+@@ -223,11 +241,11 @@ flush_mmu_tlb_entries_async(uint64_t start, uint64_t end, uint64_t pmap_page_siz
+ 	if (asid == 0) {
+ 		if (last_level_only) {
+ 			for (; start < end; start += (pmap_page_size / 4096)) {
+-				asm volatile ("tlbi vaale1is, %0" : : "r"(start));
++				__XNU_TLBI1("vaale1is", start);
+ 			}
+ 		} else {
+ 			for (; start < end; start += (pmap_page_size / 4096)) {
+-				asm volatile ("tlbi vaae1is, %0" : : "r"(start));
++				__XNU_TLBI1("vaae1is", start);
+ 			}
+ 		}
+ 		return;
+@@ -237,16 +255,16 @@ flush_mmu_tlb_entries_async(uint64_t start, uint64_t end, uint64_t pmap_page_siz
+ 	if (last_level_only) {
+ 		for (; start < end; start += (pmap_page_size / 4096)) {
+ 			start = start & ~(1ULL << TLBI_ASID_SHIFT);
+-			asm volatile ("tlbi vale1is, %0" : : "r"(start));
++			__XNU_TLBI1("vale1is", start);
+ 			start = start | (1ULL << TLBI_ASID_SHIFT);
+-			asm volatile ("tlbi vale1is, %0" : : "r"(start));
++			__XNU_TLBI1("vale1is", start);
+ 		}
+ 	} else {
+ 		for (; start < end; start += (pmap_page_size / 4096)) {
+ 			start = start & ~(1ULL << TLBI_ASID_SHIFT);
+-			asm volatile ("tlbi vae1is, %0" : : "r"(start));
++			__XNU_TLBI1("vae1is", start);
+ 			start = start | (1ULL << TLBI_ASID_SHIFT);
+-			asm volatile ("tlbi vae1is, %0" : : "r"(start));
++			__XNU_TLBI1("vae1is", start);
+ 		}
+ 	}
+ #else
+@@ -254,22 +272,22 @@ flush_mmu_tlb_entries_async(uint64_t start, uint64_t end, uint64_t pmap_page_siz
+ 		for (; start < end; start += (pmap_page_size / 4096)) {
+ #if HAS_FEAT_XS
+ 			if (__probable(!strong)) {
+-				asm volatile ("tlbi vale1isnxs, %0" : : "r"(start));
++				__XNU_TLBI1("vale1isnxs", start);
+ 			} else
+ #endif /* HAS_FEAT_XS */
+ 			{
+-				asm volatile ("tlbi vale1is, %0" : : "r"(start));
++				__XNU_TLBI1("vale1is", start);
+ 			}
+ 		}
+ 	} else {
+ 		for (; start < end; start += (pmap_page_size / 4096)) {
+ #if HAS_FEAT_XS
+ 			if (__probable(!strong)) {
+-				asm volatile ("tlbi vae1isnxs, %0" : : "r"(start));
++				__XNU_TLBI1("vae1isnxs", start);
+ 			} else
+ #endif /* HAS_FEAT_XS */
+ 			{
+-				asm volatile ("tlbi vae1is, %0" : : "r"(start));
++				__XNU_TLBI1("vae1is", start);
+ 			}
+ 		}
+ 	}
+@@ -296,20 +314,20 @@ flush_mmu_tlb_asid_async(uint64_t val, bool strong __unused)
+ 	 */
+ 	uint64_t asid = val >> TLBI_ASID_SHIFT;
+ 	if (asid == 0) {
+-		asm volatile ("tlbi vmalle1is");
++		__XNU_TLBI0("vmalle1is");
+ 		return;
+ 	}
+ 	val = val & ~(1ULL << TLBI_ASID_SHIFT);
+-	asm volatile ("tlbi aside1is, %0" : : "r"(val));
++	__XNU_TLBI1("aside1is", val);
+ 	val = val | (1ULL << TLBI_ASID_SHIFT);
+ #endif /* __ARM_KERNEL_PROTECT__ */
+ #if HAS_FEAT_XS
+ 	if (__probable(!strong)) {
+-		asm volatile ("tlbi aside1isnxs, %0" : : "r"(val));
++		__XNU_TLBI1("aside1isnxs", val);
+ 	} else
+ #endif /* HAS_FEAT_XS */
+ 	{
+-		asm volatile ("tlbi aside1is, %0" : : "r"(val));
++		__XNU_TLBI1("aside1is", val);
+ 	}
+ }
+ 
+@@ -333,17 +351,17 @@ flush_core_tlb_asid_async(uint64_t val)
+ 	 */
+ 	uint64_t asid = val >> TLBI_ASID_SHIFT;
+ 	if (asid == 0) {
+-		asm volatile ("tlbi vmalle1");
++		__XNU_TLBI0("vmalle1");
+ 		return;
+ 	}
+ 	val = val & ~(1ULL << TLBI_ASID_SHIFT);
+-	asm volatile ("tlbi aside1, %0" : : "r"(val));
++	__XNU_TLBI1("aside1", val);
+ 	val = val | (1ULL << TLBI_ASID_SHIFT);
+ #endif /* __ARM_KERNEL_PROTECT__ */
+ #if HAS_FEAT_XS
+-	asm volatile ("tlbi aside1nxs, %0" : : "r"(val));
++	__XNU_TLBI1("aside1nxs", val);
+ #else
+-	asm volatile ("tlbi aside1, %0" : : "r"(val));
++	__XNU_TLBI1("aside1", val);
+ #endif /* HAS_FEAT_XS */
+ }
+ 
+@@ -393,20 +411,20 @@ flush_mmu_tlb_range_async(uint64_t val, bool last_level_only, bool strong __unus
+ 	if (last_level_only) {
+ #if HAS_FEAT_XS
+ 		if (__probable(!strong)) {
+-			asm volatile ("tlbi rvale1isnxs, %0" : : "r"(val));
++			__XNU_TLBI1("rvale1isnxs", val);
+ 		} else
+ #endif /* HAS_FEAT_XS */
+ 		{
+-			asm volatile ("tlbi rvale1is, %0" : : "r"(val));
++			__XNU_TLBI1("rvale1is", val);
+ 		}
+ 	} else {
+ #if HAS_FEAT_XS
+ 		if (__probable(!strong)) {
+-			asm volatile ("tlbi rvae1isnxs, %0" : : "r"(val));
++			__XNU_TLBI1("rvae1isnxs", val);
+ 		} else
+ #endif /* HAS_FEAT_XS */
+ 		{
+-			asm volatile ("tlbi rvae1is, %0" : : "r"(val));
++			__XNU_TLBI1("rvae1is", val);
+ 		}
+ 	}
+ }
+@@ -427,20 +445,20 @@ flush_mmu_tlb_allrange_async(uint64_t val, bool last_level_only, bool strong __u
+ 	if (last_level_only) {
+ #if HAS_FEAT_XS
+ 		if (__probable(!strong)) {
+-			asm volatile ("tlbi rvaale1isnxs, %0" : : "r"(val));
++			__XNU_TLBI1("rvaale1isnxs", val);
+ 		} else
+ #endif /* HAS_FEAT_XS */
+ 		{
+-			asm volatile ("tlbi rvaale1is, %0" : : "r"(val));
++			__XNU_TLBI1("rvaale1is", val);
+ 		}
+ 	} else {
+ #if HAS_FEAT_XS
+ 		if (__probable(!strong)) {
+-			asm volatile ("tlbi rvaae1isnxs, %0" : : "r"(val));
++			__XNU_TLBI1("rvaae1isnxs", val);
+ 		} else
+ #endif /* HAS_FEAT_XS */
+ 		{
+-			asm volatile ("tlbi rvaae1is, %0" : : "r"(val));
++			__XNU_TLBI1("rvaae1is", val);
+ 		}
+ 	}
+ }
+@@ -459,9 +477,9 @@ static inline void
+ flush_core_tlb_allrange_async(uint64_t val)
+ {
+ #if HAS_FEAT_XS
+-	asm volatile ("tlbi rvaae1nxs, %0" : : "r"(val));
++	__XNU_TLBI1("rvaae1nxs", val);
+ #else
+-	asm volatile ("tlbi rvaae1, %0" : : "r"(val));
++	__XNU_TLBI1("rvaae1", val);
+ #endif /* HAS_FEAT_XS */
+ }
+ 
+diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
+index 032d9e0..fe6a838 100644
+--- a/pexpert/arm/pe_serial.c
++++ b/pexpert/arm/pe_serial.c
+@@ -122,6 +122,62 @@ register_serial_functions(struct pe_serial_functions *fns)
+ 	gPESF = fns;
+ }
+ 
++#if defined(__XNU_WASM__)
++/*
++ * xnu-wasm: the host console (xnu_host.console_write / console_read) is the
++ * serial device; there is no devicetree UART to probe.
++ */
++__attribute__((import_module("xnu_host"), import_name("console_write")))
++extern void xnu_wasm_host_console_write(const char *buf, unsigned long len);
++__attribute__((import_module("xnu_host"), import_name("console_read")))
++extern int xnu_wasm_host_console_read(void);   /* -1 when nothing is pending */
++
++static int wasm_serial_pending = -1;
++
++static void
++wasm_serial_init(void)
++{
++}
++
++static unsigned int
++wasm_serial_transmit_ready(void)
++{
++	return 1;
++}
++
++static void
++wasm_serial_transmit_data(uint8_t c)
++{
++	xnu_wasm_host_console_write((const char *)&c, 1);
++}
++
++static unsigned int
++wasm_serial_receive_ready(void)
++{
++	if (wasm_serial_pending < 0) {
++		wasm_serial_pending = xnu_wasm_host_console_read();
++	}
++	return wasm_serial_pending >= 0;
++}
++
++static uint8_t
++wasm_serial_receive_data(void)
++{
++	int c = wasm_serial_receive_ready() ? wasm_serial_pending : 0;
++	wasm_serial_pending = -1;
++	return (uint8_t)c;
++}
++
++static struct pe_serial_functions wasm_serial_functions = {
++	.init = wasm_serial_init,
++	.transmit_ready = wasm_serial_transmit_ready,
++	.transmit_data = wasm_serial_transmit_data,
++	.receive_ready = wasm_serial_receive_ready,
++	.receive_data = wasm_serial_receive_data,
++	.device = SERIAL_UNKNOWN,
++};
++#endif /* __XNU_WASM__ */
++
+ /**
+  * Indicates whether or not a given device's irqs have been set up by calling
+  * serial_enable_irq for that particular device.
+@@ -899,6 +955,16 @@ serial_init(void)
+ 		return gPESF != NULL;
+ 	}
+ 
++#if defined(__XNU_WASM__)
++	(void)soc_base;
++	register_serial_functions(&wasm_serial_functions);
++	uart_initted = true;
++	for (fns = gPESF; fns != NULL; fns = fns->next) {
++		serial_do_transmit = 1;
++		fns->init();
++	}
++	return 1;
++#endif /* __XNU_WASM__ */
+ 	soc_base = pe_arm_get_soc_base_phys();
+ 
+ 	if (soc_base == 0) {
+-- 
+2.43.0
+

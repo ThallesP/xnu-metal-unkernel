@@ -1,0 +1,157 @@
+From 9691b309372b88b7a7641f1da9ac7e09d4aa944f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 14:13:21 -0800
+Subject: [PATCH 8/8] wasm: fatal traps and asserts through the machine layer;
+ no hypercalls; cpuid sysregs
+
+- machine/trap.h: ml_fatal_trap_with_value*() call __xnu_wasm_fatal_trap(),
+  which formats asserts (no registers to leave the values in)
+- arm64_hypercall.c: the !APPLEVIRTUALPLATFORM stubs on wasm
+- arm/machine_cpuid.c, arm/machdep_call.c: mrs/msr asm -> rsr64/wsr64
+  builtins on wasm (tools/xnu-port/asm_sysreg.py)
+---
+ osfmk/arm/machdep_call.c      |  8 ++++++++
+ osfmk/arm/machine_cpuid.c     | 20 ++++++++++++++++++++
+ osfmk/arm64/arm64_hypercall.c |  2 +-
+ osfmk/machine/trap.h          | 21 ++++++++++++++++++++-
+ 4 files changed, 49 insertions(+), 2 deletions(-)
+
+diff --git a/osfmk/arm/machdep_call.c b/osfmk/arm/machdep_call.c
+index 7dc0e57..c66abfe 100644
+--- a/osfmk/arm/machdep_call.c
++++ b/osfmk/arm/machdep_call.c
+@@ -49,14 +49,22 @@ uintptr_t
+ get_tpidrro(void)
+ {
+ 	uintptr_t       uthread;
++#if defined(__XNU_WASM__)
++	uthread = (__typeof__(uthread))__builtin_arm_rsr64("TPIDRRO_EL0");
++#else
+ 	__asm__ volatile ("mrs %0, TPIDRRO_EL0" : "=r" (uthread));
++#endif
+ 	return uthread;
+ }
+ 
+ void
+ set_tpidrro(uintptr_t uthread)
+ {
++#if defined(__XNU_WASM__)
++	__builtin_arm_wsr64("TPIDRRO_EL0", (uint64_t)(uthread));
++#else
+ 	__asm__ volatile ("msr TPIDRRO_EL0, %0" : : "r" (uthread));
++#endif
+ }
+ 
+ kern_return_t
+diff --git a/osfmk/arm/machine_cpuid.c b/osfmk/arm/machine_cpuid.c
+index 128d5f6..ea8a044 100644
+--- a/osfmk/arm/machine_cpuid.c
++++ b/osfmk/arm/machine_cpuid.c
+@@ -38,7 +38,11 @@ MARK_AS_FIXUP_TEXT uint32_t
+ machine_read_midr(void)
+ {
+ 	uint64_t midr;
++#if defined(__XNU_WASM__)
++	midr = (__typeof__(midr))__builtin_arm_rsr64("MIDR_EL1");
++#else
+ 	__asm__ volatile ("mrs	%0, MIDR_EL1"  : "=r" (midr));
++#endif
+ 
+ 	return (uint32_t)midr;
+ }
+@@ -47,7 +51,11 @@ uint32_t
+ machine_read_clidr(void)
+ {
+ 	uint64_t clidr;
++#if defined(__XNU_WASM__)
++	clidr = (__typeof__(clidr))__builtin_arm_rsr64("CLIDR_EL1");
++#else
+ 	__asm__ volatile ("mrs	%0, CLIDR_EL1"  : "=r" (clidr));
++#endif
+ 
+ 	return (uint32_t)clidr;
+ }
+@@ -56,7 +64,11 @@ uint32_t
+ machine_read_ccsidr(void)
+ {
+ 	uint64_t ccsidr;
++#if defined(__XNU_WASM__)
++	ccsidr = (__typeof__(ccsidr))__builtin_arm_rsr64("CCSIDR_EL1");
++#else
+ 	__asm__ volatile ("mrs	%0, CCSIDR_EL1"  : "=r" (ccsidr));
++#endif
+ 
+ 	return (uint32_t)ccsidr;
+ }
+@@ -65,7 +77,11 @@ void
+ machine_write_csselr(csselr_cache_level level, csselr_cache_type type)
+ {
+ 	uint64_t csselr = (uint64_t)level | (uint64_t)type;
++#if defined(__XNU_WASM__)
++	__builtin_arm_wsr64("CSSELR_EL1", (uint64_t)(csselr));
++#else
+ 	__asm__ volatile ("msr	CSSELR_EL1, %0"  : : "r" (csselr));
++#endif
+ 
+ 	__builtin_arm_isb(ISB_SY);
+ }
+@@ -76,7 +92,11 @@ machine_do_debugid(void)
+ 	arm_cpuid_id_aa64dfr0_el1 id_dfr0;
+ 
+ 	/* read ID_AA64DFR0_EL1 */
++#if defined(__XNU_WASM__)
++	id_dfr0.value = (__typeof__(id_dfr0.value))__builtin_arm_rsr64("ID_AA64DFR0_EL1");
++#else
+ 	__asm__ volatile ("mrs %0, ID_AA64DFR0_EL1" : "=r"(id_dfr0.value));
++#endif
+ 
+ 	if (id_dfr0.debug_feature.debug_arch_version) {
+ 		cpuid_debug_info.num_watchpoint_pairs = id_dfr0.debug_feature.wrps + 1;
+diff --git a/osfmk/arm64/arm64_hypercall.c b/osfmk/arm64/arm64_hypercall.c
+index 29fc9f5..59ba1ff 100644
+--- a/osfmk/arm64/arm64_hypercall.c
++++ b/osfmk/arm64/arm64_hypercall.c
+@@ -32,7 +32,7 @@
+ 
+ #include "hv_hvc.h"
+ 
+-#if APPLEVIRTUALPLATFORM
++#if APPLEVIRTUALPLATFORM && !defined(__XNU_WASM__) /* wasm: no hvc; host calls instead */
+ 
+ static inline void
+ regs_to_uuid(const uint32_t (*const regs)[4], uuid_string_t uuid_str)
+diff --git a/osfmk/machine/trap.h b/osfmk/machine/trap.h
+index 717f3d3..e353048 100644
+--- a/osfmk/machine/trap.h
++++ b/osfmk/machine/trap.h
+@@ -61,7 +61,26 @@
+ })
+ #endif /* !__XNU_WASM__ */
+ 
+-#ifndef __BUILDING_XNU_LIB_UNITTEST__
++#if defined(__XNU_WASM__) && !defined(__BUILDING_XNU_LIB_UNITTEST__)
++/*
++ * wasm: no registers to leave the values in for a debugger; the machine
++ * layer formats the trap (assert descriptor, values) and stops the kernel.
++ */
++#ifdef __cplusplus
++extern "C"
++#else
++extern
++#endif
++__attribute__((noreturn, cold)) void __xnu_wasm_fatal_trap(unsigned int code, long a, long b, long c);
++
++#define ml_fatal_trap_with_value(code, a) \
++	__xnu_wasm_fatal_trap((code), (long)(a), 0, 0)
++#define ml_fatal_trap_with_value2(code, a, b) \
++	__xnu_wasm_fatal_trap((code), (long)(a), (long)(b), 0)
++#define ml_fatal_trap_with_value3(code, a, b, c) \
++	__xnu_wasm_fatal_trap((code), (long)(a), (long)(b), (long)(c))
++
++#elif !defined(__BUILDING_XNU_LIB_UNITTEST__)
+ 
+ #define ml_fatal_trap_with_value(code, a)  ({ \
+ 	ml_trap_pin_value_1(a); \
+-- 
+2.43.0
+

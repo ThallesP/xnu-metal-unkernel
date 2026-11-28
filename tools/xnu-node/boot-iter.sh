@@ -9,8 +9,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CFG=$1; OBJ=$2; OUT=$3
 mkdir -p "$OUT/port"
 cp -r "$OBJ/../stubs" "$OUT/port/" 2>/dev/null || true
-export XNU_CC=${XNU_CC:-clang}
-export XNU_CC_INCLUDE=${XNU_CC_INCLUDE:-$(clang -print-resource-dir)/include}
+. "$ROOT/tools/env.sh"
 { ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; grep -v '^#' "$ROOT/port/reuse.txt" | grep .; } > "$OUT/port.txt"
 python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs 2 --only-wasm --obj --extra-flags=-O1 "$OUT/port" $(cat "$OUT/port.txt") | tail -1
 python3 - "$OUT/port/results.json" <<'EOF'

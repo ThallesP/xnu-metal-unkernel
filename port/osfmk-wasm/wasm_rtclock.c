@@ -27,11 +27,8 @@ mach_approximate_time(void)
 	return xnu_host_abstime();
 }
 
-uint64_t
-ml_get_timebase(void)
-{
-	return xnu_host_abstime();
-}
+/* ml_get_timebase() is arm64/machine_routines.c's: CNTVCT_EL0 from the host
+ * sysreg model, the same 24 MHz counter as xnu_host.abstime */
 
 void
 clock_timebase_info(mach_timebase_info_t info)

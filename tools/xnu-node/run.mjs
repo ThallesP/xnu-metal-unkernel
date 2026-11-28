@@ -6,6 +6,7 @@
 // It calls a few self-contained kernel routines (libkern, osfmk printf), then,
 // with --boot, kernel_bootstrap() until the first machine-layer stub.
 import fs from 'node:fs';
+import { makeSysregs } from './sysregs.mjs';
 
 const path = process.argv[2];
 const boot = process.argv.includes('--boot');
@@ -19,6 +20,8 @@ const cstr = (p) => {
   return dec.decode(u8.subarray(Number(p), e));
 };
 class Unimplemented extends Error {}
+const now24MHz = () => performance.now() * 24000;
+const sysregs = makeSysregs({ now24MHz, trace: !!process.env.XNU_TRACE_SYSREG });
 const calls = [];
 const host = {
   unimplemented(namePtr) {
@@ -29,17 +32,20 @@ const host = {
   trap(code, fatal) {
     throw new Error(`XNU trap 0x${code.toString(16)}${fatal ? ' (fatal)' : ''}`);
   },
-  rsr64(regPtr) {
-    const reg = cstr(regPtr);
-    if (reg === 'CNTFRQ_EL0') return 24000000n;
-    if (reg === 'CNTVCT_EL0' || reg === 'CNTPCT_EL0') return BigInt(Math.floor(performance.now() * 24000));
-    return 0n;
-  },
+  rsr64(regPtr) { return sysregs.read(cstr(regPtr)); },
+  wsr64(regPtr, v) { sysregs.write(cstr(regPtr), v); },
   console_write(buf, len) {
     process.stdout.write(dec.decode(new Uint8Array(mem.buffer, Number(buf), Number(len))));
   },
-  abstime() { return BigInt(Math.floor(performance.now() * 24000)); },  // 24 MHz
-  wsr64() {},
+  abstime() { return BigInt(Math.floor(now24MHz())); },  // 24 MHz
+  console_read() { return -1; },
+  // TLB maintenance (arm64/tlb.h): nothing to do until user pmaps exist in kwemu
+  tlbi(opPtr, operand) { if (process.env.XNU_TRACE_TLBI) console.log(`[tlbi] ${cstr(opPtr)} 0x${BigInt.asUintN(64, operand).toString(16)}`); },
+  backtrace() {
+    const frames = String(new Error().stack).split('\n').slice(2)
+      .filter((l) => l.includes('wasm-function')).map((l) => l.trim().replace(/^at xnu\.wasm\.| \(wasm:.*$/g, ''));
+    console.log('  wasm backtrace: ' + frames.slice(0, 24).join(' < '));
+  },
   wfe() {},
 };
 const { instance } = await WebAssembly.instantiate(bytes, { xnu_host: host });
@@ -54,7 +60,10 @@ const put = (off, s) => { const b = new TextEncoder().encode(s + '\0'); u8().set
 
 const tryCall = (label, f) => {
   try { console.log(`${label} -> ${f()}`); }
-  catch (e) { console.log(`${label} -> ${e instanceof Unimplemented ? 'stub: ' + e.message : e.message}`); }
+  catch (e) {
+    console.log(`${label} -> ${e instanceof Unimplemented ? "stub: " + e.message : e.message}`);
+    if (process.env.XNU_STACK || !(e instanceof Unimplemented)) console.log(String(e.stack).split("\n").slice(1, 14).join("\n"));
+  }
 };
 
 if (ex.crc32) tryCall('crc32(0, "hello", 5)', () => '0x' + (ex.crc32(0, put(0, 'hello'), 5n) >>> 0).toString(16));

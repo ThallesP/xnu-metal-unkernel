@@ -1,0 +1,11 @@
+# Source me: environment for tri3.py / boot-iter.sh, given a work dir
+# prepared by scripts/xnu-prepare.sh (W defaults to /tmp/e2e).
+W=${W:-/tmp/e2e}
+ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+export XNU_SRC=${XNU_SRC:-/tmp/xnu/src}
+export XNU_GEN=${XNU_GEN:-$W/xnugen}
+export XNU_COMPAT=${XNU_COMPAT:-$ROOT/port/include/wasm_compat.h}
+export XNU_EXTRA_INC=${XNU_EXTRA_INC:-$W/puredarwin/src/Kernel/xnu/EXTERNAL_HEADERS:$W/libdispatch:$W/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT}
+# LLVM 18 (system clang): its wasm64 output uses a 32-bit table, which Node 22 can run
+export XNU_CC=${XNU_CC:-clang}
+export XNU_CC_INCLUDE=${XNU_CC_INCLUDE:-$(clang -print-resource-dir)/include}

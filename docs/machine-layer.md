@@ -27,6 +27,56 @@ working; it is the arm64 *.c/.s* files that get replaced.
 - Traps from user mode arrive as kwemu events (SVC, FAULT, ...), not
   exception vectors: `sleh.c` becomes a dispatcher over `kw_run` results.
 
+## Strategy as built: reuse the arm64 C, model the hardware in the host
+
+Most of the arm64 machine layer is C that only touches hardware through
+system registers, TLB/cache instructions and a few asm helpers. So instead
+of rewriting it, `port/reuse.txt` lists arm/arm64/pexpert sources compiled
+as-is for wasm, and the hardware they poke is modelled:
+
+- **System registers**: `__builtin_arm_rsr/wsr` and XNU's `MRS()/MSR()`
+  (patches/xnu/0007) become `xnu_host.rsr64/wsr64(name)`. The host keeps a
+  register file (`tools/xnu-node/sysregs.mjs`: MIDR, MPIDR, DAIF with
+  DAIFSet/DAIFClr, CNTFRQ/CNTVCT at 24 MHz, ...). Set
+  `XNU_TRACE_SYSREG=1` to log reads of registers it does not model.
+- **TLB maintenance** (`arm64/tlb.h`): `xnu_host.tlbi(op, operand)`; the host
+  forwards user-ASID invalidations to kwemu, kernel ones are no-ops.
+- **Serial**: `pe_serial.c` gets a host-console driver.
+- **Device tree**: `port/osfmk-wasm/wasm_dt.c` builds the flattened tree
+  iBoot would pass (root, /chosen with dram-base/size, /cpus/cpu0).
+- **Fatal traps / asserts**: `ml_fatal_trap_with_value*()` call
+  `__xnu_wasm_fatal_trap()` (assert text via `panic_assert_format`), and
+  `ml_panic_trap_to_debugger()` prints the panic string plus a wasm
+  backtrace (`xnu_host.backtrace`) before XNU's panic path runs.
+
+`port/osfmk-wasm/wasm_init.c` is arm_init() line by line. What cannot be
+reused: `pcb.c` (context switch: JSPI), `arm_vm_init.c` + `pmap` (no MMU for
+the kernel, see Memory), locore/cswitch asm.
+
+## Memory (design for the pmap port)
+
+wasm has no MMU, so kernel virtual addresses must be real linear-memory
+addresses. Layout: `[0, __heap_base)` kernel image (data, bss, 8 MiB shadow
+stack); DRAM after it (`xnu_wasm_dram_size`, default 512 MiB, grown with
+`memory.grow`). **Physical address == linear address**, so `phystokv` and
+`kvtophys` are identity for DRAM and the image.
+
+- *Kernel pmap*: identity. The VM must only ever map a physical page at its
+  own address in the kernel map. Plan: kernel VA ranges are allocated so that
+  wired kernel memory is backed in place (`kernel_memory_populate` on wasm
+  takes the pages *at* the VA instead of grabbing arbitrary free pages, i.e.
+  the vm_page whose phys addr == VA; `pmap_enter(kernel_pmap, va, pa)` then
+  asserts va == pa). Zone and kmem ranges therefore live inside DRAM, and the
+  free-page pool hands those pages out only through populate.
+- Mappings with va != pa in the kernel map (vm_map_copyout of user pages into
+  the kernel, IOKit mapping user memory) cannot be made; they are the cases
+  to find and patch (copy instead of map), and panic loudly until then.
+- *User pmaps*: kwemu page tables in linear memory (Sv48 layout), PTEs hold
+  linear (= physical) addresses, so a page shared between kernel and user is
+  the same bytes for both. TLB invalidations go through `xnu_host.tlbi`.
+- `copyin/copyout`: walk the user pmap's tables (or ask kwemu to translate),
+  fault through vm_fault on a miss.
+
 ## Work list, by arm64 file (597 symbols)
 
 | Area | arm64 source(s) today | Symbols | wasm design |

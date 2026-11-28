@@ -1,0 +1,176 @@
+/*
+ * xnu-wasm machine layer: the device tree iBoot would hand the kernel.
+ *
+ * XNU's arm code finds CPUs, memory, timeouts and the serial port in Apple's
+ * flattened device tree (pexpert/pexpert/device_tree.h). There is no
+ * bootloader here, so xnu_wasm_dt_build() writes a small one: a node is
+ * { nProperties, nChildren }, then its properties (32-byte name, length,
+ * value padded to 4 bytes), then its children.
+ */
+#include <kern/debug.h>
+#include <pexpert/device_tree.h>
+#include <string.h>
+
+#define DT_MAX_BYTES  (16 * 1024)
+#define DT_MAX_DEPTH  8
+
+static uint8_t dt_buf[DT_MAX_BYTES] __attribute__((aligned(16)));
+static uint32_t dt_len;
+static uint32_t dt_stack[DT_MAX_DEPTH];   /* offsets of open nodes' headers */
+static int dt_depth;
+
+static void dt_prop(const char *name, const void *value, uint32_t len);
+
+static void *
+dt_reserve(uint32_t n)
+{
+	if (dt_len + n > DT_MAX_BYTES) {
+		panic("xnu-wasm: device tree larger than %d bytes", DT_MAX_BYTES);
+	}
+	void *p = &dt_buf[dt_len];
+	dt_len += n;
+	return p;
+}
+
+static DeviceTreeNode *
+dt_node_at(uint32_t off)
+{
+	return (DeviceTreeNode *)(void *)&dt_buf[off];
+}
+
+static void
+dt_begin(const char *name)
+{
+	if (dt_depth > 0) {
+		dt_node_at(dt_stack[dt_depth - 1])->nChildren++;
+	}
+	if (dt_depth == DT_MAX_DEPTH) {
+		panic("xnu-wasm: device tree too deep");
+	}
+	dt_stack[dt_depth++] = dt_len;
+	DeviceTreeNode *n = dt_reserve(sizeof(*n));
+	n->nProperties = 0;
+	n->nChildren = 0;
+	dt_prop("name", name, (uint32_t)strlen(name) + 1);
+}
+
+static void
+dt_end(void)
+{
+	dt_depth--;
+}
+
+static void
+dt_prop(const char *name, const void *value, uint32_t len)
+{
+	DeviceTreeNode *node = dt_node_at(dt_stack[dt_depth - 1]);
+	if (node->nChildren != 0) {
+		panic("xnu-wasm: device tree property %s after a child node", name);
+	}
+	node->nProperties++;
+	DeviceTreeNodeProperty *p = dt_reserve(sizeof(*p));
+	memset(p->name, 0, sizeof(p->name));
+	strlcpy(p->name, name, sizeof(p->name));
+	p->length = len;
+	uint8_t *v = dt_reserve((len + 3) & ~3u);
+	memset(v, 0, (len + 3) & ~3u);
+	memcpy(v, value, len);
+}
+
+static void
+dt_str(const char *name, const char *s)
+{
+	dt_prop(name, s, (uint32_t)strlen(s) + 1);
+}
+
+static void
+dt_u32(const char *name, uint32_t v)
+{
+	dt_prop(name, &v, sizeof(v));
+}
+
+static void
+dt_u64(const char *name, uint64_t v)
+{
+	dt_prop(name, &v, sizeof(v));
+}
+
+/*
+ * Build the tree for a machine with one CPU and `dram_size` bytes of DRAM at
+ * `dram_base`. Returns the blob (valid for the kernel's lifetime).
+ */
+void *
+xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint32_t *len_out)
+{
+	static const char compatible[] = "xnu-wasm\0wasm64";
+
+	dt_len = 0;
+	dt_depth = 0;
+
+	dt_begin("device-tree");
+	dt_prop("compatible", compatible, sizeof(compatible));
+	dt_str("model", "xnu-wasm");
+	dt_str("target-type", "wasm");
+	dt_u32("#address-cells", 2);
+	dt_u32("#size-cells", 2);
+
+	dt_begin("chosen");
+	dt_u64("dram-base", dram_base);
+	dt_u64("dram-size", dram_size);
+	dt_u32("debug-enabled", 1);
+	dt_str("firmware-version", "xnu-wasm");
+	dt_str("system-firmware-version", "xnu-wasm");
+	/*
+	 * Local boot policy, which csr_bootstrap() assumes iBoot always provides
+	 * (it reads lp-sip1 through an entry only set when /chosen/asmb exists).
+	 * lp-sip0: the SIP configuration (0 = fully enabled); lp-sip1: allow an
+	 * unauthenticated (unsealed) root volume, which a user-supplied disk is.
+	 */
+	dt_begin("asmb");
+	dt_u64("lp-sip0", 0);
+	dt_u32("lp-sip1", 1);
+	dt_end();
+	dt_end();
+
+	dt_begin("cpus");
+	dt_u32("#address-cells", 1);
+	dt_u32("#size-cells", 0);
+	dt_begin("cpu0");
+	dt_str("device_type", "cpu");
+	dt_u32("reg", 0);                 /* MPIDR_EL1 affinity (see sysregs.mjs) */
+	dt_u32("cpu-id", 0);
+	dt_str("state", "running");       /* ml_is_boot_cpu() */
+	dt_end();
+	dt_end();
+
+	dt_end();   /* device-tree */
+
+	*len_out = dt_len;
+	return dt_buf;
+}
+
+/* Lookups the early boot code does; run once after SecureDTInit(). */
+void
+xnu_wasm_dt_dump(const char *when)
+{
+	extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
+	const uint32_t *w = (const uint32_t *)(const void *)dt_buf;
+	xnu_wasm_log("  dt@%p %s: %08x %08x %.8s\n", dt_buf, when, w[0], w[1], (const char *)&w[2]);
+}
+
+void
+xnu_wasm_dt_selftest(void)
+{
+	extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
+	static const char *paths[] = { "/", "/chosen", "/cpus", "/cpus/cpu0", "/chosen/asmb", "/chosen/manifest-properties", "/nope" };
+	for (unsigned i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+		DTEntry e = (DTEntry)(uintptr_t)0x1234;
+		int r = SecureDTLookupEntry(NULL, paths[i], &e);
+		xnu_wasm_log("  dt %-28s -> %d %p\n", paths[i], r, (const void *)e);
+		if (r == kSuccess) {
+			const void *v; unsigned int sz = 0;
+			r = SecureDTGetProperty(e, "name", &v, &sz);
+			xnu_wasm_log("     name -> %d %s (%u)\n", r, r == kSuccess ? (const char *)v : "-", sz);
+		}
+	}
+}

@@ -1,68 +1,43 @@
 /*
- * xnu-wasm machine layer: boot entry, console and interrupt state.
+ * xnu-wasm machine layer: boot entry (the wasm arm_init()).
  *
- * xnu_wasm_start() plays arm_init()'s part (osfmk/arm/arm_init.c) for a
- * single wasm CPU: bootstrap thread, early startup, kprintf. It grows step by
- * step with the rest of the machine layer (docs/machine-layer.md).
+ * xnu_wasm_start() follows osfmk/arm/arm_init.c's arm_init() step for step,
+ * on top of the reused arm/arm64 C (port/reuse.txt), with the bootloader's
+ * part played here: boot_args and a device tree (wasm_dt.c), DRAM carved
+ * from linear memory. Steps not ported yet are marked TODO; boot-iter.sh
+ * shows how far it gets.
  */
 #include <kern/thread.h>
 #include <kern/startup.h>
 #include <kern/misc_protos.h>
+#include <kern/processor.h>
+#include <kern/timer_call.h>
 #include <machine/machine_routines.h>
+#include <arm/cpu_data_internal.h>
+#include <arm/cpu_internal.h>
+#include <arm/misc_protos.h>
 #include <pexpert/pexpert.h>
+#include <pexpert/arm64/boot.h>
+#include <pexpert/device_tree.h>
 #include <stdarg.h>
 
 extern int vsnprintf(char *, size_t, const char *, va_list) __printflike(3, 0);
+extern void *xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint32_t *len_out);
+extern void kernel_startup_bootstrap(void);
+extern void cpu_bootstrap(void);
+extern boot_args *BootArgs;
+extern boot_args const_boot_args;
 
 __attribute__((import_module("xnu_host"), import_name("console_write")))
 extern void xnu_host_console_write(const char *buf, unsigned long len);
 
 extern thread_t __xnu_wasm_current_thread;
 
-/* ---- current thread -------------------------------------------------- */
+/* ---- early log (before kprintf is up) -------------------------------- */
 
+__printflike(1, 2)
 void
-machine_set_current_thread(thread_t thread)
-{
-	__xnu_wasm_current_thread = thread;
-}
-
-/* ---- interrupts: a flag; the host delivers "interrupts" only between calls */
-
-static boolean_t wasm_interrupts_enabled;
-
-boolean_t
-ml_get_interrupts_enabled(void)
-{
-	return wasm_interrupts_enabled;
-}
-
-boolean_t
-ml_set_interrupts_enabled(boolean_t enable)
-{
-	boolean_t prev = wasm_interrupts_enabled;
-	wasm_interrupts_enabled = enable;
-	return prev;
-}
-
-boolean_t
-ml_set_interrupts_enabled_with_debug(boolean_t enable, boolean_t debug __unused)
-{
-	return ml_set_interrupts_enabled(enable);
-}
-
-/* ---- console ------------------------------------------------------------ */
-
-static void
-wasm_kputc(char c)
-{
-	xnu_host_console_write(&c, 1);
-}
-
-void (*PE_kputc)(char c) = wasm_kputc;
-
-void
-kprintf(const char *fmt, ...)
+xnu_wasm_log(const char *fmt, ...)
 {
 	char buf[512];
 	va_list ap;
@@ -76,16 +51,60 @@ kprintf(const char *fmt, ...)
 	}
 }
 
-/* ---- platform expert ------------------------------------------------------ */
+/* ---- current thread -------------------------------------------------- */
 
-/* boot-args: the host may overwrite this before xnu_wasm_start() */
-__attribute__((used, visibility("default")))
-char xnu_wasm_boot_args[1024] = "-v";
-
-char *
-PE_boot_args(void)
+void
+machine_set_current_thread(thread_t thread)
 {
-	return xnu_wasm_boot_args;
+	__xnu_wasm_current_thread = thread;
+}
+
+/* ---- stacks ----------------------------------------------------------- */
+
+/*
+ * wasm code runs on one linear-memory stack (the shadow stack wasm-ld puts
+ * below __heap_base); there is no separate interrupt or exception stack to
+ * switch to. These exist so cpu_data's bookkeeping has real ranges.
+ */
+static uint8_t wasm_intstack[INTSTACK_SIZE] __attribute__((aligned(PAGE_MAX_SIZE)));
+static uint8_t wasm_excepstack[EXCEPSTACK_SIZE] __attribute__((aligned(PAGE_MAX_SIZE)));
+
+vm_offset_t
+exception_stack_pointer(void)
+{
+	return getCpuDatap()->excepstack_top;
+}
+
+/* ---- memory ----------------------------------------------------------- */
+
+/*
+ * Linear memory: [0, __heap_base) is the kernel image (data, bss, stack);
+ * DRAM follows, 16 KiB aligned. "Physical" addresses are linear-memory
+ * addresses (docs/machine-layer.md, "Memory").
+ */
+extern unsigned char __heap_base;
+
+/* the host may set these before xnu_wasm_start() */
+__attribute__((used, visibility("default")))
+uint64_t xnu_wasm_dram_size = 512ULL << 20;
+
+__attribute__((used, visibility("default")))
+char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v debug=0x8 -enable_kprintf_spam";
+
+static uint64_t
+wasm_dram_setup(uint64_t *base_out)
+{
+	uint64_t base = ((uint64_t)(uintptr_t)&__heap_base + PAGE_MAX_SIZE - 1) & ~(uint64_t)(PAGE_MAX_SIZE - 1);
+	uint64_t end = base + xnu_wasm_dram_size;
+	uint64_t have = (uint64_t)__builtin_wasm_memory_size(0) * 65536;
+
+	if (end > have) {
+		if ((long)__builtin_wasm_memory_grow(0, (end - have + 65535) / 65536) < 0) {
+			panic("xnu-wasm: cannot grow linear memory to %llu MiB", end >> 20);
+		}
+	}
+	*base_out = base;
+	return xnu_wasm_dram_size;
 }
 
 /* ---- boot ---------------------------------------------------------------- */
@@ -94,14 +113,63 @@ __attribute__((used, visibility("default")))
 int
 xnu_wasm_start(void)
 {
+	boot_args *args = &const_boot_args;
 	thread_t thread;
+	uint64_t dram_base, dram_size;
+	uint32_t dt_len;
 
-	kprintf("xnu-wasm: arm_init stand-in\n");
+	xnu_wasm_log("xnu-wasm: arm_init\n");
+
+	/* the bootloader's part: memory, device tree, boot_args */
+	dram_size = wasm_dram_setup(&dram_base);
+	bzero(args, sizeof(*args));
+	args->Revision = kBootArgsRevision2;
+	args->Version = kBootArgsVersion2;
+	args->virtBase = dram_base;
+	args->physBase = dram_base;
+	args->memSize = dram_size;
+	args->memSizeActual = dram_size;
+	args->topOfKernelData = dram_base;
+	args->deviceTreeP = xnu_wasm_dt_build(dram_base, dram_size, &dt_len);
+	args->deviceTreeLength = dt_len;
+	strlcpy(args->CommandLine, xnu_wasm_boot_args, sizeof(args->CommandLine));
+	BootArgs = args;
+	xnu_wasm_log("xnu-wasm: DRAM %llu MiB at 0x%llx, device tree %u bytes, boot-args \"%s\"\n",
+	    dram_size >> 20, dram_base, dt_len, args->CommandLine);
+
+	PE_init_platform(FALSE, args);          /* device tree, pe_identify_machine */
+	int selftest;
+	if (PE_parse_boot_argn("wasm_dt_selftest", &selftest, sizeof(selftest))) {
+		extern void xnu_wasm_dt_selftest(void);
+		xnu_wasm_dt_selftest();
+	}
+	cpu_data_init(&BootCpuData);
+	ml_parse_cpu_topology();
+	master_cpu = ml_get_boot_cpu_number();
+	BootCpuData.cpu_number = (unsigned short)master_cpu;
+	BootCpuData.intstack_top = (vm_offset_t)&wasm_intstack[INTSTACK_SIZE];
+	BootCpuData.istackptr = (void *)&wasm_intstack[INTSTACK_SIZE];
+	BootCpuData.excepstack_top = (vm_offset_t)&wasm_excepstack[EXCEPSTACK_SIZE];
+	BootCpuData.excepstackptr = (void *)&wasm_excepstack[EXCEPSTACK_SIZE];
+	CpuDataEntries[master_cpu].cpu_data_vaddr = &BootCpuData;
+	CpuDataEntries[master_cpu].cpu_data_paddr = (void *)&BootCpuData;
+
 	thread = thread_bootstrap();
+	thread->machine.CpuDatap = &BootCpuData;
+	thread->machine.pcpu_data_base_and_cpu_number =
+	    ml_make_pcpu_base_and_cpu_number(0, BootCpuData.cpu_number);
 	machine_set_current_thread(thread);
-	kprintf("xnu-wasm: bootstrap thread %p\n", thread);
+	thread->machine.preemption_count = 0;
+	xnu_wasm_log("xnu-wasm: bootstrap thread %p, cpu %d\n", thread, master_cpu);
 
+	cpu_bootstrap();
 	kernel_startup_bootstrap();
-	kprintf("xnu-wasm: kernel_startup_bootstrap done\n");
+	xnu_wasm_log("xnu-wasm: tunables, timeouts, locks up\n");
+	timer_call_init();
+	cpu_init();
+	processor_bootstrap();
+
+	/* TODO: arm_vm_init() -> wasm pmap bootstrap (docs/machine-layer.md) */
+	panic("xnu-wasm: boot reached arm_vm_init()");
 	return 0;
 }

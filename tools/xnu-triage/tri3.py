@@ -30,6 +30,27 @@ GEN = os.environ.get('XNU_GEN', '/tmp/xnugen')
 COMPAT = os.environ.get('XNU_COMPAT')
 OUT = a.out
 ST = os.path.join(OUT, 'stubs')
+
+
+def repoint_forwards():
+    """Forwarded headers (stubs/<h> -> '#include "/abs/tree/path"') name the
+    tree they were made from; a stubs dir copied from another work dir must
+    forward into this run's XNU_SRC, or it mixes two trees' headers."""
+    for root, _, files in os.walk(ST):
+        for fn in files:
+            p = os.path.join(root, fn)
+            m = re.fullmatch(r'#include "(/[^"]+)"\n', open(p).read())
+            if not m or m.group(1).startswith(X.rstrip('/') + '/'):
+                continue
+            parts = m.group(1).split('/')
+            for i in range(1, len(parts)):
+                cand = os.path.join(X, *parts[i:])
+                if os.path.exists(cand):
+                    open(p, 'w').write(f'#include "{cand}"\n')
+                    break
+
+
+repoint_forwards()
 os.makedirs(ST, exist_ok=True)
 CC = os.environ.get('XNU_CC', 'zig clang').split()
 R = os.environ.get('XNU_CC_INCLUDE') or os.path.join(os.path.dirname(subprocess.run(['python3', '-c', 'import ziglang,os;print(ziglang.__file__)'], capture_output=True, text=True, env={**os.environ, 'PYTHONPATH': os.environ.get('ZIG_PYTHONPATH', '')}).stdout.strip() or '/nonexistent'), 'lib', 'include')
@@ -177,6 +198,8 @@ def errs(p):
 
 def both(f):
     ar = [] if a.only_wasm else errs(ensure(f))
+    if os.environ.get('TRI_DEBUG') == 'cmd':
+        print(' '.join(cmd(f, 'wasm64')), file=sys.stderr)
     wp = subprocess.run(cmd(f, 'wasm64'), capture_output=True, text=True)
     if os.environ.get('TRI_DEBUG'):
         print(f, 'wasm rc', wp.returncode, wp.stderr[:600], file=sys.stderr)
