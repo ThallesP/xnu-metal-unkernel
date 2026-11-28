@@ -1,0 +1,4 @@
+mach_reply_port 0x0000000000001d03
+thread_self     0x0000000000000103
+task_self       0x0000000000000203
+host_self       0x0000000000001c03

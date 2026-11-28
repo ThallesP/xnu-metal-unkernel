@@ -2793,3 +2793,14 @@ $ du -sh ~/xnu-wasm-prep/src/*
 - static.c fix 2: `-e _start` gave "undefined symbol _start". The C function `_start` becomes the Mach-O symbol `__start`, so the entry flag is `-e __start`. `-static` worked, so `-Wl,-static` wasn't needed.
 - ziglang was installed with python3.12 (`--break-system-packages`), because the default `python3` is 3.15.1.
 - One cleanup deletion (`~/Projects/murmur/build-mac.noindex`, 5.4 GB) was blocked by the permission classifier and kept.
+
+## Round 2 (2026-11-28)
+
+| Item | Result | Detail |
+|---|---|---|
+| Real dyld in image | not needed | No standalone dyld in Cryptexes/OS. `find` only finds ExclaveOS/System/ExclaveKit/usr/lib/dyld. The cache's image 3 is /usr/lib/dyld (1387) with the same LC_UUID (74E52480-…) as on-disk /usr/lib/dyld, which the image already has. Its "ignition" path maps the cache and continues in the cached copy. Image left unchanged. See dyld-loadcmds.txt |
+| Shared cache | ok | ipsw 3.1.752. 3649 images, 12 subcaches, slide info v5, max slide 0x10000000. Shared region 0x180000000–0x2E6464000 (5 GB). dyld is inside the cache at 0x180114000 (_dyld_start 0x1801189C0). See shared-cache.txt |
+| Commpage | ok | 4 KB at 0x0000000FFFFFC000, begins "commpage 64-bit". See commpage.txt |
+| sysctl | ok | 148 lines, hw.targettype J704, kern.osrelease 25.6.0. See sysctl.txt |
+| trap/mem/file_static | ok | arm64e, -static -nostdlib -fno-builtin -fno-stack-protector -e __start, no undefined symbols. Shared helpers are in sys.h. The host SIGKILLs them (137), as with hello_static. Copied into /test on the image |
+| Dynamic twins | ok | trap_dyn, mem_dyn, file_dyn are the same sources built without -DSTATIC, using the same raw svc calls. Outputs are in *_dyn.out. file_dyn takes a path argument (it ran on hello.c, which is byte-identical to /test/hello.c). Port names in trap_dyn.out come from a process where libSystem already ran, so compare the format, not the exact values |
