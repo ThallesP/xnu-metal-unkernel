@@ -1,0 +1,4834 @@
+[
+{
+"file": "bsd/conf/param.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/crypto/entropy/entropy_sysctl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/cpu_copy_in_cksum_gen.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/blist.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/dtrace.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/dtrace_glue.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/dtrace_ptss.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/dtrace_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/dtrace_xoroshiro128_plus.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/fasttrap.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/fbt.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/fbt_blacklist.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/lockprof.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/lockstat.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/profile_prvd.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/sdt.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/sdt_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/dtrace/systrace.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/mem.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/memdev.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/munge.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/random/randomdev.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/dev/unix_startup.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/bsd_init.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/bsd_stubs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/code_signing/ppl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/code_signing/txm.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/code_signing/xnu.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/decmpfs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/hvg_sysctl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/imageboot.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kdebug.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kdebug_common.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kdebug_triage.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_acct.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_aio.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_authorization.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_backtrace.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_clock.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_codesigning.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_control.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_core.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_credential.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_crossarch.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_cs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_csr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_debug.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_descrip.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_ecc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_event.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_exec.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_exit.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_fork.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_guarded.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_ktrace.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_lockf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_malloc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_memorystatus.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_memorystatus_freeze.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_memorystatus_notify.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_memorystatus_policy.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_mib.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_mman.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_newsysctl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_ntptime.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_overrides.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_persona.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_physio.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_priv.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_proc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_prot.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_resource.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_sfi.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_shutdown.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_sig.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_symfile.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_synch.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_sysctl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_time.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_trustcache.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kern_xxx.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kpi_mbuf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kpi_socket.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/kpi_socketfilter.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/lockdown_mode.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/mach_fat.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/mach_loader.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/mach_process.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/mcache.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/mem_acct.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/netboot.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/posix_sem.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/posix_shm.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/proc_info.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/proc_uuid_policy.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/process_policy.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/qsort.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/socket_flows.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/socket_info.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/stackshot.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/subr_eventhandler.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/subr_log.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/subr_log_stream.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/subr_prf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/subr_sbuf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/subr_xxx.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_coalition.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_domain.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_eventlink.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_generic.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_persona.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_pipe.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_reason.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_record_event.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_recount.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_socket.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_ulock.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sys_work_interval.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sysv_ipc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sysv_msg.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sysv_sem.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/sysv_shm.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/tracker.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/tty.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/tty_compat.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/tty_conf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/tty_dev.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/tty_ptmx.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/tty_pty.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/tty_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/tty_tty.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/ubc_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/uipc_domain.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/uipc_mbuf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/uipc_mbuf2.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/uipc_proto.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/uipc_socket.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/uipc_socket2.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/uipc_syscalls.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/uipc_usrreq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/kern/vsock_domain.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/libkern/bcd.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/libkern/crc32.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/libkern/memchr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/libkern/random.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/libkern/scanc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/libkern/strsep.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/libkern/url_encode.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/miscfs/deadfs/dead_vnops.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/miscfs/devfs/devfs_fdesc_support.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/miscfs/devfs/devfs_tree.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/miscfs/devfs/devfs_vfsops.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/miscfs/devfs/devfs_vnops.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/miscfs/fifofs/fifo_vnops.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/miscfs/nullfs/null_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/miscfs/nullfs/null_vfsops.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/miscfs/nullfs/null_vnops.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/miscfs/specfs/spec_vnops.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/aop/kpi_aop.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/bloom_filter.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/bpf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/bpf_filter.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/classq/classq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/classq/classq_fq_codel.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/classq/classq_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/classq/classq_util.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/content_filter.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/content_filter_crypto.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/devtimer.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/dlil.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/dlil_ctl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/dlil_input.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/dlil_output.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/dlil_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/dlil_sysctl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/droptap.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/ether_if_module.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/ether_inet6_pr_module.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/ether_inet_pr_module.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/flowadv.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/flowhash.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_bond.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_bridge.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_fake.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_gif.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_headless.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_ipsec.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_llreach.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_loop.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_low_power_mode.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_mib.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_pflog.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_ports_used.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_redirect.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_stf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_utun.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/if_vlan.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/init.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/iptap.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/kpi_interface.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/kpi_interfacefilter.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/kpi_protocol.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/multi_layer_pkt_log.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/multicast_list.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/nat464_utils.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/ndrv.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/necp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/necp_client.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/net_perf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/net_str_id.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/net_stubs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/net_thread_marks.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/netsrc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/network_agent.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/ntstat.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/nwk_wq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/packet_mangler.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pf_if.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pf_ioctl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pf_norm.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pf_osfp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pf_pbuf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pf_ruleset.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pf_table.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pktap.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pktsched/pktsched.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pktsched/pktsched_fq_codel.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pktsched/pktsched_netem.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/pktsched/pktsched_ops.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/radix.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/raw_cb.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/raw_usrreq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/remote_vif.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/restricted_in_port.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/route.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/rtsock.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/siphash.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/skmem_sysctl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/skywalk_stubs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/net/trie_utility.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/cbrtf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/cpu_in_cksum_gen.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/dhcp_options.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/flow_divert.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/igmp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/in.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/in_arp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/in_cksum.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/in_gif.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/in_mcast.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/in_pcb.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/in_pcblist.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/in_proto.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/in_rmx.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/in_stat.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/in_tclass.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/inp_log.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/ip_dummynet.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/ip_ecn.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/ip_encap.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/ip_icmp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/ip_id.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/ip_input.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/ip_output.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/kpi_ipfilter.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/mp_pcb.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/mp_proto.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/mptcp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/mptcp_opt.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/mptcp_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/mptcp_timer.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/mptcp_usrreq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/raw_ip.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_cache.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_cc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_ccdbg.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_cubic.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_input.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_ledbat.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_log.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_newreno.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_output.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_pacing.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_prague.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_rack.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_rledbat.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_sack.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_syncookie.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_sysctls.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_timer.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/tcp_usrreq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/udp_log.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet/udp_usrreq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/ah_core.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/ah_input.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/ah_output.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/dest6.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/esp_chachapoly.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/esp_core.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/esp_input.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/esp_output.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/esp_rijndael.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/frag6.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/icmp6.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/in6.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/in6_cga.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/in6_cksum.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/in6_gif.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/in6_ifattach.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/in6_mcast.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/in6_pcb.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/in6_proto.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/in6_rmx.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/in6_src.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/ip6_forward.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/ip6_id.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/ip6_input.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/ip6_output.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/ipsec.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/ipsec_pwr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/mld6.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/nd6.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/nd6_nbr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/nd6_prproxy.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/nd6_rti.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/nd6_rtr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/nd6_send.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/raw_ip6.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/route6.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/scope6.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/udp6_output.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netinet6/udp6_usrreq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netkey/key.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netkey/key_debug.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netkey/keydb.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/netkey/keysock.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/nfs/gss/ccrypto.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/nfs/gss/gss_krb5_mech.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/nfs/nfs_gss.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/nfs/nfs_serv.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/nfs/nfs_socket.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/nfs/nfs_srvcache.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/nfs/nfs_subs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/nfs/nfs_syscalls.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/nfs/nfs_upcall.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/pgo/profile_runtime.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/pgo/profile_runtime_data.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/pthread/pthread_priority.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/pthread/pthread_shims.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/pthread/pthread_workqueue.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_arg.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_bsd.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_bsm.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_bsm_domain.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_bsm_errno.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_bsm_fcntl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_bsm_klib.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_bsm_socket_type.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_bsm_token.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_mac.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_pipe.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_session.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_syscalls.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/security/audit/audit_worker.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/channel/channel.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/channel/channel_kern.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/channel/channel_ring.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/channel/channel_syscalls.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/channel/kern_channel_event.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/core/skywalk.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/core/skywalk_proc_info.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/core/skywalk_sysctl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/lib/cuckoo_hashtable.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/lib/net_filter_event.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/mem/skmem.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/mem/skmem_arena.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/mem/skmem_cache.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/mem/skmem_region.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/mem/skmem_slab.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/namespace/flowidns.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/namespace/netns.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/namespace/protons.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_agg.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_classifier.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_entry.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_manager.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_namespace.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_owner.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_route.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_stats.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_track.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_cellular.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_classq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_dp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_ethernet.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_flow.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_ip.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_ip_frag.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_netagent.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_qos.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_vp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/nx_flowswitch.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/kpipe/nx_kernel_pipe.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/kpipe/nx_kpipe_loopback.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_compat.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_filter.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_filter_compat.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_filter_native.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_filter_vp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_flow.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_gso.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_host.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_llink.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_mit.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_netagent.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_poll.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_util.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_vp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/nexus.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/nexus_adapter.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/nexus_ioctl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/nexus_kern.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/nexus_mbq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/nexus_pktq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/nexus_syscalls.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/nexus_traffic_rule.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/nexus_traffic_rule_eth.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/nexus_traffic_rule_inet.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/nexus/upipe/nx_user_pipe.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/packet/packet_copy.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/packet/packet_kern.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/packet/pbufpool.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/skywalk/packet/pbufpool_kern.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/uxkern/ux_exception.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/doc_tombstone.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/kpi_vfs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_attrlist.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_bio.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_cache.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_cluster.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_conf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_cprotect.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_disk_conditioner.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_exclave_fs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_exclave_fs_helper.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_fsevents.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_fslog.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_init.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_lookup.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_quota.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_support.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_syscalls.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_unicode.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_utfconv.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_vnops.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vfs_xattr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vfs/vnode_if.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vm/dp_backing_file.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vm/vm_compressor_backing_file.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vm/vm_unix.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd/vm/vnode_pager.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Exclaves/Exclaves.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Families/IONVRAM/IONVRAMController.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Families/IOSystemManagement/IOWatchDogTimer.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOBufferMemoryDescriptor.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOCPU.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOCatalogue.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOCircularDataQueue.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOCommand.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOCommandGate.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOCommandPool.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOCommandQueue.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOConditionLock.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IODMACommand.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IODMAController.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IODMAEventSource.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IODataQueue.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IODeviceMemory.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IODeviceTreeSupport.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOEventSource.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOExtensiblePaniclog.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOFilterInterruptEventSource.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOGuardPageMemoryDescriptor.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOHistogramReporter.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOInterleavedMemoryDescriptor.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOInterruptAccounting.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOInterruptController.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOInterruptEventSource.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOKitDebug.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOLib.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOLocks.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOMapper.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOMemoryCursor.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOMemoryDescriptor.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOMultiMemoryDescriptor.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IONVRAM.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPMGR.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPMPowerSource.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPMPowerSourceList.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPMPowerStateQueue.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPMinformee.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPMinformeeList.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPMrootDomain.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPerfControl.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPlatformActions.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPlatformExpert.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPlatformIO.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPolledInterface.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOPowerConnection.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOProviderPropertyMerger.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IORTC.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IORangeAllocator.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IORegistryEntry.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOReportLegend.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOReporter.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOService.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOServicePM.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOSharedDataQueue.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOSimpleReporter.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOStartIOKit.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOStateReporter.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOStatistics.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOStringFuncs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOSubMemoryDescriptor.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOTimerEventSource.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOUserClient.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOUserServer.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOWorkLoop.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/IOWorkloadConfig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/PassthruInterruptController.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Kernel/RootDomainUserClient.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/KernelConfigTables.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Tests/TestIOMemoryDescriptor.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Tests/TestServices/TestIOConnectMapMemoryPortLeak45265408.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Tests/TestServices/TestIODataQueues.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Tests/TestServices/TestIODeviceMemoryRosetta.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Tests/TestServices/TestIOServiceUserNotification.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Tests/TestServices/TestIOUserClient2022Entitlements.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/Tests/Tests.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/bsddev/DINetBootHook.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/bsddev/IOKitBSDInit.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit/bsddev/skywalk/IOSkywalkSupport.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/OSKextLib.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/OSKextVersion.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/amfi/amfi.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/apple_encrypted_archive/apple_encrypted_archive.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSArray.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSBoolean.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSCollection.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSCollectionIterator.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSData.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSDictionary.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSIterator.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSKext.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSMetaClass.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSNumber.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSObject.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSOrderedSet.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSRuntime.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSRuntimeSupport.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSSerialize.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSSerializeBinary.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSSet.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSString.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSSymbol.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSUnserialize.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSUnserializeXML.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/OSValueObject.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/c++/priority_queue.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/compression/compression.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/coreanalytics/coreanalytics_shim.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/coretrust/coretrust.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/crypto/corecrypto_aes.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/crypto/corecrypto_aesxts.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/crypto/corecrypto_chacha20poly1305.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/crypto/corecrypto_des.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/crypto/corecrypto_md5.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/crypto/corecrypto_rand.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/crypto/corecrypto_rsa.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/crypto/corecrypto_sha1.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/crypto/corecrypto_sha2.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/crypto/register_crypto.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/gen/OSAtomicOperations.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/gen/OSDebug.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/gen/OSSpinLock.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/image4/dlxk.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/img4/interface.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/kernel_mach_header.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/libclosure/libclosuredata.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/libclosure/runtime.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/mkext.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/net/inet_aton.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/net/inet_ntoa.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/net/inet_ntop.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/net/inet_pton.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/os/internal.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/os/log.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/os/log_encode.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/os/log_mem.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/os/log_queue.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/os/object.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/os/refcnt.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/os/system_event_log.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/ptrauth_utils.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/stack_protector.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/stdio/scanf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/uuid/uuid.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/zlib/adler32.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/zlib/compress.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/zlib/deflate.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/zlib/infback.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/zlib/inffast.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/zlib/inflate.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/zlib/inftrees.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/zlib/trees.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/zlib/uncompr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/zlib/z_crc32.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern/zlib/zutil.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/UserNotification/KUNCUserNotifications.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/atm/atm.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/bank/bank.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/console/serial_console.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/console/serial_general.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/console/video_console.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/console/video_scroll.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/cc_abort.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/cc_clear.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/cc_cmp_safe.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/cc_dit.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/cc_try_abort.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/cccbc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccdigest_final_64be.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccdigest_init.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccdigest_update.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccdrbg.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccdrbg_nisthmac.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccgcm.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/cchkdf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/cchmac.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/cchmac_final.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/cchmac_init.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/cchmac_update.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccmode_gcm_gf_mult.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccmode_gcm_mult_h.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccsha256_K.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccsha256_di.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccsha256_initial_state.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccsha256_ltc_compress.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corecrypto/ccsha256_ltc_di.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/corpses/corpse.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/device/device_init.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/device/iokit_rpc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/device/subrs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_entry.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_eventlink.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_hash.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_importance.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_init.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_kmsg.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_mqueue.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_notify.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_object.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_policy.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_port.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_pset.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_right.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_service_port.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_space.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/ipc_voucher.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/mach_debug.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/mach_kernelrpc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/mach_msg.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/ipc/mach_port.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/kdp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/kdp_common.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/kdp_core.c",
+"rc": 1,
+"first_error": [
+"osfmk/arm64/tlb.h",
+95,
+"invalid instruction"
+]
+},
+{
+"file": "osfmk/kdp/kdp_serial.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/kdp_udp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/output_stages/out_aea.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/output_stages/out_buffer.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/output_stages/out_disk.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/output_stages/out_lz4.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/output_stages/out_memory_backing_aware_buffer.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/output_stages/out_net.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/output_stages/out_progress_notify.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/output_stages/out_shmem.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/output_stages/out_zlib.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/processor_core.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kdp/user_core.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/affinity.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/arcade.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ast.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/audit_sessionport.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/backtrace.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/bootprofile.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/bsd_kern.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/btlog.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/build_config.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/clock.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/clock_oldops.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/coalition.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/compact_id.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/core_analytics.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/counter_common.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/cpc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/debug.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ecc_logging.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/energy_perf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exception.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_aoe.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_boot.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_conclave.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_driverkit.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_frame_mint.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_inspection.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_log.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_memory.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_panic.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_resource.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_sensor.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_shared_memory.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_storage.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_test_stackshot.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_upcalls.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/exclaves_xnuproxy.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ext_paniclog.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/extmod_statistics.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/host.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/host_notify.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/iotrace.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ipc_clock.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ipc_host.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ipc_kobject.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ipc_mig.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ipc_misc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ipc_tt.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/kalloc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/kern_apfs_reflock.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/kern_cdata.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/kern_stackshot.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/kext_alloc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/kmod.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/kpc_common.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ktrace_background_notify.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ledger.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/lock_group.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/lock_mtx.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/lock_ptr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/lock_rw.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/lock_ticket.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/locks.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/machine.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/memset_s.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/mk_sp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/mk_timer.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/mpsc_queue.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/mpsc_ring.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/page_decrypt.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/printf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/priority.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/processor.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/recount.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/remote_time.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/restartable.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/sched_amp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/sched_amp_common.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/sched_average.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/sched_clutch.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/sched_common.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/sched_dualq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/sched_prim.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/sched_rt.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/sfi.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/smr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/socd_client.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/stack.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/startup.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/static_if_common.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/sync_sema.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/syscall_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/syscall_sw.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/sysdiagnose.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/task.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/task_ident.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/task_policy.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/task_ref.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/telemetry.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/test_lock.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/test_mpsc_queue.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/testpoints.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/thread.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/thread_act.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/thread_call.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/thread_group.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/thread_policy.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/thread_test_context.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/timeout.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/timer.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/timer_call.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/trap_telemetry.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/turnstile.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/ux_handler.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/waitq.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/work_interval.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/workload_config.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/zalloc.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kern/zalloc_bounds.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kperf/action.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kperf/callstack.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kperf/kdebug_trigger.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kperf/kperf.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kperf/kptimer.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kperf/lazy.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kperf/meminfo.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kperf/pet.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kperf/task_samplers.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/kperf/thread_samplers.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/prng/entropy.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/prng/prng_random.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/analytics.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/bsd_vm.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/device_vm.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/lz4.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/memory_object.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm32_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_apple_protect.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_compressor.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_compressor_algorithms.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_compressor_backing_store.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_compressor_pager.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_debug.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_dyld_pager.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_fault.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_init.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_kern.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_map.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_map_store.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_map_store_ll.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_map_store_rb.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_memory_entry.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_memtag.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_object.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_pageout.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_pmap.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_purgeable.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_reclaim.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_resident.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_sanitize.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_sanitize_error_compat.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_sanitize_telemetry.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_shared_region.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_shared_region_pager.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_swapfile_pager.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_upl.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/vm/vm_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk/voucher/ipc_pthread_priority.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "pexpert/gen/bootargs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "pexpert/gen/device_tree.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "pexpert/gen/kcformat.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "pexpert/gen/pe_gen.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_audit.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_base.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_data.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_file.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_iokit.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_kext.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_label.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_mach.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_necp.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_pipe.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_posix_sem.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_posix_shm.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_priv.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_process.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_pty.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_skywalk.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_socket.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_system.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_sysv_msg.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_sysv_sem.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_sysv_shm.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_vfs.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "security/mac_vfs_subr.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/UserNotification/UNDReplyServer.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/UserNotification/UNDRequest.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/device/device_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/gssd/gssd_mach.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/kextd/kextd_mach.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/lockd/lockd_mach.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/arcade_register_server.c",
+"rc": 1,
+"first_error": [
+"/tmp/e2e/xnugen/mig/src/mach/arcade_register_server.c",
+191,
+"use of undeclared identifier 'convert_port_to_arcade_register'"
+]
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/arcade_upcall_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/audit_triggers_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/clock_reply_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/clock_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/coalition_notification_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/doubleagent_mig_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/exc_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/exc_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/fairplayd_notification_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/host_notify_reply_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/host_priv_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/host_security_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/iocompressionstats_notification_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/ktrace_background_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/mach_eventlink_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/mach_exc_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/mach_exc_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/mach_host_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/mach_notify_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/mach_notify_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/mach_port_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/mach_test_upcall_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/mach_vm_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/mach_voucher_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/memory_entry_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/memory_error_notification_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/processor_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/processor_set_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/resource_notify_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/restartable_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/sysdiagnose_notification_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/task_access_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/task_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/telemetry_notification_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/thread_act_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/upl_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/upl_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/vfs_nspace_user.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/vm32_map_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/vm_map_server.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "osfmk:/tmp/e2e/xnugen/mig/src/mach/vm_map_user.c",
+"rc": 1,
+"first_error": [
+"/tmp/e2e/xnugen/mig/src/mach/vm_map_user.c",
+290,
+"use of undeclared identifier 'mach_msg'"
+]
+},
+{
+"file": "bsd:/tmp/e2e/xnugen/src/bsd/init_sysent.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd:/tmp/e2e/xnugen/src/bsd/syscalls.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd:/tmp/e2e/xnugen/src/bsd/audit_kevents.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "bsd:/tmp/e2e/xnugen/src/bsd/systrace_args.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "libkern:/tmp/e2e/xnugen/src/version.c",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOBufferMemoryDescriptor.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IODMACommand.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IODataQueueDispatchSource.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IODispatchQueue.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IODispatchSource.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOEventLink.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOExtensiblePaniclog.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOInterruptDispatchSource.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOMemoryDescriptor.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOMemoryMap.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOService.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOServiceNotificationDispatchSource.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOServiceStateNotificationDispatchSource.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOUserClient.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOUserServer.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/IOWorkGroup.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/OSAction.iig.cpp",
+"rc": 0,
+"first_error": null
+},
+{
+"file": "iokit:/tmp/e2e/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/OSObject.iig.cpp",
+"rc": 0,
+"first_error": null
+}
+]

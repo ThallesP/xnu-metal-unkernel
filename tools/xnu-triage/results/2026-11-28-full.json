@@ -281,13 +281,9 @@
 },
 {
 "file": "bsd/kern/code_signing/txm.c",
-"arm64_errors": 47,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -621,13 +617,9 @@
 },
 {
 "file": "bsd/kern/kern_shutdown.c",
-"arm64_errors": 48,
-"arm64_first": [
-"bsd/kern/kern_shutdown.c",
-355,
-"use of undeclared identifier 'host_reboot'; did you mean 'r_host_reboot'?"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -646,13 +638,9 @@
 },
 {
 "file": "bsd/kern/kern_symfile.c",
-"arm64_errors": 47,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -678,13 +666,9 @@
 },
 {
 "file": "bsd/kern/kern_trustcache.c",
-"arm64_errors": 47,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -836,13 +820,9 @@
 },
 {
 "file": "bsd/kern/subr_log.c",
-"arm64_errors": 9,
-"arm64_first": [
-"bsd/kern/subr_log.c",
-136,
-"use of undeclared identifier 'FIREHOSE_BUFFER_KERNEL_DEFAULT_CHUNK_COUNT'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -1078,7 +1058,7 @@
 },
 {
 "file": "bsd/kern/uipc_mbuf_mcache.c",
-"arm64_errors": 313,
+"arm64_errors": 267,
 "arm64_first": [
 "bsd/kern/uipc_mbuf_mcache.c",
 636,
@@ -1264,13 +1244,9 @@
 },
 {
 "file": "bsd/net/bpf.c",
-"arm64_errors": 2,
-"arm64_first": [
-"bsd/net/bpf.c",
-683,
-"use of undeclared identifier 'NBPFILTER'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -2409,13 +2385,9 @@
 },
 {
 "file": "bsd/netinet6/ipsec_pwr.c",
-"arm64_errors": 47,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -2539,46 +2511,30 @@
 },
 {
 "file": "bsd/nfs/gss/gss_krb5_mech.c",
-"arm64_errors": 54,
-"arm64_first": [
-"bsd/nfs/gss/gss_krb5_mech.c",
-1157,
-"expected ';' at end of declaration list"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
 "file": "bsd/nfs/nfs_gss.c",
-"arm64_errors": 1,
-"arm64_first": [
-"bsd/nfs/nfs_gss.c",
-1139,
-"use of undeclared identifier 'host_get_special_port'; did you mean 'r_host_get_special_port'?"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
 "file": "bsd/nfs/nfs_serv.c",
-"arm64_errors": 47,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
 "file": "bsd/nfs/nfs_socket.c",
-"arm64_errors": 47,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -2646,35 +2602,23 @@
 },
 {
 "file": "bsd/security/audit/audit.c",
-"arm64_errors": 47,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
 "file": "bsd/security/audit/audit_arg.c",
-"arm64_errors": 47,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
 "file": "bsd/security/audit/audit_bsd.c",
-"arm64_errors": 49,
-"arm64_first": [
-"bsd/security/audit/audit_bsd.c",
-465,
-"use of undeclared identifier 'host_get_special_port'; did you mean 'r_host_get_special_port'?"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -2728,13 +2672,9 @@
 },
 {
 "file": "bsd/security/audit/audit_mac.c",
-"arm64_errors": 47,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -2753,24 +2693,16 @@
 },
 {
 "file": "bsd/security/audit/audit_syscalls.c",
-"arm64_errors": 47,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
 "file": "bsd/security/audit/audit_worker.c",
-"arm64_errors": 47,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -3293,13 +3225,9 @@
 },
 {
 "file": "bsd/tests/bsd_tests.c",
-"arm64_errors": 3,
-"arm64_first": [
-"bsd/tests/bsd_tests.c",
-257,
-"use of undeclared identifier 'OSVERSIZE'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -3443,6 +3371,13 @@
 "wasm64_only": []
 },
 {
+"file": "bsd/vfs/vfs_exclave_fs_helper.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
 "file": "bsd/vfs/vfs_fsevents.c",
 "arm64_errors": 0,
 "arm64_first": null,
@@ -3493,13 +3428,9 @@
 },
 {
 "file": "bsd/vfs/vfs_syscalls.c",
-"arm64_errors": 2,
-"arm64_first": [
-"bsd/vfs/vfs_syscalls.c",
-12030,
-"use of undeclared identifier 'host_get_special_port'; did you mean 'r_host_get_special_port'?"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -3525,13 +3456,9 @@
 },
 {
 "file": "bsd/vfs/vfs_xattr.c",
-"arm64_errors": 48,
-"arm64_first": [
-"bsd/vfs/vfs_xattr.c",
-1634,
-"use of undeclared identifier 'host_get_special_port'; did you mean 'r_host_get_special_port'?"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -3557,17 +3484,594 @@
 },
 {
 "file": "bsd/vm/vm_unix.c",
-"arm64_errors": 11,
-"arm64_first": [
-"bsd/vm/vm_unix.c",
-651,
-"passing 'vm_addr_struct_t' to parameter of incompatible type 'vm_map_offset_ut' (aka 'unsigned long long')"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
 "file": "bsd/vm/vnode_pager.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Exclaves/Exclaves.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Families/IONVRAM/IONVRAMController.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Families/IOSystemManagement/IOWatchDogTimer.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOBufferMemoryDescriptor.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOCPU.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOCatalogue.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOCircularDataQueue.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOCommand.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOCommandGate.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOCommandPool.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOCommandQueue.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOConditionLock.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IODMACommand.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IODMAController.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IODMAEventSource.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IODataQueue.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IODeviceMemory.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IODeviceTreeSupport.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOEventSource.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOExtensiblePaniclog.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOFilterInterruptEventSource.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOGuardPageMemoryDescriptor.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOHistogramReporter.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOInterleavedMemoryDescriptor.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOInterruptAccounting.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOInterruptController.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOInterruptEventSource.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOKitDebug.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOLib.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOLocks.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOMapper.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOMemoryCursor.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOMemoryDescriptor.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOMultiMemoryDescriptor.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IONVRAM.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPMGR.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPMPowerSource.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPMPowerSourceList.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPMPowerStateQueue.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPMinformee.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPMinformeeList.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPMrootDomain.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPerfControl.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPlatformActions.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPlatformExpert.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPlatformIO.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPolledInterface.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOPowerConnection.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOProviderPropertyMerger.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IORTC.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IORangeAllocator.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IORegistryEntry.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOReportLegend.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOReporter.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOService.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOServicePM.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOSharedDataQueue.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOSimpleReporter.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOStartIOKit.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOStateReporter.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOStatistics.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOStringFuncs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOSubMemoryDescriptor.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOTimerEventSource.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOUserClient.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOUserServer.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOWorkLoop.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/IOWorkloadConfig.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/PassthruInterruptController.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/RootDomainUserClient.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Kernel/arm/AppleARMSMP.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/KernelConfigTables.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Tests/TestIOMemoryDescriptor.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Tests/TestServices/TestIOConnectMapMemoryPortLeak45265408.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Tests/TestServices/TestIODataQueues.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Tests/TestServices/TestIODeviceMemoryRosetta.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Tests/TestServices/TestIOServiceUserNotification.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Tests/TestServices/TestIOUserClient2022Entitlements.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/Tests/Tests.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/bsddev/DINetBootHook.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/bsddev/IOKitBSDInit.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "iokit/bsddev/skywalk/IOSkywalkSupport.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/OSKextLib.cpp",
 "arm64_errors": 0,
 "arm64_first": null,
 "wasm64_rc": 0,
@@ -3595,6 +4099,97 @@
 "wasm64_only": []
 },
 {
+"file": "libkern/c++/OSArray.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSBoolean.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSCollection.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSCollectionIterator.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSData.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSDictionary.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSIterator.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSKext.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSMetaClass.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSNumber.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSObject.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSOrderedSet.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSRuntime.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
 "file": "libkern/c++/OSRuntimeSupport.c",
 "arm64_errors": 0,
 "arm64_first": null,
@@ -3602,7 +4197,77 @@
 "wasm64_only": []
 },
 {
+"file": "libkern/c++/OSSerialize.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSSerializeBinary.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSSet.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSString.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSSymbol.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSUnserialize.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSUnserializeXML.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSValueObject.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/priority_queue.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
 "file": "libkern/compression/compression.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/coreanalytics/coreanalytics_shim.cpp",
 "arm64_errors": 0,
 "arm64_first": null,
 "wasm64_rc": 0,
@@ -3693,6 +4358,13 @@
 "wasm64_only": []
 },
 {
+"file": "libkern/gen/OSDebug.cpp",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
 "file": "libkern/gen/OSSpinLock.c",
 "arm64_errors": 0,
 "arm64_first": null,
@@ -3722,6 +4394,13 @@
 },
 {
 "file": "libkern/libclosure/libclosuredata.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/libclosure/runtime.cpp",
 "arm64_errors": 0,
 "arm64_first": null,
 "wasm64_rc": 0,
@@ -3771,13 +4450,9 @@
 },
 {
 "file": "libkern/os/log.c",
-"arm64_errors": 6,
-"arm64_first": [
-"libkern/os/log.c",
-942,
-"invalid application of 'sizeof' to an incomplete type 'struct firehose_buffer_range_s'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -3824,13 +4499,9 @@
 },
 {
 "file": "libkern/ptrauth_utils.c",
-"arm64_errors": 40,
-"arm64_first": [
-"osfmk/ipc/ipc_entry.h",
-119,
-"unknown type name 'ipc_entry_bits_t'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -4063,13 +4734,9 @@
 },
 {
 "file": "osfmk/arm64/alternate_debugger.c",
-"arm64_errors": 4,
-"arm64_first": [
-"osfmk/arm64/alternate_debugger.c",
-102,
-"use of undeclared identifier 'osversion'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -4115,8 +4782,19 @@
 "file": "osfmk/arm64/cpu.c",
 "arm64_errors": 0,
 "arm64_first": null,
-"wasm64_rc": 0,
-"wasm64_only": []
+"wasm64_rc": 1,
+"wasm64_only": [
+[
+"osfmk/arm64/cpu.c",
+645,
+"use of undeclared identifier 'exception_stack_pointer'"
+],
+[
+"osfmk/arm64/cpu.c",
+685,
+"use of undeclared identifier 'exception_stack_pointer'"
+]
+]
 },
 {
 "file": "osfmk/arm64/dbgwrap.c",
@@ -4155,12 +4833,8 @@
 },
 {
 "file": "osfmk/arm64/machine_routines.c",
-"arm64_errors": 5,
-"arm64_first": [
-"osfmk/arm64/machine_routines.c",
-143,
-"unknown type name 'arm_physrange_t'"
-],
+"arm64_errors": 0,
+"arm64_first": null,
 "wasm64_rc": 1,
 "wasm64_only": [
 [
@@ -4439,13 +5113,9 @@
 },
 {
 "file": "osfmk/corpses/corpse.c",
-"arm64_errors": 1,
-"arm64_first": [
-"osfmk/corpses/corpse.c",
-532,
-"use of undeclared identifier 'host_get_exception_ports'; did you mean 'r_host_get_exception_ports'?"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -4534,13 +5204,9 @@
 },
 {
 "file": "osfmk/ipc/ipc_policy.c",
-"arm64_errors": 1,
-"arm64_first": [
-"osfmk/ipc/ipc_policy.c",
-1359,
-"use of undeclared identifier 'MACH_NOTIFY_PORT_DESTROYED'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -4608,13 +5274,9 @@
 },
 {
 "file": "osfmk/ipc/mach_port.c",
-"arm64_errors": 5,
-"arm64_first": [
-"osfmk/ipc/mach_port.c",
-1537,
-"use of undeclared identifier 'MACH_NOTIFY_PORT_DESTROYED'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -4633,13 +5295,9 @@
 },
 {
 "file": "osfmk/kdp/kdp_core.c",
-"arm64_errors": 7,
-"arm64_first": [
-"osfmk/kdp/kdp_core.c",
-1853,
-"use of undeclared identifier 'SPTMArgs'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -4651,13 +5309,9 @@
 },
 {
 "file": "osfmk/kdp/kdp_udp.c",
-"arm64_errors": 2,
-"arm64_first": [
-"osfmk/kdp/kdp_udp.c",
-1840,
-"use of undeclared identifier 'version'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -4865,13 +5519,9 @@
 },
 {
 "file": "osfmk/kern/debug.c",
-"arm64_errors": 1,
-"arm64_first": [
-"osfmk/kern/debug.c",
-1413,
-"use of undeclared identifier 'kcov_panic_disable'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -5072,13 +5722,9 @@
 },
 {
 "file": "osfmk/kern/ipc_kobject.c",
-"arm64_errors": 2,
-"arm64_first": [
-"osfmk/kern/ipc_kobject.c",
-187,
-"use of undeclared identifier 'UNDReply_subsystem'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -5104,13 +5750,9 @@
 },
 {
 "file": "osfmk/kern/kalloc.c",
-"arm64_errors": 2,
-"arm64_first": [
-"osfmk/kern/kalloc.c",
-2923,
-"use of undeclared identifier '__nosan_bzero'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -5129,13 +5771,9 @@
 },
 {
 "file": "osfmk/kern/kern_stackshot.c",
-"arm64_errors": 7,
-"arm64_first": [
-"osfmk/kern/kern_stackshot.c",
-5306,
-"use of undeclared identifier 'OSVERSIZE'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -5392,13 +6030,9 @@
 },
 {
 "file": "osfmk/kern/startup.c",
-"arm64_errors": 3,
-"arm64_first": [
-"osfmk/kern/startup.c",
-510,
-"use of undeclared identifier 'version'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -5410,13 +6044,9 @@
 },
 {
 "file": "osfmk/kern/sync_sema.c",
-"arm64_errors": 27,
-"arm64_first": [
-"osfmk/kern/sync_sema.c",
-370,
-"use of undeclared identifier 'SEMAPHORE_SIGNAL_ALL'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -5575,13 +6205,9 @@
 },
 {
 "file": "osfmk/kern/ux_handler.c",
-"arm64_errors": 1,
-"arm64_first": [
-"osfmk/kern/ux_handler.c",
-104,
-"use of undeclared identifier 'host_set_exception_ports'; did you mean 'r_host_set_exception_ports'?"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -5607,13 +6233,9 @@
 },
 {
 "file": "osfmk/kern/zalloc.c",
-"arm64_errors": 3,
-"arm64_first": [
-"osfmk/kern/zalloc.c",
-7863,
-"use of undeclared identifier '__nosan_strlcpy'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {
@@ -6059,13 +6681,9 @@
 },
 {
 "file": "osfmk/vm/vm_tests.c",
-"arm64_errors": 2,
-"arm64_first": [
-"osfmk/vm/vm_tests.c",
-1645,
-"use of undeclared identifier 'vm_wire'"
-],
-"wasm64_rc": 1,
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
 "wasm64_only": []
 },
 {

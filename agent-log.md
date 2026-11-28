@@ -130,7 +130,23 @@ Results (`tools/xnu-triage/results/2026-11-28-full.json`):
   __builtin_return_address (none on non-Emscripten wasm). Fixed in
   patches/xnu/0003 + wasm_compat.h; **every machine-independent file now
   produces a wasm64 object** (plus 47 of 49 generated MIG/syscall sources).
-- **Trial link** (`tools/xnu-link/link.sh`, wasm-ld -mwasm64): 826 objects
+- **C++ (IOKit, libkern):** DriverKit headers come from Apple's closed `iig`
+  tool; macOS-DroidVM publishes iig output for this exact tree, which
+  xnu-prepare.sh fetches. tri3.py has a C++ mode. After fixing config's
+  header rule (mkmakefile.c: a *selected* option as a file's first
+  dependency gets no header; an unselected one gets `N<OPT> 0`), **980/985
+  C+C++ files compile for arm64, and every arm64-clean MI file compiles for
+  wasm64.** patches/xnu/0004 covers IOPlatformExpert (TLB) and OSBacktrace.
+- **End-to-end check:** `W=/tmp/e2e scripts/setup.sh && scripts/xnu-triage-all.sh`
+  from an empty directory reproduces everything (kwemu + tests, XNU inputs,
+  syntax, objects, link) in ~25 min on 2 cores.
+- **Final link of the day: 953 objects, 738 undefined, 5 signature
+  mismatches.** 597 undefined are the arm64 machine layer, grouped per arm64
+  file in `results/2026-11-28-link-report.md`; the plan for replacing them is
+  `docs/machine-layer.md`. 104 are not in the open-source tree (corecrypto,
+  libfirehose buffer code, compiler-rt __multi3 & co), 31 are MI files not
+  linked yet, 6 C++.
+- Earlier trial link (before C++): 826 objects
   link with 838 undefined symbols and 4 signature mismatches
   (results/2026-11-28-link-*.{json,txt}). Of the undefined: ~517 are what
   osfmk/arm64, osfmk/arm and pexpert/arm provide today (the machine layer to
@@ -169,12 +185,14 @@ memory64 limit is 16 GiB (unverified here). Test in Node >= 24 / Chrome.
 
 ## Next steps (in order)
 
-1. Compile IOKit + libkern C++ for wasm64 (tri3.py needs a C++ mode:
-   -std=gnu++2b -fno-exceptions -fno-rtti -fsized-deallocation instead of
-   Apple's -fapple-kext) and re-link.
-2. Fix the 4 signature mismatches; provide compiler-rt builtins (__multi3,
-   __ashlti3, __lshrti3...) and stand-ins for libfirehose buffer functions.
-3. `osfmk/wasm` machine layer, driven by results/2026-11-28-link-undefined.json
+1. Fix the 5 signature mismatches (XNU patch); provide compiler-rt builtins
+   (__multi3, __ashlti3, __lshrti3...), corecrypto (reuse xnulinux's
+   xnu-patches/corecrypto) and libfirehose buffer stand-ins.
+2. Start `osfmk/wasm` per docs/machine-layer.md: the cheap, mechanical
+   pieces first (loose_ends, caches, cpuid, counters, locks, rtclock, PE
+   console), re-running tools/xnu-link/link.sh after each to watch the
+   undefined count fall.
+3. The hard parts of the machine layer, driven by results/2026-11-28-link-report.md
    (the ~517 arm64-layer symbols), starting from `tests/unit/mocks` (fibers ->
    JSPI stack switching) and the VMAPPLE board: machine_routines, thread
    state = kw_regs (+ PAC keys, tpidrro), pmap writing kwemu Sv48 tables for
@@ -200,5 +218,6 @@ memory64 limit is 16 GiB (unverified here). Test in Node >= 24 / Chrome.
 
 - 2026-11-28 (Claude, cloud session): spikes 1-3; repo created.
 - 2026-11-28 afternoon (same session): XNU-on-Linux generators, full-kernel
-  triage (868 arm64 / 864 wasm64), wasm patches 0001-0003, real wasm64
-  objects for all MI code, trial link (838 undefined), Darwin Mach-O loader.
+  triage, wasm patches 0001-0004, real wasm64 objects for all MI C and C++,
+  trial link (953 objects, 738 undefined), Darwin Mach-O loader,
+  docs/machine-layer.md, end-to-end pipeline verified from scratch.
