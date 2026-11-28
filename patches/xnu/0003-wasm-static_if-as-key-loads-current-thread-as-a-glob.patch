@@ -1,7 +1,7 @@
 From 370edd852afae43de7fba01bd34209153c70458f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 12:45:03 -0800
-Subject: [PATCH 3/3] wasm: static_if as key loads, current thread as a global,
+Subject: [PATCH 3/4] wasm: static_if as key loads, current thread as a global,
  no-asm dependency/barrier/rotate paths
 
 ---

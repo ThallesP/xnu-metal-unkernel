@@ -159,15 +159,17 @@ for comp in ('osfmk', 'bsd', 'iokit', 'libkern', 'pexpert', 'security', 'san'):
                         headers[name] = (dep.upper(), 1 if dep.upper() in options else 0)
                 continue
             if kind == 'optional':
-                # config writes a header for the first dependency of every optional
-                # file: N<DEV> count for a configured pseudo-device, else <OPT> 0|1
+                # config writes a header for the first dependency of an optional file
+                # when it is a configured pseudo-device (N<DEV> count) or unselected
                 dep0 = next((x for x in rest if x not in ('not', 'xnu-library', '|', 'device-driver', 'profiling-routine')
                              and not x.startswith('bound-checks')), None)
+                # (mkmakefile.c: a selected plain option clears "needs" -> no header;
+                # an unselected one leaves a harmless N<OPT> 0)
                 if dep0 and dep0 not in headers:
                     if dep0 in pseudo:
                         headers[dep0] = ('N' + dep0.upper(), pseudo[dep0])
-                    else:
-                        headers[dep0] = (dep0.upper(), 1 if dep0.upper() in options else 0)
+                    elif dep0.upper() not in options:
+                        headers[dep0] = ('N' + dep0.upper(), 0)
             if kind == 'standard':
                 take = True
             elif kind == 'optional':

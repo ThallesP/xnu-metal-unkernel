@@ -14,8 +14,12 @@
 #ifndef __builtin_xnu_type_summary
 #define __builtin_xnu_type_summary(T) 0u
 #endif
-#if !defined(__cplusplus) && !defined(__builtin_xnu_types_compatible)
+#if !defined(__builtin_xnu_types_compatible)
+#if defined(__cplusplus)
+#define __builtin_xnu_types_compatible(A, B) __is_same(__remove_cv(A), __remove_cv(B))
+#else
 #define __builtin_xnu_types_compatible(A, B) __builtin_types_compatible_p(A, B)
+#endif
 #endif
 
 #endif

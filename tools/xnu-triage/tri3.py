@@ -50,6 +50,18 @@ comp_flags = {
     'iokit': ['-DDRIVER_PRIVATE', '-DIOKIT_KERNEL_PRIVATE', '-DDRIVERKIT_PRIVATE=1'],
     'san': [],
 }
+# Component CFLAGS from */conf/Makefile.template ("CFLAGS+= -include meta_features.h -D..."),
+# so the per-component defines stay exactly Apple's.
+for comp_ in list(comp_flags):
+    tp = os.path.join(X, comp_, 'conf', 'Makefile.template')
+    if not os.path.exists(tp):
+        continue
+    text = open(tp).read().replace('\\\n', ' ')
+    flags = []
+    for m in re.finditer(r'^CFLAGS\s*\+=\s*(.*)$', text, re.M):
+        flags += [t for t in m.group(1).split() if t.startswith('-D') and '$' not in t]
+    if flags:
+        comp_flags[comp_] = sorted(set(comp_flags[comp_]) | set(flags), key=(comp_flags[comp_] + flags).index)
 inc = ['-I' + ST, '-I' + os.path.join(GEN, 'gen'), '-isystem', R]
 inc += ['-I' + os.path.join(X, d) for d in ('osfmk', 'bsd', 'libkern', 'iokit', 'pexpert', 'security', 'san', 'EXTERNAL_HEADERS', '.')]
 # Stand-ins for Apple-internal headers: ours first, then PureDarwin's EXTERNAL_HEADERS (CoreEntitlements, TrustCache, img4...)
@@ -107,7 +119,12 @@ def cmd(f, t):
     if path.startswith(msrc):  # MIG sources include their headers as "x.h"
         per = per + ['-iquote', os.path.join(GEN, 'mig', 'internal', os.path.dirname(path[len(msrc):]))]
     mode = ['-c', '-o', os.path.join(OUT, 'obj', f.replace(':', '__').replace('/', '__') + '.o')] if (a.obj and t == 'wasm64') else ['-fsyntax-only']
-    return CC + mode + ['-include', TOOLCHAIN_COMPAT] + common + T[t] + defines + comp_flags.get(comp, []) + per + ['-I' + os.path.join(GEN, 'options', comp)] + mig_inc(comp) + inc + ['-I' + os.path.join(X, comp)] + ([f'-I{X}/osfmk/libsa'] if comp == 'osfmk' else []) + [path]
+    lang = common
+    if path.endswith('.cpp'):  # CXXFLAGS_GEN; -fapple-kext's ABI is Apple-only, so on wasm the plain equivalents
+        lang = [x if x != '-std=gnu2x' else '-std=gnu++2b' for x in common] + ['-fsized-deallocation', '-fno-exceptions', '-fno-rtti',
+                                                                            '-fno-c++-static-destructors']
+        lang += ['-fapple-kext'] if t == 'arm64' else ['-fno-use-cxa-atexit']
+    return CC + mode + ['-include', TOOLCHAIN_COMPAT] + lang + T[t] + defines + comp_flags.get(comp, []) + per + ['-I' + os.path.join(GEN, 'options', comp)] + mig_inc(comp) + inc + ['-I' + os.path.join(X, comp)] + ([f'-I{X}/osfmk/libsa'] if comp == 'osfmk' else []) + [path]
 
 
 if a.obj:

@@ -52,10 +52,16 @@
 #ifndef __ASSEMBLER__
 
 /* Host interface (implemented by the JS host / kwemu glue). */
+#ifdef __cplusplus
+extern "C" {
+#endif
 extern unsigned long long __xnu_wasm_rsr64(const char *reg);
 extern void __xnu_wasm_wsr64(const char *reg, unsigned long long value);
 extern void __xnu_wasm_wfe(void);
 extern void __xnu_wasm_trap(unsigned int code, int fatal);
+#ifdef __cplusplus
+}
+#endif
 
 /* Barriers. One CPU: a compiler/seq-cst fence is all that's needed. */
 #define __builtin_arm_dmb(x) __atomic_thread_fence(__ATOMIC_SEQ_CST)

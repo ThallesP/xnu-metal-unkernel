@@ -1,0 +1,71 @@
+From e8c235d834c3e8f36a354ba25686e4bf012ad267 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 13:04:44 -0800
+Subject: [PATCH 4/4] wasm: IOKit/libkern C++ without TLB maintenance or
+ frame-pointer backtraces
+
+---
+ iokit/Kernel/IOPlatformExpert.cpp | 6 +++---
+ libkern/gen/OSDebug.cpp           | 8 +++++++-
+ 2 files changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
+index b0e14a2..a7844b8 100644
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -53,7 +53,7 @@
+ #include <libkern/crypto/sha1.h>
+ #include <libkern/OSAtomic.h>
+ 
+-#if defined(__arm64__)
++#if defined(__arm64__) && !defined(__XNU_WASM__)
+ #include <arm64/tlb.h>
+ #endif
+ 
+@@ -967,7 +967,7 @@ PEGetPlatformEpoch(void)
+ 	}
+ }
+ 
+-#if defined(__arm64__)
++#if defined(__arm64__) && !defined(__XNU_WASM__)
+ __attribute__((noinline))
+ static void
+ force_hard_hang_if_transaction_pending(void)
+@@ -984,7 +984,7 @@ force_hard_hang_if_transaction_pending(void)
+ void
+ PEInitiatePanic(void)
+ {
+-#if defined(__arm64__)
++#if defined(__arm64__) && !defined(__XNU_WASM__) /* wasm: no TLB to exercise */
+ 	/*
+ 	 * Trigger a TLB flush so any hard hangs exercise the SoC diagnostic
+ 	 * collection flow rather than hanging late in panic (see rdar://58062030)
+diff --git a/libkern/gen/OSDebug.cpp b/libkern/gen/OSDebug.cpp
+index b90a601..27dfd66 100644
+--- a/libkern/gen/OSDebug.cpp
++++ b/libkern/gen/OSDebug.cpp
+@@ -210,7 +210,7 @@ pad:
+ 	for (; frame_index < maxAddrs; frame_index++) {
+ 		bt[frame_index] = (void *) NULL;
+ 	}
+-#elif __arm__ || __arm64__
++#elif (__arm__ || __arm64__) && !defined(__XNU_WASM__)
+ 	uint32_t i = 0;
+ 	uintptr_t frameb[2];
+ 	uintptr_t fp = 0;
+@@ -254,6 +254,12 @@ pad:
+ #endif
+ 	} while (++i < maxAddrs);
+ 	frame = i;
++#elif defined(__XNU_WASM__)
++	/* wasm: the call stack is not addressable; no frames to report */
++	for (unsigned int i = 0; i < maxAddrs; i++) {
++		bt[i] = NULL;
++	}
++	frame = 0;
+ #else
+ #error arch
+ #endif
+-- 
+2.43.0
+

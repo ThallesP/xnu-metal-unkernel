@@ -47,9 +47,19 @@ if [ ! -f "$W/libdispatch/os/firehose_buffer_private.h" ]; then
   git -C "$W/libdispatch" checkout -q $LIBDISPATCH_REV
   git -C "$W/libdispatch" sparse-checkout set os
 fi
+# DriverKit headers + .iig.cpp sources (Apple's iig is not open source): the
+# macOS-DroidVM project's cached iig output for this very tree (xnu-12377)
+DROIDVM_REV=524d27bf57ae92375aa39e3a81e11727c08973ff
+if [ ! -d "$W/droidvm/k27/iig" ]; then
+  rm -rf "$W/droidvm"
+  git clone -q --filter=blob:none --no-checkout https://github.com/Droid-VM/macOS-DroidVM "$W/droidvm"
+  git -C "$W/droidvm" sparse-checkout set k27/iig
+  git -C "$W/droidvm" checkout -q $DROIDVM_REV
+fi
+IIG=$W/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT
 cat <<EOT
 export XNU_SRC=$X XNU_GEN=$W/xnugen
-export XNU_EXTRA_INC=$W/puredarwin/src/Kernel/xnu/EXTERNAL_HEADERS:$W/libdispatch
+export XNU_EXTRA_INC=$W/puredarwin/src/Kernel/xnu/EXTERNAL_HEADERS:$W/libdispatch:$IIG
 export XNU_COMPAT=$ROOT/port/include/wasm_compat.h
 export XNU_CC_INCLUDE=\$(dirname \$(readlink -f \$(command -v zig)))/lib/include
 EOT
