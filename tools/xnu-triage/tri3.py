@@ -72,7 +72,7 @@ common = ['-ferror-limit=0', '-w', '-ffreestanding', '-nostdinc', '-std=gnu2x', 
           '-include', 'meta_features.h'] + a.extra_flags.split()
 T = {'arm64': ['--target=arm64-apple-macos14', '-march=armv8.5a'],
      'wasm64': ['--target=wasm64-unknown-unknown', '-D__arm64__=1', '-D__LP64__=1', '-D__AARCH64EL__=1', '-D__APPLE__=1',
-                '-D__MACH__=1', '-D__XNU_WASM__=1', '-mtail-call'] + (['-include', COMPAT] if COMPAT else [])}
+                '-D__MACH__=1', '-D__XNU_WASM__=1', '-mtail-call', '-mbulk-memory'] + (['-include', COMPAT] if COMPAT else [])}
 
 
 # Per-object flags from */conf/Makefile.template (foo.o_CFLAGS_ADD, foo.o_INCFLAGS)

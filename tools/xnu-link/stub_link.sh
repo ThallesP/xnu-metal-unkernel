@@ -7,7 +7,9 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 CFG=$1; OUT=$2; shift 2
 mkdir -p "$OUT"
-python3 "$HERE/select_objs.py" "$CFG" "$@" > "$OUT/objs.txt"
+python3 "$HERE/select_objs.py" "$CFG" "$@" > "$OUT/objs.raw.txt"
+# Mach-O linker sets -> wasm-ld __start_/__stop_ (see macho_sections.py)
+python3 "$HERE/macho_sections.py" --batch "$OUT/objs" $(cat "$OUT/objs.raw.txt") > "$OUT/objs.txt"
 # 1. what is undefined, and with which wasm signatures
 zig wasm-ld -mwasm64 --no-entry --export-all --error-limit=0 -o "$OUT/probe.wasm" $(cat "$OUT/objs.txt") 2> "$OUT/probe.err" || true
 grep -o "undefined symbol: .*" "$OUT/probe.err" | sed 's/undefined symbol: //' | sort -u > "$OUT/undefined.txt"

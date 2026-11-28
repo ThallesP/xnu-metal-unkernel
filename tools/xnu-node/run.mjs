@@ -35,6 +35,10 @@ const host = {
     if (reg === 'CNTVCT_EL0' || reg === 'CNTPCT_EL0') return BigInt(Math.floor(performance.now() * 24000));
     return 0n;
   },
+  console_write(buf, len) {
+    process.stdout.write(dec.decode(new Uint8Array(mem.buffer, Number(buf), Number(len))));
+  },
+  abstime() { return BigInt(Math.floor(performance.now() * 24000)); },  // 24 MHz
   wsr64() {},
   wfe() {},
 };
@@ -68,7 +72,8 @@ if (ex.snprintf) tryCall('snprintf(buf, 64, "Darwin Kernel %s", "25.0.0")', () =
 });
 if (ex.version) tryCall('version[]', () => cstr(ex.version.value ?? ex.version));
 
-if (boot && ex.kernel_bootstrap) {
-  tryCall('kernel_bootstrap()', () => ex.kernel_bootstrap());
+if (boot) {
+  if (ex.xnu_wasm_start) tryCall('xnu_wasm_start()', () => ex.xnu_wasm_start());
+  else if (ex.kernel_bootstrap) tryCall('kernel_bootstrap()', () => ex.kernel_bootstrap());
 }
 if (calls.length) console.log(`machine-layer stubs hit: ${[...new Set(calls)].join(', ')}`);

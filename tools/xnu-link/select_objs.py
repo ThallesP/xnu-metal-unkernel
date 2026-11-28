@@ -26,7 +26,7 @@ for d in dirs:
         elif '____' in f:  # generated source: comp:/abs/path
             if f.rsplit('__', 1)[-1][:-2] not in sel:
                 continue
-        elif md.search(f):
-            continue
+        elif md.search(f) and not d.rstrip('/').endswith(('port/obj',)):
+            continue  # arm64 MD code, unless it came from the port's reuse list
         keep[f] = os.path.join(d, f)
 print('\n'.join(keep.values()))

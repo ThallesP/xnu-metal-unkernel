@@ -1,0 +1,4 @@
+# arm64 machine-layer sources reused verbatim on wasm (portable C, verified by
+# compiling and by boot-iter runs). One tree-relative path per line.
+osfmk/arm/counter.c
+osfmk/arm/preemption_disable.c
