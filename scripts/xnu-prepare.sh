@@ -17,6 +17,13 @@ fi
 rm -rf "$W/xnugen" && mkdir -p "$W/xnugen"
 python3 "$ROOT/tools/xnu-gen/gen_config.py" "$X" "$W/xnugen/cfg"
 mv "$W/xnugen/cfg/options" "$W/xnugen/options"; mv "$W/xnugen/cfg/defines.txt" "$W/xnugen/"
+# EXPORT_HDRS remaps the tree does not mirror (<san/x.h>, <skywalk/x.h>)
+python3 "$ROOT/tools/xnu-gen/gen_exports.py" "$X" "$W/xnugen/gen"
+# libkern/version.h and version.c (config/newvers.pl, perl)
+mkdir -p "$W/xnugen/gen/libkern" "$W/xnugen/src"
+echo "25.0.0" > "$W/xnugen/xnuVersion"
+cp "$X/libkern/libkern/version.h.template" "$W/xnugen/gen/libkern/version.h"; cp "$X/config/version.c.template" "$W/xnugen/src/version.c"
+( cd "$W/xnugen" && SRCROOT="$X" OBJROOT="$W/xnugen" perl "$X/config/newvers.pl" gen/libkern/version.h src/version.c >/dev/null )
 python3 "$ROOT/tools/xnu-gen/gen_mig.py" "$X" "$W/migcom/migcom" "$W/xnugen/mig" | tail -1
 # BSD syscall tables (sys/syscall.h, sys/sysproto.h and the generated .c files)
 mkdir -p "$W/xnugen/gen/sys" "$W/xnugen/src/bsd"
@@ -31,9 +38,17 @@ if [ ! -d "$W/puredarwin/src/Kernel/xnu/EXTERNAL_HEADERS" ]; then
   git -C "$W/puredarwin" checkout -q $PUREDARWIN_REV
   git -C "$W/puredarwin" sparse-checkout set src/Kernel/xnu/EXTERNAL_HEADERS
 fi
+# os/firehose_buffer_private.h (kernel logging): Apple ships it in libdispatch
+LIBDISPATCH_REV=2361ffb78a76f7ee488cd052eb0bc5c767118bf9
+if [ ! -f "$W/libdispatch/os/firehose_buffer_private.h" ]; then
+  rm -rf "$W/libdispatch"
+  git clone -q --filter=blob:none --sparse https://github.com/apple-oss-distributions/libdispatch "$W/libdispatch"
+  git -C "$W/libdispatch" checkout -q $LIBDISPATCH_REV
+  git -C "$W/libdispatch" sparse-checkout set os
+fi
 cat <<EOT
 export XNU_SRC=$X XNU_GEN=$W/xnugen
-export XNU_EXTRA_INC=$W/puredarwin/src/Kernel/xnu/EXTERNAL_HEADERS
+export XNU_EXTRA_INC=$W/puredarwin/src/Kernel/xnu/EXTERNAL_HEADERS:$W/libdispatch
 export XNU_COMPAT=$ROOT/port/include/wasm_compat.h
 export XNU_CC_INCLUDE=\$(dirname \$(readlink -f \$(command -v zig)))/lib/include
 EOT

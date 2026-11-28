@@ -86,6 +86,10 @@ extern void __xnu_wasm_trap(unsigned int code, int fatal);
 #define __builtin_arm_clrex()     ((void)0)
 
 #define __builtin_arm_trap(code)  __xnu_wasm_trap((code), 1)
+
+/* Non-Emscripten wasm has no return-address builtin (no addressable call
+ * stack); XNU uses it for lock owners and backtraces: report "unknown". */
+#define __builtin_return_address(n) ((void *)0)
 #define __builtin_arm_mrc(...)    0u
 
 #endif /* !__ASSEMBLER__ */

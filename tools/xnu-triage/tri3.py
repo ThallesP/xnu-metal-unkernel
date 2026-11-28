@@ -38,7 +38,8 @@ TOOLCHAIN_COMPAT = os.environ.get('XNU_TOOLCHAIN_COMPAT', os.path.join(os.path.d
 defines = ['-DAPPLE', '-DKERNEL', '-DKERNEL_PRIVATE', '-DXNU_KERNEL_PRIVATE', '-DPRIVATE', '-D__MACHO__=1',
            '-Dvolatile=__volatile', '-DXNU_KERN_EVENT_DATA_IS_VLA', '-DCURRENT_MACHINE_CONFIG_LC=vmapple',
            '-DARM64_BOARD_CONFIG_VMAPPLE', '-Darm64', '-DARM64', '-D__ARM64__', '-DLP64', '-DPAGE_SIZE_FIXED', '-D__API__=v4',
-           '-DXNU_TARGET_OS_OSX=1', '-DTARGET_OS_OSX=1']
+           '-DXNU_TARGET_OS_OSX=1', '-DTARGET_OS_OSX=1',
+           '-DOS_FIREHOSE_SPI=1']  # libdispatch's os/firehose_buffer_private.h hides everything behind it
 defines += [l.strip() for l in open(os.path.join(GEN, 'defines.txt')) if l.strip()]
 comp_flags = {
     'osfmk': ['-DMACH_KERNEL_PRIVATE', '-DMACH_KERNEL'],
@@ -49,7 +50,7 @@ comp_flags = {
     'iokit': ['-DDRIVER_PRIVATE', '-DIOKIT_KERNEL_PRIVATE', '-DDRIVERKIT_PRIVATE=1'],
     'san': [],
 }
-inc = ['-I' + ST, '-I' + os.path.join(GEN, 'options'), '-I' + os.path.join(GEN, 'mig'), '-I' + os.path.join(GEN, 'gen'), '-isystem', R]
+inc = ['-I' + ST, '-I' + os.path.join(GEN, 'gen'), '-isystem', R]
 inc += ['-I' + os.path.join(X, d) for d in ('osfmk', 'bsd', 'libkern', 'iokit', 'pexpert', 'security', 'san', 'EXTERNAL_HEADERS', '.')]
 # Stand-ins for Apple-internal headers: ours first, then PureDarwin's EXTERNAL_HEADERS (CoreEntitlements, TrustCache, img4...)
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,7 +60,7 @@ common = ['-ferror-limit=0', '-w', '-ffreestanding', '-nostdinc', '-std=gnu2x', 
           '-include', 'meta_features.h'] + a.extra_flags.split()
 T = {'arm64': ['--target=arm64-apple-macos14', '-march=armv8.5a'],
      'wasm64': ['--target=wasm64-unknown-unknown', '-D__arm64__=1', '-D__LP64__=1', '-D__AARCH64EL__=1', '-D__APPLE__=1',
-                '-D__MACH__=1', '-D__XNU_WASM__=1'] + (['-include', COMPAT] if COMPAT else [])}
+                '-D__MACH__=1', '-D__XNU_WASM__=1', '-mtail-call'] + (['-include', COMPAT] if COMPAT else [])}
 
 
 # Per-object flags from */conf/Makefile.template (foo.o_CFLAGS_ADD, foo.o_INCFLAGS)
@@ -76,17 +77,34 @@ for comp_ in comp_flags:
         if '$' in val:
             continue
         PER_OBJ.setdefault((comp_, m.group(1)), []).extend(val.split())
-    if comp_ == 'osfmk':  # FORCE_UNSAFE_TYPES: every osfmk/vm/*.c
-        for v in os.listdir(os.path.join(X, 'osfmk', 'vm')):
+    # FORCE_UNSAFE_TYPES over SEMANTIC_TYPES_SRC = $(notdir $(wildcard ${SRCROOT}/<dir>/*.c))
+    for m in re.finditer(r'SEMANTIC_TYPES_SRC\s*=\s*\$\(notdir \$\(wildcard \$\{SRCROOT\}/(\S+?)/\*\.c\)\)', open(tp).read()):
+        for v in os.listdir(os.path.join(X, m.group(1))):
             if v.endswith('.c'):
-                PER_OBJ.setdefault(('osfmk', v[:-2]), []).append('-DVM_UNSAFE_TYPES')
+                PER_OBJ.setdefault((comp_, v[:-2]), []).append('-DVM_UNSAFE_TYPES')
+
+
+def mig_inc(comp):
+    """osfmk sees its own generated MIG headers first (KERNEL_SERVER/KERNEL_USER);
+    every other component sees the exported (plain) ones."""
+    exp = ['-I' + os.path.join(GEN, 'mig', 'export')]
+    return (['-I' + os.path.join(GEN, 'mig', 'internal')] if comp == 'osfmk' else []) + exp
+
+
+def split(f):
+    """'osfmk/kern/task.c' (in the tree) or 'osfmk:/abs/generated.c' (a generated
+    source compiled as part of a component)."""
+    if ':' in f:
+        comp, path = f.split(':', 1)
+        return comp, path
+    return f.split('/')[0], os.path.join(X, f)
 
 
 def cmd(f, t):
-    comp = f.split('/')[0]
+    comp, path = split(f)
     per = PER_OBJ.get((comp, os.path.basename(f)[:-2]), [])
-    mode = ['-c', '-o', os.path.join(OUT, 'obj', f.replace('/', '__') + '.o')] if (a.obj and t == 'wasm64') else ['-fsyntax-only']
-    return CC + mode + ['-include', TOOLCHAIN_COMPAT] + common + T[t] + defines + comp_flags.get(comp, []) + per + inc + ['-I' + os.path.join(X, comp)] + ([f'-I{X}/osfmk/libsa'] if comp == 'osfmk' else []) + [os.path.join(X, f)]
+    mode = ['-c', '-o', os.path.join(OUT, 'obj', f.replace(':', '__').replace('/', '__') + '.o')] if (a.obj and t == 'wasm64') else ['-fsyntax-only']
+    return CC + mode + ['-include', TOOLCHAIN_COMPAT] + common + T[t] + defines + comp_flags.get(comp, []) + per + ['-I' + os.path.join(GEN, 'options', comp)] + mig_inc(comp) + inc + ['-I' + os.path.join(X, comp)] + ([f'-I{X}/osfmk/libsa'] if comp == 'osfmk' else []) + [path]
 
 
 if a.obj:
@@ -136,12 +154,6 @@ def errs(p):
     return sorted({(m.group(1).replace(X + '/', ''), int(m.group(2)), m.group(3))
                    for m in re.finditer(r'^(\S+?):(\d+):\d+: (?:fatal )?error: (.*)$', p.stderr, re.M)})
 
-
-if not os.path.exists(os.path.join(GEN, 'options', 'meta_features.h')):
-    with open(os.path.join(GEN, 'options', 'meta_features.h'), 'w') as m:
-        for h in sorted(os.listdir(os.path.join(GEN, 'options'))):
-            if h != 'meta_features.h':
-                m.write(f'#include <{h}>\n')
 
 def both(f):
     ar = [] if a.only_wasm else errs(ensure(f))

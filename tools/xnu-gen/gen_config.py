@@ -6,8 +6,10 @@ what config would.
 Usage: gen_config.py XNU_SRC OUT_DIR [SYS] [SOC]
   SYS: RELEASE | DEVELOPMENT (default) | DEBUG     SOC: vmapple (default)
 Writes:
-  OUT/options/<name>.h     #define NAME 0|1|count for every OPTIONS/<name> entry
-                           in */conf/files* (config's "options headers")
+  OUT/options/<comp>/<name>.h   config's headers for that component: OPTIONS/<name>
+                           entries and the first dependency of each optional file
+                           (#define NAME 0|1, or N<DEV> count for pseudo-devices),
+                           plus that component's meta_features.h
   OUT/defines.txt          -D flags for the selected options (config's IDENT)
   OUT/files-<comp>.txt     source files config would compile for <comp>
                            (standard + optional deps satisfied), with a trailing
@@ -129,8 +131,11 @@ def satisfied(word):
     return word.upper() in options or word in pseudo or word.lower() in pseudo
 
 
-headers = {}
+all_headers = {}
 for comp in ('osfmk', 'bsd', 'iokit', 'libkern', 'pexpert', 'security', 'san'):
+    # config runs once per component, in that component's object directory:
+    # its option headers and meta_features.h are the component's own.
+    headers = {}
     conf = os.path.join(X, comp, 'conf')
     flist = []
     for fname in ('files', f'files.{CPU}'):
@@ -148,8 +153,10 @@ for comp in ('osfmk', 'bsd', 'iokit', 'libkern', 'pexpert', 'security', 'san'):
                 dep = next((x for x in rest if x not in ('not', 'xnu-library')), None)
                 if dep:
                     name = path[len('OPTIONS/'):]
-                    cnt = pseudo.get(dep, 1 if dep.upper() in options else 0)
-                    headers[name] = (dep.upper(), cnt)
+                    if dep in pseudo:  # a configured pseudo-device: N<DEV> count
+                        headers[name] = ('N' + dep.upper(), pseudo[dep])
+                    else:
+                        headers[name] = (dep.upper(), 1 if dep.upper() in options else 0)
                 continue
             if kind == 'optional':
                 # config writes a header for the first dependency of every optional
@@ -180,7 +187,13 @@ for comp in ('osfmk', 'bsd', 'iokit', 'libkern', 'pexpert', 'security', 'san'):
                 flist.append(path + (' xnu-library' if flags else ''))
     with open(os.path.join(OUT, f'files-{comp}.txt'), 'w') as f:
         f.write('\n'.join(flist) + '\n')
-for name, (macro, cnt) in headers.items():
-    with open(os.path.join(OUT, 'options', name + '.h'), 'w') as f:
-        f.write(f'#define {macro} {cnt}\n')
+    od = os.path.join(OUT, 'options', comp)
+    os.makedirs(od, exist_ok=True)
+    for name, (macro, cnt) in headers.items():
+        with open(os.path.join(od, name + '.h'), 'w') as f:
+            f.write(f'#define {macro} {cnt}\n')
+    with open(os.path.join(od, 'meta_features.h'), 'w') as f:
+        f.write(''.join(f'#include <{n}.h>\n' for n in headers))
+    all_headers.update(headers)
+headers = all_headers
 print(f'{SYS}/{SOC}: {len(attrs)} attrs, {len(options)} options, {len(pseudo)} pseudo-devices, {len(headers)} option headers')

@@ -1,7 +1,7 @@
 From 13a6910c1d4b5234da57bf7bba96d26fd1fff8b2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 12:27:41 -0800
-Subject: [PATCH 2/2] wasm: skywalk copy/zero routines use the generic C path
+Subject: [PATCH 2/3] wasm: skywalk copy/zero routines use the generic C path
 
 ---
  bsd/skywalk/core/skywalk_common.h | 4 ++--
