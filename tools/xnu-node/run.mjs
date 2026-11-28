@@ -1,0 +1,74 @@
+// Load the linked XNU wasm64 module in Node and call into it.
+//   node --experimental-wasm-memory64 tools/xnu-node/run.mjs xnu.wasm [--boot]
+// Node's V8 needs a 32-bit function table: link objects built by LLVM <= 18
+// (LLVM 19+ emits table64 for wasm64), see tools/xnu-link/stub_link.sh.
+//
+// It calls a few self-contained kernel routines (libkern, osfmk printf), then,
+// with --boot, kernel_bootstrap() until the first machine-layer stub.
+import fs from 'node:fs';
+
+const path = process.argv[2];
+const boot = process.argv.includes('--boot');
+const bytes = fs.readFileSync(path);
+let mem;
+const dec = new TextDecoder();
+const cstr = (p) => {
+  const u8 = new Uint8Array(mem.buffer);
+  let e = Number(p);
+  while (u8[e]) e++;
+  return dec.decode(u8.subarray(Number(p), e));
+};
+class Unimplemented extends Error {}
+const calls = [];
+const host = {
+  unimplemented(namePtr) {
+    const name = cstr(namePtr);
+    calls.push(name);
+    throw new Unimplemented(name);
+  },
+  trap(code, fatal) {
+    throw new Error(`XNU trap 0x${code.toString(16)}${fatal ? ' (fatal)' : ''}`);
+  },
+  rsr64(regPtr) {
+    const reg = cstr(regPtr);
+    if (reg === 'CNTFRQ_EL0') return 24000000n;
+    if (reg === 'CNTVCT_EL0' || reg === 'CNTPCT_EL0') return BigInt(Math.floor(performance.now() * 24000));
+    return 0n;
+  },
+  wsr64() {},
+  wfe() {},
+};
+const { instance } = await WebAssembly.instantiate(bytes, { xnu_host: host });
+const ex = instance.exports;
+mem = ex.memory;
+console.log(`instantiated: ${Object.keys(ex).length} exports, memory ${(mem.buffer.byteLength / 2 ** 20).toFixed(1)} MiB`);
+
+// scratch space: grow memory by one page and use it
+const scratch = BigInt(mem.grow(1)) * 65536n;
+const u8 = () => new Uint8Array(mem.buffer);
+const put = (off, s) => { const b = new TextEncoder().encode(s + '\0'); u8().set(b, Number(scratch + BigInt(off))); return scratch + BigInt(off); };
+
+const tryCall = (label, f) => {
+  try { console.log(`${label} -> ${f()}`); }
+  catch (e) { console.log(`${label} -> ${e instanceof Unimplemented ? 'stub: ' + e.message : e.message}`); }
+};
+
+if (ex.crc32) tryCall('crc32(0, "hello", 5)', () => '0x' + (ex.crc32(0, put(0, 'hello'), 5n) >>> 0).toString(16));
+if (ex.strtol) tryCall('strtol("-12345", NULL, 10)', () => ex.strtol(put(64, '-12345'), 0n, 10));
+if (ex.OSKextParseVersionString) tryCall('OSKextParseVersionString("25.1.3b2")', () => ex.OSKextParseVersionString(put(128, '25.1.3b2')));
+if (ex.snprintf) tryCall('snprintf(buf, 64, "Darwin Kernel %s", "25.0.0")', () => {
+  // wasm C varargs: a pointer to an in-memory argument area (8-byte slots on wasm64)
+  const fmt = put(256, 'Darwin Kernel %s');
+  const arg = put(320, '25.0.0');
+  const va = scratch + 512n;
+  new DataView(mem.buffer).setBigUint64(Number(va), arg, true);
+  const buf = scratch + 1024n;
+  const n = ex.snprintf(buf, 64n, fmt, va);
+  return `${n}, "${cstr(buf)}"`;
+});
+if (ex.version) tryCall('version[]', () => cstr(ex.version.value ?? ex.version));
+
+if (boot && ex.kernel_bootstrap) {
+  tryCall('kernel_bootstrap()', () => ex.kernel_bootstrap());
+}
+if (calls.length) console.log(`machine-layer stubs hit: ${[...new Set(calls)].join(', ')}`);

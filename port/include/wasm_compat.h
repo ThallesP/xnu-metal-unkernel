@@ -55,10 +55,12 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-extern unsigned long long __xnu_wasm_rsr64(const char *reg);
-extern void __xnu_wasm_wsr64(const char *reg, unsigned long long value);
-extern void __xnu_wasm_wfe(void);
-extern void __xnu_wasm_trap(unsigned int code, int fatal);
+#define __XNU_WASM_HOST(n) __attribute__((import_module("xnu_host"), import_name(n)))
+__XNU_WASM_HOST("rsr64") extern unsigned long long __xnu_wasm_rsr64(const char *reg);
+__XNU_WASM_HOST("wsr64") extern void __xnu_wasm_wsr64(const char *reg, unsigned long long value);
+__XNU_WASM_HOST("wfe") extern void __xnu_wasm_wfe(void);
+__XNU_WASM_HOST("trap") extern void __xnu_wasm_trap(unsigned int code, int fatal);
+__XNU_WASM_HOST("unimplemented") extern void __xnu_wasm_unimplemented(const char *name);
 #ifdef __cplusplus
 }
 #endif

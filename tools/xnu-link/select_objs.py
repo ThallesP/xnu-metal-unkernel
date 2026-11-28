@@ -21,7 +21,9 @@ for d in dirs:
     for f in os.listdir(d):
         if not f.endswith('.o'):
             continue
-        if '____' in f:  # generated source: comp:/abs/path
+        if '__port__' in f or f.endswith('__version.c.o'):  # our machine layer; newvers' version.c
+            pass
+        elif '____' in f:  # generated source: comp:/abs/path
             if f.rsplit('__', 1)[-1][:-2] not in sel:
                 continue
         elif md.search(f):

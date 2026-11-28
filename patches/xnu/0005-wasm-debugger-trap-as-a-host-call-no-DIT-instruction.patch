@@ -1,0 +1,44 @@
+From e0085c1be0ca03bcc1a3642fdc7864a89f5bda65 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 13:32:16 -0800
+Subject: [PATCH 5/5] wasm: debugger trap as a host call; no DIT instruction
+ bytes
+
+---
+ osfmk/corecrypto/cc_dit.c | 2 ++
+ osfmk/kern/debug.c        | 5 ++++-
+ 2 files changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/osfmk/corecrypto/cc_dit.c b/osfmk/corecrypto/cc_dit.c
+index 9bde726..9b55131 100644
+--- a/osfmk/corecrypto/cc_dit.c
++++ b/osfmk/corecrypto/cc_dit.c
+@@ -57,7 +57,9 @@ cc_disable_dit(volatile bool *dit_was_enabled)
+ 	// Disable DIT, if this was the frame that enabled it.
+ 	if (*dit_was_enabled) {
+ 		// Encoding of <msr dit, #0>.
++#if !defined(__XNU_WASM__) /* wasm: no DIT bit; timing is the host's business */
+ 		__asm__ __volatile__ (".long 0xd503405f");
++#endif
+ 		cc_assert(!cc_is_dit_enabled());
+ 	}
+ }
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+index dfe70a7..7d37057 100644
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -169,7 +169,10 @@ unsigned int    panic_test_case = PANIC_TEST_CASE_DISABLED;
+ struct additional_panic_data_buffer *panic_data_buffers = NULL;
+ #endif
+ 
+-#if defined(__arm64__)
++#if defined(__XNU_WASM__)
++/* wasm: the debugger trap is a host call (no instruction to plant) */
++#define TRAP_DEBUGGER __xnu_wasm_trap(0xdeff, 0)
++#elif defined(__arm64__)
+ /*
+  * Magic number; this should be identical to the armv7 encoding for trap.
+  */
+-- 
+2.43.0
+

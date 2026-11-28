@@ -1,0 +1,23 @@
+#!/bin/bash
+# Link XNU completely into one wasm64 module: real objects + generated trap
+# stubs for whatever the machine layer does not provide yet. Prints the stub
+# counts (the machine layer's progress meter) and the module's host imports.
+# Usage: stub_link.sh CFG_DIR OUT_DIR OBJ_DIR...
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+CFG=$1; OUT=$2; shift 2
+mkdir -p "$OUT"
+python3 "$HERE/select_objs.py" "$CFG" "$@" > "$OUT/objs.txt"
+# 1. what is undefined, and with which wasm signatures
+zig wasm-ld -mwasm64 --no-entry --export-all --error-limit=0 -o "$OUT/probe.wasm" $(cat "$OUT/objs.txt") 2> "$OUT/probe.err" || true
+grep -o "undefined symbol: .*" "$OUT/probe.err" | sed 's/undefined symbol: //' | sort -u > "$OUT/undefined.txt"
+zig wasm-ld -mwasm64 --no-entry --export-all --allow-undefined -o "$OUT/undef.wasm" $(cat "$OUT/objs.txt") 2>/dev/null
+python3 "$HERE/wasm_imports.py" "$OUT/undef.wasm" --json "$OUT/imports.json" > /dev/null
+# 2. stubs
+python3 "$HERE/gen_stubs.py" "$OUT/imports.json" "$OUT/undefined.txt" "$OUT/stubs.c"
+${XNU_CC:-zig clang} -c --target=wasm64-unknown-unknown -O1 -w -o "$OUT/stubs.o" "$OUT/stubs.c"   # same LLVM as the objects (table32 vs table64)
+# 3. the complete module
+rc=0
+zig wasm-ld -mwasm64 --no-entry --export-all --error-limit=0 -z stack-size=8388608 -o "$OUT/xnu.wasm" $(cat "$OUT/objs.txt") "$OUT/stubs.o" 2> "$OUT/link.err" || rc=$?
+python3 "$HERE/wasm_imports.py" "$OUT/xnu.wasm" > "$OUT/host-imports.txt"
+echo "link rc=$rc; $(wc -c < "$OUT/xnu.wasm") bytes; host imports: $(wc -l < "$OUT/host-imports.txt"); signature mismatches: $(grep -c 'signature mismatch' "$OUT/link.err")"

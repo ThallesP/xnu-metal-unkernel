@@ -22,4 +22,14 @@
 #endif
 #endif
 
+
+/* clang < 19 lacks the type-generic bit builtins; XNU uses a few. (Lets the
+ * kernel build with older LLVMs, e.g. LLVM 18, whose wasm64 output still
+ * uses a 32-bit function table that current Node/V8 can run.) */
+#if defined(__has_builtin) && !__has_builtin(__builtin_clzg)
+#define __xnu_bitg(f32, f64, x) (sizeof(x) <= 4 ? f32((unsigned int)(x)) : f64((unsigned long long)(x)))
+#define __builtin_clzg(x, ...) ((x) ? (sizeof(x) <= 4 ? __builtin_clz((unsigned int)(x)) - (int)(32 - 8 * sizeof(x)) : __builtin_clzll((unsigned long long)(x))) : (__VA_ARGS__ + 0))
+#define __builtin_ctzg(x, ...) ((x) ? __xnu_bitg(__builtin_ctz, __builtin_ctzll, x) : (__VA_ARGS__ + 0))
+#define __builtin_popcountg(x) __xnu_bitg(__builtin_popcount, __builtin_popcountll, x)
+#endif
 #endif
