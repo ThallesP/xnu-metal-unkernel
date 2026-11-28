@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Differential compile of XNU sources: arm64 (the reference) vs wasm64.
+
+The wasm64 side keeps arm64's types and headers (-D__arm64__ on an LP64
+little-endian wasm64 target), so an error that only wasm64 has is a real ISA
+dependency (inline asm, __builtin_arm_*, ...), not a header-setup artefact.
+
+Generated headers come from tools/xnu-gen (real MIG output, config's option
+headers); Apple-internal headers that are not in the open-source tree are
+stubbed empty on first use (listed in OUT/stubbed.txt).
+
+Usage: tri3.py [--jobs N] [--only-wasm] [--extra-flags "..."] OUT file.c...
+Env: XNU_SRC, XNU_GEN (dir with options/ and mig/), XNU_COMPAT (header
+force-included on the wasm side, optional).
+"""
+import argparse, json, os, re, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+
+ap = argparse.ArgumentParser()
+ap.add_argument('--jobs', type=int, default=os.cpu_count())
+ap.add_argument('--only-wasm', action='store_true')
+ap.add_argument('--obj', action='store_true', help='wasm side: emit an object (-c) instead of -fsyntax-only')
+ap.add_argument('--extra-flags', default='')
+ap.add_argument('out')
+ap.add_argument('files', nargs='+')
+a = ap.parse_args()
+
+X = os.environ.get('XNU_SRC', '/tmp/xnu/src')
+GEN = os.environ.get('XNU_GEN', '/tmp/xnugen')
+COMPAT = os.environ.get('XNU_COMPAT')
+OUT = a.out
+ST = os.path.join(OUT, 'stubs')
+os.makedirs(ST, exist_ok=True)
+CC = os.environ.get('XNU_CC', 'zig clang').split()
+R = os.environ.get('XNU_CC_INCLUDE') or os.path.join(os.path.dirname(subprocess.run(['python3', '-c', 'import ziglang,os;print(ziglang.__file__)'], capture_output=True, text=True, env={**os.environ, 'PYTHONPATH': os.environ.get('ZIG_PYTHONPATH', '')}).stdout.strip() or '/nonexistent'), 'lib', 'include')
+TOOLCHAIN_COMPAT = os.environ.get('XNU_TOOLCHAIN_COMPAT', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'port', 'include', 'apple_clang_compat.h'))
+
+defines = ['-DAPPLE', '-DKERNEL', '-DKERNEL_PRIVATE', '-DXNU_KERNEL_PRIVATE', '-DPRIVATE', '-D__MACHO__=1',
+           '-Dvolatile=__volatile', '-DXNU_KERN_EVENT_DATA_IS_VLA', '-DCURRENT_MACHINE_CONFIG_LC=vmapple',
+           '-DARM64_BOARD_CONFIG_VMAPPLE', '-Darm64', '-DARM64', '-D__ARM64__', '-DLP64', '-DPAGE_SIZE_FIXED', '-D__API__=v4',
+           '-DXNU_TARGET_OS_OSX=1', '-DTARGET_OS_OSX=1']
+defines += [l.strip() for l in open(os.path.join(GEN, 'defines.txt')) if l.strip()]
+comp_flags = {
+    'osfmk': ['-DMACH_KERNEL_PRIVATE', '-DMACH_KERNEL'],
+    'bsd': ['-DDRIVER_PRIVATE', '-D_KERNEL_BUILD', '-DKERNEL_BUILD', '-DMACH_KERNEL', '-DBSD_BUILD', '-DBSD_KERNEL_PRIVATE'],
+    'libkern': ['-DLIBKERN_KERNEL_PRIVATE', '-DOSALLOCDEBUG=1'],
+    'pexpert': ['-DPEXPERT_KERNEL_PRIVATE'],
+    'security': ['-DBSD_KERNEL_PRIVATE'],
+    'iokit': ['-DDRIVER_PRIVATE', '-DIOKIT_KERNEL_PRIVATE', '-DDRIVERKIT_PRIVATE=1'],
+    'san': [],
+}
+inc = ['-I' + ST, '-I' + os.path.join(GEN, 'options'), '-I' + os.path.join(GEN, 'mig'), '-I' + os.path.join(GEN, 'gen'), '-isystem', R]
+inc += ['-I' + os.path.join(X, d) for d in ('osfmk', 'bsd', 'libkern', 'iokit', 'pexpert', 'security', 'san', 'EXTERNAL_HEADERS', '.')]
+# Stand-ins for Apple-internal headers: ours first, then PureDarwin's EXTERNAL_HEADERS (CoreEntitlements, TrustCache, img4...)
+HERE = os.path.dirname(os.path.abspath(__file__))
+inc += ['-idirafter', os.path.join(HERE, '..', '..', 'port', 'include', 'apple-internal')]
+inc += sum((['-idirafter', d] for d in os.environ.get('XNU_EXTRA_INC', '').split(':') if d), [])
+common = ['-ferror-limit=0', '-w', '-ffreestanding', '-nostdinc', '-std=gnu2x', '-fblocks', '-fno-builtin', '-fno-common',
+          '-include', 'meta_features.h'] + a.extra_flags.split()
+T = {'arm64': ['--target=arm64-apple-macos14', '-march=armv8.5a'],
+     'wasm64': ['--target=wasm64-unknown-unknown', '-D__arm64__=1', '-D__LP64__=1', '-D__AARCH64EL__=1', '-D__APPLE__=1',
+                '-D__MACH__=1', '-D__XNU_WASM__=1'] + (['-include', COMPAT] if COMPAT else [])}
+
+
+# Per-object flags from */conf/Makefile.template (foo.o_CFLAGS_ADD, foo.o_INCFLAGS)
+PER_OBJ = {}
+for comp_ in comp_flags:
+    tp = os.path.join(X, comp_, 'conf', 'Makefile.template')
+    if not os.path.exists(tp):
+        continue
+    for ln in open(tp):
+        m = re.match(r'^(\S+)\.o_(CFLAGS_ADD|INCFLAGS)\s*\+?=\s*(.*)$', ln.strip())
+        if not m:
+            continue
+        val = re.sub(r'\$[({]SRCROOT[)}]', X, m.group(3))
+        if '$' in val:
+            continue
+        PER_OBJ.setdefault((comp_, m.group(1)), []).extend(val.split())
+    if comp_ == 'osfmk':  # FORCE_UNSAFE_TYPES: every osfmk/vm/*.c
+        for v in os.listdir(os.path.join(X, 'osfmk', 'vm')):
+            if v.endswith('.c'):
+                PER_OBJ.setdefault(('osfmk', v[:-2]), []).append('-DVM_UNSAFE_TYPES')
+
+
+def cmd(f, t):
+    comp = f.split('/')[0]
+    per = PER_OBJ.get((comp, os.path.basename(f)[:-2]), [])
+    mode = ['-c', '-o', os.path.join(OUT, 'obj', f.replace('/', '__') + '.o')] if (a.obj and t == 'wasm64') else ['-fsyntax-only']
+    return CC + mode + ['-include', TOOLCHAIN_COMPAT] + common + T[t] + defines + comp_flags.get(comp, []) + per + inc + ['-I' + os.path.join(X, comp)] + ([f'-I{X}/osfmk/libsa'] if comp == 'osfmk' else []) + [os.path.join(X, f)]
+
+
+if a.obj:
+    os.makedirs(os.path.join(OUT, 'obj'), exist_ok=True)
+
+
+TREE = {}
+for r_, _, fs_ in os.walk(X):
+    for f_ in fs_:
+        if f_.endswith('.h'):
+            TREE.setdefault(f_, []).append(os.path.join(r_, f_))
+
+
+def ensure(f):
+    """Stub missing (Apple-internal) headers until the arm64 side gets past
+    preprocessing; returns the final arm64 run."""
+    for _ in range(100):
+        p = subprocess.run(cmd(f, 'arm64'), capture_output=True, text=True)
+        m = re.search(r"fatal error: '([^']+)' file not found", p.stderr)
+        if not m:
+            return p
+        h = m.group(1)
+        dst = os.path.join(ST, h)
+        if os.path.exists(dst):
+            continue  # another worker just made it
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        # Exported under another path (XNU's EXPORT_HDRS remaps, e.g. san/memory/kasan.h -> <san/kasan.h>)?
+        base = os.path.basename(h)
+        allc = [c for c in TREE.get(base, []) if not re.search(r'/(tests|i386|x86_64)/', c)]
+        cands = [c for c in allc if c.endswith(h.split('/', 1)[-1]) or os.path.dirname(h).split('/')[0] in c]
+        if not cands and len(allc) == 1:
+            cands = allc  # exported under another directory (e.g. libkern/firehose -> <os/...>)
+        if cands:
+            open(dst, 'w').write(f'#include "{cands[0]}"\n')
+            log = 'forwarded.txt'
+        else:
+            open(dst, 'w').write('/* stub: not in the open-source tree */\n')
+            log = 'stubbed.txt'
+        with open(os.path.join(OUT, log), 'a') as s:
+            s.write(f'{h}\t{f}\t{cands[0] if cands else ""}\n')
+    return p
+
+
+def errs(p):
+    if p.returncode and 'error:' in p.stderr and not re.search(r'^\S+?:\d+:\d+: (?:fatal )?error', p.stderr, re.M):
+        return [('<driver>', 0, p.stderr.strip().splitlines()[0][:200])]
+    return sorted({(m.group(1).replace(X + '/', ''), int(m.group(2)), m.group(3))
+                   for m in re.finditer(r'^(\S+?):(\d+):\d+: (?:fatal )?error: (.*)$', p.stderr, re.M)})
+
+
+if not os.path.exists(os.path.join(GEN, 'options', 'meta_features.h')):
+    with open(os.path.join(GEN, 'options', 'meta_features.h'), 'w') as m:
+        for h in sorted(os.listdir(os.path.join(GEN, 'options'))):
+            if h != 'meta_features.h':
+                m.write(f'#include <{h}>\n')
+
+def both(f):
+    ar = [] if a.only_wasm else errs(ensure(f))
+    wp = subprocess.run(cmd(f, 'wasm64'), capture_output=True, text=True)
+    if os.environ.get('TRI_DEBUG'):
+        print(f, 'wasm rc', wp.returncode, wp.stderr[:600], file=sys.stderr)
+    return f, ar, errs(wp), wp.returncode
+
+
+res = list(ThreadPoolExecutor(a.jobs).map(both, a.files))
+json.dump([[f, ar, wr, rc] for f, ar, wr, rc in res], open(os.path.join(OUT, 'results.json'), 'w'))
+clean_arm = sum(1 for _, ar, _, _ in res if not ar)
+wasm_only = {}
+for f, ar, wr, _ in res:
+    for e in set(map(tuple, wr)) - set(map(tuple, ar)):
+        wasm_only.setdefault(tuple(e), f)
+print(f'{len(res)} files; arm64 clean: {clean_arm}; wasm64 rc==0: {sum(1 for r in res if r[3] == 0)}; '
+      f'unique wasm-only error sites: {len(wasm_only)}')
