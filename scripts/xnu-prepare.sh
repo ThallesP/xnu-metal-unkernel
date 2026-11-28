@@ -24,7 +24,7 @@ mkdir -p "$W/xnugen/gen/libkern" "$W/xnugen/src"
 echo "25.0.0" > "$W/xnugen/xnuVersion"
 cp "$X/libkern/libkern/version.h.template" "$W/xnugen/gen/libkern/version.h"; cp "$X/config/version.c.template" "$W/xnugen/src/version.c"
 ( cd "$W/xnugen" && SRCROOT="$X" OBJROOT="$W/xnugen" perl "$X/config/newvers.pl" gen/libkern/version.h src/version.c >/dev/null )
-python3 "$ROOT/tools/xnu-gen/gen_mig.py" "$X" "$W/migcom/migcom" "$W/xnugen/mig" | tail -1
+python3 "$ROOT/tools/xnu-gen/gen_mig.py" "$X" "$W/migcom/migcom" "$W/xnugen/mig" "$W/xnugen/defines.txt" | tail -1
 # BSD syscall tables (sys/syscall.h, sys/sysproto.h and the generated .c files)
 mkdir -p "$W/xnugen/gen/sys" "$W/xnugen/src/bsd"
 ( cd "$W/xnugen/src/bsd" && cp "$X/bsd/kern/syscalls.master" bsd.syscalls.master &&

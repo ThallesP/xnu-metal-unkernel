@@ -1,0 +1,4 @@
+# XNU sources that patches/xnu changes after the full-tree object build
+# (tools/xnu-node/boot-iter.sh compiles these with the port, so the port's
+# objects replace the tree's). One tree-relative path per line.
+libkern/c++/OSRuntime.cpp

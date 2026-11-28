@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Generate XNU's MIG headers on Linux, in the two flavours the kernel build has.
 
-Usage: gen_mig.py XNU_SRC MIGCOM OUT_DIR
+Usage: gen_mig.py XNU_SRC MIGCOM OUT_DIR [DEFINES_FILE]
+
+DEFINES_FILE (gen_config.py's defines.txt): the config's -D options, which
+the kernel build passes to MIG too (mach_types.defs imports e.g.
+<kern/arcade.h> only #if CONFIG_ARCADE).
 
   OUT/export/<dir>/<name>.h, <name>_server.h
       Plain MIGFLAGS: the copies installed in EXPORT_HDRS, which every
@@ -20,10 +24,11 @@ sources, which osfmk compiles as part of the kernel.
 import os, re, subprocess, sys
 
 X, MIGCOM, OUT = sys.argv[1:4]
+config_defines = [l.strip() for l in open(sys.argv[4]) if l.strip()] if len(sys.argv) > 4 else []
 arch = ['--target=arm64-apple-macos14', '-D__arm64__=1', '-D__LP64__=1']
 inc = [f'-I{X}/{d}' for d in ('osfmk', 'bsd', 'libkern', 'EXTERNAL_HEADERS', 'iokit')]
 base = ['clang', '-E', '-x', 'c', '-nostdinc', '-D__MACH30__', '-DKERNEL', '-DKERNEL_PRIVATE', '-DPRIVATE',
-        '-DXNU_KERNEL_PRIVATE', '-DMACH_KERNEL_PRIVATE'] + arch + inc
+        '-DXNU_KERNEL_PRIVATE', '-DMACH_KERNEL_PRIVATE'] + config_defines + arch + inc
 
 
 def make_lists(path):

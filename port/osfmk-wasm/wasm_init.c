@@ -26,6 +26,7 @@ extern int vsnprintf(char *, size_t, const char *, va_list) __printflike(3, 0);
 extern void *xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint32_t *len_out);
 extern void kernel_startup_bootstrap(void);
 extern void cpu_bootstrap(void);
+extern void rtclock_early_init(void);
 extern boot_args *BootArgs;
 extern unsigned int serialmode;
 extern unsigned long __stack_chk_guard;
@@ -92,13 +93,19 @@ exception_stack_pointer(void)
  */
 extern unsigned char __heap_base;
 
+/*
+ * arm_init.c's: the kernel and its "kexts" are one statically linked image,
+ * so KC-wide metadata (kalloc_type views, ...) comes from the linker sets.
+ */
+bool static_kernelcache = true;
+
 /* the host may set these before xnu_wasm_start() */
 __attribute__((used, visibility("default")))
 uint64_t xnu_wasm_dram_size = 512ULL << 20;
 
 __attribute__((used, visibility("default")))
 /* vm_compression_limit: the compressor reserves 16x DRAM of kernel VA by default */
-char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v debug=0x8 -enable_kprintf_spam vm_compression_limit=16384";
+char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v -noprogress debug=0x8 -enable_kprintf_spam serial=3 vm_compression_limit=16384";
 
 static uint64_t
 wasm_dram_setup(uint64_t *base_out)
@@ -125,6 +132,9 @@ xnu_wasm_start(void)
 	boot_args *args = &const_boot_args;
 	thread_t thread;
 	uint64_t dram_base, dram_size;
+	extern void xnu_wasm_macho_init(void);
+
+	xnu_wasm_macho_init();
 	uint32_t dt_len;
 
 	xnu_wasm_log("xnu-wasm: arm_init\n");
@@ -172,6 +182,7 @@ xnu_wasm_start(void)
 	xnu_wasm_log("xnu-wasm: bootstrap thread %p, cpu %d\n", thread, master_cpu);
 
 	cpu_bootstrap();
+	rtclock_early_init();
 	kernel_startup_bootstrap();
 	xnu_wasm_log("xnu-wasm: tunables, timeouts, locks up\n");
 	timer_call_init();
@@ -210,6 +221,16 @@ xnu_wasm_start(void)
 	__stack_chk_guard &= ~(0xFFULL << 8);
 
 	xnu_wasm_log("xnu-wasm: machine_startup\n");
+	{
+		/* corecrypto's job on Apple builds */
+		extern void xnu_wasm_crypto_register(void);
+		extern int xnu_wasm_crypto_selftest(void);
+		extern void xnu_wasm_prng_register(void);
+		xnu_wasm_crypto_register();
+		xnu_wasm_log("xnu-wasm: crypto: md5 sha1 sha256 sha384 sha512, %d known-answer failures\n",
+		    xnu_wasm_crypto_selftest());
+		xnu_wasm_prng_register();
+	}
 	machine_startup(args);
 	/* NOTREACHED: kernel_bootstrap() switches to the first thread */
 	return 0;

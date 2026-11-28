@@ -7,6 +7,8 @@
 // with --boot, kernel_bootstrap() until the first machine-layer stub.
 import fs from 'node:fs';
 import { makeSysregs } from './sysregs.mjs';
+import { funcSigs, SIG_CODES } from './wasmsig.mjs';
+Error.stackTraceLimit = 64;
 
 const path = process.argv[2];
 const boot = process.argv.includes('--boot');
@@ -20,6 +22,10 @@ const cstr = (p) => {
   return dec.decode(u8.subarray(Number(p), e));
 };
 class Unimplemented extends Error {}
+class FiberRestart { constructor(to) { this.to = to; } }
+let fiberPending = null;
+let sigs = null;
+let seed = Number(process.env.XNU_SEED ?? 1);
 const now24MHz = () => performance.now() * 24000;
 const sysregs = makeSysregs({ now24MHz, trace: !!process.env.XNU_TRACE_SYSREG });
 const calls = [];
@@ -39,7 +45,26 @@ const host = {
   },
   abstime() { return BigInt(Math.floor(now24MHz())); },  // 24 MHz
   console_read() { return -1; },
-  random_bytes(buf, len) { crypto.getRandomValues(new Uint8Array(mem.buffer, Number(buf), Number(len))); },
+  fiber_switch(from, to) {
+    if (ex.asyncify_get_state() === 2) { ex.asyncify_stop_rewind(); return; }   // resumed
+    new DataView(mem.buffer).setBigUint64(Number(from) + 16, ex.__stack_pointer.value, true);
+    fiberPending = to;
+    ex.asyncify_start_unwind(from);
+  },
+  fiber_restart(to) { throw new FiberRestart(to); },
+  // Signature class of the function behind a C function pointer (a table index).
+  fn_sig(idx) {
+    sigs ??= funcSigs(bytes);
+    const f = ex.__indirect_function_table.get(Number(idx));
+    if (!f) return 0;
+    return SIG_CODES[sigs[Number(f.name)]] ?? 0;
+  },
+  // entropy: deterministic (seeded) unless XNU_RANDOM=1, so boots reproduce
+  random_bytes(buf, len) {
+    const out = new Uint8Array(mem.buffer, Number(buf), Number(len));
+    if (process.env.XNU_RANDOM) { crypto.getRandomValues(out); return; }
+    for (let i = 0; i < out.length; i++) { seed = (seed * 1103515245 + 12345) >>> 0; out[i] = seed >>> 24; }
+  },
   // user address spaces: the CPU emulator's page-table root and TLB (kwemu, later)
   user_set_root(root) { if (process.env.XNU_TRACE_MMU) console.log(`[mmu] root 0x${root.toString(16)}`); },
   user_tlb_flush(root, s, e) { if (process.env.XNU_TRACE_MMU) console.log(`[mmu] flush 0x${root.toString(16)} [0x${s.toString(16)}, 0x${e.toString(16)})`); },
@@ -48,7 +73,7 @@ const host = {
   backtrace() {
     const frames = String(new Error().stack).split('\n').slice(2)
       .filter((l) => l.includes('wasm-function')).map((l) => l.trim().replace(/^at xnu\.wasm\.| \(wasm:.*$/g, ''));
-    console.log('  wasm backtrace: ' + frames.slice(0, 24).join(' < '));
+    console.log('  wasm backtrace: ' + frames.slice(0, 40).join(' < '));
   },
   wfe() {},
 };
@@ -86,7 +111,39 @@ if (ex.snprintf) tryCall('snprintf(buf, 64, "Darwin Kernel %s", "25.0.0")', () =
 if (ex.version) tryCall('version[]', () => cstr(ex.version.value ?? ex.version));
 
 if (boot) {
-  if (ex.xnu_wasm_start) tryCall('xnu_wasm_start()', () => ex.xnu_wasm_start());
+  if (ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) tryCall('xnu_wasm_start() [fibers]', () => fiberLoop());
+  else if (ex.xnu_wasm_start) tryCall('xnu_wasm_start()', () => ex.xnu_wasm_start());
   else if (ex.kernel_bootstrap) tryCall('kernel_bootstrap()', () => ex.kernel_bootstrap());
+}
+
+// Kernel threads as fibers (port/osfmk-wasm/wasm_cswitch.c). struct wasm_fiber:
+//   0 as_cur, 8 as_end (Asyncify save area), 16 sp, 24 state, 28 mode
+// fiber_switch(from, to): unwind the current wasm stack into `from` (Asyncify),
+// then run `to`: rewind its saved stack, or start it fresh in
+// xnu_wasm_fiber_entry(). fiber_restart(to): abandon the current stack (throw
+// through it) and run `to`.
+function fiberLoop() {
+  const view = () => new DataView(mem.buffer);
+  let next = () => ex.xnu_wasm_start();
+  let switches = 0;
+  for (;;) {
+    let to = null;
+    try {
+      next();
+      if (ex.asyncify_get_state() !== 1) return `kernel returned to the host after ${switches} switches`;
+      ex.asyncify_stop_unwind();
+      to = fiberPending; fiberPending = null;
+    } catch (e) {
+      if (!(e instanceof FiberRestart)) throw e;
+      to = e.to;
+    }
+    switches++;
+    const v = view();
+    ex.__stack_pointer.value = v.getBigUint64(Number(to) + 16, true);
+    const state = v.getUint32(Number(to) + 24, true);
+    if (process.env.XNU_TRACE_FIBERS) console.log(`[fiber] -> 0x${to.toString(16)} ${state === 1 ? 'rewind' : 'fresh'} sp 0x${ex.__stack_pointer.value.toString(16)}`);
+    if (state === 1) ex.asyncify_start_rewind(to);
+    next = () => ex.xnu_wasm_fiber_entry(to);
+  }
 }
 if (calls.length) console.log(`machine-layer stubs hit: ${[...new Set(calls)].join(', ')}`);

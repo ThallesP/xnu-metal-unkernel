@@ -9,3 +9,5 @@ export XNU_EXTRA_INC=${XNU_EXTRA_INC:-$W/puredarwin/src/Kernel/xnu/EXTERNAL_HEAD
 # LLVM 18 (system clang): its wasm64 output uses a 32-bit table, which Node 22 can run
 export XNU_CC=${XNU_CC:-clang}
 export XNU_CC_INCLUDE=${XNU_CC_INCLUDE:-$(clang -print-resource-dir)/include}
+# binaryen's wasm-opt (Asyncify for context switches where JSPI is missing)
+export WASM_OPT=${WASM_OPT:-$(command -v wasm-opt || ls "$W"/node_modules/.bin/wasm-opt /tmp/bn/node_modules/.bin/wasm-opt 2>/dev/null | head -1)}

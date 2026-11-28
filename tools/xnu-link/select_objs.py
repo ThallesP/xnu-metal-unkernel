@@ -29,4 +29,21 @@ for d in dirs:
         elif md.search(f) and not d.rstrip('/').endswith(('port/obj',)):
             continue  # arm64 MD code, unless it came from the port's reuse list
         keep[f] = os.path.join(d, f)
-print('\n'.join(keep.values()))
+# XNU's link order (MakeInc.def COMPONENT_LIST, then conf/files order):
+# wasm-ld runs static constructors (.init_array, one priority) in input order,
+# and IOKit's initializers need libkern's (OSSymbol's pool) to have run.
+COMPS = ('osfmk', 'bsd', 'libkern', 'iokit', 'pexpert', 'libsa', 'security', 'san')
+rank = {}
+for ci, comp in enumerate(COMPS):
+    p = os.path.join(cfg, f'files-{comp}.txt')
+    if os.path.exists(p):
+        for li, l in enumerate(open(p)):
+            if l.strip():
+                rank.setdefault(l.split()[0].lstrip('./').replace('/', '__') + '.o', (ci, li))
+def order(name):
+    if 'wasm_lastctor' in name:
+        return (3, 0, 0)   # last static constructor (port/osfmk-wasm/wasm_lastctor.c)
+    if name in rank:
+        return (0,) + rank[name]
+    return (1, len(COMPS), 0) if '__port__' not in name else (1, 0, 0)
+print('\n'.join(keep[f] for f in sorted(keep, key=lambda f: (order(f), f))))

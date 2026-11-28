@@ -1,0 +1,158 @@
+# Machine-layer entry points that are right as "do nothing, return 0" on a
+# single wasm CPU with no caches, debug hardware, DTrace, kdp or POST tests.
+# tools/xnu-link/gen_stubs.py turns undefined symbols listed here into silent
+# stubs (correct wasm signature, no trap). `name = value` returns value.
+# Anything not listed traps with its name (the boot-iter progress meter).
+
+# caches and TLB: no caches; kernel has no TLB (user TLB: xnu_host.tlbi)
+CleanPoC_Dcache
+CleanPoC_DcacheRegion
+CleanPoC_DcacheRegion_Force
+CleanPoU_Dcache
+CleanPoU_DcacheRegion
+FlushPoC_Dcache
+FlushPoC_DcacheRegion
+FlushPoU_Dcache
+InvalidatePoU_Icache
+InvalidatePoU_IcacheRegion
+flush_dcache64
+invalidate_icache
+dtrace_flush_caches
+kdp_sync_cache
+# one CPU: no other cores to start, signal or power
+PE_cpu_machine_init
+PE_cpu_machine_quiesce
+PE_cpu_power_disable
+PE_cpu_power_enable
+PE_cpu_power_check_kdp
+PE_cpu_signal
+PE_cpu_signal_cancel
+PE_cpu_signal_deferred
+PE_cpu_start_internal
+PE_cpu_down
+PE_handle_ext_interrupt
+arm_init_cpu
+ClearIdlePop
+SetIdlePop
+setPop
+arm64_force_wfi_clock_gate
+arm64_prepare_for_sleep
+hvg_hc_kick_cpu
+hvg_hc_wait_for_kick
+_Z15IOCPUInitializev
+_Z16IOCPUSleepKernelv
+# no SME, no debug wrapper, no hardware trace, no read-only region hardware
+arm_sme_version
+arm_sme_svl_b
+arm_sme_trap_at_el0
+arm_save_sme_za
+arm_load_sme_za
+arm_save_sme_za_zt0
+arm_load_sme_za_zt0
+arm_save_sme_zt0
+arm_load_sme_zt0
+ml_dbgwrap_halt_cpu
+ml_dbgwrap_halt_cpu_with_state
+objc_bp_assist_cfg_np
+update_mdscr
+apt_msg_policy
+rorgn_lockdown
+rorgn_stash_range
+arm_vm_prot_finalize
+kernel_text_contains
+PE_consistent_debug_enabled
+PE_consistent_debug_register
+# pmap housekeeping that the wasm pmap does not need
+pmap_gc
+compute_pmap_gc_throttle
+mapping_adjust
+mapping_free_prime
+mapping_set_mod
+coredumpok
+# kernel debugger (kdp), stackshot/core thread state
+kdp_core_start_addr
+kdp_exception
+kdp_exception_ack
+kdp_machine_get_breakinsn
+kdp_machine_hostinfo
+kdp_machine_ioport_read
+kdp_machine_ioport_write
+kdp_machine_msr64_read
+kdp_machine_msr64_write
+kdp_machine_phys_read
+kdp_machine_phys_write
+kdp_machine_read_regs
+kdp_machine_write_regs
+kdp_machine_vm_read
+kdp_machine_vm_write
+kdp_ml_enter_debugger
+kdp_us_spin
+kdp_call
+kdp_getc = -1
+kdp_trap
+kern_collect_userth_state
+kern_collect_userth_state_size
+kern_collectth_state
+kern_collectth_state_size
+machine_trace_thread64
+alternate_debugger_enter
+alternate_debugger_init
+alternate_debugger_just_return
+# DTrace (no probes on wasm)
+dtrace_copyio_preflight
+dtrace_copyio_postflight
+dtrace_getarg
+dtrace_getipl
+dtrace_getpcstack
+dtrace_getreg
+dtrace_getufpstack
+dtrace_getupcstack
+dtrace_getustackdepth
+dtrace_getvmreg
+dtrace_livedump
+dtrace_membar_consumer
+dtrace_membar_producer
+dtrace_probe_error
+dtrace_toxic_ranges
+dtrace_user_probe
+dtrace_xcall
+fasttrap_pid_getarg
+fasttrap_pid_probe
+fasttrap_return_probe
+fasttrap_tracepoint_init
+fasttrap_tracepoint_install
+fasttrap_tracepoint_remove
+fasttrap_usdt_getarg
+fbt_invop
+fbt_perfCallback
+fbt_provide_probe
+sdt_getarg
+sdt_invop
+# POST / unit tests and PGO, not built
+bsd_do_post
+bsd_list_tests
+kernel_do_post
+kernel_list_tests
+kctl_test_init
+cht_test_init
+cht_test_fini
+skmem_test_enabled
+skmem_test_init
+skmem_test_fini
+ktest_assertion_check
+ktest_log
+ktest_set_current_expr
+ktest_set_current_msg
+ktest_set_current_var
+ktest_testcase
+xnupost_export_testdata
+xnupost_get_estimated_testdata_size
+xnupost_reset_all_tests
+__llvm_profile_get_size_for_buffer_internal
+__llvm_profile_write_buffer_internal
+# os_log's firehose buffer is closed source: no buffer, logs go to printf/kprintf
+__firehose_buffer_create
+__firehose_buffer_tracepoint_reserve
+__firehose_buffer_tracepoint_flush
+__firehose_kernel_configuration_valid = 1
+__firehose_merge_updates

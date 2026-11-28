@@ -1,0 +1,128 @@
+From 5728b8e3317d343262c36bace61bf25a599ca33c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 15:47:48 -0800
+Subject: [PATCH 10/11] wasm: zone page metadata and kalloc_type without high
+ kernel addresses or type summaries
+
+Zone PVAs: the page-address top bit is not a sign bit when kernel addresses
+are low linear-memory addresses; zone_pageq_base is linear address 0.
+kalloc_type: __builtin_xnu_type_summary is 0 on wasm, so every type is
+data-only and the typed views are empty; return early instead of asserting.
+---
+ osfmk/kern/kalloc.c | 15 +++++++++++++++
+ osfmk/kern/zalloc.c | 37 +++++++++++++++++++++++++++++++++++++
+ 2 files changed, 52 insertions(+)
+
+diff --git a/osfmk/kern/kalloc.c b/osfmk/kern/kalloc.c
+index 5c0d35a..55fc86e 100644
+--- a/osfmk/kern/kalloc.c
++++ b/osfmk/kern/kalloc.c
+@@ -1906,6 +1906,16 @@ kalloc_type_view_init_fixed(void)
+ 	 */
+ 	kt_count = kalloc_type_view_parse(KTV_FIXED);
+ 	assert(kt_count < KALLOC_TYPE_SIZE_MASK);
++#if defined(__XNU_WASM__)
++	/*
++	 * Upstream clang has no __builtin_xnu_type_summary, so every type looks
++	 * data-only (port/include/apple_clang_compat.h) and every view was
++	 * redirected to the data heap: no typed zones to build.
++	 */
++	if (kt_count == 0) {
++		return;
++	}
++#endif
+ 
+ #if MACH_ASSERT
+ 	vm_size_t sig_slist_size = (size_t) kt_count * sizeof(uint16_t);
+@@ -2026,6 +2036,11 @@ kalloc_type_view_init_var(void)
+ 	 */
+ 	kt_count = kalloc_type_view_parse(KTV_VAR);
+ 	assert(kt_count < UINT32_MAX);
++#if defined(__XNU_WASM__)
++	if (kt_count == 0) {
++		return;   /* all views went to the data heap, see kalloc_type_view_init_fixed() */
++	}
++#endif
+ 
+ #if MACH_ASSERT
+ 	vm_size_t sig_slist_size = (size_t) kt_count * sizeof(uint32_t);
+diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
+index ba424bf..47c4b50 100644
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -827,6 +827,17 @@ zone_pva_is_equal(zone_pva_t pva1, zone_pva_t pva2)
+ 	return pva1.packed_address == pva2.packed_address;
+ }
+ 
++#if defined(__XNU_WASM__)
++/*
++ * wasm: there is no Mach-O __DATA segment start to measure queue heads from;
++ * use linear address 0, which is below every global (indices stay positive).
++ */
++__header_always_inline zone_pva_t *
++zone_pageq_base(void)
++{
++	return (zone_pva_t *)(uintptr_t)(0 - sizeof(zone_pva_t));
++}
++#else
+ __header_always_inline zone_pva_t *
+ zone_pageq_base(void)
+ {
+@@ -838,6 +849,7 @@ zone_pageq_base(void)
+ 	 */
+ 	return data_seg_start - 1;
+ }
++#endif /* !__XNU_WASM__ */
+ 
+ __header_always_inline void
+ zone_queue_set_head(zone_t z, zone_pva_t queue, zone_pva_t oldv,
+@@ -857,6 +869,26 @@ zone_queue_encode(zone_pva_t *headp)
+ 	return (zone_pva_t){ (uint32_t)(headp - zone_pageq_base()) };
+ }
+ 
++#if defined(__XNU_WASM__)
++/*
++ * wasm: kernel addresses are low (mach/arm/vm_param.h), so a page's pva would
++ * be positive, which zone_pva_is_queue() reads as a queue-head index. Set the
++ * top bit explicitly instead of relying on the address's sign.
++ */
++#define ZONE_PVA_PAGE_BIT       0x80000000u
++
++__header_always_inline zone_pva_t
++zone_pva_from_addr(vm_address_t addr)
++{
++	return (zone_pva_t){ (uint32_t)(addr >> PAGE_SHIFT) | ZONE_PVA_PAGE_BIT };
++}
++
++__header_always_inline vm_address_t
++zone_pva_to_addr(zone_pva_t page)
++{
++	return (vm_offset_t)(page.packed_address & ~ZONE_PVA_PAGE_BIT) << PAGE_SHIFT;
++}
++#else
+ __header_always_inline zone_pva_t
+ zone_pva_from_addr(vm_address_t addr)
+ {
+@@ -870,6 +902,7 @@ zone_pva_to_addr(zone_pva_t page)
+ 	// cause sign extension so that we end up with the right address
+ 	return (vm_offset_t)(int32_t)page.packed_address << PAGE_SHIFT;
+ }
++#endif /* !__XNU_WASM__ */
+ 
+ __header_always_inline struct zone_page_metadata *
+ zone_pva_to_meta(zone_pva_t page)
+@@ -899,7 +932,11 @@ zone_index_from_ptr(const void *ptr)
+ __header_always_inline vm_offset_t
+ zone_meta_to_addr(struct zone_page_metadata *meta)
+ {
++#if defined(__XNU_WASM__)
++	return ptoa((uint32_t)(meta - zone_info.zi_meta_base) & ~ZONE_PVA_PAGE_BIT);
++#else
+ 	return ptoa((int32_t)(meta - zone_info.zi_meta_base));
++#endif
+ }
+ 
+ __attribute__((overloadable))
+-- 
+2.43.0
+

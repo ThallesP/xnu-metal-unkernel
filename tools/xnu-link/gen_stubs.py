@@ -16,6 +16,16 @@ Usage: gen_stubs.py imports.json undefined.txt out.c
 import json, re, sys
 
 imports_path, undef_path, out = sys.argv[1:4]
+# port/stub-defaults.txt: names that get a silent "return value" stub
+defaults = {}
+dpath = sys.argv[4] if len(sys.argv) > 4 else None
+if dpath:
+    for line in open(dpath):
+        line = line.split('#', 1)[0].strip()
+        if line:
+            name, _, val = line.partition('=')
+            defaults[name.strip()] = val.strip() or '0'
+
 imps = [x for x in json.load(open(imports_path)) if x['kind'] == 'func' and x['module'] == 'env']
 CT = {'i32': 'int', 'i64': 'long long', 'f32': 'float', 'f64': 'double'}
 skip = {'__xnu_wasm_unimplemented', '__xnu_wasm_trap', '__xnu_wasm_rsr64', '__xnu_wasm_wsr64', '__xnu_wasm_wfe'}
@@ -43,7 +53,10 @@ for i, (name, x) in enumerate(sorted(funcs.items())):
     # won't let us define under its own name
     ret = CT[x['results'][0]] if x['results'] else 'void'
     params = ', '.join(f'{CT[t]} a{j}' for j, t in enumerate(x['params'])) or 'void'
-    body = f'__xnu_wasm_unimplemented("{name}");' + ('' if ret == 'void' else f' return ({ret})0;')
+    if name in defaults:
+        body = '' if ret == 'void' else f'return ({ret}){defaults[name]};'
+    else:
+        body = f'__xnu_wasm_unimplemented("{name}");' + ('' if ret == 'void' else f' return ({ret})0;')
     lines.append(f'__attribute__((weak, used)) {ret} __xnu_stub_{i}({params}) __asm__("{name}");')
     lines.append(f'{ret} __xnu_stub_{i}({params}) {{ {body} }}')
 # Mach-O section/segment bounds (ld64's section$start$SEG$SECT): XNU's
@@ -66,4 +79,5 @@ lines.append('/* data: zero-filled until the machine layer defines them */')
 for d in data:
     lines.append(f'__attribute__((weak, used, aligned(16))) char {d}[4096];')
 open(out, 'w').write('\n'.join(lines) + '\n')
-print(f'{len(funcs)} function stubs, {len(data)} data stubs, {len(bounds)} section bounds, {len(sets)} empty sets -> {out}')
+ndef = sum(1 for n in funcs if n in defaults)
+print(f'{len(funcs) - ndef} trap stubs + {ndef} silent defaults, {len(data)} data stubs, {len(bounds)} section bounds, {len(sets)} empty sets -> {out}')

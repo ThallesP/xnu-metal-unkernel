@@ -149,7 +149,25 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint32_t *len_out)
 	dt_u32("reg", 0);                 /* MPIDR_EL1 affinity (see sysregs.mjs) */
 	dt_u32("cpu-id", 0);
 	dt_str("state", "running");       /* ml_is_boot_cpu() */
+	/* pe_identify_machine(): the 24 MHz counter the host provides (CNTFRQ_EL0) */
+	dt_u32("timebase-frequency", 24000000);
+	dt_u32("bus-frequency", 24000000);
+	dt_u32("clock-frequency", 1000000000);
 	dt_end();
+	dt_end();
+
+	/*
+	 * The SoC node. pe_identify_machine() needs it to exist; nothing behind it
+	 * is real hardware. Its "physical" base lies above the 8 GiB of linear
+	 * memory the kernel may use, so any MMIO access traps instead of
+	 * scribbling on memory.
+	 */
+	dt_begin("arm-io");
+	dt_str("device_type", "xnu-wasm-io");
+	{
+		uint64_t ranges[3] = { 0, 0x200000000ULL, 0x10000000ULL };   /* child, parent (soc base), size */
+		dt_prop("ranges", ranges, sizeof(ranges));
+	}
 	dt_end();
 
 	dt_end();   /* device-tree */

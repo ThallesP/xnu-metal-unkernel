@@ -1,8 +1,8 @@
 From 9691b309372b88b7a7641f1da9ac7e09d4aa944f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 14:13:21 -0800
-Subject: [PATCH 8/9] wasm: fatal traps and asserts through the machine layer;
- no hypercalls; cpuid sysregs
+Subject: [PATCH 08/11] wasm: fatal traps and asserts through the machine
+ layer; no hypercalls; cpuid sysregs
 
 - machine/trap.h: ml_fatal_trap_with_value*() call __xnu_wasm_fatal_trap(),
   which formats asserts (no registers to leave the values in)

@@ -1,7 +1,7 @@
 From e8c235d834c3e8f36a354ba25686e4bf012ad267 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 13:04:44 -0800
-Subject: [PATCH 4/9] wasm: IOKit/libkern C++ without TLB maintenance or
+Subject: [PATCH 04/11] wasm: IOKit/libkern C++ without TLB maintenance or
  frame-pointer backtraces
 
 ---

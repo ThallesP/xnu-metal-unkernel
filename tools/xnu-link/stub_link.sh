@@ -16,10 +16,10 @@ grep -o "undefined symbol: .*" "$OUT/probe.err" | sed 's/undefined symbol: //' |
 zig wasm-ld -mwasm64 --no-entry --export-all --no-gc-sections --allow-undefined -o "$OUT/undef.wasm" $(cat "$OUT/objs.txt") 2>/dev/null
 python3 "$HERE/wasm_imports.py" "$OUT/undef.wasm" --json "$OUT/imports.json" > /dev/null
 # 2. stubs
-python3 "$HERE/gen_stubs.py" "$OUT/imports.json" "$OUT/undefined.txt" "$OUT/stubs.c"
+python3 "$HERE/gen_stubs.py" "$OUT/imports.json" "$OUT/undefined.txt" "$OUT/stubs.c" "$HERE/../../port/stub-defaults.txt"
 ${XNU_CC:-zig clang} -c --target=wasm64-unknown-unknown -O1 -w -o "$OUT/stubs.o" "$OUT/stubs.c"   # same LLVM as the objects (table32 vs table64)
 # 3. the complete module
 rc=0
-zig wasm-ld -mwasm64 --no-entry --export-all --no-gc-sections --error-limit=0 -z stack-size=8388608 -o "$OUT/xnu.wasm" $(cat "$OUT/objs.txt") "$OUT/stubs.o" 2> "$OUT/link.err" || rc=$?
+zig wasm-ld -mwasm64 --no-entry --export-all --no-gc-sections --error-limit=0 -z stack-size=8388608 --export=__stack_pointer --export-table -o "$OUT/xnu.wasm" $(cat "$OUT/objs.txt") "$OUT/stubs.o" 2> "$OUT/link.err" || rc=$?
 python3 "$HERE/wasm_imports.py" "$OUT/xnu.wasm" > "$OUT/host-imports.txt"
 echo "link rc=$rc; $(wc -c < "$OUT/xnu.wasm") bytes; host imports: $(wc -l < "$OUT/host-imports.txt"); signature mismatches: $(grep -c 'signature mismatch' "$OUT/link.err")"

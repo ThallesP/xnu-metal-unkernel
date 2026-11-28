@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 ap = argparse.ArgumentParser()
 ap.add_argument('--jobs', type=int, default=os.cpu_count())
 ap.add_argument('--only-wasm', action='store_true')
+ap.add_argument('--incremental', action='store_true', help='with --obj: skip files whose object is newer than all its inputs')
 ap.add_argument('--obj', action='store_true', help='wasm side: emit an object (-c) instead of -fsyntax-only')
 ap.add_argument('--extra-flags', default='')
 ap.add_argument('out')
@@ -97,7 +98,7 @@ common = ['-ferror-limit=0', '-w', '-ffreestanding', '-nostdinc', '-std=gnu2x', 
           '-include', 'meta_features.h'] + a.extra_flags.split()
 T = {'arm64': ['--target=arm64-apple-macos14', '-march=armv8.5a'],
      'wasm64': ['--target=wasm64-unknown-unknown', '-D__arm64__=1', '-D__LP64__=1', '-D__AARCH64EL__=1', '-D__APPLE__=1',
-                '-D__MACH__=1', '-D__XNU_WASM__=1', '-mtail-call', '-mbulk-memory'] + (['-include', COMPAT] if COMPAT else [])}
+                '-D__MACH__=1', '-D__XNU_WASM__=1', '-mbulk-memory'] + (['-include', COMPAT] if COMPAT else [])}
 
 
 # Per-object flags from */conf/Makefile.template (foo.o_CFLAGS_ADD, foo.o_INCFLAGS)
@@ -143,7 +144,7 @@ def cmd(f, t):
     msrc = os.path.join(GEN, 'mig', 'src') + os.sep
     if path.startswith(msrc):  # MIG sources include their headers as "x.h"
         per = per + ['-iquote', os.path.join(GEN, 'mig', 'internal', os.path.dirname(path[len(msrc):]))]
-    mode = ['-c', '-o', os.path.join(OUT, 'obj', f.replace(':', '__').replace('/', '__') + '.o')] if (a.obj and t == 'wasm64') else ['-fsyntax-only']
+    mode = ['-c', '-o', objpath(f), '-MMD', '-MF', objpath(f) + '.d'] if (a.obj and t == 'wasm64') else ['-fsyntax-only']
     lang = common
     if path.endswith('.cpp'):  # CXXFLAGS_GEN; -fapple-kext's ABI is Apple-only, so on wasm the plain equivalents
         lang = [x if x != '-std=gnu2x' else '-std=gnu++2b' for x in common] + ['-fsized-deallocation', '-fno-exceptions', '-fno-rtti',
@@ -154,6 +155,21 @@ def cmd(f, t):
 
 if a.obj:
     os.makedirs(os.path.join(OUT, 'obj'), exist_ok=True)
+
+
+def objpath(f):
+    return os.path.join(OUT, 'obj', f.replace(':', '__').replace('/', '__') + '.o')
+
+
+def up_to_date(f):
+    """--incremental: the object is newer than the source and every header in its .d file."""
+    o = objpath(f)
+    try:
+        t = os.path.getmtime(o)
+        deps = open(o + '.d').read().replace('\\\n', ' ').split(':', 1)[1].split()
+        return all(os.path.getmtime(d) <= t for d in deps)
+    except (OSError, IndexError):
+        return False
 
 
 TREE = {}
@@ -201,6 +217,8 @@ def errs(p):
 
 
 def both(f):
+    if a.incremental and a.obj and up_to_date(f):
+        return f, [], [], 0
     ar = [] if a.only_wasm else errs(ensure(f))
     if os.environ.get('TRI_DEBUG') == 'cmd':
         print(json.dumps(cmd(f, 'wasm64')), file=sys.stderr)

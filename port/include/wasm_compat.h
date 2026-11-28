@@ -93,6 +93,14 @@ __XNU_WASM_HOST("unimplemented") extern void __xnu_wasm_unimplemented(const char
 #define __builtin_arm_stlex(v, p) (__atomic_store_n((p), (v), __ATOMIC_RELEASE), 0)
 #define __builtin_arm_clrex()     ((void)0)
 
+/*
+ * No tail calls: Asyncify (the context-switch fallback where JSPI is
+ * missing, e.g. Node 22) cannot transform them, and XNU only uses
+ * __attribute__((musttail)) twice as an optimisation. This leaves an empty
+ * __attribute__(()) behind.
+ */
+#define musttail
+
 #define __builtin_arm_trap(code)  __xnu_wasm_trap((code), 1)
 
 /* Non-Emscripten wasm has no return-address builtin (no addressable call
