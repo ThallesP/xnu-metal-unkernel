@@ -42,4 +42,10 @@ for g in hello inttest simdmovetest cryptotest atomictest lsetest simdtest fptes
   a=""; [ $g = hello ] && a="x y"
   $H zig-out/guest/a64/$g.elf $a >/dev/null 2>&1 || s=$?; echo "upstream guest $g: exit ${s:-0}"; unset s
 done
+# Darwin: a static arm64e Mach-O (Darwin syscall ABI, Mach trap, PAC) through the harness's Mach-O loader
+zig cc -c -target aarch64-freestanding-none -mcpu=generic+v8_3a -mbranch-protection=pac-ret+b-key -ffreestanding -fno-pic -O2 \
+  "$ROOT/tests/darwin/hello.c" -o "$W/darwin-hello.o"
+zig ld.lld -T "$ROOT/tools/macho/static.ld" -static --build-id=none -z max-page-size=0x4000 "$W/darwin-hello.o" -o "$W/darwin-hello.elf"
+python3 "$ROOT/tools/macho/mkstatic.py" "$W/darwin-hello.elf" "$W/darwin-hello.macho"
+for m in "" "--ref" "--lockstep 5"; do echo "== darwin hello $m"; $H $m "$W/darwin-hello.macho"; done
 echo "setup ok. JIT tests need Node >= 24 (table64/memory64): node test/a64-test.mjs zig-out"

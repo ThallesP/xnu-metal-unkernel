@@ -18,6 +18,37 @@
 #error "wasm_compat.h is for wasm targets"
 #endif
 
+/* Darwin target predefines: what clang defines for arm64-apple-macos (the
+ * reference build) and not for wasm64. Kept in step with the arm64 side's
+ * deployment target (tools/xnu-triage/tri3.py: macos14). */
+#define __APPLE_CC__ 6000
+#define __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ 140000
+#define __ENVIRONMENT_OS_VERSION_MIN_REQUIRED__ 140000
+#define TARGET_OS_MAC 1
+#define TARGET_OS_OSX 1
+#define TARGET_OS_IPHONE 0
+#define TARGET_OS_IOS 0
+#define TARGET_OS_TV 0
+#define TARGET_OS_WATCH 0
+#define TARGET_OS_VISION 0
+#define TARGET_OS_BRIDGE 0
+#define TARGET_OS_MACCATALYST 0
+#define TARGET_OS_UIKITFORMAC 0
+#define TARGET_OS_SIMULATOR 0
+#define TARGET_IPHONE_SIMULATOR 0
+#define TARGET_OS_EMBEDDED 0
+#define TARGET_OS_NANO 0
+#define TARGET_OS_DRIVERKIT 0
+#define TARGET_OS_LINUX 0
+#define TARGET_OS_UNIX 0
+#define TARGET_OS_WIN32 0
+#define TARGET_OS_WINDOWS 0
+#define TARGET_OS_UEFI 0
+/* Darwin-only spellings of the nullability qualifiers. */
+#define __nonnull _Nonnull
+#define __nullable _Nullable
+#define __null_unspecified _Null_unspecified
+
 #ifndef __ASSEMBLER__
 
 /* Host interface (implemented by the JS host / kwemu glue). */

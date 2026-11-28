@@ -1,0 +1,6344 @@
+[
+{
+"file": "bsd/conf/param.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/crypto/entropy/entropy_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm/cons.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm/kern_machdep.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm/km.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm/stubs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm/systemcalls.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm/unix_signal.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm64/conf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm64/disassembler.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm64/dtrace_isa.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm64/dtrace_subr_arm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm64/fasttrap_isa.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm64/fbt_arm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm64/sdt_arm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/arm64/sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/cpu_copy_in_cksum_gen.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/blist.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/dtrace.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/dtrace_glue.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/dtrace_ptss.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/dtrace_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/dtrace_xoroshiro128_plus.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/fasttrap.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/fbt.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/fbt_blacklist.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/lockprof.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/lockstat.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/profile_prvd.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/sdt.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/sdt_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/dtrace/systrace.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/mem.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/memdev.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/munge.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/random/randomdev.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/dev/unix_startup.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/bsd_init.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/bsd_stubs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/code_signing/ppl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/code_signing/txm.c",
+"arm64_errors": 47,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/code_signing/xnu.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/counter_test.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/decmpfs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/hvg_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/imageboot.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kdebug.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kdebug_common.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kdebug_triage.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_acct.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_aio.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_authorization.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_backtrace.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_clock.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_codesigning.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_control.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_core.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_credential.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_crossarch.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_cs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_csr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_debug.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_descrip.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_ecc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_event.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_exec.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_exit.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_fork.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_guarded.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_ktrace.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_lockf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_malloc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_memorystatus.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_memorystatus_freeze.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_memorystatus_notify.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_memorystatus_policy.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_mib.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_mman.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_newsysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_ntptime.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_overrides.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_persona.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_physio.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_priv.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_proc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_prot.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_resource.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_sfi.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_shutdown.c",
+"arm64_errors": 48,
+"arm64_first": [
+"bsd/kern/kern_shutdown.c",
+355,
+"use of undeclared identifier 'host_reboot'; did you mean 'r_host_reboot'?"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_sig.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_symfile.c",
+"arm64_errors": 47,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_synch.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_time.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_trustcache.c",
+"arm64_errors": 47,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kern_xxx.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kpi_mbuf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kpi_socket.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/kpi_socketfilter.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/lockdown_mode.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/mach_fat.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/mach_loader.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/mach_process.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/mcache.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/mem_acct.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/netboot.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/posix_sem.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/posix_shm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/proc_info.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/proc_uuid_policy.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/process_policy.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/qsort.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/socket_flows.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/socket_info.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/stackshot.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/subr_eventhandler.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/subr_log.c",
+"arm64_errors": 9,
+"arm64_first": [
+"bsd/kern/subr_log.c",
+136,
+"use of undeclared identifier 'FIREHOSE_BUFFER_KERNEL_DEFAULT_CHUNK_COUNT'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/subr_log_stream.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/subr_prf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/subr_sbuf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/subr_xxx.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_coalition.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_domain.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_eventlink.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_generic.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_persona.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_pipe.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_reason.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_record_event.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_recount.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_socket.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_ulock.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sys_work_interval.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sysv_ipc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sysv_msg.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sysv_sem.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/sysv_shm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/tracker.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/tty.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/tty_compat.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/tty_conf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/tty_dev.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/tty_ptmx.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/tty_pty.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/tty_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/tty_tty.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/ubc_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/uipc_domain.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/uipc_mbuf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/uipc_mbuf2.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/uipc_mbuf_mcache.c",
+"arm64_errors": 313,
+"arm64_first": [
+"bsd/kern/uipc_mbuf_mcache.c",
+636,
+"no member named 'mtbl_slablist' in 'mbuf_table_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/uipc_proto.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/uipc_socket.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/uipc_socket2.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/uipc_syscalls.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/uipc_usrreq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/kern/vsock_domain.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/libkern/bcd.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/libkern/crc32.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/libkern/memchr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/libkern/random.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/libkern/scanc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/libkern/strsep.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/libkern/url_encode.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/miscfs/deadfs/dead_vnops.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/miscfs/devfs/devfs_fdesc_support.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/miscfs/devfs/devfs_tree.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/miscfs/devfs/devfs_vfsops.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/miscfs/devfs/devfs_vnops.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/miscfs/fifofs/fifo_vnops.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/miscfs/nullfs/null_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/miscfs/nullfs/null_vfsops.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/miscfs/nullfs/null_vnops.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/miscfs/specfs/spec_vnops.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/aop/kpi_aop.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/bloom_filter.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/bpf.c",
+"arm64_errors": 2,
+"arm64_first": [
+"bsd/net/bpf.c",
+683,
+"use of undeclared identifier 'NBPFILTER'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/bpf_filter.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/classq/classq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/classq/classq_fq_codel.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/classq/classq_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/classq/classq_util.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/content_filter.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/content_filter_crypto.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/devtimer.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/dlil.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/dlil_ctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/dlil_input.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/dlil_output.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/dlil_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/dlil_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/droptap.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/ether_if_module.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/ether_inet6_pr_module.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/ether_inet_pr_module.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/flowadv.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/flowhash.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_bond.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_bridge.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_fake.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_gif.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_headless.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_ipsec.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_llreach.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_loop.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_low_power_mode.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_mib.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_pflog.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_ports_used.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_redirect.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_stf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_utun.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/if_vlan.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/init.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/iptap.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/kctl_test.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/kpi_interface.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/kpi_interfacefilter.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/kpi_protocol.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/multi_layer_pkt_log.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/multicast_list.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/nat464_utils.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/ndrv.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/necp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/necp_client.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/net_perf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/net_str_id.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/net_stubs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/net_thread_marks.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/netsrc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/network_agent.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/ntstat.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/nwk_wq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/packet_mangler.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pf_if.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pf_ioctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pf_norm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pf_osfp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pf_pbuf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pf_ruleset.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pf_table.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pktap.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pktsched/pktsched.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pktsched/pktsched_fq_codel.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pktsched/pktsched_netem.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/pktsched/pktsched_ops.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/radix.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/raw_cb.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/raw_usrreq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/remote_vif.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/restricted_in_port.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/route.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/rtsock.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/siphash.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/skmem_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/skywalk_stubs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/net/trie_utility.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/cbrtf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/cpu_in_cksum_gen.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/dhcp_options.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/flow_divert.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/igmp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/in.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/in_arp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/in_cksum.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/in_gif.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/in_mcast.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/in_pcb.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/in_pcblist.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/in_proto.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/in_rmx.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/in_stat.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/in_tclass.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/inp_log.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/ip_dummynet.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/ip_ecn.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/ip_encap.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/ip_icmp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/ip_id.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/ip_input.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/ip_output.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/kpi_ipfilter.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/mp_pcb.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/mp_proto.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/mptcp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/mptcp_opt.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/mptcp_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/mptcp_timer.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/mptcp_usrreq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/raw_ip.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_cache.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_cc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_ccdbg.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_cubic.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_input.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_ledbat.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_log.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_newreno.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_output.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_pacing.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_prague.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_rack.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_rledbat.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_sack.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_syncookie.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_sysctls.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_timer.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/tcp_usrreq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/udp_log.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet/udp_usrreq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/ah_core.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/ah_input.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/ah_output.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/dest6.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/esp_chachapoly.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/esp_core.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/esp_input.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/esp_output.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/esp_rijndael.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/frag6.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/icmp6.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/in6.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/in6_cga.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/in6_cksum.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/in6_gif.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/in6_ifattach.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/in6_mcast.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/in6_pcb.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/in6_proto.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/in6_rmx.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/in6_src.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/ip6_forward.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/ip6_id.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/ip6_input.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/ip6_output.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/ipsec.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/ipsec_pwr.c",
+"arm64_errors": 47,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/mld6.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/nd6.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/nd6_nbr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/nd6_prproxy.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/nd6_rti.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/nd6_rtr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/nd6_send.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/raw_ip6.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/route6.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/scope6.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/udp6_output.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netinet6/udp6_usrreq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netkey/key.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netkey/key_debug.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netkey/keydb.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/netkey/keysock.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/nfs/gss/ccrypto.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/nfs/gss/gss_krb5_mech.c",
+"arm64_errors": 54,
+"arm64_first": [
+"bsd/nfs/gss/gss_krb5_mech.c",
+1157,
+"expected ';' at end of declaration list"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/nfs/nfs_gss.c",
+"arm64_errors": 1,
+"arm64_first": [
+"bsd/nfs/nfs_gss.c",
+1139,
+"use of undeclared identifier 'host_get_special_port'; did you mean 'r_host_get_special_port'?"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/nfs/nfs_serv.c",
+"arm64_errors": 47,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/nfs/nfs_socket.c",
+"arm64_errors": 47,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/nfs/nfs_srvcache.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/nfs/nfs_subs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/nfs/nfs_syscalls.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/nfs/nfs_upcall.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/pgo/profile_runtime.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/pgo/profile_runtime_data.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/pthread/pthread_priority.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/pthread/pthread_shims.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/pthread/pthread_workqueue.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit.c",
+"arm64_errors": 47,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_arg.c",
+"arm64_errors": 47,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_bsd.c",
+"arm64_errors": 49,
+"arm64_first": [
+"bsd/security/audit/audit_bsd.c",
+465,
+"use of undeclared identifier 'host_get_special_port'; did you mean 'r_host_get_special_port'?"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_bsm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_bsm_domain.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_bsm_errno.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_bsm_fcntl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_bsm_klib.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_bsm_socket_type.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_bsm_token.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_mac.c",
+"arm64_errors": 47,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_pipe.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_session.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_syscalls.c",
+"arm64_errors": 47,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/security/audit/audit_worker.c",
+"arm64_errors": 47,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/channel/channel.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/channel/channel_kern.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/channel/channel_ring.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/channel/channel_syscalls.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/channel/kern_channel_event.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/core/skywalk.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/core/skywalk_proc_info.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/core/skywalk_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/lib/cuckoo_hashtable.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/lib/cuckoo_hashtable_test.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/lib/net_filter_event.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/mem/skmem.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/mem/skmem_arena.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/mem/skmem_cache.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/mem/skmem_region.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/mem/skmem_slab.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/mem/skmem_test.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/namespace/flowidns.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/namespace/netns.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/namespace/protons.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_agg.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_classifier.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_entry.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_manager.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_namespace.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_owner.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_route.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_stats.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/flow/flow_track.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_cellular.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_classq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_dp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_ethernet.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_flow.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_ip.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_ip_frag.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_netagent.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_qos.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/fsw_vp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/flowswitch/nx_flowswitch.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/kpipe/nx_kernel_pipe.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/kpipe/nx_kpipe_loopback.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_compat.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_filter.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_filter_compat.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_filter_native.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_filter_vp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_flow.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_gso.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_host.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_llink.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_mit.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_netagent.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_poll.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_util.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/netif/nx_netif_vp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/nexus.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/nexus_adapter.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/nexus_ioctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/nexus_kern.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/nexus_mbq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/nexus_pktq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/nexus_syscalls.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/nexus_traffic_rule.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/nexus_traffic_rule_eth.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/nexus_traffic_rule_inet.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/nexus/upipe/nx_user_pipe.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/packet/packet_copy.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/packet/packet_kern.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/packet/pbufpool.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/skywalk/packet/pbufpool_kern.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/tests/bsd_tests.c",
+"arm64_errors": 3,
+"arm64_first": [
+"bsd/tests/bsd_tests.c",
+257,
+"use of undeclared identifier 'OSVERSIZE'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/tests/copyio_tests.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/tests/ctrr_test_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/tests/pmap_test_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/tests/ptrauth_data_tests_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/tests/readonly_proc_tests_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/tests/sau_tests_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/tests/stack_chk_tests_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/tests/tree_tests_sysctl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/tests/vm_parameter_validation_kern_bsd.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/uxkern/ux_exception.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/doc_tombstone.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/kpi_vfs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_attrlist.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_bio.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_cache.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_cluster.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_conf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_cprotect.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_disk_conditioner.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_exclave_fs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_fsevents.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_fslog.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_init.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_lookup.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_quota.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_support.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_syscalls.c",
+"arm64_errors": 2,
+"arm64_first": [
+"bsd/vfs/vfs_syscalls.c",
+12030,
+"use of undeclared identifier 'host_get_special_port'; did you mean 'r_host_get_special_port'?"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_unicode.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_utfconv.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_vnops.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vfs_xattr.c",
+"arm64_errors": 48,
+"arm64_first": [
+"bsd/vfs/vfs_xattr.c",
+1634,
+"use of undeclared identifier 'host_get_special_port'; did you mean 'r_host_get_special_port'?"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/vfs/vnode_if.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vm/dp_backing_file.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vm/vm_compressor_backing_file.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "bsd/vm/vm_unix.c",
+"arm64_errors": 11,
+"arm64_first": [
+"bsd/vm/vm_unix.c",
+651,
+"passing 'vm_addr_struct_t' to parameter of incompatible type 'vm_map_offset_ut' (aka 'unsigned long long')"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "bsd/vm/vnode_pager.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/OSKextVersion.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/amfi/amfi.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/apple_encrypted_archive/apple_encrypted_archive.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/c++/OSRuntimeSupport.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/compression/compression.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/coretrust/coretrust.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/crypto/corecrypto_aes.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/crypto/corecrypto_aesxts.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/crypto/corecrypto_chacha20poly1305.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/crypto/corecrypto_des.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/crypto/corecrypto_md5.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/crypto/corecrypto_rand.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/crypto/corecrypto_rsa.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/crypto/corecrypto_sha1.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/crypto/corecrypto_sha2.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/crypto/register_crypto.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/gen/OSAtomicOperations.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/gen/OSSpinLock.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/image4/dlxk.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/img4/interface.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/kernel_mach_header.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/libclosure/libclosuredata.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/mkext.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/net/inet_aton.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/net/inet_ntoa.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/net/inet_ntop.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/net/inet_pton.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/os/internal.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/os/log.c",
+"arm64_errors": 6,
+"arm64_first": [
+"libkern/os/log.c",
+942,
+"invalid application of 'sizeof' to an incomplete type 'struct firehose_buffer_range_s'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "libkern/os/log_encode.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/os/log_mem.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/os/log_queue.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/os/object.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/os/refcnt.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/os/system_event_log.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/ptrauth_utils.c",
+"arm64_errors": 40,
+"arm64_first": [
+"osfmk/ipc/ipc_entry.h",
+119,
+"unknown type name 'ipc_entry_bits_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "libkern/stack_protector.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/stdio/scanf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/uuid/uuid.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/zlib/adler32.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/zlib/compress.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/zlib/deflate.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/zlib/infback.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/zlib/inffast.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/zlib/inflate.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/zlib/inftrees.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/zlib/trees.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/zlib/uncompr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/zlib/z_crc32.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "libkern/zlib/zutil.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/UserNotification/KUNCUserNotifications.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/arm_init.c",
+"arm64_errors": 2,
+"arm64_first": [
+"osfmk/arm/arm_init.c",
+253,
+"use of undeclared identifier 'VM_KERNEL_LINK_ADDRESS'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/arm_timer.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/caches.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/commpage/commpage.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/counter.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/cpu_common.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/cpuid.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/io_map.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/locks_arm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/machdep_call.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/machine_cpuid.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/machine_routines_common.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/model_dep.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/pal_routines.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/preemption_disable.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/rtclock.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm/status_shared.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/alternate_debugger.c",
+"arm64_errors": 4,
+"arm64_first": [
+"osfmk/arm64/alternate_debugger.c",
+102,
+"use of undeclared identifier 'osversion'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/arm64_hypercall.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 1,
+"wasm64_only": [
+[
+"osfmk/arm64/arm64_hypercall.c",
+78,
+"unknown register name 'x0' in asm"
+],
+[
+"osfmk/arm64/arm64_hypercall.c",
+118,
+"unknown register name 'w0' in asm"
+]
+]
+},
+{
+"file": "osfmk/arm64/arm_vm_init.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/bsd_arm64.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/copyio.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/cpu.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/dbgwrap.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/lock_ticket_pv.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/loose_ends.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/lowmem_vectors.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/machine_remote_time.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/machine_routines.c",
+"arm64_errors": 5,
+"arm64_first": [
+"osfmk/arm64/machine_routines.c",
+143,
+"unknown type name 'arm_physrange_t'"
+],
+"wasm64_rc": 1,
+"wasm64_only": [
+[
+"osfmk/arm64/machine_routines.c",
+2483,
+"unknown register name 'x0' in asm"
+]
+]
+},
+{
+"file": "osfmk/arm64/machine_task.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/platform_tests.c",
+"arm64_errors": 36,
+"arm64_first": [
+"osfmk/arm64/platform_tests.c",
+593,
+"incompatible function pointer types passing 'void (void)' to parameter of type 'thread_continue_t' (aka 'void (*)(void *, int)') [-Wincompatible-function-pointer-types]"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/sleh.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/sme.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 1,
+"wasm64_only": [
+[
+"osfmk/arm64/sme.c",
+177,
+"unknown register name 'w12' in asm"
+],
+[
+"osfmk/arm64/sme.c",
+212,
+"unknown register name 'w12' in asm"
+]
+]
+},
+{
+"file": "osfmk/arm64/static_if.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/arm64/status.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/atm/atm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/bank/bank.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/console/serial_console.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/console/serial_general.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/console/video_console.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/console/video_scroll.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/cc_abort.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/cc_clear.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/cc_cmp_safe.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/cc_dit.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/cc_try_abort.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/cccbc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccdigest_final_64be.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccdigest_init.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccdigest_update.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccdrbg.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccdrbg_nisthmac.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccgcm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/cchkdf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/cchmac.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/cchmac_final.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/cchmac_init.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/cchmac_update.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccmode_gcm_gf_mult.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccmode_gcm_mult_h.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccsha256_K.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccsha256_di.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccsha256_initial_state.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccsha256_ltc_compress.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corecrypto/ccsha256_ltc_di.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/corpses/corpse.c",
+"arm64_errors": 1,
+"arm64_first": [
+"osfmk/corpses/corpse.c",
+532,
+"use of undeclared identifier 'host_get_exception_ports'; did you mean 'r_host_get_exception_ports'?"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/device/device_init.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/device/iokit_rpc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/device/subrs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_entry.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_eventlink.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_hash.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_importance.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_init.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_kmsg.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_mqueue.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_notify.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_object.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_policy.c",
+"arm64_errors": 1,
+"arm64_first": [
+"osfmk/ipc/ipc_policy.c",
+1359,
+"use of undeclared identifier 'MACH_NOTIFY_PORT_DESTROYED'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_port.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_pset.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_right.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_service_port.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_space.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/ipc_voucher.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/mach_debug.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/mach_kernelrpc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/mach_msg.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/ipc/mach_port.c",
+"arm64_errors": 5,
+"arm64_first": [
+"osfmk/ipc/mach_port.c",
+1537,
+"use of undeclared identifier 'MACH_NOTIFY_PORT_DESTROYED'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/kdp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/kdp_common.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/kdp_core.c",
+"arm64_errors": 7,
+"arm64_first": [
+"osfmk/kdp/kdp_core.c",
+1853,
+"use of undeclared identifier 'SPTMArgs'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/kdp_serial.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/kdp_udp.c",
+"arm64_errors": 2,
+"arm64_first": [
+"osfmk/kdp/kdp_udp.c",
+1840,
+"use of undeclared identifier 'version'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/ml/arm/kdp_machdep.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/ml/arm/kdp_vm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/output_stages/out_aea.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/output_stages/out_buffer.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/output_stages/out_disk.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/output_stages/out_lz4.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/output_stages/out_memory_backing_aware_buffer.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/output_stages/out_net.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/output_stages/out_progress_notify.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/output_stages/out_shmem.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/output_stages/out_zlib.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/processor_core.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kdp/user_core.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/affinity.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/arcade.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ast.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/audit_sessionport.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/backtrace.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/bootprofile.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/bsd_kern.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/btlog.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/build_config.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/clock.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/clock_oldops.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/coalition.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/compact_id.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/core_analytics.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/counter_common.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/cpc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/debug.c",
+"arm64_errors": 1,
+"arm64_first": [
+"osfmk/kern/debug.c",
+1413,
+"use of undeclared identifier 'kcov_panic_disable'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ecc_logging.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/energy_perf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exception.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_aoe.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_boot.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_conclave.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_driverkit.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_frame_mint.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_inspection.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_log.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_memory.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_panic.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_resource.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_sensor.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_shared_memory.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_storage.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_test_stackshot.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_tests.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_upcalls.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/exclaves_xnuproxy.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ext_paniclog.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/extmod_statistics.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/host.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/host_notify.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/iotrace.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ipc_clock.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ipc_host.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ipc_kobject.c",
+"arm64_errors": 2,
+"arm64_first": [
+"osfmk/kern/ipc_kobject.c",
+187,
+"use of undeclared identifier 'UNDReply_subsystem'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ipc_mig.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ipc_misc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ipc_tt.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/kalloc.c",
+"arm64_errors": 2,
+"arm64_first": [
+"osfmk/kern/kalloc.c",
+2923,
+"use of undeclared identifier '__nosan_bzero'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/kern_apfs_reflock.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/kern_cdata.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/kern_stackshot.c",
+"arm64_errors": 7,
+"arm64_first": [
+"osfmk/kern/kern_stackshot.c",
+5306,
+"use of undeclared identifier 'OSVERSIZE'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/kext_alloc.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/kmod.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/kpc_common.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ktrace_background_notify.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ledger.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/lock_group.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/lock_mtx.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/lock_ptr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/lock_rw.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/lock_ticket.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/locks.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/machine.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/memset_s.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/mk_sp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/mk_timer.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/mpsc_queue.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/mpsc_ring.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/page_decrypt.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/printf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/priority.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/processor.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/recount.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/remote_time.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/restartable.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/sched_amp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/sched_amp_common.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/sched_average.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/sched_clutch.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/sched_common.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/sched_dualq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/sched_prim.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/sched_rt.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/sfi.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/smr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/socd_client.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/stack.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/startup.c",
+"arm64_errors": 3,
+"arm64_first": [
+"osfmk/kern/startup.c",
+510,
+"use of undeclared identifier 'version'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/static_if_common.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/sync_sema.c",
+"arm64_errors": 27,
+"arm64_first": [
+"osfmk/kern/sync_sema.c",
+370,
+"use of undeclared identifier 'SEMAPHORE_SIGNAL_ALL'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/syscall_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/syscall_sw.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/sysdiagnose.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/task.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/task_ident.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/task_policy.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/task_ref.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/telemetry.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/test_lock.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/test_mpsc_queue.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/testpoints.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/thread.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/thread_act.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/thread_call.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/thread_group.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/thread_policy.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/thread_test_context.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/timeout.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/timer.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/timer_call.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/trap_telemetry.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/turnstile.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/ux_handler.c",
+"arm64_errors": 1,
+"arm64_first": [
+"osfmk/kern/ux_handler.c",
+104,
+"use of undeclared identifier 'host_set_exception_ports'; did you mean 'r_host_set_exception_ports'?"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/waitq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/work_interval.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/workload_config.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/zalloc.c",
+"arm64_errors": 3,
+"arm64_first": [
+"osfmk/kern/zalloc.c",
+7863,
+"use of undeclared identifier '__nosan_strlcpy'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kern/zalloc_bounds.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/action.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/callstack.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/kdebug_trigger.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/kperf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/kperf_kpc.c",
+"arm64_errors": 29,
+"arm64_first": [
+"osfmk/kperf/kperf_kpc.c",
+45,
+"incomplete definition of type 'struct kpcdata'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/kperfbsd.c",
+"arm64_errors": 4,
+"arm64_first": [
+"bsd/sys/_types/_dev_t.h",
+31,
+"typedef redefinition with different types ('__darwin_dev_t' (aka 'int') vs 'long')"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/kptimer.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/lazy.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/meminfo.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/pet.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/task_samplers.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/kperf/thread_samplers.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/prng/entropy.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/prng/prng_random.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/tests/bcopy_test.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/tests/bitmap_test.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/tests/kernel_tests.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/tests/ktest.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/tests/ktest_accessor.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/tests/ktest_emit.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/tests/ktest_global.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/tests/pmap_tests.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/tests/ptrauth_data_tests.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/tests/test_thread_call.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/tests/vfp_state_test.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 1,
+"wasm64_only": [
+[
+"osfmk/tests/vfp_state_test.c",
+121,
+"unknown register name 'd8' in asm"
+]
+]
+},
+{
+"file": "osfmk/tests/vm_parameter_validation_kern.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/analytics.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/bsd_vm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/device_vm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/lz4.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/memory_object.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm32_user.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_apple_protect.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_compressor.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_compressor_algorithms.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_compressor_backing_store.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_compressor_pager.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_debug.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_dyld_pager.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_fault.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_init.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_kern.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_map.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_map_store.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_map_store_ll.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_map_store_rb.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_memory_entry.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_memtag.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_object.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_pageout.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_pmap.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_purgeable.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_reclaim.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_resident.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_sanitize.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_sanitize_error_compat.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_sanitize_telemetry.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_shared_region.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_shared_region_pager.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_swapfile_pager.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_tests.c",
+"arm64_errors": 2,
+"arm64_first": [
+"osfmk/vm/vm_tests.c",
+1645,
+"use of undeclared identifier 'vm_wire'"
+],
+"wasm64_rc": 1,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_upl.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/vm/vm_user.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "osfmk/voucher/ipc_pthread_priority.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/arm/hwtrace/apt_msg.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/arm/hwtrace/hwtrace.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/arm/pe_bootargs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/arm/pe_consistent_debug.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/arm/pe_fiq.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/arm/pe_identify_machine.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/arm/pe_init.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/arm/pe_kprintf.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/arm/pe_serial.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/gen/bootargs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/gen/device_tree.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/gen/kcformat.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "pexpert/gen/pe_gen.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_audit.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_base.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_data.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_file.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_iokit.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_kext.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_label.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_mach.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_necp.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_pipe.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_posix_sem.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_posix_shm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_priv.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_process.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_pty.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_skywalk.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_socket.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_system.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_sysv_msg.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_sysv_sem.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_sysv_shm.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_vfs.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+},
+{
+"file": "security/mac_vfs_subr.c",
+"arm64_errors": 0,
+"arm64_first": null,
+"wasm64_rc": 0,
+"wasm64_only": []
+}
+]

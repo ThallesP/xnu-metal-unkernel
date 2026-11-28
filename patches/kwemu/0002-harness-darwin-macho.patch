@@ -1,0 +1,183 @@
+--- a/src/emu/harness.zig	2026-11-28 12:02:08.520367663 -0800
++++ b/src/emu/harness.zig	2026-11-28 12:23:34.613889799 -0800
+@@ -100,6 +100,9 @@
+     brk: u64 = 0,
+     mmap_top: u64 = mmap_base,
+     exit_code: ?u8 = null,
++    /// The guest is a Darwin Mach-O: BSD syscalls by number in x16 (svc #0x80),
++    /// errors in NZCV.C with errno in x0; Mach traps for negative x16.
++    darwin: bool = false,
+     rng: u64 = 0x9e37_79b9_7f4a_7c15,
+     stats: Stats = .{},
+ 
+@@ -249,6 +252,7 @@
+                 return std.mem.readInt(T, b[@intCast(off)..][0..@sizeOf(T)], .little);
+             }
+         }.f;
++        if (image.len >= 32 and rd(u32, image, 0) == 0xfeedfacf) return m.loadMachO(image, argv, envp);
+         if (image.len < 64 or !std.mem.eql(u8, image[0..4], "\x7fELF") or image[4] != 2 or image[5] != 1) return error.BadElf;
+         if (rd(u16, image, 18) != 183) return error.NotAarch64;
+         const etype = rd(u16, image, 16);
+@@ -355,6 +359,154 @@
+         m.regs.sp = sp;
+     }
+ 
++    // ---- Mach-O loading (static executables: LC_SEGMENT_64 + LC_UNIXTHREAD) -----------
++
++    fn loadMachO(m: *Machine, image: []const u8, argv: []const []const u8, envp: []const []const u8) !void {
++        const rd = struct {
++            fn f(comptime T: type, b: []const u8, off: u64) T {
++                return std.mem.readInt(T, b[@intCast(off)..][0..@sizeOf(T)], .little);
++            }
++        }.f;
++        const cputype = rd(u32, image, 4);
++        const cpusub = rd(u32, image, 8);
++        const filetype = rd(u32, image, 12);
++        const ncmds = rd(u32, image, 16);
++        if (cputype != 0x0100000c) return error.NotArm64MachO; // CPU_TYPE_ARM64
++        if (filetype != 2 and filetype != 7) return error.NotExecutable; // MH_EXECUTE, MH_DYLINKER
++        if (m.opt.verbose) m.print("[harness] Mach-O cpusubtype=0x{x} (arm64e: low byte 2)\n", .{cpusub});
++        var off: u64 = 32;
++        var entry: ?u64 = null;
++        var sp0: u64 = 0;
++        var max_end: u64 = 0;
++        for (0..ncmds) |_| {
++            const cmd = rd(u32, image, off);
++            const size = rd(u32, image, off + 4);
++            switch (cmd) {
++                0x19 => { // LC_SEGMENT_64
++                    const vmaddr = rd(u64, image, off + 24);
++                    const vmsize = rd(u64, image, off + 32);
++                    const fileoff = rd(u64, image, off + 40);
++                    const filesize = rd(u64, image, off + 48);
++                    const initprot = rd(u32, image, off + 60);
++                    if (initprot != 0 and vmsize != 0) { // skip __PAGEZERO
++                        const start = vmaddr & ~(page - 1);
++                        const end = (vmaddr + vmsize + page - 1) & ~(page - 1);
++                        var va = start;
++                        while (va < end) : (va += page) {
++                            const sl = m.slot(va, true).?;
++                            sl.* |= protPte(initprot & 7);
++                            if (sl.* & pte_v == 0) sl.* |= pte_resv;
++                        }
++                        if (filesize != 0 and !m.copyOut(vmaddr, image[@intCast(fileoff)..][0..@intCast(filesize)])) return error.BadMachO;
++                        max_end = @max(max_end, end);
++                    }
++                },
++                0x5 => { // LC_UNIXTHREAD: flavor, count, then the thread state
++                    const flavor = rd(u32, image, off + 8);
++                    if (flavor != 6) return error.BadThreadState; // ARM_THREAD_STATE64: x0-x28, fp, lr, sp, pc, cpsr
++                    sp0 = rd(u64, image, off + 16 + 31 * 8);
++                    entry = rd(u64, image, off + 16 + 32 * 8);
++                },
++                0x80000028 => return error.NeedsDyld, // LC_MAIN: dyld's job
++                0xe => return error.NeedsDyld, // LC_LOAD_DYLINKER
++                else => {},
++            }
++            off += size;
++        }
++        m.brk_start = max_end;
++        m.brk = max_end;
++        m.darwin = true;
++        // Darwin's exec stack: argc, argv[], 0, envp[], 0, apple[], 0 (no auxv).
++        m.reserve(stack_top - stack_size, stack_top, 3);
++        var sp = stack_top - 16;
++        if (argv.len + envp.len > max_args) return error.TooManyArgs;
++        var ptrs: [max_args]u64 = undefined;
++        var n: usize = 0;
++        for (argv) |a| {
++            sp -= a.len + 1;
++            _ = m.copyOut(sp, a);
++            _ = m.copyOut(sp + a.len, &.{0});
++            ptrs[n] = sp;
++            n += 1;
++        }
++        for (envp) |e| {
++            sp -= e.len + 1;
++            _ = m.copyOut(sp, e);
++            _ = m.copyOut(sp + e.len, &.{0});
++            ptrs[n] = sp;
++            n += 1;
++        }
++        const exec_path = "executable_path=/guest";
++        sp -= exec_path.len + 1;
++        _ = m.copyOut(sp, exec_path);
++        _ = m.copyOut(sp + exec_path.len, &.{0});
++        const apple0 = sp;
++        const words = 1 + argv.len + 1 + envp.len + 1 + 2;
++        sp = (sp - words * 8) & ~@as(u64, 15);
++        var w = sp;
++        m.put64(w, argv.len);
++        w += 8;
++        for (0..argv.len + envp.len + 1) |i| {
++            if (i == argv.len) {
++                m.put64(w, 0);
++                w += 8;
++            }
++            if (i < argv.len + envp.len) {
++                m.put64(w, ptrs[i]);
++                w += 8;
++            }
++        }
++        m.put64(w, 0);
++        w += 8;
++        m.put64(w, apple0);
++        m.put64(w + 8, 0);
++        m.regs.pc = entry orelse return error.NoEntry;
++        m.regs.sp = if (sp0 != 0) sp0 else sp;
++        // Darwin's per-thread TSD pointer lives in TPIDRRO_EL0 (read-only at EL0).
++        kw.kw_set_tpidrro(m.cpu, 0);
++    }
++
++    /// Darwin BSD syscalls (x16 > 0) and Mach traps (x16 < 0); the few a static
++    /// test binary uses. Errors: NZCV.C set, errno in x0.
++    fn darwinSyscall(m: *Machine) void {
++        const nr: i64 = @bitCast(m.regs.x[16]);
++        const a = m.regs.x[0..6].*;
++        var err: ?u64 = null;
++        var ret: u64 = 0;
++        if (nr < 0) {
++            switch (-nr) {
++                28 => ret = 0x103, // task_self_trap: a fake port name
++                26 => ret = 0x107, // mach_reply_port
++                27 => ret = 0x10b, // thread_self_trap
++                29 => ret = 0x10f, // host_self_trap
++                else => ret = 0x4, // KERN_INVALID_ARGUMENT for the rest (no IPC yet)
++            }
++            m.regs.x[0] = ret;
++            return;
++        }
++        switch (nr) {
++            1 => { // exit
++                m.exit_code = @truncate(a[0]);
++                return;
++            },
++            4 => { // write
++                const r = m.sysWrite(a[0], a[1], a[2]);
++                if (@as(i64, @bitCast(r)) < 0) err = 0 -% r else ret = r;
++            },
++            20 => ret = 1, // getpid
++            24, 25, 43, 47 => ret = 0, // getuid, geteuid, getegid, getgid
++            else => err = 78, // ENOSYS (Darwin's number)
++        }
++        const c_flag: u32 = 1 << 29;
++        if (err) |e| {
++            m.regs.x[0] = e;
++            m.regs.nzcv |= c_flag;
++        } else {
++            m.regs.x[0] = ret;
++            m.regs.nzcv &= ~c_flag;
++        }
++    }
++
+     fn pc(m: *const Machine) u64 {
+         return m.regs.pc;
+     }
+@@ -483,6 +635,7 @@
+     /// in x0..x5, result in x0.
+     fn syscall(m: *Machine) void {
+         m.stats.syscalls += 1;
++        if (m.darwin) return m.darwinSyscall();
+         const nr = m.regs.x[8];
+         const a = m.regs.x[0..6].*;
+         const ret: u64 = switch (nr) {

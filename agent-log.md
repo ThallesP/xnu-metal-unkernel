@@ -81,54 +81,91 @@ return to the kernel as plain calls, JSPI for context switches, 1 CPU).
   because each PAC op is a `generic` op with SipHash. Fix: dedicated op kinds
   in ops.zig/opexec.zig + JIT emit, cheaper MAC (or per-block PAC cache).
 
-### 3. XNU -> wasm compile triage: first pass DONE
-Static counts (xnu-12377):
-- Machine-dependent ARM code ~120k lines (osfmk/arm64 66k, osfmk/arm 41k,
-  bsd/dev/arm{,64} 8k, pexpert/arm 3.6k...) vs ~1.54M lines machine-independent.
-- MI leakage: 1,272 arch `#if` lines in 240 files; 177 inline-asm sites; 494
-  ptrauth intrinsic uses (compile away without the ptrauth feature); 58 `#error`
-  unsupported-arch sites.
-- `ARM64_BOARD_CONFIG_VMAPPLE` (generic virtual Mac board) exists: base the
-  wasm board on it.
-Differential compile (`tools/xnu-triage/tri2.py`, 89 MI .c files sampled from
-osfmk/{kern,vm,ipc}, bsd/{kern,vfs,vm,net,netinet}, security, libkern):
-clang -fsyntax-only for arm64-apple-macos vs wasm64 with `-D__arm64__` (so
-types follow LP64 arm64 and only real ISA dependencies break). Generated
-headers (MIG, config options) are stubbed empty in `$XNU_STUBS`, so the arm64
-baseline itself has errors; only wasm-only errors count.
-- 108 unique wasm-only error sites in total:
-  - 39 `__builtin_arm_*` (dsb/isb/wfe/rsr64/ldrex/strex/clrex): shim header.
-  - 27 inline asm with arm registers/constraints (x8 in ipc_object.h,
-    machine/trap.h, `rz` in vm_far.h): replace with C under `__wasm__`.
-  - 42 "other", mostly parse fallout of the above or stub artifacts.
-- Hot spots: vm_dyld_pager.c 32, kern_stackshot.c 22, arm64/tlb.h 8,
-  vm_resident.c 8, ipc_object.c 6. Most MI files have 0-3.
-- `-fblocks` is required (XNU uses blocks in MI headers).
-- Results: `tools/xnu-triage/results-2026-11-28.json` ([file, arm64_errs, wasm_errs]).
-Conclusion: the MI kernel is close to portable; the work is a new
-`osfmk/wasm` (+ `bsd/dev/wasm`, `pexpert/wasm`) arch, not changes all over.
+### 3. XNU -> wasm compile triage: DONE (v3, full kernel)
+Building XNU's inputs on Linux (no Apple toolchain):
+- `tools/migcom/build.sh`: Apple's MIG compiler (bootstrap_cmds) builds on
+  Linux with bison + flex (flex built from its GitHub release if missing).
+- `tools/xnu-gen/gen_mig.py`: all kernel MIG headers (user side
+  -DKERNEL_USER, server side -DKERNEL_SERVER -mach_msg2): 98 ok; the 14
+  "failures" are *_types.defs (no subsystem, expected).
+- `tools/xnu-gen/gen_config.py`: Python stand-in for doconf + config (csh,
+  unifdef, flex): config DEVELOPMENT, SOC vmapple, MacOSX -> 155 attributes,
+  183 options, 18 pseudo-devices; writes option headers (config's
+  first-dependency rule: `<OPT> 0|1`, or `N<DEV> count` for pseudo-devices),
+  `defines.txt`, and per-component source lists (876 C files in
+  osfmk/bsd/libkern/pexpert/security/san).
+- BSD syscall tables: `bsd/kern/makesyscalls.sh` runs as-is on Linux.
+- Apple-internal headers (CoreEntitlements, TrustCache, img4...): PureDarwin's
+  EXTERNAL_HEADERS (pinned, sparse clone); iBoot: `port/include/apple-internal`.
+- Apple clang builtins (`__builtin_xnu_type_signature/summary`,
+  `__builtin_xnu_types_compatible`): `port/include/apple_clang_compat.h`.
+- Compiler: LLVM 21 (`zig clang`; clang 18 lacks `__builtin_clzg`).
+- All of it: `scripts/xnu-prepare.sh`.
+Differential compile (`tools/xnu-triage/tri3.py`): every C file the config
+selects, `-fsyntax-only`, arm64-apple-macos14 vs wasm64 with -D__arm64__ (so
+only real ISA dependencies differ), real per-component/per-object flags.
+Results (`tools/xnu-triage/results/2026-11-28-full.json`):
+- 876 files; **832 compile clean for arm64** (the 44 others are generation gaps,
+  not wasm issues: ipc_entry_bits_t from a MIG variant, libkern/version.h from
+  newvers, NBPFILTER/bpfilter header, a few MIG user-side prototypes).
+- **829 of those 832 compile clean for wasm64.** The 3 left are arm64 MD
+  files (arm64_hypercall.c, sme.c) and an arm-only test. **Every arm64-clean
+  machine-independent file (755) compiles for wasm64.**
+- What it took (all small): `port/include/wasm_compat.h` (ACLE builtins:
+  barriers -> fences, ldrex/strex -> plain atomics on 1 CPU, rsr/wsr/wfe ->
+  host calls; Darwin target predefines TARGET_OS_*, __nonnull...), and
+  `patches/xnu/` (0001: trap value pinning, brk traps -> host call, DTrace SDT
+  probes -> no-ops, speculation guards in C; 0002: skywalk NEON copies ->
+  generic C). `-fblocks` is required.
+- Static counts for scale: ARM MD code ~120k lines vs ~1.54M MI.
+- IN PROGRESS at time of writing: real wasm64 object generation (`--obj`,
+  -O1) for the 829 files, to catch codegen-only problems. Check
+  /tmp/tobj or rerun: `tri3.py --only-wasm --obj --extra-flags=-O1 OUT $(files)`.
+Findings worth knowing:
+- XNU ships an official "kernel as a user-space library" build
+  (`tests/unit`, `RC_ProjectName=xnu_libraries`, `__BUILDING_XNU_LIBRARY__`)
+  with mocks for CPU, pmap, threads (fibers), memory, `fake_kinit.c`. That is
+  a ready-made seam list and probably the best skeleton for the wasm
+  machine layer.
+- xnulinux's `xnu-patches/0001-linux64-machine-layer.patch` (12k lines)
+  shows which arm64 MD pieces a hosted XNU must replace: pmap, cswitch,
+  locore, machine_routines, copyio, rtclock, commpage, cpu.
 
-### 4. wasm memory64 headroom: NOT DONE
+### 4. Darwin Mach-O on kwemu: DONE (patches/kwemu/0002-harness-darwin-macho.patch)
+- The harness loads static Mach-O executables (LC_SEGMENT_64,
+  LC_UNIXTHREAD; refuses LC_MAIN/LC_LOAD_DYLINKER: dyld's job), builds
+  Darwin's exec stack (argc, argv, envp, apple[]), and services Darwin
+  syscalls: number in x16 via `svc #0x80`, errors in NZCV.C with errno in x0,
+  Mach traps for negative x16 (task_self etc. return fake port names).
+- `tools/macho/mkstatic.py` + `static.ld`: builds a static arm64e Mach-O
+  (cpusubtype ARM64E|PTRAUTH_ABI) from a freestanding ELF, no Apple linker.
+  llvm-objdump accepts it as a valid arm64e MH_EXECUTE.
+- `tests/darwin/hello.c` (write, getpid, ENOSYS carry convention,
+  task_self_trap, BLRAA on a signed pointer, pac-ret B key) passes on the
+  decoded tier, --ref and --lockstep.
+
+### 5. wasm memory64 headroom: NOT DONE
 Node 22 here lacks the JS API (`address: "i64"`). Browsers: Chrome's
 memory64 limit is 16 GiB (unverified here). Test in Node >= 24 / Chrome.
 
 ## Next steps (in order)
 
-1. Run kwemu's JIT tests with the PAuth patch (Node >= 24).
-2. Deeper triage: replace empty MIG stubs with real MIG output (xnulinux
-   builds XNU on Linux via the macOS-DroidVM toolchain, scripts/vm-xnu-build.sh)
-   so the arm64 baseline is clean; then the wasm-only list is exact.
-3. Start `osfmk/wasm` skeleton from `osfmk/arm64` + VMAPPLE: machine_routines,
-   thread state = kw_regs (+ PAC keys, tpidrro), context switch via JSPI,
-   pmap for user space writing kwemu Sv48 tables, kernel pmap = flat wasm
-   memory, timers (24 MHz counter as xnulinux does), one CPU.
-4. User-mode loop: kw_run -> SYSCALL: x16 < 0 Mach trap, x16 > 0 BSD
-   syscall (Darwin arm64 ABI: `svc #0x80`, number in x16); FAULT -> vm_fault;
-   commpage mapping.
+1. Finish/inspect the wasm64 object build; fix codegen-only issues.
+2. Close the 44 arm64 generation gaps (MIG variants, newvers version.h,
+   bpfilter.h) so the whole config compiles.
+3. `osfmk/wasm` machine layer, starting from `tests/unit/mocks` (fibers ->
+   JSPI stack switching) and the VMAPPLE board: machine_routines, thread
+   state = kw_regs (+ PAC keys, tpidrro), pmap writing kwemu Sv48 tables for
+   user space (kernel = flat wasm memory), rtclock (24 MHz like xnulinux),
+   one CPU. Then link: `wasm-ld` the 829 objects + MD layer, list undefined
+   symbols = the exact remaining MD surface.
+4. Wire XNU's trap path to the kwemu harness model: kw_run -> SYSCALL
+   (x16 < 0 Mach trap, > 0 BSD), FAULT -> vm_fault, commpage.
 5. Darwin drivers as kexts over JS host devices (block/OPFS, framebuffer,
-   input, net), modelled on xnulinux's kexts and unkernel's kw* drivers.
-6. First milestone: XNU in Node boots to launchd and runs one arm64e binary.
-   Real macOS binaries are needed: the owner can provide a Mac.
+   input, net), like xnulinux's kexts and unkernel's kw* drivers.
+6. Milestone: XNU in Node boots to launchd and runs one arm64e binary.
+   Real macOS binaries (dyld shared cache, launchd) come from the owner's Mac.
+7. kwemu JIT tier test with PAuth (Node >= 24) and PAC fast path.
 
 ## Environment notes
 
@@ -139,4 +176,6 @@ memory64 limit is 16 GiB (unverified here). Test in Node >= 24 / Chrome.
 
 ## Log
 
-- 2026-11-28 (Claude, cloud session): spikes 1-3 above; repo created.
+- 2026-11-28 (Claude, cloud session): spikes 1-3; repo created.
+- 2026-11-28 afternoon (same session): XNU-on-Linux generators, full-kernel
+  triage (829/832), wasm patches 0001-0002, Darwin Mach-O loader + test.
