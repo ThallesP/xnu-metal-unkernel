@@ -29,7 +29,8 @@ python3 "$ROOT/tools/xnu-gen/gen_mig.py" "$X" "$W/migcom/migcom" "$W/xnugen/mig"
 mkdir -p "$W/xnugen/gen/sys" "$W/xnugen/src/bsd"
 ( cd "$W/xnugen/src/bsd" && cp "$X/bsd/kern/syscalls.master" bsd.syscalls.master &&
   for t in header proto table names audit systrace; do sh "$X/bsd/kern/makesyscalls.sh" bsd.syscalls.master $t >/dev/null; done &&
-  mv syscall.h sysproto.h "$W/xnugen/gen/sys/" )
+  mv syscall.h sysproto.h "$W/xnugen/gen/sys/" &&
+  sed -i 's/\\(/(/g; s/\\)/)/g' init_sysent.c )  # BSD awk vs mawk/gawk: "\(" escapes survive
 # Stand-ins for Apple-internal headers XNU includes (CoreEntitlements, TrustCache, img4...): PureDarwin's
 PUREDARWIN_REV=65a1b18aa02baf0c29bb7edcd9af588308c308b0
 if [ ! -d "$W/puredarwin/src/Kernel/xnu/EXTERNAL_HEADERS" ]; then

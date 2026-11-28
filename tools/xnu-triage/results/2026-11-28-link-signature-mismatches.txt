@@ -1,0 +1,15 @@
+wasm-ld: warning: function signature mismatch: throttle_lowpri_io
+>>> defined as (i32) -> void in /tmp/tobj3/obj/osfmk__vm__vm_fault.c.o
+>>> defined as (i32) -> i32 in /tmp/tobj3/obj/bsd__miscfs__specfs__spec_vnops.c.o
+--
+wasm-ld: warning: function signature mismatch: vnode_put
+>>> defined as (i64) -> void in /tmp/tobj3/obj/osfmk__vm__vm_compressor_backing_store.c.o
+>>> defined as (i64) -> i32 in /tmp/tobj3/obj/bsd__vfs__vfs_subr.c.o
+--
+wasm-ld: warning: function signature mismatch: vector_upl_set_iostate
+>>> defined as (i64, i64, i64, i32) -> void in /tmp/tobj3/obj/bsd__vfs__vfs_cluster.c.o
+>>> defined as (i64, i64, i32, i32) -> void in /tmp/tobj3/obj/osfmk__vm__vm_pageout.c.o
+--
+wasm-ld: warning: function signature mismatch: proc_selfcsflags
+>>> defined as () -> i32 in /tmp/tobj3/obj/osfmk__vm__vm_map.c.o
+>>> defined as () -> i64 in /tmp/tobj3/obj/bsd__kern__kern_proc.c.o

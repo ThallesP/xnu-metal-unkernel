@@ -118,9 +118,28 @@ Results (`tools/xnu-triage/results/2026-11-28-full.json`):
   probes -> no-ops, speculation guards in C; 0002: skywalk NEON copies ->
   generic C). `-fblocks` is required.
 - Static counts for scale: ARM MD code ~120k lines vs ~1.54M MI.
-- IN PROGRESS at time of writing: real wasm64 object generation (`--obj`,
-  -O1) for the 829 files, to catch codegen-only problems. Check
-  /tmp/tobj or rerun: `tri3.py --only-wasm --obj --extra-flags=-O1 OUT $(files)`.
+- Later the same afternoon (v4, after fixing generation gaps: two MIG
+  flavours, per-component option headers, version.h, <san/...> remaps,
+  libdispatch's firehose header): **868/876 compile for arm64, 864 of those
+  for wasm64.** The 8 arm64 failures are holes in Apple's source drop
+  (kern_stackshot's kdp_esync_find_owner, kperf's struct kpcdata, kdp_core's
+  SPTMArgs, ...), not setup problems.
+- **Real wasm64 objects** (`--obj --extra-flags=-O1`): codegen-only problems
+  were static_if (asm goto + patch sections), current_thread (mrs TPIDR_EL1),
+  OSMemoryBarrier/dmb, os_atomic dependency asm, flowhash ror, and
+  __builtin_return_address (none on non-Emscripten wasm). Fixed in
+  patches/xnu/0003 + wasm_compat.h; **every machine-independent file now
+  produces a wasm64 object** (plus 47 of 49 generated MIG/syscall sources).
+- **Trial link** (`tools/xnu-link/link.sh`, wasm-ld -mwasm64): 826 objects
+  link with 838 undefined symbols and 4 signature mismatches
+  (results/2026-11-28-link-*.{json,txt}). Of the undefined: ~517 are what
+  osfmk/arm64, osfmk/arm and pexpert/arm provide today (the machine layer to
+  write), ~135 IOKit/libkern C++ (not compiled yet), ~112 not in the
+  open-source tree (corecrypto, libfirehose's buffer code, compiler-rt
+  128-bit helpers like __multi3, PE_state...), the rest kdp/stackshot pieces
+  from the 8 failing files. The 4 mismatches are XNU prototype bugs that
+  arm64 tolerates and wasm traps on (vnode_put, throttle_lowpri_io,
+  vector_upl_set_iostate, proc_selfcsflags): fix the declarations.
 Findings worth knowing:
 - XNU ships an official "kernel as a user-space library" build
   (`tests/unit`, `RC_ProjectName=xnu_libraries`, `__BUILDING_XNU_LIBRARY__`)
@@ -150,15 +169,18 @@ memory64 limit is 16 GiB (unverified here). Test in Node >= 24 / Chrome.
 
 ## Next steps (in order)
 
-1. Finish/inspect the wasm64 object build; fix codegen-only issues.
-2. Close the 44 arm64 generation gaps (MIG variants, newvers version.h,
-   bpfilter.h) so the whole config compiles.
-3. `osfmk/wasm` machine layer, starting from `tests/unit/mocks` (fibers ->
+1. Compile IOKit + libkern C++ for wasm64 (tri3.py needs a C++ mode:
+   -std=gnu++2b -fno-exceptions -fno-rtti -fsized-deallocation instead of
+   Apple's -fapple-kext) and re-link.
+2. Fix the 4 signature mismatches; provide compiler-rt builtins (__multi3,
+   __ashlti3, __lshrti3...) and stand-ins for libfirehose buffer functions.
+3. `osfmk/wasm` machine layer, driven by results/2026-11-28-link-undefined.json
+   (the ~517 arm64-layer symbols), starting from `tests/unit/mocks` (fibers ->
    JSPI stack switching) and the VMAPPLE board: machine_routines, thread
    state = kw_regs (+ PAC keys, tpidrro), pmap writing kwemu Sv48 tables for
    user space (kernel = flat wasm memory), rtclock (24 MHz like xnulinux),
-   one CPU. Then link: `wasm-ld` the 829 objects + MD layer, list undefined
-   symbols = the exact remaining MD surface.
+   one CPU, __xnu_wasm_current_thread / __xnu_wasm_trap / __xnu_wasm_rsr64
+   host hooks (port/include/wasm_compat.h).
 4. Wire XNU's trap path to the kwemu harness model: kw_run -> SYSCALL
    (x16 < 0 Mach trap, > 0 BSD), FAULT -> vm_fault, commpage.
 5. Darwin drivers as kexts over JS host devices (block/OPFS, framebuffer,
@@ -178,4 +200,5 @@ memory64 limit is 16 GiB (unverified here). Test in Node >= 24 / Chrome.
 
 - 2026-11-28 (Claude, cloud session): spikes 1-3; repo created.
 - 2026-11-28 afternoon (same session): XNU-on-Linux generators, full-kernel
-  triage (829/832), wasm patches 0001-0002, Darwin Mach-O loader + test.
+  triage (868 arm64 / 864 wasm64), wasm patches 0001-0003, real wasm64
+  objects for all MI code, trial link (838 undefined), Darwin Mach-O loader.

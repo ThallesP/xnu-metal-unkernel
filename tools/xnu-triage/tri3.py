@@ -103,6 +103,9 @@ def split(f):
 def cmd(f, t):
     comp, path = split(f)
     per = PER_OBJ.get((comp, os.path.basename(f)[:-2]), [])
+    msrc = os.path.join(GEN, 'mig', 'src') + os.sep
+    if path.startswith(msrc):  # MIG sources include their headers as "x.h"
+        per = per + ['-iquote', os.path.join(GEN, 'mig', 'internal', os.path.dirname(path[len(msrc):]))]
     mode = ['-c', '-o', os.path.join(OUT, 'obj', f.replace(':', '__').replace('/', '__') + '.o')] if (a.obj and t == 'wasm64') else ['-fsyntax-only']
     return CC + mode + ['-include', TOOLCHAIN_COMPAT] + common + T[t] + defines + comp_flags.get(comp, []) + per + ['-I' + os.path.join(GEN, 'options', comp)] + mig_inc(comp) + inc + ['-I' + os.path.join(X, comp)] + ([f'-I{X}/osfmk/libsa'] if comp == 'osfmk' else []) + [path]
 
