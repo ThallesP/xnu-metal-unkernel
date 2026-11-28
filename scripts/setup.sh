@@ -1,0 +1,45 @@
+#!/bin/bash
+# Fetch pinned upstreams, apply our kwemu patches, build kwemu, run the A64 tests.
+# Linux x86_64 or arm64; needs git, python3, clang (for tools/xnu-triage), node.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+W=${W:-$ROOT/work}
+UNKERNEL_REV=c4a2fb0fa97190beef4cc0d6d470744658f125ec   # pithings/unkernel, 2026-11-28
+XNU_REV=f6217f891ac0bb64f3d375211650a4c1ff8ca1ea        # apple-oss-distributions/xnu, xnu-12377.1.9
+XNULINUX_REV=b180a6a425fb8b67f1a064deadeda5df897bc74c   # AFK-surf/xnulinux
+mkdir -p "$W"
+
+fetch() { # url dir rev
+  if [ ! -d "$2/.git" ]; then git init -q "$2" && git -C "$2" remote add origin "$1"; fi
+  git -C "$2" fetch -q --depth 1 origin "$3" && git -C "$2" checkout -q --force FETCH_HEAD
+}
+fetch https://github.com/pithings/unkernel "$W/unkernel" $UNKERNEL_REV
+fetch https://github.com/apple-oss-distributions/xnu "$W/xnu" $XNU_REV
+fetch https://github.com/AFK-surf/xnulinux "$W/xnulinux" $XNULINUX_REV
+
+# zig 0.16 (ziglang.org is often unreachable from sandboxes; PyPI has it)
+if ! command -v zig >/dev/null || [ "$(zig version)" != 0.16.0 ]; then
+  python3 -m venv "$W/zigenv" && "$W/zigenv/bin/pip" install -q ziglang==0.16.0
+  ZIG="$("$W/zigenv/bin/python" -c 'import ziglang,os;print(os.path.dirname(ziglang.__file__))')/zig"
+  mkdir -p "$W/bin" && ln -sf "$ZIG" "$W/bin/zig"; export PATH="$W/bin:$PATH"
+fi
+
+cd "$W/unkernel"
+git checkout -q --force . && git clean -qfd src include test
+for p in "$ROOT"/patches/kwemu/*.patch; do git apply "$p"; done
+# ReleaseFast: the upstream harness reads undefined memory in Debug/ReleaseSafe (0xaa fill)
+zig build -Doptimize=ReleaseFast
+
+H=$W/unkernel/zig-out/bin/kwemu-harness
+for t in pactest fnbench; do
+  zig cc -target aarch64-linux-musl -mcpu=generic+v8_3a -mbranch-protection=pac-ret+b-key -static -O2 \
+    "$ROOT/tests/a64/$t.c" -o "$W/$t.elf"
+done
+cp "$W/pactest.elf" zig-out/guest/a64/pactest.elf
+for m in "" "--ref" "--lockstep 7"; do echo "== pactest $m"; $H $m "$W/pactest.elf"; done
+echo "== forged call (must fault)"; $H "$W/pactest.elf" forge || echo "faulted as expected (exit $?)"
+for g in hello inttest simdmovetest cryptotest atomictest lsetest simdtest fptest simdfptest; do
+  a=""; [ $g = hello ] && a="x y"
+  $H zig-out/guest/a64/$g.elf $a >/dev/null 2>&1 || s=$?; echo "upstream guest $g: exit ${s:-0}"; unset s
+done
+echo "setup ok. JIT tests need Node >= 24 (table64/memory64): node test/a64-test.mjs zig-out"
