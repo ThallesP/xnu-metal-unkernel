@@ -1,7 +1,7 @@
 From e0085c1be0ca03bcc1a3642fdc7864a89f5bda65 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 13:32:16 -0800
-Subject: [PATCH 5/8] wasm: debugger trap as a host call; no DIT instruction
+Subject: [PATCH 5/9] wasm: debugger trap as a host call; no DIT instruction
  bytes
 
 ---

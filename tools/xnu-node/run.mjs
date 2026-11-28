@@ -39,6 +39,10 @@ const host = {
   },
   abstime() { return BigInt(Math.floor(now24MHz())); },  // 24 MHz
   console_read() { return -1; },
+  random_bytes(buf, len) { crypto.getRandomValues(new Uint8Array(mem.buffer, Number(buf), Number(len))); },
+  // user address spaces: the CPU emulator's page-table root and TLB (kwemu, later)
+  user_set_root(root) { if (process.env.XNU_TRACE_MMU) console.log(`[mmu] root 0x${root.toString(16)}`); },
+  user_tlb_flush(root, s, e) { if (process.env.XNU_TRACE_MMU) console.log(`[mmu] flush 0x${root.toString(16)} [0x${s.toString(16)}, 0x${e.toString(16)})`); },
   // TLB maintenance (arm64/tlb.h): nothing to do until user pmaps exist in kwemu
   tlbi(opPtr, operand) { if (process.env.XNU_TRACE_TLBI) console.log(`[tlbi] ${cstr(opPtr)} 0x${BigInt.asUintN(64, operand).toString(16)}`); },
   backtrace() {

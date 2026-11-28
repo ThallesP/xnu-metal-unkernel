@@ -65,8 +65,3 @@ ml_panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args,
 	}
 }
 
-/* pexpert's hook for a platform panic handler: none */
-void
-PE_panic_hook(__unused const char *str)
-{
-}

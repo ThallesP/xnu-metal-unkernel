@@ -20,12 +20,20 @@
 #include <pexpert/arm64/boot.h>
 #include <pexpert/device_tree.h>
 #include <stdarg.h>
+#include <console/serial_protos.h>
 
 extern int vsnprintf(char *, size_t, const char *, va_list) __printflike(3, 0);
 extern void *xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint32_t *len_out);
 extern void kernel_startup_bootstrap(void);
 extern void cpu_bootstrap(void);
 extern boot_args *BootArgs;
+extern unsigned int serialmode;
+extern unsigned long __stack_chk_guard;
+extern void cpu_machine_idle_init(boolean_t from_boot);
+extern void cpu_timebase_init(boolean_t from_boot);
+extern bool serial_console_enabled;
+extern void PE_init_cpu(void);
+extern void fiq_context_init(boolean_t enable_fiq);
 extern boot_args const_boot_args;
 
 __attribute__((import_module("xnu_host"), import_name("console_write")))
@@ -89,7 +97,8 @@ __attribute__((used, visibility("default")))
 uint64_t xnu_wasm_dram_size = 512ULL << 20;
 
 __attribute__((used, visibility("default")))
-char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v debug=0x8 -enable_kprintf_spam";
+/* vm_compression_limit: the compressor reserves 16x DRAM of kernel VA by default */
+char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v debug=0x8 -enable_kprintf_spam vm_compression_limit=16384";
 
 static uint64_t
 wasm_dram_setup(uint64_t *base_out)
@@ -169,7 +178,39 @@ xnu_wasm_start(void)
 	cpu_init();
 	processor_bootstrap();
 
-	/* TODO: arm_vm_init() -> wasm pmap bootstrap (docs/machine-layer.md) */
-	panic("xnu-wasm: boot reached arm_vm_init()");
+	{
+		extern void wasm_vm_init(uint64_t memory_limit, boot_args *args);
+		unsigned int maxmem;
+		uint64_t xmaxmem = PE_parse_boot_argn("maxmem", &maxmem, sizeof(maxmem)) ? (uint64_t)maxmem << 20 : 0;
+		wasm_vm_init(xmaxmem, args);            /* arm_vm_init(): globals + pmap bootstrap */
+	}
+
+	const unsigned int serial_exists = serial_init();
+	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
+	kprintf("kprintf initialized\n");
+
+	serialmode = 0;
+	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
+		kprintf("Serial mode specified: %08X\n", serialmode);
+	}
+	if ((serialmode & SERIALMODE_OUTPUT) && serial_exists) {
+		serial_console_enabled = true;
+	}
+	PE_create_console();
+	PE_init_printf(FALSE);
+
+	cpu_machine_idle_init(TRUE);
+	PE_init_platform(TRUE, &BootCpuData);
+	cpu_timebase_init(TRUE);
+	PE_init_cpu();
+	fiq_context_init(TRUE);
+
+	/* also seeds the early DRBG (early_random_init) */
+	__stack_chk_guard = (unsigned long)early_random();
+	__stack_chk_guard &= ~(0xFFULL << 8);
+
+	xnu_wasm_log("xnu-wasm: machine_startup\n");
+	machine_startup(args);
+	/* NOTREACHED: kernel_bootstrap() switches to the first thread */
 	return 0;
 }

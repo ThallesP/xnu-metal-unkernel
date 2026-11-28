@@ -183,8 +183,61 @@ Findings worth knowing:
 Node 22 here lacks the JS API (`address: "i64"`). Browsers: Chrome's
 memory64 limit is 16 GiB (unverified here). Test in Node >= 24 / Chrome.
 
+### 6. The machine layer and boot in Node: IN PROGRESS (2026-11-28 evening)
+How to run it (after scripts/setup.sh + scripts/xnu-prepare.sh):
+- Objects: `. tools/env.sh; python3 tools/xnu-triage/tri3.py --jobs 2
+  --only-wasm --obj --extra-flags=-O1 OUT <sources>` with **system clang 18**
+  (`XNU_CC=clang`, set by tools/env.sh). LLVM 19+ emits a 64-bit function
+  table for wasm64 and Node 22 can't load it (newer Node was not installable
+  here); `tools/xnu-link/table32.py` rewrites the linked module's table
+  section anyway. The source list used is the MI objects list from the
+  triage (`/tmp/objsrc2.txt` in the session: every MI C/C++ file + generated
+  MIG/syscall sources); ~5 min on 2 cores. Copy an earlier OUT/stubs (header
+  stubs/forwards) into a new OUT first; tri3 re-points forwards at XNU_SRC.
+- Then `bash tools/xnu-node/boot-iter.sh CFG OBJDIR OUT` (~3 s): compiles
+  `port/osfmk-wasm/*.c` + `port/reuse.txt`, links with generated trap stubs
+  (tools/xnu-link/stub_link.sh: one complete wasm64 module), runs
+  `tools/xnu-node/run.mjs --boot`, which calls `xnu_wasm_start()` and prints
+  the first unimplemented stub, panic (with wasm backtrace) or trap.
+- **Reuse first**: `port/reuse.txt` compiles ~32 Apple arm/arm64/pexpert C
+  files as-is (cpu.c, machine_routines*.c, sleh.c, status.c, copyio.c,
+  bsd_arm64.c, pe_*.c, hwtrace.c, lowmem_vectors.c ...). Their hardware
+  accesses are modelled by the host: system registers
+  (tools/xnu-node/sysregs.mjs), TLB ops (`xnu_host.tlbi`), console,
+  entropy. patches/xnu 0006-0008 make them build (MRS/MSR -> host, tlb.h,
+  serial console, fatal traps), tools/xnu-port/asm_sysreg.py rewrites simple
+  mrs/msr asm.
+- `port/osfmk-wasm/`: wasm_init.c (= arm_init, step for step), wasm_dt.c
+  (generated device tree: /chosen with dram-base/size, random-seed, asmb;
+  /cpus/cpu0), wasm_vm_init.c (= arm_vm_init: globals only), wasm_pmap.c
+  (see docs/machine-layer.md "Memory": phys == linear address, kernel pmap
+  without MMU where a page *moves* to the kernel VA it is mapped at and back,
+  user pmaps in kwemu's Sv48 format, pv lists, commpages), wasm_trap.c
+  (asserts/panics print with a wasm backtrace), wasm_rtclock.c,
+  wasm_builtins.c (__multi3 & co), wasm_string.c, wasm_static_if.c.
+- Kernel addresses are low on wasm (patches/xnu: VM_MIN_KERNEL_ADDRESS 16K,
+  VM_MAX 4G; smr_hash/zalloc top-bit assumptions off).
+- Boot progress: arm_init complete (device tree, topology, bootstrap
+  thread, TUNABLES/TIMEOUTS/LOCKS, timer_call_init, cpu_init,
+  processor_bootstrap, VM globals + pmap bootstrap, serial, **XNU's own
+  kprintf prints**, console, PE_init_platform, idle/timebase, early_random)
+  -> machine_startup -> kernel_bootstrap -> vm_mem_bootstrap:
+  vm_page_bootstrap, zone_bootstrap, vm_object_bootstrap ran; vm_map_init
+  hit a miscompile that turned out to be a missing XNU flag (below).
+- Lessons: XNU needs `-ftrivial-auto-var-init=zero` (CFLAGS_GEN):
+  zone_create_ext reads an out-parameter only written under KASAN; LLVM
+  deletes the stores of the uninitialized value (now in tri3). A wasm
+  indirect call traps on any type mismatch: STARTUP entries now record the
+  callee's shape (patches/xnu 0006); `printf` was declared `void` in
+  pexpert/protos.h. `csr_bootstrap` assumes iBoot always provides
+  /chosen/asmb (uninitialized DTEntry otherwise).
+
 ## Next steps (in order)
 
+0. (current) Continue boot-iter: vm_map_init -> kmem_init ->
+   STARTUP_SUB_KMEM/ZALLOC -> the rest of kernel_bootstrap (sched_init,
+   ipc, ...) -> first thread (`load_context`: needs the context-switch
+   design, JSPI, `pcb.c` replacement). Keep reusing arm64 C where it builds.
 1. Fix the 5 signature mismatches (XNU patch); provide compiler-rt builtins
    (__multi3, __ashlti3, __lshrti3...), corecrypto (reuse xnulinux's
    xnu-patches/corecrypto) and libfirehose buffer stand-ins.

@@ -48,11 +48,12 @@ bzero(void *dst, size_t n)
 	__builtin_memset(dst, 0, n);
 }
 
-void
+void *
 secure_memset(void *dst, int c, size_t n)
 {
 	volatile unsigned char *p = dst;
 	while (n--) {
 		*p++ = (unsigned char)c;
 	}
+	return dst;
 }

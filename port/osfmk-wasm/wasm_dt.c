@@ -21,6 +21,10 @@ static int dt_depth;
 
 static void dt_prop(const char *name, const void *value, uint32_t len);
 
+/* entropy from the host (crypto.getRandomValues in a browser) */
+__attribute__((import_module("xnu_host"), import_name("random_bytes")))
+extern void xnu_host_random_bytes(void *buf, unsigned long len);
+
 static void *
 dt_reserve(uint32_t n)
 {
@@ -120,6 +124,11 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint32_t *len_out)
 	dt_u32("debug-enabled", 1);
 	dt_str("firmware-version", "xnu-wasm");
 	dt_str("system-firmware-version", "xnu-wasm");
+	{
+		uint8_t seed[64];   /* PE_get_random_seed(): seeds early_random's DRBG */
+		xnu_host_random_bytes(seed, sizeof(seed));
+		dt_prop("random-seed", seed, sizeof(seed));
+	}
 	/*
 	 * Local boot policy, which csr_bootstrap() assumes iBoot always provides
 	 * (it reads lp-sip1 through an entry only set when /chosen/asmb exists).

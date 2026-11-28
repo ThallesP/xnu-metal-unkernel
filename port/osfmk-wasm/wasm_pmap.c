@@ -1,0 +1,1357 @@
+/*
+ * xnu-wasm machine layer: the physical map.
+ *
+ * Memory model (docs/machine-layer.md, "Memory"):
+ *
+ *  - A physical address is a wasm linear-memory address. DRAM is
+ *    [gPhysBase, avail_end); every page there has a vm_page.
+ *  - The kernel has no MMU. Below wasm_kva_base (image, DRAM) a kernel
+ *    address is its own physical address. Above it lies the kernel map's
+ *    dynamic range: wasm memory too, but what XNU maps there are DRAM pages.
+ *    Since the kernel can only reach a page's bytes at one address, a page
+ *    mapped into the kernel *moves*: pmap_enter() copies it from wherever it
+ *    lives (its "home") to the kernel VA, and pmap_remove() copies it back.
+ *    phystokv() follows the home, so physical access (bcopy_phys, copypv,
+ *    the VM's zero/copy page) always sees the live bytes.
+ *  - User address spaces are page tables in the CPU emulator's format
+ *    (kwemu: RISC-V Sv48 layout, 4 KiB granule, see unkernel's kw_emu.h);
+ *    a 16 KiB XNU page is 4 PTEs. PTEs hold the page's home, so a page that
+ *    is mapped by the kernel and a process at once is the same bytes for
+ *    both; when a home moves, the page's user PTEs are rewritten (pv list).
+ *
+ * Limits for now: a page cannot be mapped at two kernel VAs at once (panics),
+ * pmap_nest() (the shared region) is not implemented, ref/mod bits are
+ * conservative (mapped = referenced, writable mapping = modified).
+ */
+#include <kern/kern_types.h>
+#include <kern/ledger.h>
+#include <kern/locks.h>
+#include <kern/misc_protos.h>
+#include <kern/simple_lock.h>
+#include <kern/thread.h>
+#include <kern/zalloc.h>
+#include <kern/zalloc_internal.h>
+#include <mach/vm_param.h>
+#include <vm/pmap.h>
+#include <vm/vm_kern.h>
+#include <vm/vm_map.h>
+#include <vm/vm_object_internal.h>
+#include <vm/vm_page_internal.h>
+#include <arm/cpu_data_internal.h>
+#include <arm/pmap.h>
+#include <arm/pmap_public.h>
+#include <arm64/proc_reg.h>
+#include <machine/cpu_capabilities.h>
+#include <kern/task.h>
+#include <string.h>
+
+extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
+extern ledger_template_t task_ledger_template;
+
+/* the host forwards these to the CPU emulator (kw_flush_tlb_range / kw_set_pgd) */
+__attribute__((import_module("xnu_host"), import_name("user_tlb_flush")))
+extern void xnu_host_user_tlb_flush(uint64_t root, uint64_t start, uint64_t end);
+__attribute__((import_module("xnu_host"), import_name("user_set_root")))
+extern void xnu_host_user_set_root(uint64_t root);
+
+/* ---- globals the machine-independent VM and arm code expect ------------- */
+
+pmap_paddr_t avail_start;
+pmap_paddr_t avail_end;
+pmap_paddr_t vm_first_phys;
+pmap_paddr_t vm_last_phys;
+ppnum_t      pmap_first_pnum;
+
+struct pmap         kernel_pmap_store;
+const pmap_t        kernel_pmap = &kernel_pmap_store;
+struct vm_object    pmap_object_store;          /* kdp walks it; holds nothing here */
+
+uint64_t pmap_query_page_info_retries;
+uint32_t pmap_asid_flushes, pmap_asid_hits, pmap_asid_misses;
+uint64_t pmap_speculation_restrictions;
+
+/* ---- layout ------------------------------------------------------------- */
+
+static vm_offset_t wasm_kva_base;       /* start of the kernel map's dynamic range */
+static vm_offset_t wasm_kva_boot_end;   /* end of what was mapped there before kmem_init */
+static bool        wasm_kmem_up;
+static uint32_t   *wasm_kmap;           /* KVA page -> ppnum (0: none) */
+static unsigned    wasm_kmap_pages;
+
+struct wasm_pv {
+	struct wasm_pv *next;
+	pmap_t          pmap;
+	vm_map_offset_t va;
+};
+
+struct wasm_pgmeta {
+	vm_offset_t     home;   /* where the bytes are; 0: at the page's own address */
+	vm_offset_t     kva;    /* kernel mapping in the dynamic range, or 0 */
+	struct wasm_pv *pv;     /* user mappings */
+	uint32_t        refmod;
+	uint32_t        cacheattr;
+};
+
+static struct wasm_pgmeta *wasm_pg;    /* indexed by pn - wasm_pg_first */
+static ppnum_t wasm_pg_first, wasm_pg_count;
+
+static ZONE_DEFINE_TYPE(wasm_pv_zone, "pmap pv", struct wasm_pv, ZC_NOENCRYPT);
+static ZONE_DEFINE_TYPE(wasm_pmap_zone, "pmap", struct pmap, ZC_ZFREE_CLEARMEM);
+
+static SIMPLE_LOCK_DECLARE(wasm_pmap_lock, 0);
+#define PMAP_LOCK()   simple_lock(&wasm_pmap_lock, LCK_GRP_NULL)
+#define PMAP_UNLOCK() simple_unlock(&wasm_pmap_lock)
+
+static inline struct wasm_pgmeta *
+pgmeta(ppnum_t pn)
+{
+	if (pn - wasm_pg_first < wasm_pg_count) {
+		return &wasm_pg[pn - wasm_pg_first];
+	}
+	return NULL;
+}
+
+static inline vm_offset_t
+page_home(ppnum_t pn)
+{
+	struct wasm_pgmeta *m = pgmeta(pn);
+	return (m && m->home) ? m->home : (vm_offset_t)ptoa(pn);
+}
+
+/* Grow linear memory so [0, end) exists (the kernel map is sparse). */
+static void
+wasm_memory_cover(vm_offset_t end)
+{
+	vm_offset_t have = (vm_offset_t)__builtin_wasm_memory_size(0) << 16;
+	if (end <= have) {
+		return;
+	}
+	vm_offset_t want = (end + (64ULL << 20) - 1) & ~((64ULL << 20) - 1);   /* 64 MiB steps */
+	if (want > (vm_offset_t)VM_MAX_KERNEL_ADDRESS + 1) {
+		want = (vm_offset_t)VM_MAX_KERNEL_ADDRESS + 1;
+	}
+	if ((long)__builtin_wasm_memory_grow(0, (want - have) >> 16) < 0) {
+		panic("xnu-wasm: pmap: cannot grow linear memory to 0x%lx", want);
+	}
+}
+
+/* ---- bootstrap ---------------------------------------------------------- */
+
+static vm_offset_t
+boot_alloc(vm_offset_t *cursor, vm_size_t size)
+{
+	vm_offset_t p = round_page(*cursor);
+	*cursor = p + round_page(size);
+	bzero((void *)p, round_page(size));
+	return p;
+}
+
+void
+wasm_pmap_bootstrap(vm_offset_t free_start, vm_offset_t phys_end)
+{
+	vm_offset_t cursor = free_start;
+
+	simple_lock_init(&wasm_pmap_lock, 0);
+
+	wasm_kva_base = (phys_end + (64ULL << 20) - 1) & ~((64ULL << 20) - 1);
+	wasm_kmap_pages = (unsigned)(((vm_offset_t)VM_MAX_KERNEL_ADDRESS + 1 - wasm_kva_base) >> PAGE_SHIFT);
+	wasm_kmap = (uint32_t *)boot_alloc(&cursor, wasm_kmap_pages * sizeof(uint32_t));
+
+	wasm_pg_first = (ppnum_t)atop(gPhysBase);
+	wasm_pg_count = (ppnum_t)atop(phys_end - gPhysBase);
+	wasm_pg = (struct wasm_pgmeta *)boot_alloc(&cursor, wasm_pg_count * sizeof(struct wasm_pgmeta));
+
+	avail_start = round_page(cursor);
+	avail_end = trunc_page(phys_end);
+	vm_first_phys = gPhysBase;
+	vm_last_phys = avail_end;
+	pmap_first_pnum = (ppnum_t)atop(gPhysBase);
+
+	kernel_pmap_store.tte = NULL;
+	kernel_pmap_store.ttep = 0;
+	kernel_pmap_store.min = VM_MIN_KERNEL_ADDRESS;
+	kernel_pmap_store.max = VM_MAX_KERNEL_ADDRESS;
+	os_atomic_init(&kernel_pmap_store.ref_count, 1);
+	kernel_pmap_store.nested_pmap = NULL;
+	kernel_pmap_store.hw_asid = 0;
+	kernel_pmap_store.sw_asid = 0;
+	kernel_pmap_store.type = PMAP_TYPE_KERNEL;
+
+	xnu_wasm_log("xnu-wasm: pmap: %u managed pages, free [0x%llx, 0x%llx), kernel map dynamic range from 0x%lx\n",
+	    wasm_pg_count, (unsigned long long)avail_start, (unsigned long long)avail_end, wasm_kva_base);
+}
+
+void
+pmap_virtual_space(vm_offset_t *startp, vm_offset_t *endp)
+{
+	*startp = wasm_kva_base;
+	*endp = trunc_page((vm_offset_t)VM_MAX_KERNEL_ADDRESS);
+}
+
+/* Regions kmem_init() must reserve: the image + DRAM, and boot-time steals. */
+boolean_t
+pmap_virtual_region(unsigned int region_select, vm_map_offset_t *startp, vm_map_size_t *size)
+{
+	wasm_kmem_up = true;
+	switch (region_select) {
+	case 0:
+		*startp = VM_MIN_KERNEL_ADDRESS;
+		*size = wasm_kva_base - VM_MIN_KERNEL_ADDRESS;
+		return TRUE;
+	case 1:
+		if (wasm_kva_boot_end > wasm_kva_base) {
+			*startp = wasm_kva_base;
+			*size = round_page(wasm_kva_boot_end) - wasm_kva_base;
+			return TRUE;
+		}
+		return FALSE;
+	default:
+		return FALSE;
+	}
+}
+
+boolean_t
+pmap_next_page(ppnum_t *pnum)
+{
+	if (avail_start < avail_end) {
+		*pnum = (ppnum_t)atop(avail_start);
+		avail_start += PAGE_SIZE;
+		return TRUE;
+	}
+	return FALSE;
+}
+
+boolean_t
+pmap_next_page_hi(ppnum_t *pnum, __unused boolean_t might_free)
+{
+	return pmap_next_page(pnum);
+}
+
+uint_t
+pmap_free_pages(void)
+{
+	return (uint_t)atop(avail_end - avail_start);
+}
+
+uint_t
+pmap_free_pages_span(void)
+{
+	return (uint_t)atop(avail_end - gPhysBase);
+}
+
+boolean_t
+pmap_valid_page(ppnum_t pn)
+{
+	return pgmeta(pn) != NULL;
+}
+
+boolean_t
+pmap_valid_address(pmap_paddr_t addr)
+{
+	return pgmeta((ppnum_t)atop(addr)) != NULL;
+}
+
+boolean_t
+pmap_has_managed_page(ppnum_t first, ppnum_t last)
+{
+	return pgmeta(first) != NULL || pgmeta(last) != NULL ||
+	       (first < wasm_pg_first && last >= wasm_pg_first + wasm_pg_count);
+}
+
+boolean_t
+pmap_bootloader_page(__unused ppnum_t pn)
+{
+	return FALSE;
+}
+
+uint64_t
+pmap_release_pages_fast(void)
+{
+	return 0;
+}
+
+void
+pmap_init(void)
+{
+	xnu_wasm_log("xnu-wasm: pmap_init\n");
+}
+
+void
+pmap_cpu_data_init(void)
+{
+}
+
+void
+pmap_map_globals(void)
+{
+}
+
+/* ---- physical <-> kernel virtual ------------------------------------------ */
+
+vm_map_address_t
+phystokv(pmap_paddr_t pa)
+{
+	return page_home((ppnum_t)atop(pa)) | (pa & PAGE_MASK);
+}
+
+vm_map_address_t
+phystokv_range(pmap_paddr_t pa, vm_size_t *max_len)
+{
+	vm_size_t in_page = PAGE_SIZE - (pa & PAGE_MASK);
+	if (*max_len > in_page) {
+		*max_len = in_page;
+	}
+	return phystokv(pa);
+}
+
+pmap_paddr_t
+kvtophys(vm_offset_t va)
+{
+	if (va >= wasm_kva_base && va <= VM_MAX_KERNEL_ADDRESS) {
+		ppnum_t pn = wasm_kmap[(va - wasm_kva_base) >> PAGE_SHIFT];
+		return pn ? (ptoa(pn) | (va & PAGE_MASK)) : 0;
+	}
+	return va;
+}
+
+pmap_paddr_t
+kvtophys_nofail(vm_offset_t va)
+{
+	pmap_paddr_t pa = kvtophys(va);
+	if (pa == 0) {
+		panic("kvtophys_nofail(0x%lx): not mapped", va);
+	}
+	return pa;
+}
+
+vm_offset_t
+ml_static_vtop(vm_offset_t va)
+{
+	return va;
+}
+
+/* ---- user page tables (kwemu: Sv48 layout, 4 KiB granule) ------------------ */
+
+#define SV_V   0x01ULL
+#define SV_R   0x02ULL
+#define SV_W   0x04ULL
+#define SV_X   0x08ULL
+#define SV_U   0x10ULL
+#define SV_G   0x20ULL
+#define SV_A   0x40ULL
+#define SV_D   0x80ULL
+#define SV_PPN_SHIFT   10
+#define SV_SUBPAGES    (PAGE_SIZE >> 12)
+
+static inline uint64_t *
+sv_next(uint64_t pte)
+{
+	return (uint64_t *)(uintptr_t)((pte >> SV_PPN_SHIFT) << 12);
+}
+
+static inline uint64_t
+sv_make(uint64_t addr, uint64_t bits)
+{
+	return ((addr >> 12) << SV_PPN_SHIFT) | bits;
+}
+
+/* 4 KiB page-table pages, carved from 16 KiB vm_pages that the pmap keeps */
+static uint64_t *wasm_pt_free;
+
+static uint64_t *
+pt_alloc(void)
+{
+	if (wasm_pt_free == NULL) {
+		vm_page_t m;
+		while ((m = vm_page_grab()) == VM_PAGE_NULL) {
+			VM_PAGE_WAIT();
+		}
+		vm_page_lockspin_queues();
+		vm_page_wire(m, VM_KERN_MEMORY_PTE, TRUE);
+		vm_page_unlock_queues();
+		uint8_t *p = (uint8_t *)phystokv(ptoa(VM_PAGE_GET_PHYS_PAGE(m)));
+		for (unsigned i = 0; i < SV_SUBPAGES; i++) {
+			uint64_t *t = (uint64_t *)(void *)(p + (i << 12));
+			*t = (uint64_t)(uintptr_t)wasm_pt_free;
+			wasm_pt_free = t;
+		}
+	}
+	uint64_t *t = wasm_pt_free;
+	wasm_pt_free = (uint64_t *)(uintptr_t)*t;
+	bzero(t, 4096);
+	return t;
+}
+
+/* Leaf PTE for user va, allocating tables on the way if `alloc`. */
+static uint64_t *
+sv_walk(pmap_t pmap, vm_map_offset_t va, bool alloc)
+{
+	uint64_t *t = (uint64_t *)pmap->tte;
+	for (int level = 3; level > 0; level--) {
+		uint64_t *e = &t[(va >> (12 + 9 * level)) & 511];
+		if (!(*e & SV_V)) {
+			if (!alloc) {
+				return NULL;
+			}
+			PMAP_UNLOCK();
+			uint64_t *n = pt_alloc();
+			PMAP_LOCK();
+			if (!(*e & SV_V)) {
+				*e = sv_make((uint64_t)(uintptr_t)n, SV_V);
+			} else {
+				*n = (uint64_t)(uintptr_t)wasm_pt_free;   /* lost a race: give it back */
+				wasm_pt_free = n;
+			}
+		}
+		t = sv_next(*e);
+	}
+	return &t[(va >> 12) & 511];
+}
+
+static void
+user_flush(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e)
+{
+	xnu_host_user_tlb_flush((uint64_t)pmap->ttep, s, e);
+}
+
+static uint64_t
+sv_prot_bits(vm_prot_t prot)
+{
+	uint64_t b = SV_V | SV_U | SV_A;
+	if (prot & VM_PROT_READ) {
+		b |= SV_R;
+	}
+	if (prot & VM_PROT_WRITE) {
+		b |= SV_R | SV_W | SV_D;
+	}
+	if (prot & VM_PROT_EXECUTE) {
+		b |= SV_X;
+	}
+	return b;
+}
+
+static void
+user_write_ptes(pmap_t pmap, vm_map_offset_t va, vm_offset_t home, uint64_t bits)
+{
+	for (unsigned i = 0; i < SV_SUBPAGES; i++) {
+		uint64_t *pte = sv_walk(pmap, va + (i << 12), true);
+		*pte = sv_make(home + (i << 12), bits);
+	}
+}
+
+/* Point every user mapping of pn at its current home. */
+static void
+pv_retarget(ppnum_t pn)
+{
+	struct wasm_pgmeta *m = pgmeta(pn);
+	vm_offset_t home = page_home(pn);
+	for (struct wasm_pv *pv = m->pv; pv; pv = pv->next) {
+		for (unsigned i = 0; i < SV_SUBPAGES; i++) {
+			uint64_t *pte = sv_walk(pv->pmap, pv->va + (i << 12), false);
+			if (pte && (*pte & SV_V)) {
+				*pte = sv_make(home + (i << 12), *pte & 0x3ff);
+			}
+		}
+		user_flush(pv->pmap, pv->va, pv->va + PAGE_SIZE);
+	}
+}
+
+static void
+pv_add(ppnum_t pn, pmap_t pmap, vm_map_offset_t va)
+{
+	struct wasm_pgmeta *m = pgmeta(pn);
+	if (m == NULL) {
+		return;
+	}
+	PMAP_UNLOCK();
+	struct wasm_pv *pv = zalloc_flags(wasm_pv_zone, Z_WAITOK | Z_NOFAIL);
+	PMAP_LOCK();
+	pv->pmap = pmap;
+	pv->va = va;
+	pv->next = m->pv;
+	m->pv = pv;
+}
+
+static void
+pv_remove(ppnum_t pn, pmap_t pmap, vm_map_offset_t va)
+{
+	struct wasm_pgmeta *m = pgmeta(pn);
+	if (m == NULL) {
+		return;
+	}
+	for (struct wasm_pv **pp = &m->pv; *pp; pp = &(*pp)->next) {
+		if ((*pp)->pmap == pmap && (*pp)->va == va) {
+			struct wasm_pv *pv = *pp;
+			*pp = pv->next;
+			PMAP_UNLOCK();
+			zfree(wasm_pv_zone, pv);
+			PMAP_LOCK();
+			return;
+		}
+	}
+}
+
+/* physical page behind a linear address that a user PTE holds */
+static ppnum_t
+home_to_pn(vm_offset_t addr)
+{
+	return (ppnum_t)atop(kvtophys(addr));
+}
+
+static void
+user_remove_page(pmap_t pmap, vm_map_offset_t va)
+{
+	uint64_t *pte = sv_walk(pmap, va, false);
+	if (pte == NULL || !(*pte & SV_V)) {
+		return;
+	}
+	ppnum_t pn = home_to_pn((vm_offset_t)((*pte >> SV_PPN_SHIFT) << 12));
+	for (unsigned i = 0; i < SV_SUBPAGES; i++) {
+		uint64_t *p = sv_walk(pmap, va + (i << 12), false);
+		if (p) {
+			*p = 0;
+		}
+	}
+	pv_remove(pn, pmap, va);
+}
+
+/* ---- kernel mappings ------------------------------------------------------ */
+
+static void
+kernel_unmap_page(vm_offset_t va)
+{
+	uint32_t *slot = &wasm_kmap[(va - wasm_kva_base) >> PAGE_SHIFT];
+	ppnum_t pn = *slot;
+	if (pn == 0) {
+		return;
+	}
+	*slot = 0;
+	struct wasm_pgmeta *m = pgmeta(pn);
+	if (m && m->kva == va) {
+		/* the page goes home: its bytes back to its own address */
+		memmove((void *)ptoa(pn), (void *)va, PAGE_SIZE);
+		m->home = 0;
+		m->kva = 0;
+		pv_retarget(pn);
+	}
+}
+
+static kern_return_t
+kernel_enter(vm_offset_t va, ppnum_t pn)
+{
+	if (va < wasm_kva_base) {
+		/* static memory: a kernel address is its own physical address */
+		if (ptoa(pn) != va) {
+			panic("xnu-wasm: pmap_enter(kernel, 0x%lx, pn 0x%x): below the dynamic range, va != pa",
+			    va, pn);
+		}
+		return KERN_SUCCESS;
+	}
+	if (va > VM_MAX_KERNEL_ADDRESS) {
+		return KERN_INVALID_ADDRESS;
+	}
+	wasm_memory_cover(va + PAGE_SIZE);
+	if (!wasm_kmem_up && va + PAGE_SIZE > wasm_kva_boot_end) {
+		wasm_kva_boot_end = va + PAGE_SIZE;
+	}
+
+	uint32_t *slot = &wasm_kmap[(va - wasm_kva_base) >> PAGE_SHIFT];
+	if (*slot == pn) {
+		return KERN_SUCCESS;
+	}
+	kernel_unmap_page(va);
+
+	struct wasm_pgmeta *m = pgmeta(pn);
+	if (m == NULL) {
+		panic("xnu-wasm: pmap_enter(kernel, 0x%lx, pn 0x%x): unmanaged page in the dynamic range",
+		    va, pn);
+	}
+	if (m->kva) {
+		panic("xnu-wasm: pn 0x%x mapped at two kernel addresses (0x%lx, 0x%lx): no MMU to alias them",
+		    pn, m->kva, va);
+	}
+	memmove((void *)va, (void *)page_home(pn), PAGE_SIZE);
+	m->home = va;
+	m->kva = va;
+	*slot = pn;
+	pv_retarget(pn);
+	return KERN_SUCCESS;
+}
+
+/* ---- pmap objects ---------------------------------------------------------- */
+
+pmap_t
+pmap_create_options(ledger_t ledger, __unused vm_map_size_t size, unsigned int flags)
+{
+	pmap_t p = zalloc_flags(wasm_pmap_zone, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+	PMAP_LOCK();
+	uint64_t *root = NULL;
+	PMAP_UNLOCK();
+	root = pt_alloc();
+	p->tte = (tt_entry_t *)root;
+	p->ttep = (pmap_paddr_t)(uintptr_t)root;
+	p->min = MACH_VM_MIN_ADDRESS;
+	p->max = (flags & PMAP_CREATE_64BIT) ? MACH_VM_MAX_ADDRESS : VM_MAX_ADDRESS;
+	p->ledger = ledger;
+	if (ledger) {
+		ledger_reference(ledger);
+	}
+	os_atomic_init(&p->ref_count, 1);
+	p->type = PMAP_TYPE_USER;
+	return p;
+}
+
+void
+pmap_reference(pmap_t pmap)
+{
+	if (pmap != PMAP_NULL && pmap != kernel_pmap) {
+		os_atomic_inc(&pmap->ref_count, relaxed);
+	}
+}
+
+static void
+pt_free_tree(uint64_t *t, int level)
+{
+	if (level > 0) {
+		for (int i = 0; i < 512; i++) {
+			if (t[i] & SV_V) {
+				pt_free_tree(sv_next(t[i]), level - 1);
+			}
+		}
+	}
+	*t = (uint64_t)(uintptr_t)wasm_pt_free;
+	wasm_pt_free = t;
+}
+
+void
+pmap_destroy(pmap_t pmap)
+{
+	if (pmap == PMAP_NULL || pmap == kernel_pmap) {
+		return;
+	}
+	if (os_atomic_dec(&pmap->ref_count, relaxed) > 0) {
+		return;
+	}
+	pmap_remove(pmap, pmap->min, pmap->max);
+	PMAP_LOCK();
+	pt_free_tree((uint64_t *)pmap->tte, 3);
+	PMAP_UNLOCK();
+	if (pmap->ledger) {
+		ledger_dereference(pmap->ledger);
+	}
+	zfree(wasm_pmap_zone, pmap);
+}
+
+void
+pmap_require(__unused pmap_t pmap)
+{
+}
+
+void
+pmap_switch_user(thread_t th, vm_map_t map)
+{
+	pmap_t pmap = map->pmap;
+	(void)th;
+	if (pmap != kernel_pmap) {
+		xnu_host_user_set_root((uint64_t)pmap->ttep);
+	}
+}
+
+/* ---- enter / remove / protect ------------------------------------------- */
+
+kern_return_t
+pmap_enter_options_addr(pmap_t pmap, vm_map_offset_t v, pmap_paddr_t pa, vm_prot_t prot,
+    __unused vm_prot_t fault_type, unsigned int flags, __unused boolean_t wired,
+    __unused unsigned int options, __unused void *arg, __unused pmap_mapping_type_t mapping_type)
+{
+	ppnum_t pn = (ppnum_t)atop(pa);
+	kern_return_t kr = KERN_SUCCESS;
+
+	v = trunc_page(v);
+	PMAP_LOCK();
+	if (pmap == kernel_pmap) {
+		kr = kernel_enter((vm_offset_t)v, pn);
+	} else {
+		uint64_t *pte = sv_walk(pmap, v, true);
+		ppnum_t old = (*pte & SV_V) ? home_to_pn((vm_offset_t)((*pte >> SV_PPN_SHIFT) << 12)) : 0;
+		if (old != pn) {
+			if (old) {
+				user_remove_page(pmap, v);
+			}
+			pv_add(pn, pmap, v);
+		}
+		user_write_ptes(pmap, v, page_home(pn), sv_prot_bits(prot));
+		struct wasm_pgmeta *m = pgmeta(pn);
+		if (m) {
+			m->refmod |= VM_MEM_REFERENCED | ((prot & VM_PROT_WRITE) ? VM_MEM_MODIFIED : 0);
+		}
+		user_flush(pmap, v, v + PAGE_SIZE);
+	}
+	(void)flags;
+	PMAP_UNLOCK();
+	return kr;
+}
+
+kern_return_t
+pmap_enter_options(pmap_t pmap, vm_map_offset_t v, ppnum_t pn, vm_prot_t prot, vm_prot_t fault_type,
+    unsigned int flags, boolean_t wired, unsigned int options, void *arg, pmap_mapping_type_t mapping_type)
+{
+	return pmap_enter_options_addr(pmap, v, ptoa(pn), prot, fault_type, flags, wired, options, arg, mapping_type);
+}
+
+kern_return_t
+pmap_enter(pmap_t pmap, vm_map_offset_t v, ppnum_t pn, vm_prot_t prot, vm_prot_t fault_type,
+    unsigned int flags, boolean_t wired, pmap_mapping_type_t mapping_type)
+{
+	return pmap_enter_options_addr(pmap, v, ptoa(pn), prot, fault_type, flags, wired, 0, NULL, mapping_type);
+}
+
+void
+pmap_remove_options(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, __unused int options)
+{
+	s = trunc_page(s);
+	PMAP_LOCK();
+	if (pmap == kernel_pmap) {
+		if (s < wasm_kva_base) {
+			s = wasm_kva_base;
+		}
+		if (e > (vm_map_offset_t)VM_MAX_KERNEL_ADDRESS + 1) {
+			e = (vm_map_offset_t)VM_MAX_KERNEL_ADDRESS + 1;
+		}
+		for (vm_map_offset_t va = s; va < e; va += PAGE_SIZE) {
+			kernel_unmap_page((vm_offset_t)va);
+		}
+	} else {
+		for (vm_map_offset_t va = s; va < e; va += PAGE_SIZE) {
+			user_remove_page(pmap, va);
+		}
+		user_flush(pmap, s, e);
+	}
+	PMAP_UNLOCK();
+}
+
+void
+pmap_remove(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e)
+{
+	pmap_remove_options(pmap, s, e, 0);
+}
+
+void
+pmap_protect_options(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, vm_prot_t prot,
+    __unused unsigned int options, __unused void *arg)
+{
+	if (pmap == kernel_pmap) {
+		return;   /* no kernel protection without an MMU */
+	}
+	if ((prot & (VM_PROT_READ | VM_PROT_EXECUTE)) == 0) {
+		pmap_remove(pmap, s, e);
+		return;
+	}
+	PMAP_LOCK();
+	for (vm_map_offset_t va = trunc_page(s); va < e; va += 4096) {
+		uint64_t *pte = sv_walk(pmap, va, false);
+		if (pte && (*pte & SV_V)) {
+			uint64_t keep = *pte & ~(SV_W | SV_X | SV_D);
+			if ((prot & VM_PROT_WRITE) && (*pte & SV_W)) {
+				keep |= SV_W | SV_D;
+			}
+			if ((prot & VM_PROT_EXECUTE) && (*pte & SV_X)) {
+				keep |= SV_X;
+			}
+			*pte = keep;
+		}
+	}
+	user_flush(pmap, s, e);
+	PMAP_UNLOCK();
+}
+
+void
+pmap_protect(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, vm_prot_t prot)
+{
+	pmap_protect_options(pmap, s, e, prot, 0, NULL);
+}
+
+void
+pmap_page_protect_options(ppnum_t pn, vm_prot_t prot, __unused unsigned int options, __unused void *arg)
+{
+	struct wasm_pgmeta *m = pgmeta(pn);
+	if (m == NULL) {
+		return;
+	}
+	PMAP_LOCK();
+	if ((prot & (VM_PROT_READ | VM_PROT_EXECUTE)) == 0) {
+		while (m->pv) {
+			pmap_t p = m->pv->pmap;
+			vm_map_offset_t va = m->pv->va;
+			user_remove_page(p, va);
+			user_flush(p, va, va + PAGE_SIZE);
+		}
+		if (m->kva) {
+			kernel_unmap_page(m->kva);
+		}
+	} else if ((prot & VM_PROT_WRITE) == 0) {
+		for (struct wasm_pv *pv = m->pv; pv; pv = pv->next) {
+			for (unsigned i = 0; i < SV_SUBPAGES; i++) {
+				uint64_t *pte = sv_walk(pv->pmap, pv->va + (i << 12), false);
+				if (pte && (*pte & SV_V)) {
+					*pte &= ~(SV_W | SV_D);
+				}
+			}
+			user_flush(pv->pmap, pv->va, pv->va + PAGE_SIZE);
+		}
+	}
+	PMAP_UNLOCK();
+}
+
+void
+pmap_page_protect(ppnum_t pn, vm_prot_t prot)
+{
+	pmap_page_protect_options(pn, prot, 0, NULL);
+}
+
+unsigned int
+pmap_disconnect_options(ppnum_t pn, unsigned int options, void *arg)
+{
+	pmap_page_protect_options(pn, VM_PROT_NONE, options, arg);
+	return pmap_get_refmod(pn);
+}
+
+unsigned int
+pmap_disconnect(ppnum_t pn)
+{
+	return pmap_disconnect_options(pn, 0, NULL);
+}
+
+ppnum_t
+pmap_find_phys(pmap_t pmap, addr64_t va)
+{
+	if (pmap == kernel_pmap) {
+		return (ppnum_t)atop(kvtophys((vm_offset_t)va));
+	}
+	uint64_t *pte = sv_walk(pmap, va, false);
+	if (pte == NULL || !(*pte & SV_V)) {
+		return 0;
+	}
+	return home_to_pn((vm_offset_t)((*pte >> SV_PPN_SHIFT) << 12));
+}
+
+ppnum_t
+pmap_find_phys_nofault(pmap_t pmap, addr64_t va)
+{
+	return pmap_find_phys(pmap, va);
+}
+
+void
+pmap_change_wiring(__unused pmap_t pmap, __unused vm_map_offset_t va, __unused boolean_t wired)
+{
+}
+
+mach_vm_size_t
+pmap_query_resident(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, mach_vm_size_t *compressed_bytes_p)
+{
+	mach_vm_size_t n = 0;
+	if (compressed_bytes_p) {
+		*compressed_bytes_p = 0;
+	}
+	for (vm_map_offset_t va = trunc_page(s); va < e; va += PAGE_SIZE) {
+		if (pmap_find_phys(pmap, va)) {
+			n += PAGE_SIZE;
+		}
+	}
+	return n;
+}
+
+kern_return_t
+pmap_query_page_info(pmap_t pmap, vm_map_offset_t va, int *disp)
+{
+	*disp = pmap_find_phys(pmap, va) ? PMAP_QUERY_PAGE_PRESENT : 0;
+	return KERN_SUCCESS;
+}
+
+/* ---- physical page contents and attributes --------------------------------- */
+
+void
+pmap_zero_page(ppnum_t pn)
+{
+	bzero((void *)phystokv(ptoa(pn)), PAGE_SIZE);
+}
+
+void
+pmap_zero_page_with_options(ppnum_t pn, __unused int options)
+{
+	pmap_zero_page(pn);
+}
+
+void
+pmap_zero_part_page(ppnum_t pn, vm_offset_t offset, vm_size_t len)
+{
+	bzero((void *)(phystokv(ptoa(pn)) + offset), len);
+}
+
+void
+pmap_copy_page(ppnum_t src, ppnum_t dst, __unused int options)
+{
+	memmove((void *)phystokv(ptoa(dst)), (void *)phystokv(ptoa(src)), PAGE_SIZE);
+}
+
+void
+pmap_copy_part_page(ppnum_t src, vm_offset_t src_offset, ppnum_t dst, vm_offset_t dst_offset, vm_size_t len)
+{
+	memmove((void *)(phystokv(ptoa(dst)) + dst_offset), (void *)(phystokv(ptoa(src)) + src_offset), len);
+}
+
+unsigned int
+pmap_get_refmod(ppnum_t pn)
+{
+	struct wasm_pgmeta *m = pgmeta(pn);
+	return m ? (m->refmod & (VM_MEM_REFERENCED | VM_MEM_MODIFIED)) : 0;
+}
+
+void
+pmap_clear_refmod_options(ppnum_t pn, unsigned int mask, __unused unsigned int options, __unused void *arg)
+{
+	struct wasm_pgmeta *m = pgmeta(pn);
+	if (m) {
+		m->refmod &= ~mask;
+		/* still mapped writable somewhere: a write may come without a fault */
+		if ((mask & VM_MEM_MODIFIED) && m->kva) {
+			m->refmod |= VM_MEM_MODIFIED;
+		}
+	}
+}
+
+void
+pmap_clear_refmod(ppnum_t pn, unsigned int mask)
+{
+	pmap_clear_refmod_options(pn, mask, 0, NULL);
+}
+
+bool
+pmap_clear_refmod_range_options(__unused pmap_t pmap, __unused vm_map_address_t start, __unused vm_map_address_t end,
+    __unused unsigned int mask, __unused unsigned int options)
+{
+	return false;   /* caller falls back to per-page clears */
+}
+
+void
+pmap_clear_modify(ppnum_t pn)
+{
+	pmap_clear_refmod(pn, VM_MEM_MODIFIED);
+}
+
+void
+pmap_clear_reference(ppnum_t pn)
+{
+	pmap_clear_refmod(pn, VM_MEM_REFERENCED);
+}
+
+boolean_t
+pmap_is_modified(ppnum_t pn)
+{
+	return (pmap_get_refmod(pn) & VM_MEM_MODIFIED) != 0;
+}
+
+boolean_t
+pmap_is_referenced(ppnum_t pn)
+{
+	return (pmap_get_refmod(pn) & VM_MEM_REFERENCED) != 0;
+}
+
+void
+pmap_set_noencrypt(__unused ppnum_t pn)
+{
+}
+
+void
+pmap_clear_noencrypt(__unused ppnum_t pn)
+{
+}
+
+boolean_t
+pmap_is_noencrypt(__unused ppnum_t pn)
+{
+	return FALSE;
+}
+
+void
+pmap_lock_phys_page(__unused ppnum_t pn)
+{
+	PMAP_LOCK();
+}
+
+void
+pmap_unlock_phys_page(__unused ppnum_t pn)
+{
+	PMAP_UNLOCK();
+}
+
+unsigned int
+pmap_cache_attributes(ppnum_t pn)
+{
+	struct wasm_pgmeta *m = pgmeta(pn);
+	return m ? (m->cacheattr ? m->cacheattr : VM_WIMG_DEFAULT) : VM_WIMG_IO;
+}
+
+void
+pmap_set_cache_attributes(ppnum_t pn, unsigned int cacheattr)
+{
+	struct wasm_pgmeta *m = pgmeta(pn);
+	if (m) {
+		m->cacheattr = cacheattr;
+	}
+}
+
+void
+pmap_batch_set_cache_attributes(__unused const unified_page_list_t *list, __unused unsigned int cacheattr)
+{
+}
+
+kern_return_t
+pmap_attribute_cache_sync(__unused ppnum_t pn, __unused vm_size_t size,
+    __unused vm_machine_attribute_t attribute, __unused vm_machine_attribute_val_t *value)
+{
+	return KERN_SUCCESS;
+}
+
+void
+pmap_sync_page_data_phys(__unused ppnum_t pn)
+{
+}
+
+void
+pmap_sync_page_attributes_phys(__unused ppnum_t pn)
+{
+}
+
+void
+pmap_recycle_page(__unused ppnum_t pn)
+{
+}
+
+bool
+pmap_is_page_restricted(__unused ppnum_t pn)
+{
+	return false;
+}
+
+/* the compressor works on pages through their kernel address */
+void *
+pmap_map_compressor_page(ppnum_t pn)
+{
+	return (void *)phystokv(ptoa(pn));
+}
+
+void
+pmap_unmap_compressor_page(__unused ppnum_t pn, __unused void *kva)
+{
+}
+
+/* ---- kernel block mappings (device memory, boot-time ranges) ---------------- */
+
+vm_map_address_t
+pmap_map(vm_map_address_t va, vm_offset_t sa, vm_offset_t ea, vm_prot_t prot, __unused unsigned int flags)
+{
+	for (vm_offset_t pa = sa; pa < ea; pa += PAGE_SIZE, va += PAGE_SIZE) {
+		pmap_enter(kernel_pmap, va, (ppnum_t)atop(pa), prot, VM_PROT_NONE, 0, TRUE, PMAP_MAPPING_TYPE_INFER);
+	}
+	return va;
+}
+
+vm_map_address_t
+pmap_map_bd_with_options(__unused vm_map_address_t va, vm_offset_t sa, __unused vm_offset_t ea,
+    __unused vm_prot_t prot, __unused int32_t options)
+{
+	/* "device" memory has no MMIO behind it here: hand back the physical address */
+	return sa;
+}
+
+vm_map_address_t
+pmap_map_bd(vm_map_address_t va, vm_offset_t sa, vm_offset_t ea, vm_prot_t prot)
+{
+	return pmap_map_bd_with_options(va, sa, ea, prot, 0);
+}
+
+vm_map_address_t
+pmap_map_high_window_bd(vm_offset_t pa, __unused vm_size_t len, __unused vm_prot_t prot)
+{
+	return pa;
+}
+
+kern_return_t
+pmap_map_block_addr(pmap_t pmap, addr64_t va, pmap_paddr_t pa, uint32_t size, vm_prot_t prot,
+    __unused int attr, __unused unsigned int flags)
+{
+	for (uint32_t i = 0; i < size; i++) {
+		kern_return_t kr = pmap_enter_options_addr(pmap, va + ptoa(i), pa + ptoa(i), prot, VM_PROT_NONE,
+		    0, TRUE, 0, NULL, PMAP_MAPPING_TYPE_INFER);
+		if (kr != KERN_SUCCESS) {
+			return kr;
+		}
+	}
+	return KERN_SUCCESS;
+}
+
+kern_return_t
+pmap_map_block(pmap_t pmap, addr64_t va, ppnum_t pa, uint32_t size, vm_prot_t prot, int attr, unsigned int flags)
+{
+	return pmap_map_block_addr(pmap, va, ptoa(pa), size, prot, attr, flags);
+}
+
+/* ---- address-space policy ------------------------------------------------- */
+
+vm_map_offset_t
+pmap_max_offset(boolean_t is64, __unused unsigned int option)
+{
+	return is64 ? (vm_map_offset_t)MACH_VM_MAX_ADDRESS : (vm_map_offset_t)VM_MAX_ADDRESS;
+}
+
+uint32_t
+pmap_user_va_bits(__unused pmap_t pmap)
+{
+	return 48;   /* kwemu: user virtual addresses below 2^48 */
+}
+
+uint32_t
+pmap_kernel_va_bits(void)
+{
+	return VM_KERNEL_POINTER_SIGNIFICANT_BITS;
+}
+
+uint64_t
+pmap_shared_region_size_min(__unused pmap_t pmap)
+{
+	return 0x0000000002000000ULL;   /* arm64's twig size; the shared region is aligned to it */
+}
+
+boolean_t
+pmap_adjust_unnest_parameters(__unused pmap_t p, __unused vm_map_offset_t *s, __unused vm_map_offset_t *e)
+{
+	return FALSE;
+}
+
+void
+pmap_advise_pagezero_range(__unused pmap_t p, __unused uint64_t a)
+{
+}
+
+kern_return_t
+pmap_nest(pmap_t grand, pmap_t subord, addr64_t vstart, uint64_t size)
+{
+	/* TODO: share page-table pages for the shared region (docs/machine-layer.md) */
+	xnu_wasm_log("xnu-wasm: pmap_nest(%p, %p, 0x%llx, 0x%llx) not implemented\n",
+	    grand, subord, (unsigned long long)vstart, (unsigned long long)size);
+	return KERN_SUCCESS;
+}
+
+kern_return_t
+pmap_unnest_options(__unused pmap_t grand, __unused addr64_t vaddr, __unused uint64_t size, __unused unsigned int option)
+{
+	return KERN_SUCCESS;
+}
+
+kern_return_t
+pmap_unnest(pmap_t grand, addr64_t vaddr, uint64_t size)
+{
+	return pmap_unnest_options(grand, vaddr, size, 0);
+}
+
+kern_return_t
+pmap_fork_nest(__unused pmap_t old_pmap, __unused pmap_t new_pmap)
+{
+	return KERN_SUCCESS;
+}
+
+void
+pmap_set_nested(__unused pmap_t pmap)
+{
+}
+
+void
+pmap_set_shared_region(__unused pmap_t grand, __unused pmap_t subord, __unused addr64_t vstart, __unused uint64_t size)
+{
+}
+
+void
+pmap_trim(__unused pmap_t grand, __unused pmap_t subord, __unused addr64_t vstart, __unused uint64_t size)
+{
+}
+
+void
+pmap_disable_NX(__unused pmap_t pmap)
+{
+}
+
+boolean_t
+pmap_enforces_execute_only(__unused pmap_t pmap)
+{
+	return FALSE;
+}
+
+bool
+pmap_has_prot_policy(__unused pmap_t pmap, __unused bool translated_allow_execute, __unused vm_prot_t prot)
+{
+	return false;
+}
+
+bool
+pmap_is_exotic(__unused pmap_t pmap)
+{
+	return false;
+}
+
+void
+pmap_set_process(__unused pmap_t pmap, __unused int pid, __unused char *procname)
+{
+}
+
+void
+pmap_set_jit_entitled(__unused pmap_t pmap)
+{
+}
+
+bool
+pmap_get_jit_entitled(__unused pmap_t pmap)
+{
+	return false;
+}
+
+void
+pmap_set_tpro(__unused pmap_t pmap)
+{
+}
+
+bool
+pmap_get_tpro(__unused pmap_t pmap)
+{
+	return false;
+}
+
+void
+pmap_set_vm_map_cs_enforced(__unused pmap_t pmap, __unused bool new_value)
+{
+}
+
+bool
+pmap_get_vm_map_cs_enforced(__unused pmap_t pmap)
+{
+	return false;
+}
+
+bool
+pmap_in_ppl(void)
+{
+	return false;
+}
+
+void
+pmap_footprint_suspend(__unused vm_map_t map, __unused boolean_t suspend)
+{
+}
+
+void
+pmap_flush_context_init(pmap_flush_context *pfc)
+{
+	bzero(pfc, sizeof(*pfc));
+}
+
+void
+pmap_flush(__unused pmap_flush_context *pfc)
+{
+}
+
+kern_return_t
+pmap_dump_page_tables(__unused pmap_t pmap, __unused void *bufp, __unused void *buf_end,
+    __unused unsigned int level_mask, __unused size_t *bytes_copied)
+{
+	return KERN_NOT_SUPPORTED;
+}
+
+kern_return_t
+pmap_test_text_corruption(__unused pmap_paddr_t pa)
+{
+	return KERN_NOT_SUPPORTED;
+}
+
+/* ---- ledgers: XNU's own, no PPL copy ---------------------------------------- */
+
+ledger_t
+pmap_ledger_alloc(void)
+{
+	return ledger_instantiate(task_ledger_template, LEDGER_CREATE_ACTIVE_ENTRIES);
+}
+
+void
+pmap_ledger_free(ledger_t ledger)
+{
+	ledger_dereference(ledger);
+}
+
+void
+pmap_ledger_verify_size(__unused size_t size)
+{
+}
+
+/* ---- read-only zones: no MMU to make them read-only, so plain memory ---------- */
+
+void
+pmap_ro_zone_memcpy(__unused zone_id_t zid, vm_offset_t va, vm_offset_t offset, vm_offset_t new_data, vm_size_t new_data_size)
+{
+	memcpy((void *)(va + offset), (const void *)new_data, new_data_size);
+}
+
+void
+pmap_ro_zone_bzero(__unused zone_id_t zid, vm_offset_t va, vm_offset_t offset, vm_size_t size)
+{
+	bzero((void *)(va + offset), size);
+}
+
+uint64_t
+pmap_ro_zone_atomic_op(__unused zone_id_t zid, vm_offset_t va, vm_offset_t offset, uint32_t op, uint64_t value)
+{
+	return __zalloc_ro_mut_atomic(va + offset, (zro_atomic_op_t)op, value);
+}
+
+/* ---- commpages: kernel pages that each process maps --------------------------- */
+
+static vm_offset_t wasm_commpage_data, wasm_commpage_text, wasm_commpage_ro;
+/* arm64 picks a random page next to the others; one fixed slot between them */
+#define WASM_COMMPAGE_TEXT_USER  0x0000000FFFFF8000ULL
+
+void
+pmap_create_commpages(vm_map_address_t *kernel_data_addr, vm_map_address_t *kernel_text_addr,
+    vm_map_address_t *kernel_ro_data_addr, vm_map_address_t *user_text_addr)
+{
+	kmem_alloc(kernel_map, &wasm_commpage_data, PAGE_SIZE, KMA_NOFAIL | KMA_KOBJECT | KMA_ZERO | KMA_PERMANENT, VM_KERN_MEMORY_OSFMK);
+	kmem_alloc(kernel_map, &wasm_commpage_text, PAGE_SIZE, KMA_NOFAIL | KMA_KOBJECT | KMA_ZERO | KMA_PERMANENT, VM_KERN_MEMORY_OSFMK);
+	kmem_alloc(kernel_map, &wasm_commpage_ro, PAGE_SIZE, KMA_NOFAIL | KMA_KOBJECT | KMA_ZERO | KMA_PERMANENT, VM_KERN_MEMORY_OSFMK);
+	*kernel_data_addr = wasm_commpage_data;
+	*kernel_text_addr = wasm_commpage_text;
+	*kernel_ro_data_addr = wasm_commpage_ro;
+	*user_text_addr = WASM_COMMPAGE_TEXT_USER;
+}
+
+void
+pmap_insert_commpage(pmap_t pmap)
+{
+	/* the user PTEs point at the kernel copy: the kernel's updates are seen at once */
+	pmap_enter(pmap, _COMM_PAGE64_BASE_ADDRESS, (ppnum_t)atop(kvtophys(wasm_commpage_data)),
+	    VM_PROT_READ, VM_PROT_NONE, 0, TRUE, PMAP_MAPPING_TYPE_INFER);
+	pmap_enter(pmap, _COMM_PAGE64_RO_ADDRESS, (ppnum_t)atop(kvtophys(wasm_commpage_ro)),
+	    VM_PROT_READ, VM_PROT_NONE, 0, TRUE, PMAP_MAPPING_TYPE_INFER);
+	pmap_enter(pmap, WASM_COMMPAGE_TEXT_USER, (ppnum_t)atop(kvtophys(wasm_commpage_text)),
+	    VM_PROT_READ | VM_PROT_EXECUTE, VM_PROT_NONE, 0, TRUE, PMAP_MAPPING_TYPE_INFER);
+}
+
+/* ---- I/O ranges (none) ------------------------------------------------------- */
+
+struct pmap_io_range *
+pmap_find_io_attr(__unused pmap_paddr_t pa)
+{
+	return NULL;
+}
+
+unsigned int
+pmap_wcrt_on_non_dram_count_get(void)
+{
+	return 0;
+}

@@ -1,7 +1,7 @@
 From 17bd1d5533c31c8664e3836cde929525ac9ed1ec Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 14:03:58 -0800
-Subject: [PATCH 6/8] wasm: C symbol names for string routines; STARTUP entries
+Subject: [PATCH 6/9] wasm: C symbol names for string routines; STARTUP entries
  called through their real type
 
 - asm("_x") labels assume Mach-O's leading underscore; __XNU_ASM_SYM()

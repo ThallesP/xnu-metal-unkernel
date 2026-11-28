@@ -89,7 +89,11 @@ inc += ['-I' + os.path.join(X, d) for d in ('osfmk', 'bsd', 'libkern', 'iokit', 
 HERE = os.path.dirname(os.path.abspath(__file__))
 inc += ['-idirafter', os.path.join(HERE, '..', '..', 'port', 'include', 'apple-internal')]
 inc += sum((['-idirafter', d] for d in os.environ.get('XNU_EXTRA_INC', '').split(':') if d), [])
+# CFLAGS_GEN (makedefs/MakeInc.def) that change codegen: XNU relies on
+# -ftrivial-auto-var-init=zero (e.g. zone_create_ext reads an out-parameter
+# that is only written under KASAN; without it LLVM drops the stores)
 common = ['-ferror-limit=0', '-w', '-ffreestanding', '-nostdinc', '-std=gnu2x', '-fblocks', '-fno-builtin', '-fno-common',
+          '-ftrivial-auto-var-init=zero', '-fmerge-all-constants',
           '-include', 'meta_features.h'] + a.extra_flags.split()
 T = {'arm64': ['--target=arm64-apple-macos14', '-march=armv8.5a'],
      'wasm64': ['--target=wasm64-unknown-unknown', '-D__arm64__=1', '-D__LP64__=1', '-D__AARCH64EL__=1', '-D__APPLE__=1',
@@ -199,7 +203,7 @@ def errs(p):
 def both(f):
     ar = [] if a.only_wasm else errs(ensure(f))
     if os.environ.get('TRI_DEBUG') == 'cmd':
-        print(' '.join(cmd(f, 'wasm64')), file=sys.stderr)
+        print(json.dumps(cmd(f, 'wasm64')), file=sys.stderr)
     wp = subprocess.run(cmd(f, 'wasm64'), capture_output=True, text=True)
     if os.environ.get('TRI_DEBUG'):
         print(f, 'wasm rc', wp.returncode, wp.stderr[:600], file=sys.stderr)
