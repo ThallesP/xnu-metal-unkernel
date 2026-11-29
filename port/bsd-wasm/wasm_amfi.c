@@ -133,9 +133,15 @@ xnu_wasm_amfi_register(void)
 #define WASM_AMFI_DYLD_POLICY 90
 #define WASM_AMFI_DYLD_ALLOW_ALL 0x1ffULL   /* AMFI_DYLD_OUTPUT_ALLOW_* bits 0..8 (dyld DyldProcessConfig.cpp) */
 
+int wasm_mac_trace;
 static int
 wasm_amfi_syscall(struct proc *p __unused, int call, user_addr_t arg)
 {
+	if (wasm_mac_trace) {
+		char name[32];
+		proc_selfname(name, sizeof(name));
+		printf("xnu-wasm: %s: __mac_syscall(AMFI, %d)%s\n", name, call, call == WASM_AMFI_DYLD_POLICY ? "" : " -> ENOTSUP");
+	}
 	if (call == WASM_AMFI_DYLD_POLICY) {
 		struct { uint64_t in_flags; uint64_t out_ptr; } a;
 		int error = copyin(arg, &a, sizeof(a));
@@ -159,6 +165,7 @@ static mac_policy_handle_t wasm_amfi_handle;
 static void
 wasm_amfi_policy_register(void)
 {
+	PE_parse_boot_argn("wasm_mac_trace", &wasm_mac_trace, sizeof(wasm_mac_trace));
 	int error = mac_policy_register(&wasm_amfi_conf, &wasm_amfi_handle, NULL);
 	printf("xnu-wasm: interim AMFI policy registered (%d)\n", error);
 }

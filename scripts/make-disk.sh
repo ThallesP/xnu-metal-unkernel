@@ -72,6 +72,15 @@ done
 for p in LaunchDaemons LaunchAgents CoreServices Filesystems Sandbox Security Preferences UserEventPlugins Perl OpenSSL Displays OpenDirectory Keychains; do
 	copy "/System/Library/$p"
 done
+# and every small one (< 4 MiB each, ~60 MiB in all): daemons' plug-ins and
+# data, e.g. SystemConfiguration (configd's plug-ins: IPConfiguration's DHCP,
+# IPMonitor's DNS), xpc (launchd.plist), FeatureFlags, DirectoryServices
+for d in /System/Library/*/; do
+	d=${d%/}
+	[ -L "$d" ] && continue
+	kb=$(du -sk "$d" 2>/dev/null | cut -f1 || true)
+	if [ "${kb:-0}" -lt 4096 ] && [ ! -e "$MNT$d" ]; then copy "$d"; fi
+done
 # The local directory (users and groups) opendirectoryd serves: dslocal itself
 # is root-only, so rebuild its system part from what dscl shows any user:
 # root, daemon, nobody and the _ service accounts, their groups; no passwords,

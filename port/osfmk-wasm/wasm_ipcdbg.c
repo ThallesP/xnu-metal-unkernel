@@ -13,13 +13,14 @@ extern void proc_name(int pid, char *buf, int size);
 /* pid of the task holding the receive right of `name` (a send right in this
  * space), -1 if none or a kernel object; its name in buf */
 int
-xnu_wasm_port_receiver(mach_port_name_t name, char *buf, int size)
+xnu_wasm_port_receiver(mach_port_name_t name, char *buf, int size, mach_port_name_t *rname)
 {
 	ipc_space_t space = current_space();
 	ipc_port_t port = IP_NULL;
 	int pid = -1;
 
 	buf[0] = '\0';
+	*rname = 0;
 	if (!MACH_PORT_VALID(name)) {
 		return -1;
 	}
@@ -37,6 +38,9 @@ xnu_wasm_port_receiver(mach_port_name_t name, char *buf, int size)
 	}
 	ip_mq_lock(port);
 	pid = ipc_port_get_receiver_task_locked(port, NULL);
+	if (pid >= 0) {
+		*rname = ip_get_receiver_name(port);
+	}
 	if (pid < 0 && ip_active(port) && ip_in_space(port, ipc_space_kernel)) {
 		strlcpy(buf, "kernel", size);
 	}
