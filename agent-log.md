@@ -911,3 +911,23 @@ Crash causes still open (cli image, multi-user):
   Getting files out: `tar czf - X | base64` on the console, decode the
   run.mjs log (~20 KB/s); the guest's tracev3 store is readable with
   `strings` for %s arguments (the host's `log show` rejects the archive).
+- (~14:20) **XPC peers, membership, networksetup work in multi-user.**
+  - patch 0030: libxpc refused every new peer of a launchd service ("Bogus
+    check-in attempt. Ignoring.", opendirectoryd and others): it accepts
+    mach_port_is_connection_for_service only with 0 or KERN_INVALID_CAPABILITY,
+    and ours said KERN_NOT_SUPPORTED (no Sandbox kext = no message filter).
+    After it: `dsmemberutil getuuid -u 88` answers, `id _windowserver` lists
+    groups (TODO Blocker 2), `networksetup -listallhardwareports` lists en0.
+  - patch 0031: kalloc arrays from the VM decoded as zone arrays (bit 47 is a
+    kernel address's sign bit on arm64, clear here): count 0, and
+    ipc_entry_grow_table ran off the end of memory ("memory access out of
+    bounds" in ipc_space_rand_freelist) once a port table grew.
+  - patch 0032: compressor WKdm-only (hybrid fell to the missing LZ4).
+  - make-disk / web/multiuser-prep.sh: bundles' top-level symlinks
+    (Frameworks, Resources, ...) had become real directories: dlopen of
+    CoreServices.framework/Frameworks/FSEvents.framework/FSEvents failed,
+    cfprefsd called a NULL FSEventStreamCreate.
+  Still open in multi-user: DNS (scutil --dns empty, curl by name times out,
+  net tx 0: no DHCP yet), UserEventAgent x12, nehelper EXC_GUARD, mds/distnoted
+  brk, amfid, syspolicyd. Test files: work/mu-prep2.txt (prep incl. MDS files
+  and the relink), work/mu43.txt (probes).

@@ -1,0 +1,55 @@
+From 18f3634c0c1d03c9f713323cb5f2e7813b480e03 Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 14:19:36 -0500
+Subject: [PATCH 31/33] wasm: kalloc arrays from the VM carry their type bit
+
+Bit 47 marks VM-backed arrays; arm64 kernel addresses have it set, linear
+memory addresses do not, so large arrays decoded as zone ones with their
+page count read as bytes (ipc_entry_grow_table: count 0, the free list ran
+off the end of memory).
+---
+ osfmk/kern/kalloc.c | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/osfmk/kern/kalloc.c b/osfmk/kern/kalloc.c
+index 55fc86e..1639aff 100644
+--- a/osfmk/kern/kalloc.c
++++ b/osfmk/kern/kalloc.c
+@@ -2279,8 +2279,18 @@ __kalloc_array_decode(vm_address_t ptr)
+ 	if (ptr & (1ull << KALLOC_ARRAY_TYPE_BIT)) {
+ 		kr.size <<= PAGE_SHIFT;
+ 	}
++#if defined(__wasm__)
++	/*
++	 * wasm: kernel addresses are low linear-memory addresses (bit 47 clear),
++	 * so bit 47 is only the VM marker __kalloc_array_encode_vm() sets: clear
++	 * it instead of sign-extending from it.
++	 */
++	(void)shift;
++	kr.addr = (void *)(ptr & ((1ull << KALLOC_ARRAY_TYPE_BIT) - 1));
++#else
+ 	/* sign extend, so that it also works with NULL */
+ 	kr.addr = (void *)((long)(ptr << shift) >> shift);
++#endif
+ 
+ 	return kr;
+ }
+@@ -2300,6 +2310,15 @@ static inline vm_address_t
+ __kalloc_array_encode_vm(vm_address_t addr, vm_size_t size)
+ {
+ 	addr &= (2ull << KALLOC_ARRAY_TYPE_BIT) - 1; /* keep bit */
++#if defined(__wasm__)
++	/*
++	 * wasm: the bit kept is a kernel address's sign bit on arm64 (set), clear
++	 * for linear-memory addresses: set it, or the array decodes as a zone one
++	 * with its page count taken as bytes (count 0: ipc_entry_grow_table's
++	 * free list then ran off the end of memory).
++	 */
++	addr |= 1ull << KALLOC_ARRAY_TYPE_BIT;
++#endif
+ 	addr |= size << (KALLOC_ARRAY_TYPE_BIT + 1 - PAGE_SHIFT);
+ 
+ 	return addr;
+-- 
+2.56.1
+

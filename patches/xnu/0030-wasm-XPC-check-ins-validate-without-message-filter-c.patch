@@ -1,0 +1,55 @@
+From 746cdcc72ddd1cf22affc570cd076d2097301d10 Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 14:19:36 -0500
+Subject: [PATCH 30/33] wasm: XPC check-ins validate without message filter
+ callbacks
+
+No Sandbox kext registers them, so mach_port_is_connection_for_service
+returned KERN_NOT_SUPPORTED and libxpc refused every new peer of a launchd
+service ("Bogus check-in attempt. Ignoring.").
+---
+ osfmk/ipc/mach_port.c | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/osfmk/ipc/mach_port.c b/osfmk/ipc/mach_port.c
+index 6022975..006c4f7 100644
+--- a/osfmk/ipc/mach_port.c
++++ b/osfmk/ipc/mach_port.c
+@@ -2952,9 +2952,20 @@ mach_port_is_connection_for_service(
+ 		return KERN_INVALID_ARGUMENT;
+ 	}
+ 
++#if defined(__wasm__)
++	/*
++	 * No Sandbox kext registers message filter callbacks here, so no service
++	 * port carries a sandbox label: validate the service port and report
++	 * "nothing to check", as the no-label path below does. KERN_NOT_SUPPORTED
++	 * made libxpc refuse every new peer of a launchd service ("Bogus check-in
++	 * attempt. Ignoring.": opendirectoryd's membership, ...).
++	 */
++	const bool wasm_no_filter = !mach_msg_filter_at_least(MACH_MSG_FILTER_CALLBACKS_VERSION_1);
++#else
+ 	if (!mach_msg_filter_at_least(MACH_MSG_FILTER_CALLBACKS_VERSION_1)) {
+ 		return KERN_NOT_SUPPORTED;
+ 	}
++#endif
+ 
+ 	ret = ipc_port_translate_receive(space, service_port_name, &service_port);
+ 	if (ret) {
+@@ -2967,6 +2978,13 @@ mach_port_is_connection_for_service(
+ 		return KERN_INVALID_CAPABILITY;
+ 	}
+ 
++#if defined(__wasm__)
++	if (wasm_no_filter) {
++		ip_mq_unlock_label_put(service_port, &label);
++		*filter_policy_id = 0;
++		return KERN_SUCCESS;
++	}
++#endif
+ 	/* Port is locked and active */
+ 	service_port_sblabel = label.iol_service->ispl_sblabel;
+ 	if (service_port_sblabel) {
+-- 
+2.56.1
+

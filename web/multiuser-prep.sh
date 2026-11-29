@@ -20,4 +20,6 @@ PLIST
 plutil -replace WaitStackTimeout -float 1 /System/Library/SystemConfiguration/InterfaceNamer.bundle/Contents/Info.plist
 plutil -replace WaitQuietTimeout -float 5 /System/Library/SystemConfiguration/InterfaceNamer.bundle/Contents/Info.plist
 [ -s /etc/master.passwd ] || { awk -F: '/^[^#]/ && NF >= 7 { printf "%s:*:%s:%s::0:0:%s:%s:%s\n", $1, $3, $4, $5, $6, $7 }' /etc/passwd > /etc/master.passwd; chmod 600 /etc/master.passwd; }
+# bundles whose top-level symlinks became directories (older make-disk): dlopen of FSEvents failed (cfprefsd crashed)
+for d in /System/Library/Frameworks/*.framework/* /System/Library/PrivateFrameworks/*.framework/* /System/Library/Frameworks/*.framework/Versions/A/Frameworks/*.framework/*; do n=${d##*/}; f=${d%/*}; if [ -d "$d" ] && [ ! -L "$d" ] && [ "$n" != Versions ] && [ -d "$f/Versions/Current/$n" ]; then cp -R "$d/" "$f/Versions/Current/$n/" && rm -rf "$d" && ln -s "Versions/Current/$n" "$d" && true; fi; done
 echo multi-user prep done

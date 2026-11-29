@@ -176,6 +176,17 @@ make_dslocal() {
 make_dslocal
 # /etc/master.passwd is root-only on the host (cp skipped it): getpwuid(0)
 # failed ("uid=0" without a name; CFPreferences then finds no home). The
+# Copies by paths through a bundle's top-level symlinks (Frameworks,
+# Resources, Support -> Versions/Current/...) made real directories, and the
+# symlinks could not replace them later: CoreServices.framework/Frameworks
+# lacked FSEvents.framework, so dlopen of .../Frameworks/FSEvents.framework/FSEvents
+# failed and cfprefsd called a NULL FSEventStreamCreate. Merge them back.
+for d in "$MNT"/System/Library/Frameworks/*.framework/* "$MNT"/System/Library/PrivateFrameworks/*.framework/* "$MNT"/System/Library/Frameworks/*.framework/Versions/A/Frameworks/*.framework/*; do
+	n=${d##*/}; f=${d%/*}
+	if [ -d "$d" ] && [ ! -L "$d" ] && [ "$n" != Versions ] && [ -d "$f/Versions/Current/$n" ]; then
+		cp -R "$d/" "$f/Versions/Current/$n/" && rm -rf "$d" && ln -s "Versions/Current/$n" "$d"
+	fi
+done
 # world-readable /etc/passwd has the same accounts; no password is copied.
 awk -F: '/^[^#]/ && NF >= 7 { printf "%s:*:%s:%s::0:0:%s:%s:%s\n", $1, $3, $4, $5, $6, $7 }' /etc/passwd > "$MNT/private/etc/master.passwd"
 chmod 600 "$MNT/private/etc/master.passwd"

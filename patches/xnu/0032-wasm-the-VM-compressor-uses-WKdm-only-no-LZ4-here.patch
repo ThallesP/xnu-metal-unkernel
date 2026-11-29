@@ -1,0 +1,49 @@
+From cecaa7845441472693e6ca84a7d1e4eb660e3e2d Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 14:19:36 -0500
+Subject: [PATCH 32/33] wasm: the VM compressor uses WKdm only (no LZ4 here)
+
+---
+ osfmk/vm/vm_compressor_algorithms.c | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/osfmk/vm/vm_compressor_algorithms.c b/osfmk/vm/vm_compressor_algorithms.c
+index d6052b1..da51adc 100644
+--- a/osfmk/vm/vm_compressor_algorithms.c
++++ b/osfmk/vm/vm_compressor_algorithms.c
+@@ -449,12 +449,20 @@ vm_compressor_algorithm_init(void)
+ {
+ 	vm_compressor_mode_t new_codec = VM_COMPRESSOR_DEFAULT_CODEC;
+ 
+-#if defined(__arm64__)
++#if defined(__arm64__) && !defined(__wasm__)
+ 	new_codec = CMODE_HYB;
+ 
+ 	if (PAGE_SIZE == 16384) {
+ 		vmctune.lz4_threshold = 12288;
+ 	}
++#elif defined(__wasm__)
++	/*
++	 * wasm: LZ4 is arm64 assembly upstream and not built here; WKdm is the
++	 * port's (port/osfmk-wasm/wasm_misc.c: every page stored as is). The
++	 * hybrid codec sends WKdm's failures to LZ4: under memory pressure the
++	 * kernel stopped at lz4_encode_2gb.
++	 */
++	new_codec = CMODE_WK;
+ #endif
+ 
+ 	PE_parse_boot_argn("vm_compressor_codec", &new_codec, sizeof(new_codec));
+@@ -466,8 +474,10 @@ vm_compressor_algorithm_init(void)
+ 	uint32_t tmpc;
+ 	if (PE_parse_boot_argn("-vm_compressor_wk", &tmpc, sizeof(tmpc))) {
+ 		new_codec = VM_COMPRESSOR_DEFAULT_CODEC;
++#if !defined(__wasm__)
+ 	} else if (PE_parse_boot_argn("-vm_compressor_hybrid", &tmpc, sizeof(tmpc))) {
+ 		new_codec = CMODE_HYB;
++#endif
+ 	}
+ 
+ 	vm_compressor_current_codec = new_codec;
+-- 
+2.56.1
+
