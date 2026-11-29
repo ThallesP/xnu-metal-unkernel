@@ -338,6 +338,31 @@ Lessons (each cost time):
    arm64e auth rebases (Next steps 3); start with the slide info parser
    against the real cache file (docs/mac-prep/shared-cache.txt).
 
+## Getting macOS user space onto the disk (owner's direction, 2026-11-28)
+The kernel is ours (built from Apple's open source); user space comes from
+the user's own macOS. Owner's requirements: no command-line tool that needs
+Full Disk Access; one pasted command that leaves "Upload me to <site>.dmg"
+on the Desktop (~5 GB of contents); the site does the rest locally (the
+file never leaves the machine).
+- scripts/make-disk.sh (DRAFT, untested; first run on the owner's Mac): as
+  the user, no sudo, no Full Disk Access (system files are world-readable;
+  the Mac prep did the same by hand). Sparse case-sensitive HFS+ image, plain
+  cp (ditto fails: it copies SIP's restricted flag), shared cache from
+  /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld, /bin /sbin /usr
+  /private/etc, LaunchDaemons; `full` adds the frameworks' resources; UDZO
+  so the browser inflates with DecompressionStream.
+- Site import (to write): UDIF reader (koly trailer, blkx chunk table; vendor
+  one if a maintained one exists), inflate into OPFS, make files root:wheel
+  (they arrive owned by the user), add our own pieces (e.g. the Metal
+  plugin bundle in /Library/GPUBundles).
+- Later, a no-Mac path: drag in Apple's IPSW; in-browser zip -> AEA decrypt
+  (root filesystem encrypted since macOS 15; open-source decryptors exist,
+  key retrieval may need Apple's server, so maybe a proxy) -> APFS reader
+  -> our disk. aea-tools' README describes the Rust chain.
+- Graphics: vendor first (owner): xnulinux's CPU Metal stack unchanged in
+  the guest (stage 1); for GPU speed WebMetal/AirWgsl or metal2vulkan, chosen
+  by measurement; our own code limited to kext glue and wiring.
+
 ## Toward "any Mac program" (owner's question, 2026-11-28)
 What arbitrary macOS user space needs, roughly in dependency order:
 - Kernel: the shared region (dyld shared cache) with arm64e auth rebases;

@@ -95,7 +95,10 @@ const host = {
   },
   irq_set(level) { sysregs.setIrq(level); return sysregs.pending() ? 1 : 0; },
   console_write(buf, len) {
-    process.stdout.write(dec.decode(new Uint8Array(mem.buffer, Number(buf), Number(len))));
+    let t = dec.decode(new Uint8Array(mem.buffer, Number(buf), Number(len)));
+    // XNU_TS=1: stamp each console line with host milliseconds (timing guests)
+    if (process.env.XNU_TS) t = t.replace(/(^|\n)(?=.)/g, (m) => `${m}[${performance.now().toFixed(0)} ms] `);
+    process.stdout.write(t);
   },
   abstime() { return sysregs.counter(); },  // 24 MHz
   console_read() { return -1; },
