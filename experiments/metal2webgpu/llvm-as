@@ -1,0 +1,8 @@
+#!/bin/bash
+# llvm-as stand-in: LLVM 21 from zig's bundled clang (the system has LLVM 18).
+# Usage as llvm-as: llvm-as IN [-o OUT]  (IN may be '-')
+in=; out=
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2;; -o*) out=${1#-o}; shift;; -*) shift;; *) in=$1; shift;; esac; done
+[ -z "$in" ] || [ "$in" = - ] && { in=$(mktemp --suffix=.ll); cat > "$in"; }
+[ -z "$out" ] && out=${in%.ll}.bc
+exec zig clang -cc1 -triple x86_64-unknown-linux-gnu -emit-llvm-bc -x ir -Wno-override-module "$in" -o "$out"
