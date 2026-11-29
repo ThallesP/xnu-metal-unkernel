@@ -2804,3 +2804,7 @@ $ du -sh ~/xnu-wasm-prep/src/*
 | sysctl | ok | 148 lines, hw.targettype J704, kern.osrelease 25.6.0. See sysctl.txt |
 | trap/mem/file_static | ok | arm64e, -static -nostdlib -fno-builtin -fno-stack-protector -e __start, no undefined symbols. Shared helpers are in sys.h. The host SIGKILLs them (137), as with hello_static. Copied into /test on the image |
 | Dynamic twins | ok | trap_dyn, mem_dyn, file_dyn are the same sources built without -DSTATIC, using the same raw svc calls. Outputs are in *_dyn.out. file_dyn takes a path argument (it ran on hello.c, which is byte-identical to /test/hello.c). Port names in trap_dyn.out come from a process where libSystem already ran, so compare the format, not the exact values |
+
+## Kernel.framework (2026-11-28)
+
+No macOS SDK on this Mac ships Kernel.framework/PrivateHeaders: not CLT MacOSX26.2 (the default), CLT MacOSX15.4, or Xcode MacOSX27.2. Each has only Versions/A/Headers (1153–1186 files, ~9 MB). hfs/ has only hfs_encodings.h, hfs_format.h, hfs_mount.h and hfs_unistr.h, and there are no pthread kext headers (only voucher/ipc_pthread_priority_types.h). Full listing is in kernel-framework.txt.
