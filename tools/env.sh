@@ -31,3 +31,6 @@ export XNU_KEXT_FLAGS=${XNU_KEXT_FLAGS:-"-include $HFS_SRC/core/kext-config.h -I
 # names it shares with the kernel (same meaning) are renamed
 export PTHREAD_SRC=${PTHREAD_SRC:-$W/libpthread}
 export XNU_PTHREAD_FLAGS=${XNU_PTHREAD_FLAGS:-"-iquote $PTHREAD_SRC -idirafter $PTHREAD_SRC/private -idirafter $PTHREAD_SRC/include -idirafter $ROOT/port/include/external -D__PTHREAD_EXPOSE_INTERNALS__ -DABSOLUTETIME_SCALAR_TYPE -DNEEDS_SCHED_CALL_T -Wno-int-conversion -Dpthread_kern=pthread_kext_kern -Dcurrent_uthread=pthread_kext_current_uthread"}
+# libdispatch's firehose_buffer.c, built into the kernel (Apple links it as
+# libfirehose_kernel.a): the kernel half of os_log, which logd maps
+export XNU_FIREHOSE_FLAGS=${XNU_FIREHOSE_FLAGS:-"-iquote $W/libdispatch/src/firehose -I$XNU_SRC/libkern/firehose -DOS_FIREHOSE_SPI=1"}

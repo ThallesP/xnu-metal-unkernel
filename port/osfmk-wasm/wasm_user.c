@@ -284,11 +284,11 @@ xnu_wasm_user_loop(void)
 				    wasm_kw_regs.x[29], wasm_kw_regs.sp, wasm_kw_regs.x[1], wasm_kw_regs.x[2]);
 			}
 		}
-		if (kind == KW_EV_ILLEGAL) {   /* rare and always worth knowing: an instruction kwemu lacks */
+		if (kind == KW_EV_ILLEGAL || kind == KW_EV_BREAKPOINT) {   /* rare and always worth knowing: an instruction kwemu lacks, a program's brk (assertion) */
 			char name[32];
 			proc_selfname(name, sizeof(name));
-			kprintf("xnu-wasm: pid %d (%s): illegal instruction 0x%08llx at pc 0x%llx\n", proc_selfpid(),
-			    name, ev->insn, wasm_kw_regs.pc);
+			kprintf("xnu-wasm: pid %d (%s): %s 0x%08llx at pc 0x%llx lr 0x%llx\n", proc_selfpid(), name,
+			    kind == KW_EV_ILLEGAL ? "illegal instruction" : "breakpoint", ev->insn, wasm_kw_regs.pc, wasm_kw_regs.x[30]);
 		}
 		uint64_t esr = 0, far = 0;
 

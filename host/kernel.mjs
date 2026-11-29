@@ -76,6 +76,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   const names = new Map();
   const regName = (p) => { let n = names.get(p); if (n === undefined) { n = cstr(p); names.set(p, n); } return n; };
   let fiberPending = null;
+  const blockedAt = new Map();
   let tsLineStart = true;
   let sigs = null;
   let seed = Number(env.XNU_SEED ?? 1);
@@ -163,6 +164,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     },
     fiber_switch(from, to) {
       if (ex.asyncify_get_state() === 2) { ex.asyncify_stop_rewind(); return; }   // resumed
+      // XNU_DEBUG_BLOCKS=regex: remember where each fiber last blocked; at the end,
+      // print the wasm stacks that match (e.g. posix_spawn) to see where threads wait
+      if (env.XNU_DEBUG_BLOCKS) blockedAt.set(from, String(new Error().stack));
       new DataView(mem.buffer).setBigUint64(Number(from) + 16, ex.__stack_pointer.value, true);
       fiberPending = to;
       ex.asyncify_start_unwind(from);
@@ -369,6 +373,14 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     return done(r);
   }
   function done(r) {
+    if (env.XNU_DEBUG_BLOCKS) {
+      const re = new RegExp(env.XNU_DEBUG_BLOCKS);
+      for (const [f, st] of blockedAt) {
+        if (!re.test(st)) continue;
+        const frames = st.split('\n').filter((l) => l.includes('wasm-function')).map((l) => l.trim().replace(/^at xnu\.wasm\.| \(wasm:.*$/g, ''));
+        log(`[blocked] fiber 0x${f.toString(16)}: ${frames.slice(0, 30).join(' < ')}`);
+      }
+    }
     if (calls.length) log(`machine-layer stubs hit: ${[...new Set(calls)].join(', ')}`);
     if (stats.jitCompiles || stats.jitFailures) log(`[jit] ${stats.jitCompiles} blocks compiled (${(stats.jitBytes / 1024).toFixed(0)} KiB, ${stats.jitMs.toFixed(0)} ms), ${stats.jitFailures} failed`);
     return r;

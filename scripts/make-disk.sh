@@ -69,9 +69,49 @@ for p in /sbin /bin /usr/bin /usr/sbin /usr/lib /usr/libexec /usr/share /usr/sta
 done
 # what boot tasks and daemons reach through /System/Library (e.g. /sbin/fsck_hfs
 # is a symlink into Filesystems/hfs.fs; LaunchDaemons name CoreServices binaries)
-for p in LaunchDaemons LaunchAgents CoreServices Filesystems Sandbox Security Preferences UserEventPlugins Perl OpenSSL Displays; do
+for p in LaunchDaemons LaunchAgents CoreServices Filesystems Sandbox Security Preferences UserEventPlugins Perl OpenSSL Displays OpenDirectory Keychains; do
 	copy "/System/Library/$p"
 done
+# The local directory (users and groups) opendirectoryd serves: dslocal itself
+# is root-only, so rebuild its system part from what dscl shows any user:
+# root, daemon, nobody and the _ service accounts, their groups; no passwords,
+# no personal accounts (uid >= 500 is left out, also from group memberships).
+make_dslocal() {
+	local d="$MNT/private/var/db/dslocal/nodes/Default" xml f name id members
+	mkdir -p "$d/users" "$d/groups" "$d/config" "$d/aliases" "$d/computers" "$d/networks"
+	local sysusers=" "
+	while read -r name id; do
+		case "$name" in _*) ;; *) [ "$id" -lt 500 ] 2>/dev/null || continue ;; esac
+		xml=$(dscl -plist . -read "/Users/$name" UniqueID PrimaryGroupID NFSHomeDirectory UserShell RealName GeneratedUID 2>/dev/null) || continue
+		f="$d/users/$name.plist"
+		plutil -create xml1 "$f"
+		plutil -insert name -json "[\"$name\"]" "$f"
+		for kv in uid:UniqueID gid:PrimaryGroupID home:NFSHomeDirectory shell:UserShell realname:RealName generateduid:GeneratedUID; do
+			local v; v=$(printf '%s' "$xml" | plutil -extract "dsAttrTypeStandard:${kv#*:}.0" raw -o - - 2>/dev/null) || continue
+			plutil -insert "${kv%%:*}" -json "[$(printf '%s' "$v" | plutil -convert json -o - - 2>/dev/null || printf '"%s"' "$v")]" "$f" 2>/dev/null ||
+				plutil -insert "${kv%%:*}" -json "[\"$v\"]" "$f"
+		done
+		sysusers="$sysusers$name "
+	done < <(dscl . -list /Users UniqueID)
+	while read -r name id; do
+		xml=$(dscl -plist . -read "/Groups/$name" PrimaryGroupID GroupMembership GeneratedUID 2>/dev/null) || continue
+		f="$d/groups/$name.plist"
+		plutil -create xml1 "$f"
+		plutil -insert name -json "[\"$name\"]" "$f"
+		plutil -insert gid -json "[\"$id\"]" "$f"
+		local g; g=$(printf '%s' "$xml" | plutil -extract "dsAttrTypeStandard:GeneratedUID.0" raw -o - - 2>/dev/null) && plutil -insert generateduid -json "[\"$g\"]" "$f"
+		members=""
+		local i=0 m
+		while m=$(printf '%s' "$xml" | plutil -extract "dsAttrTypeStandard:GroupMembership.$i" raw -o - - 2>/dev/null); do
+			case "$sysusers" in *" $m "*) members="$members${members:+,}\"$m\"" ;; esac
+			i=$((i + 1))
+		done
+		[ -n "$members" ] && plutil -insert users -json "[$members]" "$f"
+	done < <(dscl . -list /Groups PrimaryGroupID)
+	chmod -R go-rwx "$MNT/private/var/db/dslocal/nodes/Default"
+	echo "make-disk: local directory: $(ls "$d/users" | wc -l | tr -d ' ') system users, $(ls "$d/groups" | wc -l | tr -d ' ') groups"
+}
+make_dslocal
 if [ "$PROFILE" = dev ] && [ -d /Library/Developer/CommandLineTools ]; then
 	echo "make-disk: Command Line Tools (clang, git, python3)"
 	copy /Library/Developer/CommandLineTools

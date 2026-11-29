@@ -24,7 +24,9 @@ for d in dirs:
         if '__port__' in f or f.startswith(('kext__', 'pthread__')) or f.endswith('__version.c.o'):  # our machine layer; kexts built in (HFS); newvers' version.c
             pass
         elif '____' in f:  # generated source: comp:/abs/path
-            if f.rsplit('__', 1)[-1][:-2] not in sel:
+            # the port's object dir holds only what boot-iter.sh asked for (e.g.
+            # libdispatch's firehose_buffer.c); the tree build's, what config selects
+            if f.rsplit('__', 1)[-1][:-2] not in sel and not d.rstrip('/').endswith('port/obj'):
                 continue
         elif md.search(f) and not d.rstrip('/').endswith(('port/obj',)):
             continue  # arm64 MD code, unless it came from the port's reuse list

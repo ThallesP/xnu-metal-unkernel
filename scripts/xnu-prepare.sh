@@ -48,6 +48,12 @@ if [ ! -f "$W/libdispatch/os/firehose_buffer_private.h" ]; then
   git -C "$W/libdispatch" checkout -q $LIBDISPATCH_REV
   git -C "$W/libdispatch" sparse-checkout set os
 fi
+# ... and src/firehose: firehose_buffer.c is the kernel half of os_log (Apple links it
+# into the kernel as libfirehose_kernel.a; tools/xnu-node/boot-iter.sh builds it in)
+if [ ! -f "$W/libdispatch/src/firehose/firehose_buffer.c" ]; then
+  git -C "$W/libdispatch" sparse-checkout add src/firehose
+  for p in "$ROOT"/patches/libdispatch/*.patch; do git -C "$W/libdispatch" apply "$p"; done
+fi
 # DriverKit headers + .iig.cpp sources (Apple's iig is not open source): the
 # macOS-DroidVM project's cached iig output for this very tree (xnu-12377)
 DROIDVM_REV=524d27bf57ae92375aa39e3a81e11727c08973ff

@@ -158,6 +158,8 @@ def cmd(f, t):
         i = kl.index('meta_features.h'); del kl[i - 1:i + 1]
         kd = ['-include', os.path.join(HERE, '..', '..', 'port', 'include', 'kext_aliases.gen.h')] + kd  # the kext linker's KPI aliases
         return CC + mode + ['-include', TOOLCHAIN_COMPAT] + kl + T[t] + kd + per + ['-I' + os.path.join(GEN, 'options', 'bsd')] + mig_inc(comp) + inc + [path]
+    if '/libdispatch/src/firehose/' in path:   # the kernel's firehose buffer (libdispatch builds it as libfirehose_kernel)
+        per = per + os.environ.get('XNU_FIREHOSE_FLAGS', '').split()
     return CC + mode + ['-include', TOOLCHAIN_COMPAT] + lang + T[t] + defines + comp_flags.get(comp, []) + per + ['-I' + os.path.join(GEN, 'options', comp)] + mig_inc(comp) + inc + ['-I' + os.path.join(X, comp)] + ([f'-I{X}/osfmk/libsa'] if comp == 'osfmk' else []) + [path]
 
 

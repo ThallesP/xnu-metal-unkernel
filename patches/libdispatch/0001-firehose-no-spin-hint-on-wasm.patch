@@ -1,0 +1,15 @@
+diff --git a/src/firehose/firehose_buffer.c b/src/firehose/firehose_buffer.c
+index a19af01..7daaa33 100644
+--- a/src/firehose/firehose_buffer.c
++++ b/src/firehose/firehose_buffer.c
+@@ -53,7 +53,9 @@
+ 
+ #define DISPATCH_INTERNAL_CRASH(ac, msg) ({ panic(msg); __builtin_trap(); })
+ 
+-#if defined(__x86_64__) || defined(__i386__)
++#if defined(__XNU_WASM__)
++#define dispatch_hardware_pause() __asm__("")   /* no spin hint in wasm */
++#elif defined(__x86_64__) || defined(__i386__)
+ #define dispatch_hardware_pause() __asm__("pause")
+ #elif (defined(__arm__) && defined(_ARM_ARCH_7) && defined(__thumb__)) || \
+ 		defined(__arm64__)
