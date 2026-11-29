@@ -385,6 +385,36 @@ xnu_wasm_user_loop(void)
 				int rpid = xnu_wasm_port_receiver((mach_port_name_t)wasm_kw_regs.x[3], who, sizeof(who), &rname);
 				kprintf("[user]   mach_msg2 send to 0x%x (receiver pid %d %s, its name 0x%x) id 0x%x options 0x%llx\n",
 				    (unsigned)wasm_kw_regs.x[3], rpid, who, rname, (unsigned)(wasm_kw_regs.x[4] >> 32), wasm_kw_regs.x[1]);
+				if (wasm_user_trace >= 4) {
+					/* =4: the printable strings in the message (XPC dictionaries carry keys and string values in plain text) */
+					static char body[2048];
+					uint32_t size = (uint32_t)(wasm_kw_regs.x[2] >> 32);
+					user_addr_t data = (user_addr_t)wasm_kw_regs.x[0];
+					if (wasm_kw_regs.x[1] & MACH64_MSG_VECTOR) {
+						mach_msg_vector_t v;   /* x0 points at a vector: the message is at msgv_data */
+						if (copyin(data, &v, sizeof(v)) != 0) {
+							size = 0;
+						} else {
+							data = (user_addr_t)v.msgv_data;   /* x2's size field is the vector count here */
+							size = v.msgv_send_size;
+						}
+					}
+					size = size > sizeof(body) ? sizeof(body) : size;
+					if (size > 0 && copyin(data, body, size) == 0) {
+						kprintf("[user]   %u bytes; strings:", size);
+						for (uint32_t i = 0; i < size;) {
+							uint32_t j = i;
+							while (j < size && body[j] >= 0x20 && body[j] < 0x7f) {
+								j++;
+							}
+							if (j - i >= 4) {
+								kprintf(" \"%.*s\"", (int)(j - i), &body[i]);
+							}
+							i = j + 1;
+						}
+						kprintf("\n");
+					}
+				}
 			}
 			if (wasm_user_trace >= 3) {   /* =3: also lr, fp, sp (user backtraces) */
 				kprintf("[user]   lr 0x%llx fp 0x%llx sp 0x%llx x1 0x%llx x2 0x%llx x3 0x%llx x4 0x%llx x5 0x%llx\n", wasm_kw_regs.x[30],

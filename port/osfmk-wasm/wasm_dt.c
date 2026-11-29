@@ -178,6 +178,18 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 	 * and gethostuuid(2) with no timeout waits forever (configd did) */
 	dt_u64("unique-chip-id", 0x7861776d2d756e78ULL);
 	dt_u32("chip-id", 0x8103);
+	/*
+	 * Boot security facts libimage4 (kmutil, softwareupdate, installers)
+	 * reads from here: a hash method it knows, else it panics ("non-sensical
+	 * crypto hash method"). Values describe a development, non-secure boot.
+	 */
+	dt_str("crypto-hash-method", "sha2-384");
+	dt_u32("board-id", 0);
+	dt_u32("security-domain", 0);
+	dt_u32("certificate-production-status", 0);
+	dt_u32("effective-production-status-ap", 0);
+	dt_u32("effective-security-mode-ap", 0);
+	dt_u32("secure-boot", 0);
 	/* NVRAM: one 64 KiB bank, handed over like iBoot's proxy data */
 	dt_u32("nvram-bank-size", NVRAM_SIZE);
 	dt_u32("nvram-bank-count", 1);
@@ -210,6 +222,24 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 	dt_u64("lp-sip0", 0x67);
 	dt_u32("lp-sip1", 1);
 	dt_end();
+	/*
+	 * libimage4's dylib initializer (_darwin_el0_init) panics without
+	 * IODeviceTree:/chosen/manifest-properties and IODeviceTree:/product
+	 * (kmutil, warmd and others that link it brk'd at start). On a Mac this
+	 * node holds the boot manifest's properties, here placeholders.
+	 */
+	dt_begin("manifest-properties");
+	dt_u64("esdm", 0);
+	dt_end();
+	dt_end();
+
+	/* the product description System Information / MobileGestalt read; libimage4 needs the node */
+	dt_begin("product");
+	dt_str("product-name", "xnu-wasm");
+	dt_str("product-description", "macOS in WebAssembly (xnu-wasm)");
+	dt_str("product-soc-name", "WebAssembly");
+	dt_str("unique-model", "wasm");
+	dt_str("compatible-device-fallback", "wasm");
 	dt_end();
 
 	/* NVRAM variables (IODTNVRAM publishes /options); none persist yet */
