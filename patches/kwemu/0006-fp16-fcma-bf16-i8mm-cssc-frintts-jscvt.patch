@@ -1,0 +1,1392 @@
+diff --git a/src/a64/branch.zig b/src/a64/branch.zig
+index cbb6e4f..d1bf77e 100644
+--- a/src/a64/branch.zig
++++ b/src/a64/branch.zig
+@@ -21,7 +21,7 @@ pub fn exec(s: c.St, inst: u32) c.Error!c.Exit {
+     if (inst & 0x7c00_0000 == 0x1400_0000) return branchImm(s, inst);
+     if (inst & 0x7e00_0000 == 0x3400_0000) return cmpBranch(s, inst);
+     if (inst & 0x7e00_0000 == 0x3600_0000) return testBranch(s, inst);
+-    if (inst & 0xff00_0010 == 0x5400_0000) return condBranch(s, inst);
++    if (inst & 0xff00_0000 == 0x5400_0000) return condBranch(s, inst); // B.cond, BC.cond (bit 4, FEAT_HBC: a hint only)
+     if (inst & 0xff00_0000 == 0xd400_0000) return exception(s, inst);
+     if (inst & 0xffc0_0000 == 0xd500_0000) return system(s, inst);
+     if (inst & 0xfe00_0000 == 0xd600_0000) return branchReg(s, inst);
+diff --git a/src/a64/dp_imm.zig b/src/a64/dp_imm.zig
+index 6a55eea..c6362d0 100644
+--- a/src/a64/dp_imm.zig
++++ b/src/a64/dp_imm.zig
+@@ -19,7 +19,8 @@ pub fn exec(s: c.St, inst: u32) c.Error!c.Exit {
+         0b101 => moveWide(s, inst),
+         0b110 => bitfield(s, inst),
+         0b111 => extract(s, inst),
+-        else => c.ill(s, inst), // 011: add/subtract immediate with tags (MTE)
++        0b011 => if (c.bit(inst, 22)) minMaxImm(s, inst) else c.ill(s, inst), // min/max (FEAT_CSSC); ADDG/SUBG (MTE)
++        else => unreachable,
+     };
+ }
+ 
+@@ -112,6 +113,21 @@ pub fn bitfieldOp(sf: bool, opc: u32, dst: u64, src: u64, immr: u6, imms: u6, m:
+     return (top & ~m.tmask) | (bot & m.tmask);
+ }
+ 
++/// Min/max (immediate), FEAT_CSSC: SMAX/SMIN with a signed imm8, UMAX/UMIN
++/// with an unsigned one (`sf 0 0 100011 1 opc imm8 Rn Rd`).
++fn minMaxImm(s: c.St, inst: u32) c.Exit {
++    if (c.bits(inst, 30, 29) != 0) return c.ill(s, inst);
++    const opc = c.bits(inst, 21, 18);
++    if (opc > 3) return c.ill(s, inst);
++    const sf = c.bit(inst, 31);
++    const imm8: u8 = @intCast(c.bits(inst, 17, 10));
++    const signed = opc & 1 == 0;
++    const imm: u64 = if (signed) @bitCast(@as(i64, @as(i8, @bitCast(imm8)))) else imm8;
++    const r = @import("dp_reg.zig").minMax(sf, @intCast(opc ^ 0), c.reg(s, sf, c.rn(inst)), imm);
++    c.setR(s, sf, c.rd(inst), r);
++    return .next;
++}
++
+ fn extract(s: c.St, inst: u32) c.Exit {
+     const sf = c.bit(inst, 31);
+     const lsb: u6 = @intCast(c.bits(inst, 15, 10));
+diff --git a/src/a64/dp_reg.zig b/src/a64/dp_reg.zig
+index 2d48f55..e6c0839 100644
+--- a/src/a64/dp_reg.zig
++++ b/src/a64/dp_reg.zig
+@@ -132,6 +132,10 @@ fn oneSource(s: c.St, inst: u32) c.Exit {
+         3 => if (sf) @byteSwap(a) else return c.ill(s, inst), // REV (X)
+         4 => if (sf) @clz(a) else @clz(@as(u32, @truncate(a))), // CLZ
+         5 => cls(sf, a), // CLS
++        // FEAT_CSSC
++        6 => if (sf) @ctz(a) else @ctz(@as(u32, @truncate(a))), // CTZ
++        7 => if (sf) @popCount(a) else @popCount(@as(u32, @truncate(a))), // CNT
++        8 => if (sf) @bitCast(@abs(@as(i64, @bitCast(a)))) else @abs(@as(i32, @bitCast(@as(u32, @truncate(a))))), // ABS
+         else => return c.ill(s, inst),
+     };
+     c.setR(s, sf, c.rd(inst), r);
+@@ -163,12 +167,35 @@ fn twoSource(s: c.St, inst: u32) c.Exit {
+         3 => sdiv(sf, a, b),
+         8, 9, 10, 11 => c.shiftReg(sf, a, @intCast(c.bits(inst, 11, 10)), @truncate(if (sf) b & 63 else b & 31)), // LSLV, LSRV, ASRV, RORV
+         16...23 => return @import("crypto.zig").crc32(s, inst), // CRC32B/H/W/X, CRC32CB/CH/CW/CX
++        24...27 => minMax(sf, @intCast(c.bits(inst, 11, 10)), a, b), // SMAX, UMAX, SMIN, UMIN (FEAT_CSSC)
+         else => return c.ill(s, inst), // MTE, PACGA
+     };
+     c.setR(s, sf, c.rd(inst), r);
+     return .next;
+ }
+ 
++/// FEAT_CSSC SMAX (0), UMAX (1), SMIN (2), UMIN (3) of two register-width values.
++pub fn minMax(sf: bool, op: u2, a: u64, b: u64) u64 {
++    const signed = op & 1 == 0;
++    const max = op & 2 == 0;
++    if (sf) {
++        if (signed) {
++            const x: i64 = @bitCast(a);
++            const y: i64 = @bitCast(b);
++            return @bitCast(if (max) @max(x, y) else @min(x, y));
++        }
++        return if (max) @max(a, b) else @min(a, b);
++    }
++    const wa: u32 = @truncate(a);
++    const wb: u32 = @truncate(b);
++    if (signed) {
++        const x: i32 = @bitCast(wa);
++        const y: i32 = @bitCast(wb);
++        return @as(u32, @bitCast(if (max) @max(x, y) else @min(x, y)));
++    }
++    return if (max) @max(wa, wb) else @min(wa, wb);
++}
++
+ /// UDIV: division by zero gives 0.
+ pub fn udiv(sf: bool, a: u64, b: u64) u64 {
+     if (b == 0) return 0;
+diff --git a/src/a64/fp.zig b/src/a64/fp.zig
+index a9dc4c8..90bdc75 100644
+--- a/src/a64/fp.zig
++++ b/src/a64/fp.zig
+@@ -5,11 +5,11 @@
+ //! FP data-processing with 1, 2 and 3 sources, compare, conditional
+ //! compare, conditional select, and FP immediate (FMOV).
+ //!
+-//! Everything of ARMv8.0 is implemented for single and double precision,
+-//! plus FCVT to and from half precision. The arithmetic and all Arm rules
+-//! (NaNs, FPCR.FZ/DN/AHP/RMode, flags) are fparith.zig. ILLEGAL: half
+-//! precision arithmetic and moves (ftype 11: FEAT_FP16), FRINT32/64[ZX]
+-//! (FEAT_FRINTTS), FJCVTZS (FEAT_JSCVT), BFCVT (FEAT_BF16) and every
++//! Everything of ARMv8.0 for single and double precision, half precision
++//! (ftype 11, FEAT_FP16: every op, with the half forms of the moves and
++//! conversions), FRINT32/64[ZX] (FEAT_FRINTTS), FJCVTZS (FEAT_JSCVT) and
++//! BFCVT (FEAT_BF16). The arithmetic and all Arm rules (NaNs,
++//! FPCR.FZ/DN/AHP/RMode, flags) are fparith.zig. ILLEGAL: every
+ //! unallocated encoding. A scalar result zeroes the rest of the V
+ //! register; FPSR is updated once, at the end.
+ 
+@@ -74,11 +74,21 @@ fn intConv(s: c.St, inst: u32) c.Error!c.Exit {
+             0b0_00_00 => if (to_gpr) c.setX(s, d, c.vs(s, n)) else c.setVs(s, d, c.wr(s, n)),
+             0b1_01_00 => if (to_gpr) c.setX(s, d, c.vd(s, n)) else c.setVd(s, d, c.xr(s, n)),
+             0b1_10_01 => if (to_gpr) c.setX(s, d, c.lane(u64, c.vq(s, n), 1)) else c.setVq(s, d, c.setLane(u64, c.vq(s, d), 1, c.xr(s, n))),
+-            else => return c.ill(s, inst), // half precision (FEAT_FP16), FJCVTZS, unallocated
++            // FMOV Wd/Xd, Hn (zero-extended) and Hd, Wn/Xn (FEAT_FP16)
++            0b0_11_00, 0b1_11_00 => if (to_gpr) c.setX(s, d, get(u16, s, n)) else put(u16, s, d, @truncate(c.xr(s, n))),
++            0b0_01_11 => { // FJCVTZS Wd, Dn (FEAT_JSCVT)
++                if (!to_gpr) return c.ill(s, inst);
++                var fl: u32 = 0;
++                const r = fa.jsConvert(get(u64, s, n), fpcr(s), &fl);
++                c.setX(s, d, r.value);
++                s.r.nzcv = if (r.z) c.Z else 0;
++                raise(s, fl);
++            },
++            else => return c.ill(s, inst), // unallocated
+         }
+         return .next;
+     }
+-    if (ftype > 1) return c.ill(s, inst); // 10 unallocated, 11 FEAT_FP16
++    if (ftype == 2) return c.ill(s, inst); // 10 unallocated
+     switch (opcode) {
+         0, 1 => { // FCVT[NPMZ][SU]: rmode is the rounding
+             const rnd: fa.Rounding = switch (rm) {
+@@ -109,7 +119,7 @@ fn fixedConv(s: c.St, inst: u32) c.Error!c.Exit {
+     const ftype = c.bits(inst, 23, 22);
+     const scale = c.bits(inst, 15, 10);
+     if (!sf and scale < 32) return c.ill(s, inst); // more fraction bits than a W register has
+-    if (ftype > 1) return c.ill(s, inst); // 10 unallocated, 11 FEAT_FP16
++    if (ftype == 2) return c.ill(s, inst); // 10 unallocated
+     const fbits = 64 - scale;
+     const d = c.rd(inst);
+     const n = c.rn(inst);
+@@ -126,10 +136,11 @@ fn fixedConv(s: c.St, inst: u32) c.Error!c.Exit {
+ fn toInt(s: c.St, ftype: u32, sf: bool, d: u32, n: u32, fbits: u32, unsigned: bool, rnd: fa.Rounding) void {
+     var fl: u32 = 0;
+     const size: u7 = if (sf) 64 else 32;
+-    const r = if (ftype == 0)
+-        fa.toFixed(u32, get(u32, s, n), fbits, unsigned, size, rnd, fpcr(s), &fl)
+-    else
+-        fa.toFixed(u64, get(u64, s, n), fbits, unsigned, size, rnd, fpcr(s), &fl);
++    const r = switch (ftype) {
++        0 => fa.toFixed(u32, get(u32, s, n), fbits, unsigned, size, rnd, fpcr(s), &fl),
++        1 => fa.toFixed(u64, get(u64, s, n), fbits, unsigned, size, rnd, fpcr(s), &fl),
++        else => fa.toFixed(u16, get(u16, s, n), fbits, unsigned, size, rnd, fpcr(s), &fl),
++    };
+     c.setX(s, d, r); // zero-extended from 32 bits for Wd
+     raise(s, fl);
+ }
+@@ -140,10 +151,11 @@ fn fromInt(s: c.St, ftype: u32, sf: bool, d: u32, n: u32, fbits: u32, unsigned:
+     var fl: u32 = 0;
+     const size: u7 = if (sf) 64 else 32;
+     const v = c.xr(s, n);
+-    if (ftype == 0)
+-        put(u32, s, d, fa.fromFixed(u32, v, size, fbits, unsigned, rmode(s), fpcr(s), &fl))
+-    else
+-        put(u64, s, d, fa.fromFixed(u64, v, size, fbits, unsigned, rmode(s), fpcr(s), &fl));
++    switch (ftype) {
++        0 => put(u32, s, d, fa.fromFixed(u32, v, size, fbits, unsigned, rmode(s), fpcr(s), &fl)),
++        1 => put(u64, s, d, fa.fromFixed(u64, v, size, fbits, unsigned, rmode(s), fpcr(s), &fl)),
++        else => put(u16, s, d, fa.fromFixed(u16, v, size, fbits, unsigned, rmode(s), fpcr(s), &fl)),
++    }
+     raise(s, fl);
+ }
+ 
+@@ -158,7 +170,13 @@ fn dp1(s: c.St, inst: u32) c.Error!c.Exit {
+     const n = c.rn(inst);
+     if (opcode & 0b111100 == 0b000100) { // FCVT: opcode<1:0> is the destination type
+         const opc = opcode & 3;
+-        if (opc == ftype or opc == 2 or ftype == 2) return c.ill(s, inst); // BFCVT is opc 10
++        if (opc == 2 and ftype == 1) { // BFCVT Hd, Sn (FEAT_BF16)
++            var bfl: u32 = 0;
++            put(u16, s, d, fa.toBF16(get(u32, s, n), rmode(s), fpcr(s), &bfl));
++            raise(s, bfl);
++            return .next;
++        }
++        if (opc == ftype or opc == 2 or ftype == 2) return c.ill(s, inst);
+         var fl: u32 = 0;
+         const fc = fpcr(s);
+         const rnd = rmode(s);
+@@ -177,7 +195,8 @@ fn dp1(s: c.St, inst: u32) c.Error!c.Exit {
+     return switch (ftype) {
+         0 => dp1T(u32, s, inst, opcode, d, n),
+         1 => dp1T(u64, s, inst, opcode, d, n),
+-        else => c.ill(s, inst), // 10 unallocated, 11 FEAT_FP16
++        3 => dp1T(u16, s, inst, opcode, d, n),
++        else => c.ill(s, inst), // 10 unallocated
+     };
+ }
+ 
+@@ -197,7 +216,9 @@ fn dp1T(comptime B: type, s: c.St, inst: u32, opcode: u32, d: u32, n: u32) c.Exi
+         0b001100 => fa.roundInt(B, a, .tieaway, false, fc, &fl), // FRINTA
+         0b001110 => fa.roundInt(B, a, rmode(s), true, fc, &fl), // FRINTX
+         0b001111 => fa.roundInt(B, a, rmode(s), false, fc, &fl), // FRINTI
+-        else => return c.ill(s, inst), // FRINT32/64 (FEAT_FRINTTS), unallocated
++        // FRINT32Z, FRINT32X, FRINT64Z, FRINT64X (FEAT_FRINTTS; no half forms)
++        0b010000...0b010011 => if (B == u16) return c.ill(s, inst) else fa.roundIntN(B, a, if (opcode & 1 == 0) .zero else rmode(s), if (opcode & 2 == 0) 32 else 64, fc, &fl),
++        else => return c.ill(s, inst), // unallocated
+     };
+     put(B, s, d, r);
+     raise(s, fl);
+@@ -218,6 +239,7 @@ fn compare(s: c.St, inst: u32) c.Error!c.Exit {
+     s.r.nzcv = switch (c.bits(inst, 23, 22)) {
+         0 => fa.compare(u32, get(u32, s, n), if (zero) 0 else get(u32, s, m), signal, fpcr(s), &fl),
+         1 => fa.compare(u64, get(u64, s, n), if (zero) 0 else get(u64, s, m), signal, fpcr(s), &fl),
++        3 => fa.compare(u16, get(u16, s, n), if (zero) 0 else get(u16, s, m), signal, fpcr(s), &fl),
+         else => return c.ill(s, inst),
+     };
+     raise(s, fl);
+@@ -228,7 +250,7 @@ fn compare(s: c.St, inst: u32) c.Error!c.Exit {
+ /// (`M 0 S 11110 ftype 1 Rm cond 01 Rn op nzcv`).
+ fn condCompare(s: c.St, inst: u32) c.Error!c.Exit {
+     const ftype = c.bits(inst, 23, 22);
+-    if (ftype > 1) return c.ill(s, inst);
++    if (ftype == 2) return c.ill(s, inst);
+     if (!c.condHolds(s.r.nzcv, @intCast(c.bits(inst, 15, 12)))) {
+         s.r.nzcv = c.bits(inst, 3, 0) << 28;
+         return .next;
+@@ -237,10 +259,11 @@ fn condCompare(s: c.St, inst: u32) c.Error!c.Exit {
+     const n = c.rn(inst);
+     const m = c.rm(inst);
+     var fl: u32 = 0;
+-    s.r.nzcv = if (ftype == 0)
+-        fa.compare(u32, get(u32, s, n), get(u32, s, m), signal, fpcr(s), &fl)
+-    else
+-        fa.compare(u64, get(u64, s, n), get(u64, s, m), signal, fpcr(s), &fl);
++    s.r.nzcv = switch (ftype) {
++        0 => fa.compare(u32, get(u32, s, n), get(u32, s, m), signal, fpcr(s), &fl),
++        1 => fa.compare(u64, get(u64, s, n), get(u64, s, m), signal, fpcr(s), &fl),
++        else => fa.compare(u16, get(u16, s, n), get(u16, s, m), signal, fpcr(s), &fl),
++    };
+     raise(s, fl);
+     return .next;
+ }
+@@ -250,9 +273,13 @@ fn condCompare(s: c.St, inst: u32) c.Error!c.Exit {
+ /// FP conditional select: FCSEL (`M 0 S 11110 ftype 1 Rm cond 11 Rn Rd`).
+ fn condSelect(s: c.St, inst: u32) c.Error!c.Exit {
+     const ftype = c.bits(inst, 23, 22);
+-    if (ftype > 1) return c.ill(s, inst);
++    if (ftype == 2) return c.ill(s, inst);
+     const src = if (c.condHolds(s.r.nzcv, @intCast(c.bits(inst, 15, 12)))) c.rn(inst) else c.rm(inst);
+-    if (ftype == 0) put(u32, s, c.rd(inst), get(u32, s, src)) else put(u64, s, c.rd(inst), get(u64, s, src));
++    switch (ftype) {
++        0 => put(u32, s, c.rd(inst), get(u32, s, src)),
++        1 => put(u64, s, c.rd(inst), get(u64, s, src)),
++        else => put(u16, s, c.rd(inst), get(u16, s, src)),
++    }
+     return .next;
+ }
+ 
+@@ -263,6 +290,7 @@ fn imm(s: c.St, inst: u32) c.Error!c.Exit {
+     switch (c.bits(inst, 23, 22)) {
+         0 => put(u32, s, c.rd(inst), fa.expandImm(u32, imm8)),
+         1 => put(u64, s, c.rd(inst), fa.expandImm(u64, imm8)),
++        3 => put(u16, s, c.rd(inst), fa.expandImm(u16, imm8)),
+         else => return c.ill(s, inst),
+     }
+     return .next;
+@@ -278,6 +306,7 @@ fn dp2(s: c.St, inst: u32) c.Error!c.Exit {
+     return switch (c.bits(inst, 23, 22)) {
+         0 => dp2T(u32, s, inst, opcode),
+         1 => dp2T(u64, s, inst, opcode),
++        3 => dp2T(u16, s, inst, opcode),
+         else => c.ill(s, inst),
+     };
+ }
+@@ -310,6 +339,7 @@ fn dp3(s: c.St, inst: u32) c.Error!c.Exit {
+     return switch (c.bits(inst, 23, 22)) {
+         0 => dp3T(u32, s, inst),
+         1 => dp3T(u64, s, inst),
++        3 => dp3T(u16, s, inst),
+         else => c.ill(s, inst),
+     };
+ }
+@@ -330,18 +360,12 @@ fn dp3T(comptime B: type, s: c.St, inst: u32) c.Exit {
+ 
+ // ---- tests ---------------------------------------------------------------------
+ 
+-test "a64 fp: encodings outside ARMv8.0 FP stay ILLEGAL, results zero the V register" {
++test "a64 fp: unallocated encodings stay ILLEGAL, results zero the V register" {
+     const t = std.testing;
+     const mach = @import("machine.zig");
+     var m = try mach.Machine.init(t.allocator);
+     defer m.deinit();
+     for ([_]u32{
+-        0x1ee22800, // fadd h0, h0, h2 (FEAT_FP16)
+-        0x1ee04000, // fmov h0, h0 (FEAT_FP16)
+-        0x1ee20000, // scvtf h0, w0 (FEAT_FP16)
+-        0x1e7e0000, // fjcvtzs w0, d0 (FEAT_JSCVT)
+-        0x1e284000, // frint32z s0, s0 (FEAT_FRINTTS)
+-        0x1e634000, // bfcvt h0, s0 (FEAT_BF16)
+         0x1e62c000, // fcvt d0, d0 (same type)
+         0x1e234000, // fcvt, opc 10
+         0x1e26c000, // frint, opcode 001101
+diff --git a/src/a64/fparith.zig b/src/a64/fparith.zig
+index d4666d5..49ef30a 100644
+--- a/src/a64/fparith.zig
++++ b/src/a64/fparith.zig
+@@ -65,7 +65,9 @@
+ //!    Inf or NaN encodings: NaN converts to zero with IOC, Inf and
+ //!    overflow to the largest value with IOC).
+ //!
+-//! Not here: FP16 arithmetic, FRINT32/64, FJCVTZS, BF16, FEAT_RPRES.
++//! FP16 arithmetic (FEAT_FP16) is every primitive with B = u16: halves are
++//! never flushed, as FPCR.FZ16 reads as zero here (common.FPCR_MASK).
++//! Not here: FEAT_RPRES.
+ 
+ const std = @import("std");
+ const c = @import("common.zig");
+@@ -226,7 +228,7 @@ fn tiny(comptime B: type, comptime op: Op, r: B, f: *u32, x: B, y: B, z: B, fpcr
+         break :blk run(B, op, x, y, z, fpu.RTZ, &g) & ~P(B).sign < P(B).min_normal;
+     } else mag != 0 or f.* & fpu.NX != 0; // a non-zero exact value
+     if (!was_tiny) return r;
+-    if (fpcr & c.FPCR_FZ != 0) {
++    if (B != u16 and fpcr & c.FPCR_FZ != 0) { // halves: FZ16, which reads as 0 here
+         f.* = fpu.UF; // flushed: UFC, never IXC
+         return r & P(B).sign;
+     }
+@@ -301,8 +303,13 @@ pub fn sqrt(comptime B: type, a: B, fpcr: u32, fl: *u32) B {
+ 
+ /// x > y for non-NaN values (-0 == +0).
+ inline fn gtv(comptime B: type, x: B, y: B) bool {
+-    const H = fpu.Fmt(B).H;
+-    return @as(H, @bitCast(x)) > @as(H, @bitCast(y));
++    // sign-magnitude order in integers (any format, no host floats)
++    const mx = x & ~P(B).sign;
++    const my = y & ~P(B).sign;
++    if (mx == 0 and my == 0) return false;
++    const sx = signOf(B, x);
++    if (sx != signOf(B, y)) return !sx;
++    return if (sx) mx < my else mx > my;
+ }
+ 
+ /// FPMax: NaNs propagate; of two zeros +0 wins.
+@@ -467,7 +474,7 @@ pub fn recipEstimate(comptime B: type, a: B, fpcr: u32, fl: *u32) B {
+         };
+         return sb | (if (to_inf) p.inf else p.inf - 1);
+     }
+-    if (fpcr & c.FPCR_FZ != 0 and e >= 2 * p.bias - 1) { // the result would be denormal
++    if (B != u16 and fpcr & c.FPCR_FZ != 0 and e >= 2 * p.bias - 1) { // the result would be denormal
+         fl.* |= UFC;
+         return sb;
+     }
+@@ -732,6 +739,94 @@ pub fn fromFixed(comptime B: type, v: u64, n: u7, fbits: u32, unsigned: bool, rn
+     return roundArm(B, s, e, m, rnd, flush, B == u16 and fpcr & c.FPCR_AHP != 0, fl);
+ }
+ 
++/// FPRoundIntN (FRINT32Z/X, FRINT64Z/X, FEAT_FRINTTS): `a` rounded to an
++/// integral value with `rnd`; a NaN, an infinity or a result outside the
++/// `n`-bit signed range gives -2^(n-1) and IOC (no IXC), else IXC when
++/// inexact.
++pub fn roundIntN(comptime B: type, a: B, rnd: Rounding, n: u7, fpcr: u32, fl: *u32) B {
++    const p = P(B);
++    const lim: B = @as(B, @intCast(p.bias + @as(i32, n) - 1)) << p.mb; // 2^(n-1)
++    const x = flushIn(B, a, fpcr, fl);
++    if (isNaN(B, x) or isInf(B, x)) {
++        fl.* |= IOC;
++        return p.sign | lim;
++    }
++    var f: u32 = 0;
++    const r = roundInt(B, x, rnd, true, fpcr, &f);
++    const mag = r & ~p.sign;
++    if (mag >= lim and r != p.sign | lim) {
++        fl.* |= IOC;
++        return p.sign | lim;
++    }
++    fl.* |= f;
++    return r;
++}
++
++/// FPToFixedJS (FJCVTZS, FEAT_JSCVT): the double `a` truncated towards
++/// zero to an integer, modulo 2^32 (JavaScript's ToInt32), zero-extended;
++/// `z` (PSTATE.Z) when the conversion was exact and in the 32-bit signed
++/// range and the result is not -0. NaN and infinity give 0 and IOC, a value
++/// out of range IOC, an inexact one IXC.
++pub const JsResult = struct { value: u64, z: bool };
++pub fn jsConvert(a: u64, fpcr: u32, fl: *u32) JsResult {
++    const x = flushIn(u64, a, fpcr, fl);
++    const neg_ = signOf(u64, x);
++    if (isNaN(u64, x) or isInf(u64, x)) {
++        fl.* |= IOC;
++        return .{ .value = 0, .z = false };
++    }
++    if (isZero(u64, x)) return .{ .value = 0, .z = !neg_ and x == a }; // a flushed denormal is not exact
++    const ef: i32 = @intCast((x >> 52) & 0x7ff);
++    const e: i32 = (if (ef == 0) @as(i32, 1) else ef) - 1023;
++    const m: u64 = (x & ((@as(u64, 1) << 52) - 1)) | (if (ef == 0) @as(u64, 0) else @as(u64, 1) << 52);
++    var int: u64 = 0;
++    var frac: bool = false;
++    if (e >= 52) {
++        const sh = e - 52;
++        int = if (sh < 64) m << @intCast(sh) else 0;
++    } else {
++        const sh = 52 - e;
++        if (sh >= 64) {
++            frac = m != 0;
++        } else {
++            int = m >> @intCast(sh);
++            frac = m & ((@as(u64, 1) << @intCast(sh)) - 1) != 0;
++        }
++    }
++    const over = e > 31 or (e == 31 and !(neg_ and !frac and int == @as(u64, 1) << 31));
++    if (over) fl.* |= IOC else if (frac) fl.* |= IXC;
++    const v: u32 = @truncate(if (neg_) 0 -% int else int);
++    return .{ .value = v, .z = !over and !frac };
++}
++
++/// FPConvertBF (BFCVT, BFCVTN, FEAT_BF16, no EBF16): the single `a` rounded
++/// to bfloat16 (the top 16 bits of a single) with `rnd`: NaNs as FPCR says
++/// (quieted or the default NaN), FZ flushes a denormal input, IXC when
++/// inexact, OFC when a finite value rounds to infinity, UFC for an inexact
++/// denormal.
++pub fn toBF16(a: u32, rnd: Rounding, fpcr: u32, fl: *u32) u16 {
++    const x = flushIn(u32, a, fpcr, fl);
++    if (isNaN(u32, x)) return @truncate(processNaN(u32, x, fpcr, fl) >> 16);
++    if (isInf(u32, x) or isZero(u32, x)) return @truncate(x >> 16);
++    const low = x & 0xffff;
++    const hi: u32 = x >> 16;
++    const sgn = x & 0x8000_0000 != 0;
++    const up = switch (rnd) {
++        .tieeven => low > 0x8000 or (low == 0x8000 and hi & 1 != 0),
++        .posinf => !sgn and low != 0,
++        .neginf => sgn and low != 0,
++        .zero, .odd => false,
++        .tieaway => low >= 0x8000,
++    };
++    const r: u32 = hi + @intFromBool(up);
++    if (low != 0) {
++        fl.* |= IXC;
++        if (x & 0x7f80_0000 == 0) fl.* |= UFC;
++    }
++    if (r & 0x7fff == 0x7f80) fl.* |= OFC;
++    return @truncate(r);
++}
++
+ /// VFPExpandImm: the FMOV immediate imm8 (sign, 3-bit exponent, 4-bit
+ /// fraction) in format B.
+ pub fn expandImm(comptime B: type, imm8: u8) B {
+diff --git a/src/a64/simd_arith.zig b/src/a64/simd_arith.zig
+index 1398f41..ced9ae0 100644
+--- a/src/a64/simd_arith.zig
++++ b/src/a64/simd_arith.zig
+@@ -25,6 +25,7 @@ const si = @import("simd_int.zig");
+ const fp = @import("simd_fp.zig");
+ const shift = @import("simd_shift.zig");
+ const long = @import("simd_long.zig");
++const ext = @import("simd_ext.zig");
+ 
+ const Op2 = si.Op2;
+ 
+@@ -38,7 +39,12 @@ pub fn exec(s: c.St, inst: u32) c.Error!c.Exit {
+     if (inst & 0x9f00_0400 == 0x0f00_0000) return long.indexed(s, inst, false);
+     // SDOT/UDOT (vector, FEAT_DotProd: every arm64e CPU has it; Apple builds rely on it)
+     if (inst & 0x9fe0_fc00 == 0x0e80_9400) return dot(s, inst, c.vq(s, c.rm(inst)));
+-    return c.ill(s, inst); // the rest of three same extra, FP16 three same / two-reg misc, unallocated
++    // the rest of three same extra: RDM, FCMA, BF16, I8MM (simd_ext.zig)
++    if (inst & 0x9f20_8400 == 0x0e00_8400) return ext.threeSameExtra(s, inst, false);
++    // FP16 three same and two-register misc (FEAT_FP16)
++    if (inst & 0x9f60_c400 == 0x0e40_0400) return fp.threeSameFp16(s, inst, false);
++    if (inst & 0x9f7e_0c00 == 0x0e78_0800) return fp.twoRegMiscFp16(s, inst, false);
++    return c.ill(s, inst); // the rest of three same extra, unallocated
+ }
+ 
+ /// SDOT/UDOT: each 32-bit lane of Vd gains the sum of four byte products of
+@@ -81,6 +87,9 @@ fn scalar(s: c.St, inst: u32) c.Exit {
+     if (inst & 0xdf20_0c00 == 0x5e20_0000) return long.threeDiff(s, inst, true);
+     if (inst & 0xdf80_0400 == 0x5f00_0400) return shift.shiftImm(s, inst, true);
+     if (inst & 0xdf00_0400 == 0x5f00_0000) return long.indexed(s, inst, true);
++    if (inst & 0xdf60_c400 == 0x5e40_0400) return fp.threeSameFp16(s, inst, true);
++    if (inst & 0xdf20_8400 == 0x5e00_8400) return ext.threeSameExtra(s, inst, true); // SQRDMLAH/SQRDMLSH (scalar)
++    if (inst & 0xdf7e_0c00 == 0x5e78_0800) return fp.twoRegMiscFp16(s, inst, true);
+     return c.ill(s, inst);
+ }
+ 
+diff --git a/src/a64/simd_ext.zig b/src/a64/simd_ext.zig
+new file mode 100644
+index 0000000..3c4c285
+--- /dev/null
++++ b/src/a64/simd_ext.zig
+@@ -0,0 +1,453 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//! AdvSIMD after ARMv8.0 that Apple's arm64e code uses (xnu-wasm): three same
++//! extra and the matching by-element forms.
++//!
++//!   FEAT_RDM   SQRDMLAH, SQRDMLSH (vector, scalar, by element)
++//!   FEAT_FCMA  FCADD, FCMLA (vector, by element; half, single, double)
++//!   FEAT_FHM   FMLAL, FMLSL, FMLAL2, FMLSL2 (vector, by element)
++//!   FEAT_BF16  BFDOT, BFMMLA, BFMLALB/T (vector, by element)
++//!   FEAT_I8MM  SMMLA, UMMLA, USMMLA, USDOT, SUDOT (by element)
++//!
++//! simd_arith.zig routes three same extra here (except SDOT/UDOT), and
++//! simd_long.zig / simd_fp.zig the by-element and three-same FHM forms.
++//! The FP arithmetic and Arm's rules are fparith.zig; BFDOT/BFMMLA use the
++//! "standard BFloat16 behaviours" (FPCR.EBF = 0): round to odd, denormals
++//! flushed to zero, the default NaN, no FPSR updates.
++
++const std = @import("std");
++const c = @import("common.zig");
++const fa = @import("fparith.zig");
++const si = @import("simd_int.zig");
++
++inline fn raise(s: c.St, fl: u32) void {
++    s.r.fpsr |= fl;
++}
++
++/// The vector result with Q = 0's upper half cleared.
++inline fn put(s: c.St, d: u32, q: bool, v: u128) void {
++    c.setVec(s, d, q, v);
++}
++
++// ---- RDM ------------------------------------------------------------------------
++
++/// SQRDMLAH/SQRDMLSH of one element: (d << esize) +/- 2*a*b + round, >> esize,
++/// saturated (QC on saturation).
++fn rdmlah(comptime T: type, sub: bool, d: T, a: T, b: T, qc: *bool) T {
++    const S = si.Sgn(T);
++    const n = @bitSizeOf(T);
++    // (d << n) + 2ab + 2^(n-1), >> n == d + ((ab + 2^(n-2)) >> (n-1)): i64 only
++    // (no i128: wasm would import __multi3)
++    const p: i64 = @as(i64, @as(S, @bitCast(a))) * @as(S, @bitCast(b));
++    var acc: i64 = @as(i64, @as(S, @bitCast(d))) + (((if (sub) -p else p) + (@as(i64, 1) << (n - 2))) >> (n - 1));
++    const lo: i64 = std.math.minInt(S);
++    const hi: i64 = std.math.maxInt(S);
++    if (acc > hi) {
++        qc.* = true;
++        acc = hi;
++    } else if (acc < lo) {
++        qc.* = true;
++        acc = lo;
++    }
++    return @bitCast(@as(S, @intCast(acc)));
++}
++
++fn rdmMap(comptime T: type, sub: bool, n: u128, m: u128, d: u128, elem: ?T, nl: usize, qc: *bool) u128 {
++    const a = c.lanes(T, n);
++    const b = c.lanes(T, m);
++    const acc = c.lanes(T, d);
++    var r: [a.len]T = undefined;
++    for (&r, 0..) |*x, i| x.* = if (i < nl) rdmlah(T, sub, acc[i], a[i], elem orelse b[i], qc) else 0;
++    return c.fromLanes(T, r);
++}
++
++// ---- FCMA -----------------------------------------------------------------------
++
++/// FCADD: rot 90 or 270 over complex pairs (re = even lane, im = odd).
++fn fcaddT(comptime B: type, rot270: bool, n: u128, m: u128, nl: usize, fc: u32, fl: *u32) u128 {
++    const a = c.lanes(B, n);
++    const b = c.lanes(B, m);
++    var r: [a.len]B = @splat(0);
++    var e: usize = 0;
++    while (e < nl) : (e += 2) {
++        const e1 = if (rot270) b[e + 1] else fa.neg(B, b[e + 1]);
++        const e3 = if (rot270) fa.neg(B, b[e]) else b[e];
++        r[e] = fa.add(B, a[e], e1, fc, fl);
++        r[e + 1] = fa.add(B, a[e + 1], e3, fc, fl);
++    }
++    return c.fromLanes(B, r);
++}
++
++/// FCMLA: d += rotated complex products; `mpair` gives the Vm pair for pair e
++/// (the same pair of each 128-bit segment for the by-element forms).
++fn fcmlaT(comptime B: type, rot: u2, n: u128, m: u128, d: u128, idx: ?usize, nl: usize, fc: u32, fl: *u32) u128 {
++    const a = c.lanes(B, n);
++    const b = c.lanes(B, m);
++    var r = c.lanes(B, d);
++    const seg = 16 / @sizeOf(B); // lanes per 128-bit segment
++    var e: usize = 0;
++    while (e < nl) : (e += 2) {
++        const mi = if (idx) |x| (e / seg) * seg + 2 * x else e;
++        const mre = b[mi];
++        const mim = b[mi + 1];
++        var el1: B = undefined;
++        var el2: B = undefined;
++        var el3: B = undefined;
++        var el4: B = undefined;
++        switch (rot) {
++            0 => {
++                el1 = mre;
++                el2 = a[e];
++                el3 = mim;
++                el4 = a[e];
++            },
++            1 => {
++                el1 = fa.neg(B, mim);
++                el2 = a[e + 1];
++                el3 = mre;
++                el4 = a[e + 1];
++            },
++            2 => {
++                el1 = fa.neg(B, mre);
++                el2 = a[e];
++                el3 = fa.neg(B, mim);
++                el4 = a[e];
++            },
++            3 => {
++                el1 = mim;
++                el2 = a[e + 1];
++                el3 = fa.neg(B, mre);
++                el4 = a[e + 1];
++            },
++        }
++        r[e] = fa.mulAdd(B, r[e], el2, el1, fc, fl);
++        r[e + 1] = fa.mulAdd(B, r[e + 1], el4, el3, fc, fl);
++    }
++    var i: usize = nl;
++    while (i < r.len) : (i += 1) r[i] = 0;
++    return c.fromLanes(B, r);
++}
++
++// ---- FHM ------------------------------------------------------------------------
++
++/// FPMulAddH: addend (single) + op1 * op2 (halves), one rounding; NaNs in
++/// FPProcessNaNs3H order (signalling first: addend, op1, op2).
++fn mulAddH(addend_in: u32, op1: u16, op2: u16, fc: u32, fl: *u32) u32 {
++    // FPUnpack of every operand first: FZ flushes a denormal single addend
++    // (IDC) even when the result is a NaN; halves follow FZ16 (zero here)
++    var addend = addend_in;
++    if (fc & c.FPCR_FZ != 0 and addend & 0x7f80_0000 == 0 and addend & 0x007f_ffff != 0) {
++        fl.* |= fa.IDC;
++        addend &= 0x8000_0000;
++    }
++    const an = fa.isNaN(u32, addend);
++    const n1 = fa.isNaN(u16, op1);
++    const n2 = fa.isNaN(u16, op2);
++    if (an or n1 or n2) {
++        const sa = an and addend & 0x0040_0000 == 0;
++        const s1 = n1 and op1 & 0x0200 == 0;
++        const s2 = n2 and op2 & 0x0200 == 0;
++        if (sa) return fa.processNaN(u32, addend, fc, fl);
++        if (s1) return fa.convert(u32, u16, op1, .tieeven, fc & ~c.FPCR_AHP, fl);
++        if (s2) return fa.convert(u32, u16, op2, .tieeven, fc & ~c.FPCR_AHP, fl);
++        // a quiet NaN: Inf * 0 with a quiet-NaN addend still raises IOC
++        if (an) {
++            const inf1 = op1 & 0x7fff == 0x7c00;
++            const inf2 = op2 & 0x7fff == 0x7c00;
++            const z1 = op1 & 0x7fff == 0;
++            const z2 = op2 & 0x7fff == 0;
++            if ((inf1 and z2) or (inf2 and z1)) {
++                fl.* |= fa.IOC;
++                return fa.defaultNaN(u32);
++            }
++            return fa.processNaN(u32, addend, fc, fl);
++        }
++        if (n1) return fa.convert(u32, u16, op1, .tieeven, fc & ~c.FPCR_AHP, fl);
++        return fa.convert(u32, u16, op2, .tieeven, fc & ~c.FPCR_AHP, fl);
++    }
++    var nfl: u32 = 0; // the conversions of non-NaN halves are exact
++    const x = fa.convert(u32, u16, op1, .tieeven, fc & ~(c.FPCR_AHP | c.FPCR_FZ), &nfl);
++    const y = fa.convert(u32, u16, op2, .tieeven, fc & ~(c.FPCR_AHP | c.FPCR_FZ), &nfl);
++    return fa.mulAdd(u32, addend, x, y, fc, fl);
++}
++
++/// FMLAL/FMLSL(2): Vd.s[i] +/-= Vn.h[i + part] * (Vm.h[i + part] or elem).
++fn fmlalMap(sub: bool, part: bool, n: u128, m: u128, d: u128, elem: ?u16, nl: usize, fc: u32, fl: *u32) u128 {
++    const a = c.lanes(u16, n);
++    const b = c.lanes(u16, m);
++    var r = c.lanes(u32, d);
++    const off: usize = if (part) nl else 0;
++    for (0..4) |i| {
++        if (i >= nl) {
++            r[i] = 0;
++            continue;
++        }
++        const x = if (sub) fa.neg(u16, a[i + off]) else a[i + off];
++        r[i] = mulAddH(r[i], x, elem orelse b[i + off], fc, fl);
++    }
++    return c.fromLanes(u32, r);
++}
++
++// ---- BF16 -----------------------------------------------------------------------
++
++/// The standard BFloat16 behaviours of BFDOT/BFMMLA: single arithmetic with
++/// FZ and DN, round to odd, overflow to infinity, no exceptions.
++const BF_FPCR: u32 = c.FPCR_FZ | c.FPCR_DN | (3 << c.FPCR_RMODE_SHIFT);
++fn bfRoundOdd(r: u32, f: u32) u32 {
++    if (fa.isNaN(u32, r)) return r;
++    if (f & fa.OFC != 0) return (r & 0x8000_0000) | 0x7f80_0000;
++    if (r & 0x7f80_0000 == 0) return r & 0x8000_0000; // denormal: flushed (FZ already)
++    if (f & fa.IXC != 0) return r | 1;
++    return r;
++}
++fn bfMul(a: u16, b: u16) u32 {
++    var f: u32 = 0;
++    return bfRoundOdd(fa.mul(u32, @as(u32, a) << 16, @as(u32, b) << 16, BF_FPCR, &f), f);
++}
++fn bfAdd(a: u32, b: u32) u32 {
++    var f: u32 = 0;
++    return bfRoundOdd(fa.add(u32, a, b, BF_FPCR, &f), f);
++}
++/// BFDotAdd: addend + (a1*b1 + a2*b2).
++fn bfDotAdd(addend: u32, a1: u16, a2: u16, b1: u16, b2: u16) u32 {
++    return bfAdd(addend, bfAdd(bfMul(a1, b1), bfMul(a2, b2)));
++}
++
++// ---- I8MM -----------------------------------------------------------------------
++
++inline fn i8v(x: u8, signed: bool) i32 {
++    return if (signed) @as(i8, @bitCast(x)) else x;
++}
++/// USDOT/SUDOT/SDOT-like: lane i += sum of 4 byte products (n signedness, m signedness).
++fn dot4(n: u128, m: u128, d: u128, nsig: bool, msig: bool, nl: usize, word: ?u32) u128 {
++    const nb: [16]u8 = @bitCast(n);
++    const mb: [16]u8 = @bitCast(m);
++    var r: [4]u32 = @bitCast(d);
++    for (0..4) |i| {
++        if (i >= nl) {
++            r[i] = 0;
++            continue;
++        }
++        var acc: i32 = @bitCast(r[i]);
++        for (0..4) |k| {
++            const mv: u8 = if (word) |w| @truncate(w >> @intCast(8 * k)) else mb[4 * i + k];
++            acc +%= i8v(nb[4 * i + k], nsig) *% i8v(mv, msig);
++        }
++        r[i] = @bitCast(acc);
++    }
++    return @bitCast(r);
++}
++/// SMMLA/UMMLA/USMMLA: the 2x2 i32 matrix d += n (2x8) * m^T (2x8).
++fn mmla8(n: u128, m: u128, d: u128, nsig: bool, msig: bool) u128 {
++    const nb: [16]u8 = @bitCast(n);
++    const mb: [16]u8 = @bitCast(m);
++    var r: [4]u32 = @bitCast(d);
++    for (0..2) |i| for (0..2) |j| {
++        var acc: i32 = @bitCast(r[2 * i + j]);
++        for (0..8) |k| acc +%= i8v(nb[8 * i + k], nsig) *% i8v(mb[8 * j + k], msig);
++        r[2 * i + j] = @bitCast(acc);
++    };
++    return @bitCast(r);
++}
++
++// ---- three same extra -----------------------------------------------------------
++
++/// Three same extra, vector (`0 Q U 01110 size 0 Rm 1 opcode 1 Rn Rd`) and
++/// scalar (`01 U 11110 size 0 Rm 1 opcode 1 Rn Rd`, SQRDMLAH/SQRDMLSH only).
++pub fn threeSameExtra(s: c.St, inst: u32, sc: bool) c.Exit {
++    const q = c.bit(inst, 30);
++    const u = c.bit(inst, 29);
++    const size: u2 = @intCast(c.bits(inst, 23, 22));
++    const opcode = c.bits(inst, 14, 11);
++    const n = c.vq(s, c.rn(inst));
++    const m = c.vq(s, c.rm(inst));
++    const d = c.rd(inst);
++    const dv = c.vq(s, d);
++    const fc = s.r.fpcr;
++    var fl: u32 = 0;
++    if (sc) {
++        if (!u or opcode > 1 or size == 0 or size == 3) return c.ill(s, inst);
++        var qc = false;
++        const r = if (size == 1) rdmMap(u16, opcode == 1, n, m, dv, null, 1, &qc) else rdmMap(u32, opcode == 1, n, m, dv, null, 1, &qc);
++        c.setVq(s, d, r);
++        si.setQc(s, qc);
++        return .next;
++    }
++    switch (opcode) {
++        0b0000, 0b0001 => { // SQRDMLAH, SQRDMLSH
++            if (!u or size == 0 or size == 3) return c.ill(s, inst);
++            var qc = false;
++            const nl: usize = (if (q) @as(usize, 16) else 8) >> size;
++            const r = if (size == 1) rdmMap(u16, opcode == 1, n, m, dv, null, nl, &qc) else rdmMap(u32, opcode == 1, n, m, dv, null, nl, &qc);
++            put(s, d, q, r);
++            si.setQc(s, qc);
++            return .next;
++        },
++        0b0011 => { // USDOT (vector)
++            if (u or size != 2) return c.ill(s, inst);
++            put(s, d, q, dot4(n, m, dv, false, true, if (q) 4 else 2, null));
++            return .next;
++        },
++        0b0100, 0b0101 => { // SMMLA, UMMLA, USMMLA (Q = 1)
++            if (!q or size != 2 or (opcode == 0b0101 and u)) return c.ill(s, inst);
++            const r = if (opcode == 0b0101) mmla8(n, m, dv, false, true) else mmla8(n, m, dv, !u, !u);
++            c.setVq(s, d, r);
++            return .next;
++        },
++        0b1000...0b1011, 0b1100, 0b1110 => { // FCMLA (rot), FCADD (90/270)
++            if (!u or size == 0 or (size == 3 and !q)) return c.ill(s, inst);
++            const fcadd = opcode & 0b1100 == 0b1100;
++            const r = switch (size) {
++                inline 1, 2, 3 => |z| blk: {
++                    const B = switch (z) {
++                        1 => u16,
++                        2 => u32,
++                        else => u64,
++                    };
++                    const nl: usize = (if (q) @as(usize, 16) else 8) / @sizeOf(B);
++                    break :blk if (fcadd)
++                        fcaddT(B, opcode == 0b1110, n, m, nl, fc, &fl)
++                    else
++                        fcmlaT(B, @intCast(opcode & 3), n, m, dv, null, nl, fc, &fl);
++                },
++                else => unreachable,
++            };
++            put(s, d, q, r);
++            raise(s, fl);
++            return .next;
++        },
++        0b1101 => { // BFMMLA (Q = 1): 2x2 single += n (2x4 bf16) * m^T
++            if (!u or !q or size != 1) return c.ill(s, inst);
++            const a = c.lanes(u16, n);
++            const b = c.lanes(u16, m);
++            var r = c.lanes(u32, dv);
++            for (0..2) |i| for (0..2) |j| {
++                var sum = r[2 * i + j];
++                for (0..2) |k| sum = bfDotAdd(sum, a[4 * i + 2 * k], a[4 * i + 2 * k + 1], b[4 * j + 2 * k], b[4 * j + 2 * k + 1]);
++                r[2 * i + j] = sum;
++            };
++            c.setVq(s, d, c.fromLanes(u32, r));
++            return .next;
++        },
++        0b1111 => {
++            if (!u) return c.ill(s, inst);
++            const a = c.lanes(u16, n);
++            const b = c.lanes(u16, m);
++            var r = c.lanes(u32, dv);
++            if (size == 1) { // BFDOT (vector)
++                const nl: usize = if (q) 4 else 2;
++                for (0..4) |i| r[i] = if (i < nl) bfDotAdd(r[i], a[2 * i], a[2 * i + 1], b[2 * i], b[2 * i + 1]) else 0;
++            } else if (size == 3) { // BFMLALB (Q = 0), BFMLALT (Q = 1): IEEE, FPCR
++                const sel: usize = @intFromBool(q);
++                for (0..4) |i| r[i] = fa.mulAdd(u32, r[i], @as(u32, a[2 * i + sel]) << 16, @as(u32, b[2 * i + sel]) << 16, fc, &fl);
++                raise(s, fl);
++            } else return c.ill(s, inst);
++            c.setVq(s, d, c.fromLanes(u32, r));
++            return .next;
++        },
++        else => return c.ill(s, inst), // 0010 is SDOT/UDOT (simd_arith.zig), the rest unallocated
++    }
++}
++
++// ---- by element -----------------------------------------------------------------
++
++/// The by-element forms of the classes above (`0 Q U 01111 size L M Rm opcode
++/// H 0 Rn Rd`, scalar `01 U 11111 ...`); null when the encoding is not one of them.
++pub fn indexed(s: c.St, inst: u32, sc: bool) ?c.Exit {
++    const q = c.bit(inst, 30);
++    const u = c.bit(inst, 29);
++    const size: u2 = @intCast(c.bits(inst, 23, 22));
++    const opcode = c.bits(inst, 15, 12);
++    const h: u32 = @intFromBool(c.bit(inst, 11));
++    const l: u32 = @intFromBool(c.bit(inst, 21));
++    const mb: u32 = @intFromBool(c.bit(inst, 20));
++    const rm4 = c.bits(inst, 19, 16);
++    const rm5 = c.bits(inst, 20, 16);
++    const n = c.vq(s, c.rn(inst));
++    const d = c.rd(inst);
++    const dv = c.vq(s, d);
++    const fc = s.r.fpcr;
++    var fl: u32 = 0;
++    // SQRDMLAH (1101), SQRDMLSH (1111), U = 1: 16-bit index H:L:M (Vm 0-15), 32-bit H:L
++    if (u and (opcode == 0b1101 or opcode == 0b1111)) {
++        if (size != 1 and size != 2) return c.ill(s, inst);
++        var qc = false;
++        const sub = opcode == 0b1111;
++        const r = if (size == 1) blk: {
++            const e = c.lanes(u16, c.vq(s, rm4))[h << 2 | l << 1 | mb];
++            break :blk rdmMap(u16, sub, n, 0, dv, e, if (sc) 1 else if (q) 8 else 4, &qc);
++        } else blk: {
++            const e = c.lanes(u32, c.vq(s, rm5))[h << 1 | l];
++            break :blk rdmMap(u32, sub, n, 0, dv, e, if (sc) 1 else if (q) 4 else 2, &qc);
++        };
++        c.setVq(s, d, r);
++        si.setQc(s, qc);
++        return .next;
++    }
++    if (sc) return null;
++    // FCMLA (by element): U = 1, opcode 0 rot 1; half: index H:L, single: index H (L = 0); Vm = M:Rm
++    if (u and opcode & 0b1001 == 0b0001) {
++        const rot: u2 = @intCast((opcode >> 1) & 3);
++        const m = c.vq(s, rm5);
++        const r = switch (size) {
++            1 => fcmlaT(u16, rot, n, m, dv, h << 1 | l, if (q) 8 else 4, fc, &fl),
++            2 => blk: {
++                if (l != 0 or !q) return c.ill(s, inst);
++                break :blk fcmlaT(u32, rot, n, m, dv, h, 4, fc, &fl);
++            },
++            else => return c.ill(s, inst),
++        };
++        put(s, d, q, r);
++        raise(s, fl);
++        return .next;
++    }
++    // FMLAL (U0 0000), FMLSL (U0 0100), FMLAL2 (U1 1000), FMLSL2 (U1 1100): size 10, index H:L:M, Vm 0-15
++    if (size == 2 and ((!u and (opcode == 0b0000 or opcode == 0b0100)) or (u and (opcode == 0b1000 or opcode == 0b1100)))) {
++        const e = c.lanes(u16, c.vq(s, rm4))[h << 2 | l << 1 | mb];
++        put(s, d, q, fmlalMap(opcode & 0b0100 != 0, u, n, 0, dv, e, if (q) 4 else 2, fc, &fl));
++        raise(s, fl);
++        return .next;
++    }
++    if (!u and opcode == 0b1111) {
++        switch (size) {
++            0, 2 => { // SUDOT (size 00), USDOT (size 10): Vm.4B[H:L], Vm = M:Rm
++                const w = c.lanes(u32, c.vq(s, rm5))[h << 1 | l];
++                put(s, d, q, dot4(n, 0, dv, size == 0, size == 2, if (q) 4 else 2, w));
++                return .next;
++            },
++            1 => { // BFDOT (by element): Vm.2H[H:L], Vm = M:Rm
++                const pr = c.lanes(u32, c.vq(s, rm5))[h << 1 | l];
++                const a = c.lanes(u16, n);
++                var r = c.lanes(u32, dv);
++                const nl: usize = if (q) 4 else 2;
++                for (0..4) |i| r[i] = if (i < nl) bfDotAdd(r[i], a[2 * i], a[2 * i + 1], @truncate(pr), @truncate(pr >> 16)) else 0;
++                c.setVq(s, d, c.fromLanes(u32, r));
++                return .next;
++            },
++            3 => { // BFMLALB/T (by element): Vm.H[H:L:M], Vm 0-15
++                const e: u32 = c.lanes(u16, c.vq(s, rm4))[h << 2 | l << 1 | mb];
++                const a = c.lanes(u16, n);
++                var r = c.lanes(u32, dv);
++                const sel: usize = @intFromBool(q);
++                for (0..4) |i| r[i] = fa.mulAdd(u32, r[i], @as(u32, a[2 * i + sel]) << 16, e << 16, fc, &fl);
++                c.setVq(s, d, c.fromLanes(u32, r));
++                raise(s, fl);
++                return .next;
++            },
++        }
++    }
++    return null;
++}
++
++/// FMLAL/FMLSL/FMLAL2/FMLSL2 (vector; FP three same U0 11101 / U1 11001,
++/// size<0> = 0, size<1> = sub): Vd.4S/2S from Vn/Vm .4H/.2H.
++pub fn fmlalVector(s: c.St, inst: u32) c.Exit {
++    const q = c.bit(inst, 30);
++    const u = c.bit(inst, 29);
++    if (c.bit(inst, 22)) return c.ill(s, inst);
++    const sub = c.bit(inst, 23);
++    const d = c.rd(inst);
++    var fl: u32 = 0;
++    put(s, d, q, fmlalMap(sub, u, c.vq(s, c.rn(inst)), c.vq(s, c.rm(inst)), c.vq(s, d), null, if (q) 4 else 2, s.r.fpcr, &fl));
++    raise(s, fl);
++    return .next;
++}
+diff --git a/src/a64/simd_fp.zig b/src/a64/simd_fp.zig
+index 60a80a4..1116191 100644
+--- a/src/a64/simd_fp.zig
++++ b/src/a64/simd_fp.zig
+@@ -1,14 +1,16 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
+-//! AdvSIMD floating point, vector and scalar, single and double precision
+-//! (ARMv8.0). simd_arith.zig, simd_shift.zig and simd_long.zig decode the
+-//! integer part of each AdvSIMD class and hand the FP part of the class,
+-//! undecoded beyond the listed fields, to one function here, which decodes
+-//! the rest strictly from the Arm ARM tables. ILLEGAL: the FP16 forms
+-//! (size 00 in by element, U = 0 in across lanes and scalar pairwise, immh
+-//! 001x in shift by immediate; the FP16 classes never reach this file),
+-//! FRINT32/64 (FEAT_FRINTTS), FMLAL/FMLSL (FEAT_FHM), FCMLA/FCADD
+-//! (FEAT_FCMA), BFCVTN (FEAT_BF16), and reserved size/Q/immh combinations.
++//! AdvSIMD floating point, vector and scalar, half (FEAT_FP16), single and
++//! double precision. simd_arith.zig, simd_shift.zig and simd_long.zig
++//! decode the integer part of each AdvSIMD class and hand the FP part of
++//! the class, undecoded beyond the listed fields, to one function here,
++//! which decodes the rest strictly from the Arm ARM tables. FEAT_FP16: the
++//! FP16 three same and two-register misc classes (vector and scalar;
++//! simd_arith.zig routes them here), size 00 in by element, U = 0 in across
++//! lanes and scalar pairwise, immh 001x in shift by immediate: the single/
++//! double tables with 16-bit lanes. Also FRINT32/64 (FEAT_FRINTTS) and
++//! BFCVTN (FEAT_BF16). ILLEGAL: FMLAL/FMLSL (FEAT_FHM), FCMLA/FCADD
++//! (FEAT_FCMA, simd_arith.zig), and reserved size/Q/immh combinations.
+ //!
+ //! Every lane goes through fparith.zig (Arm NaN rules, FPCR.FZ/DN/RMode,
+ //! AHP for the half conversions of FCVTN/FCVTL): one `fl` collects the
+@@ -21,6 +23,7 @@ const c = @import("common.zig");
+ const fa = @import("fparith.zig");
+ const si = @import("simd_int.zig");
+ const arith = @import("simd_arith.zig");
++const ext = @import("simd_ext.zig");
+ 
+ const Rounding = fa.Rounding;
+ 
+@@ -66,6 +69,7 @@ const Un = union(enum) {
+     neg,
+     sqrt,
+     rint: struct { rnd: Rounding, exact: bool },
++    rintn: struct { rnd: Rounding, n: u7 },
+     to_int: struct { rnd: Rounding, unsigned: bool, fbits: u32 = 0 },
+     from_int: struct { unsigned: bool, fbits: u32 = 0 },
+     recpe,
+@@ -83,6 +87,7 @@ fn un(comptime B: type, op: Un, a: B, fc: u32, fl: *u32) B {
+         .neg => fa.neg(B, a),
+         .sqrt => fa.sqrt(B, a, fc, fl),
+         .rint => |r| fa.roundInt(B, a, r.rnd, r.exact, fc, fl),
++        .rintn => |r| fa.roundIntN(B, a, r.rnd, r.n, fc, fl),
+         .to_int => |r| @truncate(fa.toFixed(B, a, r.fbits, r.unsigned, n, r.rnd, fc, fl)),
+         .from_int => |r| fa.fromFixed(B, a, n, r.fbits, r.unsigned, fa.fpcrRounding(fc), fc, fl),
+         .recpe => fa.recipEstimate(B, a, fc, fl),
+@@ -183,6 +188,9 @@ fn tsFp(u: bool, a: bool, opcode: u32) ?TsFp {
+ }
+ 
+ fn threeSameAny(s: c.St, inst: u32, sc: bool) c.Exit {
++    // FMLAL/FMLSL (U = 0, 11101), FMLAL2/FMLSL2 (U = 1, 11001): FEAT_FHM
++    const op5 = c.bits(inst, 15, 11);
++    if (!sc and ((!c.bit(inst, 29) and op5 == 0b11101) or (c.bit(inst, 29) and op5 == 0b11001))) return ext.fmlalVector(s, inst);
+     const q = c.bit(inst, 30);
+     const sz = c.bit(inst, 22);
+     const info = tsFp(c.bit(inst, 29), c.bit(inst, 23), c.bits(inst, 15, 11)) orelse return c.ill(s, inst);
+@@ -262,8 +270,13 @@ fn miscFp(u: bool, a: bool, opcode: u32, fc: u32) ?Misc {
+         0b1_1_11011 => M{ .op = .{ .to_int = .{ .rnd = .zero, .unsigned = true } } }, // FCVTZU
+         0b1_1_11101 => M{ .op = .rsqrte },
+         0b1_1_11111 => M{ .op = .sqrt, .where = .vector },
+-        // 0x 1111x: FRINT32/64 (FEAT_FRINTTS); 1x 10110: BFCVTN (FEAT_BF16);
+-        // 1x 11100: URECPE/URSQRTE (simd_arith.zig); the rest unallocated
++        // FRINT32Z/X, FRINT64Z/X (FEAT_FRINTTS, vector, single and double)
++        0b0_0_11110 => M{ .op = .{ .rintn = .{ .rnd = .zero, .n = 32 } }, .where = .vector },
++        0b1_0_11110 => M{ .op = .{ .rintn = .{ .rnd = rm, .n = 32 } }, .where = .vector },
++        0b0_0_11111 => M{ .op = .{ .rintn = .{ .rnd = .zero, .n = 64 } }, .where = .vector },
++        0b1_0_11111 => M{ .op = .{ .rintn = .{ .rnd = rm, .n = 64 } }, .where = .vector },
++        // 1x 10110: BFCVTN (twoRegMisc); 1x 11100: URECPE/URSQRTE
++        // (simd_arith.zig); the rest unallocated
+         else => null,
+     };
+ }
+@@ -313,8 +326,17 @@ pub fn twoRegMisc(s: c.St, inst: u32) c.Exit {
+         raise(s, fl);
+         return .next;
+     }
++    if (!u and a and !sz and opcode == 0b10110) { // BFCVTN, BFCVTN2 (FEAT_BF16)
++        const e = c.lanes(u32, n);
++        var r16: [4]u16 = undefined;
++        for (&r16, e) |*x, v| x.* = fa.toBF16(v, fa.fpcrRounding(fc), fc, &fl);
++        arith.setHalf(s, d, q, @bitCast(r16));
++        raise(s, fl);
++        return .next;
++    }
+     const info = miscFp(u, a, opcode, fc) orelse return c.ill(s, inst);
+     if (info.where == .scalar or (sz and !q)) return c.ill(s, inst);
++    if (info.op == .rintn and a) return c.ill(s, inst);
+     const r = if (sz) mapUn(u64, info.op, n, if (q) 2 else 1, fc, &fl) else mapUn(u32, info.op, n, if (q) 4 else 2, fc, &fl);
+     c.setVq(s, d, r);
+     raise(s, fl);
+@@ -354,12 +376,24 @@ pub fn scalarTwoRegMisc(s: c.St, inst: u32) c.Exit {
+ /// is FEAT_FP16). The pseudocode's Reduce halves the vector recursively:
+ /// op(op(e0, e1), op(e2, e3)).
+ pub fn acrossLanes(s: c.St, inst: u32) c.Exit {
+-    if (!c.bit(inst, 29) or !c.bit(inst, 30) or c.bit(inst, 22)) return c.ill(s, inst);
++    if (c.bit(inst, 22)) return c.ill(s, inst);
+     const a = c.bit(inst, 23);
+     const op: Bin = if (c.bits(inst, 16, 12) == 0b01100) (if (a) .minnm else .maxnm) else (if (a) .min else .max);
+-    const e = c.lanes(u32, c.vq(s, c.rn(inst)));
+     const fc = fpcr(s);
+     var fl: u32 = 0;
++    if (!c.bit(inst, 29)) { // FP16 (FEAT_FP16): 4H or 8H, reduced pairwise as a tree
++        const h = c.lanes(u16, c.vq(s, c.rn(inst)));
++        var w: [8]u16 = h;
++        var len: usize = if (c.bit(inst, 30)) 8 else 4;
++        while (len > 1) : (len /= 2) {
++            for (0..len / 2) |i| w[i] = bin(u16, op, w[2 * i], w[2 * i + 1], 0, fc, &fl);
++        }
++        c.setVq(s, c.rd(inst), w[0]);
++        raise(s, fl);
++        return .next;
++    }
++    if (!c.bit(inst, 30)) return c.ill(s, inst);
++    const e = c.lanes(u32, c.vq(s, c.rn(inst)));
+     const lo = bin(u32, op, e[0], e[1], 0, fc, &fl);
+     const hi = bin(u32, op, e[2], e[3], 0, fc, &fl);
+     c.setVs(s, c.rd(inst), bin(u32, op, lo, hi, 0, fc, &fl));
+@@ -371,7 +405,8 @@ pub fn acrossLanes(s: c.St, inst: u32) c.Exit {
+ /// 01101, 01111: FMAXNMP, FMINNMP, FADDP, FMAXP, FMINP (scalar): op(Vn[0],
+ /// Vn[1]) of 2S or 2D. U = 0 is FEAT_FP16.
+ pub fn scalarPairwise(s: c.St, inst: u32) c.Exit {
+-    if (!c.bit(inst, 29)) return c.ill(s, inst);
++    const half = !c.bit(inst, 29); // FP16 (FEAT_FP16): 2H, size<0> must be 0
++    if (half and c.bit(inst, 22)) return c.ill(s, inst);
+     const a = c.bit(inst, 23);
+     const op: Bin = switch (c.bits(inst, 16, 12)) {
+         0b01100 => if (a) .minnm else .maxnm,
+@@ -382,7 +417,10 @@ pub fn scalarPairwise(s: c.St, inst: u32) c.Exit {
+     const n = c.vq(s, c.rn(inst));
+     const fc = fpcr(s);
+     var fl: u32 = 0;
+-    if (c.bit(inst, 22)) {
++    if (half) {
++        const e = c.lanes(u16, n);
++        c.setVq(s, c.rd(inst), bin(u16, op, e[0], e[1], 0, fc, &fl));
++    } else if (c.bit(inst, 22)) {
+         const e = c.lanes(u64, n);
+         c.setVd(s, c.rd(inst), bin(u64, op, e[0], e[1], 0, fc, &fl));
+     } else {
+@@ -407,9 +445,10 @@ pub fn shiftImm(s: c.St, inst: u32) c.Exit {
+     const immh = c.bits(inst, 22, 19);
+     const immhb = c.bits(inst, 22, 16);
+     const dbl = immh & 0b1000 != 0;
+-    if (!dbl and immh & 0b0100 == 0) return c.ill(s, inst);
++    const half = immh & 0b1110 == 0b0010; // FEAT_FP16: fbits = 32 - immh:immb
++    if (!dbl and !half and immh & 0b0100 == 0) return c.ill(s, inst);
+     if (dbl and !sc and !q) return c.ill(s, inst);
+-    const fbits: u32 = (if (dbl) @as(u32, 128) else 64) - immhb;
++    const fbits: u32 = (if (dbl) @as(u32, 128) else if (half) @as(u32, 32) else 64) - immhb;
+     const op: Un = if (c.bits(inst, 15, 11) == 0b11100)
+         .{ .from_int = .{ .unsigned = u, .fbits = fbits } }
+     else
+@@ -419,6 +458,8 @@ pub fn shiftImm(s: c.St, inst: u32) c.Exit {
+     var fl: u32 = 0;
+     const r = if (dbl)
+         mapUn(u64, op, n, if (sc) 1 else 2, fc, &fl)
++    else if (half)
++        mapUn(u16, op, n, if (sc) 1 else if (q) 8 else 4, fc, &fl)
+     else
+         mapUn(u32, op, n, if (sc) 1 else if (q) 4 else 2, fc, &fl);
+     c.setVq(s, c.rd(inst), r);
+@@ -442,7 +483,23 @@ pub fn indexed(s: c.St, inst: u32) c.Exit {
+         0b1001 => if (u) .mulx else .mul,
+         else => return c.ill(s, inst),
+     };
+-    if (!c.bit(inst, 23)) return c.ill(s, inst);
++    if (!c.bit(inst, 23)) {
++        // FP16 (FEAT_FP16): size 00, index H:L:M, Vm is Rm (V0..V15)
++        if (c.bit(inst, 22)) return c.ill(s, inst);
++        const idx: u32 = (c.bits(inst, 11, 11) << 2) | (c.bits(inst, 21, 21) << 1) | c.bits(inst, 20, 20);
++        const m16 = c.lanes(u16, c.vq(s, c.bits(inst, 19, 16)));
++        const fc16 = fpcr(s);
++        var fl16: u32 = 0;
++        const d16 = c.rd(inst);
++        // the element by index: lanes are an array, no variable u128 shift
++        var e16: u16 = 0;
++        for (m16, 0..) |v, i| {
++            if (i == idx) e16 = v;
++        }
++        c.setVq(s, d16, mapBin(u16, op, c.vq(s, c.rn(inst)), 0, c.vq(s, d16), e16, if (sc) 1 else if (q) 8 else 4, fc16, &fl16));
++        raise(s, fl16);
++        return .next;
++    }
+     const dbl = c.bit(inst, 22);
+     const h: usize = @intFromBool(c.bit(inst, 11));
+     const l: usize = @intFromBool(c.bit(inst, 21));
+@@ -466,6 +523,43 @@ pub fn indexed(s: c.St, inst: u32) c.Exit {
+     return .next;
+ }
+ 
++// ---- FP16 three same and two-register misc (FEAT_FP16) ------------------------
++
++/// FP16 three same, vector and scalar (`0 Q U 01110 a 10 Rm 00 opcode 1 Rn
++/// Rd`, `01 U 11110 a 10 ...`): the single/double table (tsFp) with opcode
++/// 11:opcode, on 4H/8H or one H.
++pub fn threeSameFp16(s: c.St, inst: u32, sc: bool) c.Exit {
++    const q = c.bit(inst, 30);
++    const info = tsFp(c.bit(inst, 29), c.bit(inst, 23), 0b11000 | c.bits(inst, 13, 11)) orelse return c.ill(s, inst);
++    if (sc and !info.scalar) return c.ill(s, inst);
++    const n = c.vq(s, c.rn(inst));
++    const m = c.vq(s, c.rm(inst));
++    const d = c.rd(inst);
++    const fc = fpcr(s);
++    var fl: u32 = 0;
++    const nl: usize = if (sc) 1 else if (q) 8 else 4;
++    const r = if (info.pair) mapPair(u16, info.op, n, m, nl, fc, &fl) else mapBin(u16, info.op, n, m, c.vq(s, d), null, nl, fc, &fl);
++    c.setVq(s, d, r);
++    raise(s, fl);
++    return .next;
++}
++
++/// FP16 two-register misc, vector and scalar (`0 Q U 01110 a 111100 opcode
++/// 10 Rn Rd`, `01 U 11110 a 111100 ...`): the single/double table
++/// (miscFp) on 4H/8H or one H (no FRINT32/64 forms).
++pub fn twoRegMiscFp16(s: c.St, inst: u32, sc: bool) c.Exit {
++    const q = c.bit(inst, 30);
++    const fc = fpcr(s);
++    const info = miscFp(c.bit(inst, 29), c.bit(inst, 23), c.bits(inst, 16, 12), fc) orelse return c.ill(s, inst);
++    if (info.op == .rintn) return c.ill(s, inst);
++    if (sc and info.where == .vector) return c.ill(s, inst);
++    if (!sc and info.where == .scalar) return c.ill(s, inst);
++    var fl: u32 = 0;
++    c.setVq(s, c.rd(inst), mapUn(u16, info.op, c.vq(s, c.rn(inst)), if (sc) 1 else if (q) 8 else 4, fc, &fl));
++    raise(s, fl);
++    return .next;
++}
++
+ // ---- tests ---------------------------------------------------------------------
+ 
+ const t = std.testing;
+@@ -514,23 +608,16 @@ test "a64 simd_fp: reserved and post-v8.0 encodings raise ILLEGAL" {
+     for ([_]u32{
+         0x0e60d400, // fadd .1d (Q = 0)
+         0x0ea0dc00, // three same U=0 a=1 11011
+-        0x0e20ec00, // fmlal (FEAT_FHM)
+         0x5e20d400, // scalar fadd (no scalar form)
+         0x0e61a800, // fcvtns .1d
+-        0x0e21e800, // frint32z (FEAT_FRINTTS)
+-        0x0ea16800, // bfcvtn (FEAT_BF16)
+         0x2e216800, // fcvtxn .4h (sz = 0)
+         0x2e217800, // FCVTL with U = 1
+         0x5ea0f800, // fabs (scalar): not in AdvSIMD scalar
+         0x7e216800, // fcvtxn h, s
+-        0x0e30c800, // fmaxnmv .4h (FEAT_FP16)
+         0x2e30c800, // fmaxnmv .2s (Q = 0)
+         0x6e70c800, // fmaxnmv .2d
+-        0x5e30d800, // faddp h (FEAT_FP16)
+         0x7eb0d800, // scalar pairwise U=1 a=1 01101
+-        0x0f10e400, // scvtf .4h, #imm (FEAT_FP16)
+         0x0f40e400, // scvtf .1d, #imm (Q = 0)
+-        0x0f001000, // fmla .4h by element (FEAT_FP16)
+         0x0f401000, // fmla size 01
+         0x4fe01000, // fmla .2d by element, L = 1
+         0x0fc01000, // fmla .1d by element (Q = 0)
+diff --git a/src/a64/simd_long.zig b/src/a64/simd_long.zig
+index ffae999..bdfcbe1 100644
+--- a/src/a64/simd_long.zig
++++ b/src/a64/simd_long.zig
+@@ -19,6 +19,7 @@
+ const std = @import("std");
+ const c = @import("common.zig");
+ const si = @import("simd_int.zig");
++const ext = @import("simd_ext.zig");
+ const fp = @import("simd_fp.zig");
+ const arith = @import("simd_arith.zig");
+ const crypto = @import("crypto.zig");
+@@ -153,6 +154,8 @@ pub fn indexed(s: c.St, inst: u32, sc: bool) c.Exit {
+     const u = c.bit(inst, 29);
+     const size: u2 = @intCast(c.bits(inst, 23, 22));
+     const opcode = c.bits(inst, 15, 12);
++    // RDM, FCMA, FHM, BF16, I8MM by element (simd_ext.zig)
++    if (ext.indexed(s, inst, sc)) |e| return e;
+     if (opcode == 0b0001 or opcode == 0b0101 or opcode == 0b1001) return fp.indexed(s, inst);
+     // SDOT/UDOT (by element, FEAT_DotProd): Vm.4B[H:L] in every lane, Vm = M:Rm
+     if (opcode == 0b1110 and size == 2 and !sc) {
+diff --git a/src/a64/simd_move.zig b/src/a64/simd_move.zig
+index 34e03ac..e9b2af9 100644
+--- a/src/a64/simd_move.zig
++++ b/src/a64/simd_move.zig
+@@ -6,8 +6,8 @@
+ //! BIF), table lookup (TBL, TBX), permute (UZP1/2, TRN1/2, ZIP1/2) and
+ //! extract (EXT). decode.zig routes exactly these classes here.
+ //!
+-//! Complete for ARMv8.0. The FP16 FMOV (vector, immediate) (o2 = 1) is
+-//! FEAT_FP16 and stays ILLEGAL, as do the reserved neighbours of each class
++//! Complete for ARMv8.0, plus the FP16 FMOV (vector, immediate) (o2 = 1,
++//! FEAT_FP16). ILLEGAL: the reserved neighbours of each class
+ //! (imm5 = x0000, the size/Q and imm4 combinations the Arm ARM marks
+ //! reserved or unallocated, op2 != 00 of TBL/TBX and EXT).
+ 
+@@ -134,11 +134,20 @@ pub fn expandImm(op: bool, cmode: u4, imm8: u8, q: bool) ?u64 {
+ }
+ 
+ fn modifiedImm(s: c.St, inst: u32) c.Exit {
+-    if (c.bit(inst, 11)) return c.ill(s, inst); // o2: FMOV (half), FEAT_FP16
+     const q = c.bit(inst, 30);
+     const op = c.bit(inst, 29);
+     const cmode: u4 = @intCast(c.bits(inst, 15, 12));
+     const imm8: u8 = @intCast((c.bits(inst, 18, 16) << 5) | c.bits(inst, 9, 5));
++    if (c.bit(inst, 11)) { // o2: FMOV (vector, immediate, half), FEAT_FP16: op 0, cmode 1111 only
++        if (op or cmode != 15) return c.ill(s, inst);
++        // VFPExpandImm for a half: a, NOT(b), b, b, c, d, efgh:000000
++        const i: u64 = imm8;
++        const b6 = (i >> 6) & 1;
++        const h: u64 = ((i >> 7) << 15) | ((b6 ^ 1) << 14) | ((if (b6 != 0) @as(u64, 3) else 0) << 12) | (((i >> 4) & 3) << 10) | ((i & 15) << 6);
++        const h64 = h * 0x0001_0001_0001_0001;
++        c.setVec(s, c.rd(inst), q, c.v128(h64, h64));
++        return .next;
++    }
+     const imm64 = expandImm(op, cmode, imm8, q) orelse return c.ill(s, inst);
+     const imm = c.v128(imm64, imm64);
+     const d = c.rd(inst);
+diff --git a/src/a64/tests.zig b/src/a64/tests.zig
+index 7aabacc..9c856a3 100644
+--- a/src/a64/tests.zig
++++ b/src/a64/tests.zig
+@@ -334,8 +334,8 @@ test "a64 run: tpidr_el0, nzcv, fpcr, dczid, dc zva, ldr literal, q-register loa
+ test "a64 run: unimplemented groups raise ILLEGAL with the raw word" {
+     var m = try Machine.init(t.allocator);
+     defer m.deinit();
+-    // fadd (half precision): FP16 arithmetic is not ARMv8.0
+-    for ([_]u32{0x1ee22800}) |w| {
++    // ptrue p0.b: SVE is not implemented (the unallocated group)
++    for ([_]u32{0x2518e3e0}) |w| {
+         m.code(0x10000, &.{w});
+         try t.expectEqual(@as(u32, mach.EV_ILLEGAL), m.run(10));
+         try t.expectEqual(@as(u64, w), m.cpu.ev.insn);
+@@ -433,7 +433,6 @@ test "a64 simd_move, simd_ldst: reserved encodings raise ILLEGAL" {
+         0x0e011c00, // ins (general), Q = 0
+         0x4e013c00, // umov x, .b
+         0x0e042c00, // smov w, .s
+-        0x0f00fc00, // fmov .4h (FEAT_FP16)
+         0x2f00f400, // fmov .1d (Q = 0)
+         0x5e010c00, // scalar copy, imm4 != 0
+         0x0e000400, // dup, imm5 = 00000
+diff --git a/src/cpu/fpu.zig b/src/cpu/fpu.zig
+index 4bd8d9d..f271014 100644
+--- a/src/cpu/fpu.zig
++++ b/src/cpu/fpu.zig
+@@ -117,12 +117,43 @@ inline fn roundInc(rm: u32, neg: bool, lsb: u64, rem: u64, half: u64) bool {
+     };
+ }
+ 
++/// The exact single of a half (no compiler-rt: integer ops only).
++pub fn halfToSingle(x: u16) u32 {
++    const sgn: u32 = @as(u32, x & 0x8000) << 16;
++    const e: u32 = (x >> 10) & 0x1f;
++    var m: u32 = x & 0x3ff;
++    if (e == 0x1f) return sgn | 0x7f80_0000 | (m << 13);
++    if (e == 0) {
++        if (m == 0) return sgn;
++        var ee: u32 = 113; // 127 - 15 + 1
++        while (m & 0x400 == 0) {
++            m <<= 1;
++            ee -= 1;
++        }
++        return sgn | (ee << 23) | ((m & 0x3ff) << 13);
++    }
++    return sgn | ((e + 112) << 23) | (m << 13);
++}
++/// A single in the normal half range, rounded to nearest even.
++fn singleToHalfNormal(x: u32) u16 {
++    const sgn: u32 = (x >> 16) & 0x8000;
++    const e: u32 = ((x >> 23) & 0xff) - 112;
++    const m: u32 = x & 0x7f_ffff;
++    var r: u32 = (e << 10) | (m >> 13);
++    const rest = m & 0x1fff;
++    if (rest > 0x1000 or (rest == 0x1000 and r & 1 != 0)) r += 1;
++    return @intCast(sgn | r);
++}
++
+ // ---- format-generic implementation ---------------------------------------------
+ 
+ pub fn Fmt(comptime B: type) type {
+     return struct {
++        /// The host float for the fast paths and compares; halves widen to
++        /// f32 in software (exact: wasm has no f16, and Zig's f16 ops call
++        /// compiler-rt, which the wasm objects must not import).
+         pub const H = switch (B) {
+-            u16 => f16,
++            u16 => f32,
+             u32 => f32,
+             else => f64,
+         };
+@@ -161,6 +192,7 @@ pub fn Fmt(comptime B: type) type {
+             return x >> (nbits - 1) != 0;
+         }
+         inline fn h(x: B) H {
++            if (B == u16) return @bitCast(halfToSingle(x));
+             return @bitCast(x);
+         }
+         inline fn rmZeroSign(rm: u32) B {
+@@ -239,7 +271,7 @@ pub fn Fmt(comptime B: type) type {
+         // ---- add / sub ------------------------------------------------------
+ 
+         pub fn add(a: B, b: B, rm: u32, fl: *u32) B {
+-            if (rm == RNE) {
++            if (rm == RNE and B != u16) { // halves: the generic path below
+                 if (B == u64) {
+                     const x = h(a);
+                     const y = h(b);
+@@ -317,7 +349,7 @@ pub fn Fmt(comptime B: type) type {
+         // ---- mul ------------------------------------------------------------
+ 
+         pub fn mul(a: B, b: B, rm: u32, fl: *u32) B {
+-            if (rm == RNE) {
++            if (rm == RNE and B != u16) { // halves: the generic path below
+                 if (B == u64) {
+                     const rb: B = @bitCast(h(a) * h(b));
+                     const ef = expf(rb);
+@@ -378,7 +410,7 @@ pub fn Fmt(comptime B: type) type {
+         // ---- div ------------------------------------------------------------
+ 
+         pub fn div(a: B, b: B, rm: u32, fl: *u32) B {
+-            if (rm == RNE) {
++            if (rm == RNE and B != u16) { // halves: the generic path below
+                 if (B == u64) {
+                     const rb: B = @bitCast(h(a) / h(b));
+                     const ef = expf(rb);
+@@ -462,7 +494,9 @@ pub fn Fmt(comptime B: type) type {
+                 return qnan;
+             }
+             if (isInf(a)) return a;
+-            const rb: B = @bitCast(@sqrt(h(a))); // correctly rounded (RNE), always normal
++            // correctly rounded (RNE), always normal; a half via f32 (24 >= 2*11 + 2:
++            // the double rounding is innocuous)
++            const rb: B = if (B == u16) singleToHalfNormal(@bitCast(@sqrt(h(a)))) else @bitCast(@sqrt(h(a)));
+             const or_ = oddSig(rb);
+             const exact = bitLen(or_) <= (mb + 2) / 2 and or_ * or_ == oddSig(a);
+             if (exact) return rb;

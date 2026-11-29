@@ -1025,3 +1025,31 @@ boot it with XNU_DRAM_MIB=2048.
   for it is macos-full-gpu.img + stage-host-backend.sh (the host backend
   replaces lavapipe in the same bundle). Then the compositor's IOSurfaces
   need to reach the display scanout (onFrame in host/gpu.mjs is unused).
+
+## kwemu ISA: FP16 and the rest of Apple's arm64e user code (ISA fork, 2026-11-29 ~17:30-18:00)
+- patches/kwemu/0006 (on 0001-0005; applied in work/unkernel, kwemu-jit.o rebuilt):
+  FEAT_FP16 scalar + vector (halves widened to f32 in software, no compiler-rt),
+  FCMA, BF16, I8MM, RDM, FHM, FRINTTS, JSCVT, CSSC, HBC (new src/a64/simd_ext.zig).
+  host/sysregs.mjs's ID_AA64ISAR0/1/2 + PFR0 now claim exactly that, so
+  hw.optional.arm.* = what kwemu runs (FEAT_FP16, BF16, I8MM, CSSC... = 1; SME,
+  SVE, MTE, PAuth, FlagM, SB, DPB, LSE2, DIT = 0).
+- tests/darwin/probes/isaprobe.c (tools/xnu-isa/gen-isaprobe.py): 262 classes
+  over edge inputs x 7 FPCR settings; `tools/xnu-isa/guest-probe.sh
+  work/bi-isa/xnu.wasm` (single-user, 12 s): **all 262 match the Mac**.
+- tools/xnu-isa/coverage.sh: every distinct word of the GUI path's frameworks on
+  this Mac (AppKit, QuartzCore, SkyLight, Metal, CoreImage, Accelerate, ... 9.0 M
+  distinct) through kwemu-a64-classify: ILLEGAL 0.68 % of occurrences, all SVE/SME
+  (Accelerate/BNNS, gated by FEAT_SME = 0), udf/undecodable data, MTE in
+  libmalloc (gated), impl-defined mrs/msr; nothing else above a handful of words.
+- zig build test: 192/202 (3 failures are pre-existing with 0003-0005: crypto
+  "implemented features" expects kw_cpu_init to enable PAUTH_NOP; "what EL0 may
+  not do" and the LSE ID-register test predate the counter/PAuth patches).
+  Without qemu-aarch64 the e2e comparison checks exit statuses only.
+- **WindowServer (macos-full-gpu.img clone, multi-user, XNU_DRAM_MIB=2048) is past
+  FMOV**: no illegal instruction in the boot; it ran ~1 min of CPU compositing
+  with loginwindow up, then died SIGTRAP in libmalloc:
+  `_xzm_reclaim_mark_free_locked -> _xzm_reclaim_force_sync`: 
+  mach_vm_reclaim_ring_flush() returned an error -> brk (cold.2). The kernel's
+  deferred-reclaim ring (vm_reclaim.c, mach_vm_deferred_reclamation_buffer_*)
+  needs to work here (or libmalloc told not to use it). Frames below it are in
+  the XnuCpuMetal bundle (lavapipe) freeing memory.
