@@ -112,7 +112,7 @@ static struct kw_regs wasm_kw_regs;
 static bool wasm_kw_ready;
 static uint64_t wasm_kw_pgd;
 
-/* boot-arg wasm_user_trace=1: log every user-mode event */
+/* boot-arg wasm_user_trace=1: log every user-mode event (2: every return to user, 3: events with lr/fp/sp) */
 static int wasm_user_trace;
 
 /* instructions between timer checks while user code runs */
@@ -251,7 +251,7 @@ xnu_wasm_user_loop(void)
 
 		/* exception_return to EL0: interrupts masked, then the user ASTs */
 		(void)ml_set_interrupts_enabled(FALSE);
-		if (wasm_user_trace > 1) {
+		if (wasm_user_trace == 2) {
 			kprintf("[user] return to user: thread %p task %p pid %d pc 0x%llx asts 0x%x thread ast 0x%x\n", th, get_threadtask(th),
 			    proc_selfpid(), saved_state64(th->machine.upcb)->pc, getCpuDatap()->cpu_pending_ast, th->ast);
 		}
@@ -275,6 +275,10 @@ xnu_wasm_user_loop(void)
 			kprintf("[user] pid %d tid %p: event %u pc 0x%llx x16 %lld x0 0x%llx addr 0x%llx access %u insn 0x%llx\n",
 			    proc_selfpid(), th, kind, wasm_kw_regs.pc, (long long)wasm_kw_regs.x[16], wasm_kw_regs.x[0],
 			    ev->addr, ev->access, ev->insn);
+			if (wasm_user_trace >= 3) {   /* =3: also lr, fp, sp (user backtraces) */
+				kprintf("[user]   lr 0x%llx fp 0x%llx sp 0x%llx x1 0x%llx x2 0x%llx\n", wasm_kw_regs.x[30],
+				    wasm_kw_regs.x[29], wasm_kw_regs.sp, wasm_kw_regs.x[1], wasm_kw_regs.x[2]);
+			}
 		}
 		uint64_t esr = 0, far = 0;
 

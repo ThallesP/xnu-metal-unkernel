@@ -1,0 +1,29 @@
+diff --git a/kern/kern_internal.h b/kern/kern_internal.h
+index 156ad74..77f65fd 100644
+--- a/kern/kern_internal.h
++++ b/kern/kern_internal.h
+@@ -154,8 +154,9 @@ typedef struct ksyn_waitq_element * ksyn_waitq_element_t;
+ #define PTH_DEFAULT_STACKSIZE 512*1024
+ #define MAX_PTHREAD_SIZE 64*1024
+ 
+-/* exported from the kernel but not present in any headers. */
+-extern thread_t port_name_to_thread(mach_port_name_t port_name);
++/* exported from the kernel but not present in any headers. Since xnu-10002
++ * (macOS 14) it takes port_intrans_options_t (0: PORT_INTRANS_OPTIONS_NONE). */
++extern thread_t port_name_to_thread(mach_port_name_t port_name, uint32_t options);
+ 
+ /* function declarations for pthread_kext.c */
+ void pthread_init(void);
+diff --git a/kern/kern_synch.c b/kern/kern_synch.c
+index 2eb0489..56ec3bc 100644
+--- a/kern/kern_synch.c
++++ b/kern/kern_synch.c
+@@ -1069,7 +1069,7 @@ __psynch_cvsignal(user_addr_t cv, uint32_t cgen, uint32_t cugen,
+ 	}
+ 	
+ 	if (threadport != 0) {
+-		th = port_name_to_thread((mach_port_name_t)threadport);
++		th = port_name_to_thread((mach_port_name_t)threadport, 0);
+ 		if (th == THREAD_NULL) {
+ 			return ESRCH;
+ 		}

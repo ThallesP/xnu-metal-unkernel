@@ -25,3 +25,9 @@ export WASM_OPT=${WASM_OPT:-$(command -v wasm-opt || ls "$W"/node_modules/.bin/w
 # HFS (apple-oss-distributions/hfs core/), built into the kernel as a "kext" component (tri3.py)
 export HFS_SRC=${HFS_SRC:-$(ls -d "$ROOT/work/hfs" /tmp/hfs-src 2>/dev/null | head -1)}
 export XNU_KEXT_FLAGS=${XNU_KEXT_FLAGS:-"-include $HFS_SRC/core/kext-config.h -I$HFS_SRC/core -I$ROOT/port/include/external -DIOMallocDataShareable=IOMallocDataSharable -DIOFreeDataShareable=IOFreeDataSharable"}
+# libpthread kern/ (apple-oss-distributions/libpthread, pinned in setup.sh): the
+# pthread kext, built into the kernel as tri3.py's "pthread" component with
+# kext.xcconfig's defines; a kext has its own symbol namespace, so the two
+# names it shares with the kernel (same meaning) are renamed
+export PTHREAD_SRC=${PTHREAD_SRC:-$W/libpthread}
+export XNU_PTHREAD_FLAGS=${XNU_PTHREAD_FLAGS:-"-iquote $PTHREAD_SRC -idirafter $PTHREAD_SRC/private -idirafter $PTHREAD_SRC/include -idirafter $ROOT/port/include/external -D__PTHREAD_EXPOSE_INTERNALS__ -DABSOLUTETIME_SCALAR_TYPE -DNEEDS_SCHED_CALL_T -Wno-int-conversion -Dpthread_kern=pthread_kext_kern -Dcurrent_uthread=pthread_kext_current_uthread"}

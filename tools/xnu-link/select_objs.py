@@ -21,7 +21,7 @@ for d in dirs:
     for f in os.listdir(d):
         if not f.endswith('.o'):
             continue
-        if '__port__' in f or f.startswith('kext__') or f.endswith('__version.c.o'):  # our machine layer; kexts built in (HFS); newvers' version.c
+        if '__port__' in f or f.startswith(('kext__', 'pthread__')) or f.endswith('__version.c.o'):  # our machine layer; kexts built in (HFS); newvers' version.c
             pass
         elif '____' in f:  # generated source: comp:/abs/path
             if f.rsplit('__', 1)[-1][:-2] not in sel:
@@ -45,5 +45,5 @@ def order(name):
         return (3, 0, 0)   # last static constructor (port/osfmk-wasm/wasm_lastctor.c)
     if name in rank:
         return (0,) + rank[name]
-    return (1, len(COMPS), 0) if '__port__' not in name and not name.startswith('kext__') else (1, 0, 0)
+    return (1, len(COMPS), 0) if '__port__' not in name and not name.startswith(('kext__', 'pthread__')) else (1, 0, 0)
 print('\n'.join(keep[f] for f in sorted(keep, key=lambda f: (order(f), f))))

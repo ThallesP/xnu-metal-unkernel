@@ -150,9 +150,10 @@ def cmd(f, t):
         lang = [x if x != '-std=gnu2x' else '-std=gnu++2b' for x in common] + ['-fsized-deallocation', '-fno-exceptions', '-fno-rtti',
                                                                             '-fno-c++-static-destructors']
         lang += ['-fapple-kext'] if t == 'arm64' else ['-fno-use-cxa-atexit']
-    if comp == 'kext':  # a kext (HFS, pthread) built into the kernel: KPI view of the headers, as Kernel.framework's PrivateHeaders give
+    if comp in ('kext', 'pthread'):  # a kext (HFS; libpthread kern/) built into the kernel: KPI view of the headers, as Kernel.framework's PrivateHeaders give
+        # (those are unifdef'd without XNU_KERNEL_PRIVATE, so libpthread's -DXNU_KERNEL_PRIVATE there exposes nothing of the tree's)
         # no meta_features.h (XNU's config options are not a kext's), C17 (K&R definitions in HFS)
-        kd = [x for x in defines if x != '-DXNU_KERNEL_PRIVATE' and not x.startswith('-DCONFIG_')] + os.environ.get('XNU_KEXT_FLAGS', '').split()
+        kd = [x for x in defines if x != '-DXNU_KERNEL_PRIVATE' and not x.startswith('-DCONFIG_')] + os.environ.get('XNU_KEXT_FLAGS' if comp == 'kext' else 'XNU_PTHREAD_FLAGS', '').split()
         kl = [x if x != '-std=gnu2x' else '-std=gnu17' for x in lang]
         i = kl.index('meta_features.h'); del kl[i - 1:i + 1]
         kd = ['-include', os.path.join(HERE, '..', '..', 'port', 'include', 'kext_aliases.gen.h')] + kd  # the kext linker's KPI aliases
