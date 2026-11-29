@@ -35,6 +35,9 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
     CCSIDR_EL1: 0xfe03an,       // 64 KiB, 8-way, 64-byte lines (whatever CSSELR says)
     CNTV_CTL_EL0: CTL_ENABLE,
   }));
+  // PSTATE.DAIF: the kernel keeps it in linear memory (port/raw/wasm_sysreg.c,
+  // xnu_wasm_daif); bindDaif() points these at it. Until then: the map.
+  let daifGet = () => regs.get('DAIF'), daifSet = (v) => regs.set('DAIF', v);
   const seen = new Set();
   let skew = 0;                 // ticks skipped while idle (Node: virtual time)
   const counter = () => BigInt(Math.floor(now24MHz())) + BigInt(skew);
@@ -60,6 +63,7 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
           const ctl = regs.get('CNTV_CTL_EL0');
           return (irq ? DAIF_I : 0n) | (!(ctl & CTL_IMASK) && timerFiring() ? DAIF_F : 0n);
         }
+        case 'DAIF': return daifGet();
       }
       if (!regs.has(name)) {
         if (trace && !seen.has(name)) { seen.add(name); log(`[sysreg] read of unmodelled ${name} -> 0`); }
@@ -72,8 +76,9 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
       v = BigInt.asUintN(64, BigInt(v));
       switch (name) {
         // MSR DAIFSet/DAIFClr, #imm: the immediate is the DAIF nibble
-        case 'DAIFSet': regs.set('DAIF', regs.get('DAIF') | ((v & 0xfn) << 6n)); return;
-        case 'DAIFClr': regs.set('DAIF', regs.get('DAIF') & ~((v & 0xfn) << 6n)); return;
+        case 'DAIFSet': daifSet(daifGet() | ((v & 0xfn) << 6n)); return;
+        case 'DAIFClr': daifSet(daifGet() & ~((v & 0xfn) << 6n)); return;
+        case 'DAIF': daifSet(v); return;
         case 'CNTV_TVAL_EL0': deadline = counter() + BigInt.asIntN(32, v & 0xffffffffn); return;
         case 'CNTV_CVAL_EL0': deadline = v; return;
       }
@@ -94,10 +99,11 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
       deadline = s.deadline === null ? null : BigInt(s.deadline);
       irq = !!s.irq;
     },
-    debug() { return `daif 0x${regs.get('DAIF').toString(16)} ctl 0x${regs.get('CNTV_CTL_EL0').toString(16)} deadline ${deadline === null ? 'none' : (deadline - counter()).toString() + ' ticks away'} irq ${irq}`; },
+    bindDaif(get, set) { daifGet = get; daifSet = set; },
+    debug() { return `daif 0x${daifGet().toString(16)} ctl 0x${regs.get('CNTV_CTL_EL0').toString(16)} deadline ${deadline === null ? 'none' : (deadline - counter()).toString() + ' ticks away'} irq ${irq}`; },
     // 0: nothing unmasked is asserted, 1: IRQ, 2: FIQ (timer)
     pending() {
-      const daif = regs.get('DAIF');
+      const daif = daifGet();
       const ctl = regs.get('CNTV_CTL_EL0');
       if (!(daif & DAIF_F) && !(ctl & CTL_IMASK) && timerFiring()) return 2;
       if (!(daif & DAIF_I) && irq) return 1;

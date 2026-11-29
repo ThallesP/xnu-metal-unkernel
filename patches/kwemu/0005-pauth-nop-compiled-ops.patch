@@ -1,0 +1,322 @@
+diff --git a/src/a64/jit/alu.zig b/src/a64/jit/alu.zig
+index 39319fb..49bc4a7 100644
+--- a/src/a64/jit/alu.zig
++++ b/src/a64/jit/alu.zig
+@@ -108,6 +108,22 @@ pub fn supported(o: Op) bool {
+     return jit.family(o.h) == .alu;
+ }
+ 
++/// Push pauth.stripF(slot r, f): (v & ~f) | (((v << 8) >>s 63) & f), the PAC
++/// field replaced by copies of bit 55 (KW_ISA_PAUTH_NOP's PAC and AUT).
++pub fn stripF(e: *Emit, r: u8, f: u64) void {
++    cm.get(e, r);
++    e.k64(~f);
++    e.op(W.i64_and);
++    cm.get(e, r);
++    e.k64(8);
++    e.op(W.i64_shl);
++    e.k64(63);
++    e.op(W.i64_shr_s);
++    e.k64(f);
++    e.op(W.i64_and);
++    e.op(W.i64_or);
++}
++
+ pub fn usage(o: Op) Use {
+     const flags: Use = .{ .flags_write = true };
+     return switch (o.h) {
+@@ -583,6 +599,11 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
+             cm.set(e, o.a);
+         },
+         .mov => {
++            if (o.c != 0) { // a lowered PAuth word (ops.pauthNop): a = stripF(b, imm)
++                stripF(e, o.b, o.imm);
++                cm.set(e, o.a);
++                return;
++            }
+             cm.get(e, o.b);
+             if (o.imm != ones) {
+                 e.k64(o.imm);
+diff --git a/src/a64/jit/branch.zig b/src/a64/jit/branch.zig
+index fbfa391..f78efb1 100644
+--- a/src/a64/jit/branch.zig
++++ b/src/a64/jit/branch.zig
+@@ -158,7 +158,7 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
+         .br, .blr => {
+             jit.sync(e);
+             // The target first: BLR X30 jumps to the old x30.
+-            cm.get(e, o.b);
++            if (o.c != 0) @import("alu.zig").stripF(e, o.b, o.imm) else cm.get(e, o.b); // RETA*/BRA*/BLRA* (ops.pauthNop)
+             e.set(cm.l_npc);
+             if (o.h == .blr) {
+                 e.k64(at.b.end_pc);
+diff --git a/src/a64/opexec.zig b/src/a64/opexec.zig
+index 72ff79a..b32093d 100644
+--- a/src/a64/opexec.zig
++++ b/src/a64/opexec.zig
+@@ -286,7 +286,9 @@ pub inline fn doOp(comptime h: H, w: u64, o: [*]const Op, x: [*]u64, cpu: *Cpu,
+             return .cont;
+         },
+         .mov => {
+-            slot(x, w, 1).* = slot(x, w, 2).* & imm;
++            const v = slot(x, w, 2).*;
++            // c = 1: a lowered PAuth word (ops.pauthNop): stripF(v, imm)
++            slot(x, w, 1).* = if (fld(w, 3) == 0) v & imm else @import("pauth.zig").stripF(v, imm);
+             return .cont;
+         },
+         .add_i => {
+@@ -625,11 +627,13 @@ pub inline fn doOp(comptime h: H, w: u64, o: [*]const Op, x: [*]u64, cpu: *Cpu,
+             return .done;
+         },
+         .br => {
+-            x[ops.zr] = slot(x, w, 2).*;
++            const t = slot(x, w, 2).*;
++            x[ops.zr] = if (fld(w, 3) == 0) t else @import("pauth.zig").stripF(t, imm); // c = 1: RETA*/BRA* (ops.pauthNop)
+             return .done;
+         },
+         .blr => {
+-            const t = slot(x, w, 2).*;
++            const t0 = slot(x, w, 2).*;
++            const t = if (fld(w, 3) == 0) t0 else @import("pauth.zig").stripF(t0, imm); // c = 1: BLRA* (ops.pauthNop)
+             x[30] = end_pc;
+             x[ops.zr] = t;
+             return .done;
+diff --git a/src/a64/ops.zig b/src/a64/ops.zig
+index e746c21..2757bd7 100644
+--- a/src/a64/ops.zig
++++ b/src/a64/ops.zig
+@@ -303,6 +303,47 @@ pub fn generic(inst: u32, pc: u64, end: bool) Decoded {
+         .imm = pc,
+     }, .ends = end };
+ }
++/// KW_ISA_PAUTH_NOP (with KW_ISA_PAUTH): PAC and AUT only strip
++/// (pauth.zig, `pac`/`aut`), so the PAuth words that are not illegal lower
++/// to ops the JIT compiles: `mov`/`br`/`blr` with c = 1 ("stripF the value
++/// with mask imm first"). Without this, every arm64e prologue/epilogue
++/// (PACIBSP, RETAB), indirect call (BLRAA) and signed-pointer use ran
++/// through the reference interpreter, and the PAuth branches left compiled
++/// code. LDRAA/LDRAB and PACGA stay generic. tier.zig calls this when the
++/// mode is on (it is a per-CPU mode, so decode alone cannot know).
++pub fn pauthNop(inst: u32) ?Decoded {
++    const pa = @import("pauth.zig");
++    switch (pa.kind(inst)) {
++        .hint => {
++            const h = (inst >> 5) & 0x7f;
++            const r: u8 = if (h >= 8 and h <= 14) 17 else 30; // {PAC,AUT}{IA,IB}1716: x17; XPACLRI, *SP/*Z: x30
++            return mk(.mov, r, r, 1, 0, 0, 0, 0, pa.field);
++        },
++        .dp1 => {
++            const op = (inst >> 10) & 0x3f;
++            const rn = c.rn(inst);
++            const rd = c.rd(inst);
++            if (op >= 16 and rn != 31) return null; // illegal: generic raises it
++            if (op < 16 and op & 8 != 0 and rn != 31) return null;
++            if (op > 17) return null;
++            const data = if (op >= 16) op & 1 != 0 else (op & 3) >= 2;
++            if (rd == 31) return nop(); // XZR: no effect
++            return mk(.mov, @intCast(rd), @intCast(rd), 1, 0, 0, 0, 0, if (data) pa.data_field else pa.field);
++        },
++        .branch => {
++            const opc = (inst >> 21) & 0xf;
++            const rn: u8 = switch (opc) {
++                0b0000, 0b0001, 0b1000, 0b1001 => xz(c.rn(inst)),
++                0b0010 => 30, // RETA*
++                else => return null,
++            };
++            const h: H = if (opc & 1 != 0) .blr else .br;
++            return ends(mk(h, 0, rn, 1, 0, 0, 0, 0, pa.field));
++        },
++        else => return null,
++    }
++}
++
+ fn nop() Decoded {
+     return .{ .op = .{ .h = .nop } };
+ }
+diff --git a/src/a64/pauth.zig b/src/a64/pauth.zig
+index 280141d..545f89c 100644
+--- a/src/a64/pauth.zig
++++ b/src/a64/pauth.zig
+@@ -6,16 +6,25 @@
+ //! The PAC is SipHash-2-4 keyed by the 128-bit key, over (pointer with its
+ //! extension bits, modifier): any keyed MAC is architecturally fine (the
+ //! algorithm is IMPLEMENTATION DEFINED; Apple's own is not QARMA). VA size
+-//! 48, TBI off, so the PAC field is bits 63:56 and 54:48 and bit 55 picks
+-//! the half. A failed AUT* leaves an error code in bits 62:61 (no FEAT_FPAC):
+-//! the pointer is then non-canonical and faults when used.
++//! 48. Darwin (and Linux) EL0 runs with TBI for data addresses and without
++//! it for instruction addresses (TCR_EL1.TBI0 = 1, TBID0 = 1): the PAC field
++//! of the I keys is bits 63:56 and 54:48, that of the D keys (and XPACD)
++//! bits 54:48 only, the top byte is the program's (objc keeps flags there in
++//! signed class_data_bits); bit 55 picks the half. A failed AUT* leaves an
++//! error code in bits 62:61 (I keys) or 54:53 (D keys) (no FEAT_FPAC): the
++//! pointer is then non-canonical and faults when used.
+ 
+ const std = @import("std");
+ const c = @import("common.zig");
+ 
+ pub const Key = enum(u3) { ia = 0, ib = 1, da = 2, db = 3, ga = 4 };
+ 
+-const field: u64 = 0xff7f_0000_0000_0000; // bits 63:56, 54:48
++pub const field: u64 = 0xff7f_0000_0000_0000; // bits 63:56, 54:48 (I keys)
++pub const data_field: u64 = 0x007f_0000_0000_0000; // bits 54:48 (D keys: TBI)
++
++inline fn isData(k: Key) bool {
++    return k == .da or k == .db;
++}
+ 
+ fn keyOf(s: c.St, k: Key) [2]u64 {
+     return s.priv().pac_keys[@intFromEnum(k)];
+@@ -34,30 +43,45 @@ pub fn computePac(ptr: u64, mod: u64, key: [2]u64) u64 {
+     return std.mem.readInt(u64, &out, .little);
+ }
+ 
+-/// The pointer with its PAC field replaced by copies of bit 55.
++/// The pointer with its PAC field (I keys: `field`, D keys: `data_field`)
++/// replaced by copies of bit 55.
++pub fn stripF(ptr: u64, f: u64) u64 {
++    return if (ptr & (1 << 55) != 0) ptr | f else ptr & ~f;
++}
+ pub fn strip(ptr: u64) u64 {
+-    return if (ptr & (1 << 55) != 0) ptr | field else ptr & ~field;
++    return stripF(ptr, field);
+ }
+ 
++pub fn addPacF(ptr: u64, mod: u64, key: [2]u64, f: u64) u64 {
++    const p = stripF(ptr, f);
++    var code = computePac(p, mod, key) & f;
++    if (p != ptr) code ^= 1 << 53; // extension bits were not all the same: corrupt the PAC
++    return (p & ~f) | code;
++}
+ pub fn addPac(ptr: u64, mod: u64, key: [2]u64) u64 {
+-    const p = strip(ptr);
+-    var code = computePac(p, mod, key) & field;
+-    if (p != ptr) code ^= 1 << 62; // extension bits were not all the same: corrupt the PAC
+-    return (p & ~field) | code;
++    return addPacF(ptr, mod, key, field);
+ }
+ 
+-pub fn auth(ptr: u64, mod: u64, key: [2]u64, b_key: bool) u64 {
+-    const orig = strip(ptr);
+-    if (addPac(orig, mod, key) == ptr) return orig;
++pub fn authF(ptr: u64, mod: u64, key: [2]u64, b_key: bool, f: u64) u64 {
++    const orig = stripF(ptr, f);
++    if (addPacF(orig, mod, key, f) == ptr) return orig;
+     const code: u64 = if (b_key) 2 else 1;
+-    return (orig & ~(@as(u64, 3) << 61)) | (code << 61);
++    const at: u6 = if (f == field) 61 else 53;
++    return (orig & ~(@as(u64, 3) << at)) | (code << at);
++}
++pub fn auth(ptr: u64, mod: u64, key: [2]u64, b_key: bool) u64 {
++    return authF(ptr, mod, key, b_key, field);
+ }
+ 
+ inline fn pac(s: c.St, k: Key, p: u64, mod: u64) u64 {
+-    return addPac(p, mod, keyOf(s, k));
++    const f = if (isData(k)) data_field else field;
++    if (c.has(s, .pauth_nop)) return stripF(p, f); // KW_ISA_PAUTH_NOP: unsigned
++    return addPacF(p, mod, keyOf(s, k), f);
+ }
+ inline fn aut(s: c.St, k: Key, p: u64, mod: u64) u64 {
+-    return auth(p, mod, keyOf(s, k), k == .ib or k == .db);
++    const f = if (isData(k)) data_field else field;
++    if (c.has(s, .pauth_nop)) return stripF(p, f); // KW_ISA_PAUTH_NOP: always succeeds
++    return authF(p, mod, keyOf(s, k), k == .ib or k == .db, f);
+ }
+ 
+ /// Whether `inst` is one of the words exec handles (so the decoded-op tier
+@@ -71,9 +95,9 @@ pub fn isBranch(inst: u32) bool {
+     return kind(inst) == .branch;
+ }
+ 
+-const Kind = enum { none, dp1, pacga, hint, branch, ldra };
++pub const Kind = enum { none, dp1, pacga, hint, branch, ldra };
+ 
+-fn kind(inst: u32) Kind {
++pub fn kind(inst: u32) Kind {
+     if (inst & 0xffff_0000 == 0xdac1_0000 and (inst >> 10) & 0x3f <= 17) return .dp1;
+     if (inst & 0xffe0_fc00 == 0x9ac0_3000) return .pacga;
+     if (inst & 0xffff_f01f == 0xd503_201f) {
+@@ -105,7 +129,7 @@ pub fn exec(s: c.St, inst: u32) c.Error!?c.Exit {
+             const v = c.xr(s, rd);
+             if (op >= 16) { // XPACI, XPACD
+                 if (rn != 31) return c.ill(s, inst);
+-                c.setX(s, rd, strip(v));
++                c.setX(s, rd, stripF(v, if (op & 1 != 0) data_field else field)); // XPACD keeps the top byte
+                 return .next;
+             }
+             const z = op & 8 != 0;
+diff --git a/src/a64/tier.zig b/src/a64/tier.zig
+index 47798b4..019552b 100644
+--- a/src/a64/tier.zig
++++ b/src/a64/tier.zig
+@@ -62,6 +62,7 @@ pub const Blocks = struct {
+     }
+ 
+     pub fn decode(cpu: *Cpu, b: *Block, pc: u64, host: u64) void {
++        const pauth_nop_bits = @import("common.zig").featureBit(.pauth) | @import("common.zig").featureBit(.pauth_nop);
+         const start: u32 = @intCast(cpu.priv.ops_used);
+         const arena = cpu.opArena(Op);
+         const o = arena[start..][0 .. max_block + 1];
+@@ -75,6 +76,9 @@ pub const Blocks = struct {
+         while (n < max_block) {
+             const inst = Cpu.hostRead(u32, page + (cur & page_mask));
+             var d = ops.decode(inst, cur);
++            if (d.op.h == .generic and pauth_nop_bits & ~cpu.priv.a64.isa == 0) {
++                if (ops.pauthNop(inst)) |l| d = l; // KW_ISA_PAUTH_NOP: PAuth words as compilable ops
++            }
+             raw[n] = inst;
+             mask |= @as(u64, 1) << @intCast((cur & page_mask) >> 6);
+             const next = cur +% 4;
+diff --git a/src/emu/harness_native.zig b/src/emu/harness_native.zig
+index 65245f3..0e5804a 100644
+--- a/src/emu/harness_native.zig
++++ b/src/emu/harness_native.zig
+@@ -1,7 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
+ //! Native front end of the kwemu test harness (links the native libkwemu.a).
+-//! usage: kwemu-harness [--stats] [--verbose] [--slice N] [--mem MiB] [--ref] [--lockstep SEED] guest.elf [args...]
++//! usage: kwemu-harness [--stats] [--verbose] [--slice N] [--mem MiB] [--ref] [--pauth-nop] [--lockstep SEED] guest.elf [args...]
+ 
+ const std = @import("std");
+ const kw = @import("kw_h");
+@@ -32,11 +32,13 @@ pub fn main(init: std.process.Init) !u8 {
+     var opt: harness.Options = .{};
+     var mem_mib: usize = 512;
+     var lock_seed: ?u64 = null;
++    var pauth_nop = false;
+     var i: usize = 1;
+     while (i < args.len and std.mem.startsWith(u8, args[i], "--")) : (i += 1) {
+         if (std.mem.eql(u8, args[i], "--stats")) opt.stats = true;
+         if (std.mem.eql(u8, args[i], "--verbose")) opt.verbose = true;
+         if (std.mem.eql(u8, args[i], "--ref")) opt.ref = true;
++        if (std.mem.eql(u8, args[i], "--pauth-nop")) pauth_nop = true; // KW_ISA_PAUTH_NOP (xnu-wasm's mode)
+         if (std.mem.eql(u8, args[i], "--lockstep") and i + 1 < args.len) {
+             i += 1;
+             lock_seed = try std.fmt.parseInt(u64, args[i], 0);
+@@ -51,7 +53,7 @@ pub fn main(init: std.process.Init) !u8 {
+         }
+     }
+     if (i >= args.len) {
+-        hostWrite(2, "usage: kwemu-harness [--stats] [--verbose] [--slice N] [--mem MiB] [--ref] [--lockstep SEED] guest.elf [args...]\n");
++        hostWrite(2, "usage: kwemu-harness [--stats] [--verbose] [--slice N] [--mem MiB] [--ref] [--pauth-nop] [--lockstep SEED] guest.elf [args...]\n");
+         return 2;
+     }
+     const image = try std.Io.Dir.cwd().readFileAlloc(io, args[i], gpa, .limited(256 << 20));
+@@ -62,6 +64,7 @@ pub fn main(init: std.process.Init) !u8 {
+     defer std.heap.page_allocator.free(mem);
+ 
+     var m = harness.Machine.init(.{ .write = hostWrite, .now_ns = nowNs }, opt, mem, &cpu_block);
++    if (pauth_nop) _ = kw.kw_set_isa(m.cpu, kw.kw_isa_supported() | kw.KW_ISA_PAUTH_NOP);
+     const env: []const []const u8 = &.{ "HOME=/", "PATH=/bin", "TERM=dumb" };
+     m.load(image, args[i..], env) catch |e| {
+         hostWrite(2, @errorName(e));
+@@ -75,6 +78,7 @@ pub fn main(init: std.process.Init) !u8 {
+     const cpu2 = try gpa.alignedAlloc(u8, .fromByteUnits(8), kw.KW_CPU_SIZE);
+     defer gpa.free(cpu2);
+     var r = harness.Machine.init(.{ .write = discard, .now_ns = nowNs }, opt, mem2, cpu2[0..kw.KW_CPU_SIZE]);
++    if (pauth_nop) _ = kw.kw_set_isa(r.cpu, kw.kw_isa_supported() | kw.KW_ISA_PAUTH_NOP);
+     try r.load(image, args[i..], env);
+     return harness.lockstep(&m, &r, seed);
+ }
