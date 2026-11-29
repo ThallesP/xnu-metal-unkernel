@@ -1,0 +1,16 @@
+{
+  "_doc": "Boot cases shared by tests/guests/run.py (Node) and tests/browser (Playwright). ramdisk: a static guest from tests/darwin/mac-built booted as /sbin/launchd; want = expected lines (or wantFile, the dynamic twin's output on the real Mac), compared after normalizing 0x... numbers; end = regex for a good ending. disk: an image made by the named maker, booted with rd=wd0.",
+  "exitOk": "initproc failed to start .*exit status 0 \\)",
+  "ramdisk": {
+    "hello_static": { "want": ["hi"] },
+    "trap_static": { "wantFile": "trap_dyn.out" },
+    "mem_static": { "wantFile": "mem_dyn.out" }
+  },
+  "disk": {
+    "hfs_empty_root": {
+      "image": "empty_hfs",
+      "want": ["hfs: mounted testroot on device b(1, 0)"],
+      "end": "exec of /sbin/launchd failed, errno 2"
+    }
+  }
+}

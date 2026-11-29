@@ -14,20 +14,16 @@ Expected transcripts are the dynamic twins' output on the real Mac
 (*_dyn.out); numbers are normalized (0x... and decimal port names differ
 between machines: compare the format, not the values).
 """
-import concurrent.futures as cf, os, re, shutil, subprocess, sys, time
+import concurrent.futures as cf, json, os, re, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MB = os.path.join(ROOT, 'tests', 'darwin', 'mac-built')
 RUN = os.path.join(ROOT, 'tools', 'xnu-node', 'run.mjs')
 
+CASES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cases.json')))
 # guest -> expected transcript (list of lines) or file name in MB
-GUESTS = {
-    'hello_static': ['hi'],
-    'trap_static': 'trap_dyn.out',
-    'mem_static': 'mem_dyn.out',
-    # file_static needs a real file system (/test/hello.c): HFS, Next steps
-}
-EXIT_OK = re.compile(r'initproc failed to start .*exit status 0 \)')
+GUESTS = {g: c.get('want') or c['wantFile'] for g, c in CASES['ramdisk'].items()}
+EXIT_OK = re.compile(CASES['exitOk'])
 
 # Boots from a host disk (port/bsd-wasm/wasm_disk.c, rd=wd0): name -> (make the
 # image, expected lines, regex for a good end). An empty HFS+ volume proves the
@@ -46,10 +42,8 @@ def empty_hfs(path):
             subprocess.run(tool + [path], check=True, capture_output=True)
             return True
     return False
-DISKS = {
-    'hfs_empty_root': (empty_hfs, ['hfs: mounted testroot on device b(1, 0)'],
-                       re.compile(r'exec of /sbin/launchd failed, errno 2')),
-}
+MAKERS = {'empty_hfs': empty_hfs}
+DISKS = {n: (MAKERS[c['image']], c['want'], re.compile(c['end'])) for n, c in CASES['disk'].items()}
 
 
 def norm(line):

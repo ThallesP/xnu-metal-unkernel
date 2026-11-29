@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xnu-wasm</title>
+<style>
+  :root { --bg: #fafaf9; --fg: #1c1917; --muted: #78716c; --line: #e7e5e4; --term-bg: #1c1917; --term-fg: #e7e5e4; --accent: #2563eb; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #0c0a09; --fg: #e7e5e4; --muted: #a8a29e; --line: #292524; --term-bg: #000; --term-fg: #d6d3d1; --accent: #60a5fa; }
+  }
+  :root[data-theme="dark"] { --bg: #0c0a09; --fg: #e7e5e4; --muted: #a8a29e; --line: #292524; --term-bg: #000; --term-fg: #d6d3d1; --accent: #60a5fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 0 0 16px; color: var(--muted); }
+  #drop { border: 1px dashed var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  #drop.over { border-color: var(--accent); }
+  #status { color: var(--muted); font-variant-numeric: tabular-nums; }
+  pre#console { background: var(--term-bg); color: var(--term-fg); padding: 12px; border-radius: 8px; height: 60vh; overflow: auto;
+    font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; margin: 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>xnu-wasm</h1>
+  <p>XNU compiled to WebAssembly; user programs run on an emulated arm64e CPU. Files stay on this machine: disk images are copied into this site's private browser storage (OPFS), never uploaded.</p>
+  <div id="drop">
+    <input type="file" id="file" aria-label="A static Mach-O program (RAM disk) or a disk image">
+    <span id="status">Pick or drop a static Mach-O program or an HFS+ disk image.</span>
+  </div>
+  <pre id="console" aria-live="polite"></pre>
+</main>
+<script type="module" src="main.mjs"></script>
+</body>
+</html>

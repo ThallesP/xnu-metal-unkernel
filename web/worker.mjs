@@ -1,0 +1,89 @@
+// The kernel runs here, off the page's thread: host/kernel.mjs is synchronous
+// (Asyncify fibers, synchronous disk calls), which a Worker allows and the
+// page does not. Disk images live in OPFS and are read through a
+// FileSystemSyncAccessHandle (synchronous, Worker-only), so a multi-GB image
+// never has to fit in memory.
+//
+// Messages in:  { type: 'boot', kernelUrl, kwemuUrl, ramdisk?: ArrayBuffer,
+//                 diskFile?: File, diskName?: string (already in OPFS), env }
+// Messages out: { type: 'out', text } (console), { type: 'status', text },
+//               { type: 'done', result, stats } or { type: 'error', message }
+import { createKernel, hfsVolume } from '../host/kernel.mjs';
+
+const post = (m) => self.postMessage(m);
+// Batch console output: the kernel prints in small pieces, a message each is slow.
+let pending = '';
+const print = (s) => { pending += s; if (pending.length > 4096 || s.includes('\n')) flush(); };
+const flush = () => { if (pending) { post({ type: 'out', text: pending }); pending = ''; } };
+
+async function fetchBytes(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+// Copy a picked file into OPFS (streamed: images are GBs), return the sync handle.
+async function opfsDisk(file, name, ro) {
+  const dir = await navigator.storage.getDirectory();
+  const fh = await dir.getFileHandle(name, { create: !!file });
+  const h = await fh.createSyncAccessHandle();
+  if (file) {
+    post({ type: 'status', text: `copying ${file.name} (${(file.size / 2 ** 20).toFixed(0)} MiB) into OPFS` });
+    h.truncate(0);
+    let at = 0;
+    const reader = file.stream().getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      h.write(value, { at });
+      at += value.length;
+    }
+    h.flush();
+  }
+  return {
+    size: h.getSize(), ro,
+    read: (u8, pos) => h.read(u8, { at: pos }),
+    write: (u8, pos) => h.write(u8, { at: pos }),
+    close: () => h.close(),
+  };
+}
+
+self.onmessage = async ({ data: m }) => {
+  if (m.type !== 'boot') return;
+  let raw = null;
+  try {
+    const t0 = performance.now();
+    post({ type: 'status', text: 'loading kernel' });
+    const [kernel, kwemu] = await Promise.all([fetchBytes(m.kernelUrl), fetchBytes(m.kwemuUrl)]);
+    const tFetch = performance.now();
+    if (m.diskFile || m.diskName) raw = await opfsDisk(m.diskFile, m.diskName || 'disk.img', !!m.env.XNU_DISK_RO);
+    const tDisk = performance.now();
+    const k = await createKernel({
+      kernel, kwemu,
+      ramdisk: m.ramdisk ? new Uint8Array(m.ramdisk) : null,
+      disk: raw ? hfsVolume(raw, m.diskFile?.name || m.diskName || 'disk.img', print) : null,
+      env: m.env, print,
+    });
+    const tInst = performance.now();
+    post({ type: 'status', text: 'booting' });
+    k.selfTest();
+    const result = k.boot();
+    flush();
+    const tEnd = performance.now();
+    post({
+      type: 'done', result,
+      stats: {
+        fetchMs: Math.round(tFetch - t0), diskMs: Math.round(tDisk - tFetch),
+        instantiateMs: Math.round(tInst - tDisk), bootMs: Math.round(tEnd - tInst),
+        wasmMemoryMiB: Math.round(k.memory.buffer.byteLength / 2 ** 20),
+        switches: k.stats.switches,
+        jsHeapMiB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 2 ** 20) : null,
+      },
+    });
+  } catch (e) {
+    flush();
+    post({ type: 'error', message: String(e && e.stack || e) });
+  } finally {
+    raw?.close();
+  }
+};
