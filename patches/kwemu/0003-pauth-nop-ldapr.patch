@@ -63,22 +63,6 @@ index 19c0c77..658de8b 100644
      if (!c.has(s, .lse) or c.bit(inst, 26) or c.bit(inst, 25)) return c.ill(s, inst);
      const opc = c.bits(inst, 14, 12);
      const op: Op = if (!c.bit(inst, 15)) @enumFromInt(opc) else if (opc == 0) .swp else return c.ill(s, inst);
-diff --git a/src/a64/pauth.zig b/src/a64/pauth.zig
-index 280141d..789d619 100644
---- a/src/a64/pauth.zig
-+++ b/src/a64/pauth.zig
-@@ -54,9 +54,11 @@ pub fn auth(ptr: u64, mod: u64, key: [2]u64, b_key: bool) u64 {
- }
- 
- inline fn pac(s: c.St, k: Key, p: u64, mod: u64) u64 {
-+    if (c.has(s, .pauth_nop)) return strip(p); // KW_ISA_PAUTH_NOP: unsigned
-     return addPac(p, mod, keyOf(s, k));
- }
- inline fn aut(s: c.St, k: Key, p: u64, mod: u64) u64 {
-+    if (c.has(s, .pauth_nop)) return strip(p); // KW_ISA_PAUTH_NOP: always succeeds
-     return auth(p, mod, keyOf(s, k), k == .ib or k == .db);
- }
- 
 diff --git a/src/a64/run.zig b/src/a64/run.zig
 index d4d26dc..ba79ca9 100644
 --- a/src/a64/run.zig

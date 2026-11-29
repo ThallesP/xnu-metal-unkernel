@@ -28,6 +28,8 @@ for f, a, w, rc in json.load(open(sys.argv[1])):
 EOF
 t1=$(date +%s); "$ROOT/tools/xnu-link/stub_link.sh" "$CFG" "$OUT/link" "$OBJ" "$OUT/port/obj" | tail -2
 python3 "$ROOT/tools/xnu-link/table32.py" "$OUT/link/xnu.wasm" "$OUT/xnu-noasync.wasm" > /dev/null
+# arm64's division semantics (x / 0 = 0, no trap): XNU divides by values that can be 0
+node "$ROOT/tools/xnu-link/arm64_div.mjs" "$OUT/xnu-noasync.wasm" "$OUT/xnu-noasync.wasm"
 # --fpcast-emu: XNU calls many functions through pointers of another type
 # (casts to VOPFUNC, thread_continue_t, strategy routines returning int, ...);
 # arm64 does not care, a wasm call_indirect traps. binaryen gives every

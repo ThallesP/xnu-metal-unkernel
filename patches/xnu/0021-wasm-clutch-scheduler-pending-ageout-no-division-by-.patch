@@ -1,0 +1,38 @@
+From 0553eb8ef9f6f16da56f6f1d8c74c1bca779812a Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Sat, 28 Nov 2026 23:31:13 -0500
+Subject: [PATCH] wasm: clutch scheduler pending ageout: no division by a zero
+ interval
+
+---
+ osfmk/kern/sched_clutch.c | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/osfmk/kern/sched_clutch.c b/osfmk/kern/sched_clutch.c
+index 2802601..30e9c98 100644
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -2494,7 +2494,8 @@ sched_clutch_bucket_group_pending_ageout(
+ 		 * bucket is getting a large enough share of CPU.
+ 		 */
+ 		uint64_t interactivity_delta = sched_clutch_bucket_group_pending_delta[clutch_bucket_group->scbg_bucket] + (bucket_load * sched_clutch_thread_quantum[clutch_bucket_group->scbg_bucket]);
+-		if (pending_delta < interactivity_delta) {
++		if (pending_delta < interactivity_delta || interactivity_delta == 0) {
++		        /* 0: arm64's division by zero gives 0 (no shift); wasm traps */
+ 		        os_atomic_rmw_loop_give_up();
+ 		}
+ 		cpu_usage_shift = (pending_delta / interactivity_delta);
+@@ -2579,8 +2580,8 @@ sched_clutch_bucket_group_pending_ageout(
+ 	 * bucket is getting a large enough share of CPU.
+ 	 */
+ 	uint64_t interactivity_delta = sched_clutch_bucket_group_pending_delta[clutch_bucket_group->scbg_bucket] + (bucket_load * sched_clutch_thread_quantum[clutch_bucket_group->scbg_bucket]);
+-	if (pending_delta < interactivity_delta) {
+-		return 0;
++	if (pending_delta < interactivity_delta || interactivity_delta == 0) {
++		return 0;       /* 0: arm64's division by zero gives 0 (no shift); wasm traps */
+ 	}
+ 	uint8_t cpu_usage_shift = (pending_delta / interactivity_delta);
+ 	clutch_bucket_group->scbg_pending_data.scct_timestamp = old_pending_ts + (cpu_usage_shift * interactivity_delta);
+-- 
+2.56.1
+

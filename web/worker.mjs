@@ -9,6 +9,8 @@
 // Messages out: { type: 'out', text } (console), { type: 'status', text },
 //               { type: 'done', result, stats } or { type: 'error', message }
 import { createKernel, hfsVolume } from '../host/kernel.mjs';
+import { udifExpand } from '../host/udif.mjs';
+import { hfsRootOwn } from '../host/hfs-rootown.mjs';
 
 const post = (m) => self.postMessage(m);
 // Batch console output: the kernel prints in small pieces, a message each is slow.
@@ -23,6 +25,9 @@ async function fetchBytes(url) {
 }
 
 // Copy a picked file into OPFS (streamed: images are GBs), return the sync handle.
+// An Apple disk image (UDIF, e.g. make-disk.sh's UDZO) is inflated into a raw
+// disk on the way; then the import makes its files root:wheel (they arrive
+// owned by whoever copied them, host/hfs-rootown.mjs).
 async function opfsDisk(file, name, ro) {
   const dir = await navigator.storage.getDirectory();
   const fh = await dir.getFileHandle(name, { create: !!file });
@@ -30,22 +35,41 @@ async function opfsDisk(file, name, ro) {
   if (file) {
     post({ type: 'status', text: `copying ${file.name} (${(file.size / 2 ** 20).toFixed(0)} MiB) into OPFS` });
     h.truncate(0);
-    let at = 0;
-    const reader = file.stream().getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      h.write(value, { at });
-      at += value.length;
+    const tail = new Uint8Array(await file.slice(Math.max(0, file.size - 512)).arrayBuffer());
+    const udif = file.size >= 512 && String.fromCharCode(...tail.subarray(0, 4)) === 'koly';
+    if (udif) {
+      const t0 = performance.now();
+      const r = await udifExpand({ size: file.size, read: async (pos, len) => new Uint8Array(await file.slice(pos, pos + len).arrayBuffer()) },
+        (u8, pos) => h.write(u8, { at: pos }),
+        { progress: (d, n, b) => post({ type: 'status', text: `inflating ${file.name}: ${Math.round(100 * d / n)}% (${(b / 2 ** 20).toFixed(0)} MiB)` }) });
+      h.truncate(r.bytes);
+      post({ type: 'status', text: `${file.name}: ${(r.bytes / 2 ** 20).toFixed(0)} MiB disk in ${((performance.now() - t0) / 1000).toFixed(1)} s` });
+    } else {
+      let at = 0;
+      const reader = file.stream().getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        h.write(value, { at });
+        at += value.length;
+      }
     }
     h.flush();
   }
-  return {
+  const dev = {
     size: h.getSize(), ro,
     read: (u8, pos) => h.read(u8, { at: pos }),
     write: (u8, pos) => h.write(u8, { at: pos }),
     close: () => h.close(),
   };
+  if (file) {
+    try {
+      const r = hfsRootOwn(hfsVolume(dev, file.name, () => {}));
+      if (r.changed) post({ type: 'status', text: `${file.name}: files of uid ${r.uid} made root:wheel (${r.changed})` });
+    } catch (e) { post({ type: 'status', text: `${file.name}: not HFS+ (${e.message}), owners left as they are` }); }
+    h.flush();
+  }
+  return dev;
 }
 
 self.onmessage = async ({ data: m }) => {

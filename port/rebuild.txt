@@ -30,3 +30,4 @@ bsd/kern/bsd_init.c
 bsd/kern/kern_exec.c
 osfmk/vm/vm_dyld_pager.c
 osfmk/vm/vm_shared_region.c
+osfmk/kern/sched_clutch.c

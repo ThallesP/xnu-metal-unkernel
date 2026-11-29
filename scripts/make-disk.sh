@@ -10,9 +10,10 @@
 # leaves it on the Desktop as "Upload me to <site>.dmg". Opening that file in
 # the site reads it locally; nothing leaves this computer.
 #
-# Status: DRAFT, untested (written on Linux 2026-11-28 from what the Mac prep
-# did by hand, docs/mac-prep/REPORT.md "Root filesystem image"). First run on
-# the owner's Mac tonight.
+# Status: works (2026-11-29, macOS 26.6.2: cli profile in ~1 min, 2.5 GB
+# UDZO; no macOS prompts when run from a terminal that already has access).
+# The site inflates it into OPFS (host/udif.mjs) and makes the files
+# root:wheel (host/hfs-rootown.mjs).
 #
 # Notes:
 # - plain cp, not ditto: ditto copies SIP's "restricted" file flag, which only
@@ -36,7 +37,7 @@ cleanup() { [ -n "${MNT:-}" ] && hdiutil detach -quiet "$MNT" 2>/dev/null; rm -r
 trap cleanup EXIT
 
 echo "make-disk: $(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion)), profile $PROFILE"
-hdiutil create -quiet -size 40g -type SPARSE -fs "Case-sensitive HFS+" -volname xnuroot "$WORK/root"
+hdiutil create -quiet -size 40g -type SPARSE -fs "Case-sensitive Journaled HFS+" -volname xnuroot "$WORK/root"
 MNT=$(hdiutil attach -nobrowse -noverify -noautoopen "$IMG" | awk -F'\t' '/Apple_HFS/ {print $NF}')
 echo "make-disk: building in $MNT"
 
@@ -63,12 +64,16 @@ echo "make-disk: dyld, launchd, command-line tools, /usr"
 for p in /sbin /bin /usr/bin /usr/sbin /usr/lib /usr/libexec /usr/share /usr/standalone /private/etc; do
 	copy "$p"
 done
-copy /System/Library/LaunchDaemons
-copy /System/Library/CoreServices/SystemVersion.plist
+# what boot tasks and daemons reach through /System/Library (e.g. /sbin/fsck_hfs
+# is a symlink into Filesystems/hfs.fs; LaunchDaemons name CoreServices binaries)
+for p in LaunchDaemons LaunchAgents CoreServices Filesystems Sandbox Security Preferences UserEventPlugins Perl OpenSSL Displays; do
+	copy "/System/Library/$p"
+done
 if [ "$PROFILE" = full ]; then
 	echo "make-disk: frameworks' resources (the code is in the shared cache)"
 	copy /System/Library/Frameworks
 	copy /System/Library/PrivateFrameworks
+	copy /System/Library/Fonts
 fi
 
 sw_vers > "$MNT/.xnu-wasm-source"
@@ -81,4 +86,4 @@ rm -f "$OUT"
 hdiutil convert -quiet "$IMG" -format UDZO -o "$OUT"
 echo "make-disk: wrote $OUT ($(du -h "$OUT" | cut -f1))"
 echo "Open https://$SITE (or the local page) and drop that file in."
-open -R "$OUT" 2>/dev/null || true
+[ -n "${XNU_WASM_OUT:-}" ] || open -R "$OUT" 2>/dev/null || true

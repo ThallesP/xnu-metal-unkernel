@@ -1266,43 +1266,77 @@ sv_table(pmap_t pmap, vm_map_offset_t va, int level)
 
 #define SV_IDX(va, level) (((va) >> (12 + 9 * (level))) & 511)
 
+/* *e points at a table: allocate one when it does not yet (PMAP_LOCK held) */
+static uint64_t *
+sv_ensure(uint64_t *e)
+{
+	if (!(*e & SV_V)) {
+		PMAP_UNLOCK();
+		uint64_t *n = pt_alloc();
+		PMAP_LOCK();
+		if (!(*e & SV_V)) {
+			*e = sv_make((uint64_t)(uintptr_t)n, SV_V);
+		} else {
+			*n = (uint64_t)(uintptr_t)wasm_pt_free;
+			wasm_pt_free = n;
+		}
+	}
+	return sv_next(*e);
+}
+
+/*
+ * Whole GiBs share the nested pmap's level-1 table; a partial GiB (vm_map_fork
+ * nests what is still nested after earlier unnests, in 32 MiB twigs) gets a
+ * private level-1 table pointing at the nested pmap's leaf tables, all of
+ * which exist for that GiB (so none can appear later that the copy misses).
+ */
 kern_return_t
 pmap_nest(pmap_t grand, pmap_t subord, addr64_t vstart, uint64_t size)
 {
-	if ((vstart | size) & (SV_GIB - 1)) {
-		panic("xnu-wasm: pmap_nest(0x%llx, 0x%llx): not 1 GiB-aligned", (unsigned long long)vstart, (unsigned long long)size);
+	if ((vstart | size) & (SV_LEAF_SPAN - 1)) {
+		panic("xnu-wasm: pmap_nest(0x%llx, 0x%llx): not 2 MiB-aligned", (unsigned long long)vstart, (unsigned long long)size);
 	}
 	if (grand->nested_pmap && grand->nested_pmap != subord) {
 		panic("xnu-wasm: pmap_nest: %p already nests %p", grand, grand->nested_pmap);
 	}
+	addr64_t end = vstart + size;
 	PMAP_LOCK();
-	for (addr64_t va = vstart; va < vstart + size; va += SV_GIB) {
-		uint64_t *st = sv_table(subord, va, 2), *gt = sv_table(grand, va, 2);
-		uint64_t *se = &st[SV_IDX(va, 2)];
-		if (!(*se & SV_V)) {
-			PMAP_UNLOCK();
-			uint64_t *n = pt_alloc();
-			PMAP_LOCK();
-			if (!(*se & SV_V)) {
-				*se = sv_make((uint64_t)(uintptr_t)n, SV_V);
-			} else {
-				*n = (uint64_t)(uintptr_t)wasm_pt_free;
-				wasm_pt_free = n;
+	for (addr64_t gib = vstart & ~(SV_GIB - 1); gib < end; gib += SV_GIB) {
+		addr64_t cs = MAX(vstart, gib), ce = MIN(end, gib + SV_GIB);
+		uint64_t *se = &sv_table(subord, gib, 2)[SV_IDX(gib, 2)];
+		uint64_t *sl1 = sv_ensure(se);
+		uint64_t *ge = &sv_table(grand, gib, 2)[SV_IDX(gib, 2)];
+		if (cs == gib && ce == gib + SV_GIB && (!(*ge & SV_V) || *ge == *se)) {
+			*ge = *se;    /* the whole GiB */
+			continue;
+		}
+		for (unsigned i = 0; i < 512; i++) {
+			sv_ensure(&sl1[i]);   /* every leaf table of a split GiB */
+		}
+		if (*ge == *se) {
+			continue;     /* already shared whole */
+		}
+		uint64_t *gl1 = sv_ensure(ge);
+		for (addr64_t va = cs; va < ce; va += SV_LEAF_SPAN) {
+			unsigned i = SV_IDX(va, 1);
+			if ((gl1[i] & SV_V) && gl1[i] != sl1[i]) {
+				panic("xnu-wasm: pmap_nest: task %p has its own mappings at 0x%llx", grand, (unsigned long long)va);
 			}
+			gl1[i] = sl1[i];
 		}
-		uint64_t *ge = &gt[SV_IDX(va, 2)];
-		if ((*ge & SV_V) && *ge != *se) {
-			panic("xnu-wasm: pmap_nest: task %p has its own mappings at 0x%llx", grand, (unsigned long long)va);
-		}
-		*ge = *se;
 	}
 	if (!grand->nested_pmap) {
 		grand->nested_pmap = subord;
 		grand->nested_region_addr = vstart;
 		grand->nested_region_size = size;
+	} else {
+		addr64_t s0 = MIN(grand->nested_region_addr, vstart);
+		addr64_t e0 = MAX(grand->nested_region_addr + grand->nested_region_size, end);
+		grand->nested_region_addr = s0;
+		grand->nested_region_size = e0 - s0;
 	}
 	PMAP_UNLOCK();
-	user_flush(grand, vstart, vstart + size);
+	user_flush(grand, vstart, end);
 	return KERN_SUCCESS;
 }
 
