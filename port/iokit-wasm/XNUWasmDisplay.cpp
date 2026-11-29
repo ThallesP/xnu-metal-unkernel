@@ -335,6 +335,8 @@ public:
 	    IOExternalMethodDispatch *dispatch, OSObject *target, void *reference) APPLE_KEXT_OVERRIDE;
 	void notify(uint32_t type, const uint64_t *args, uint32_t n);
 	void swapDone(uint32_t id);
+	/* IOConnectGetService (IOUserClient's default is NULL) */
+	IOService *getService(void) APPLE_KEXT_OVERRIDE { return (IOService *)fb; }
 };
 OSDefineMetaClassAndStructors(IOMobileFramebufferUserClient, IOUserClient);
 

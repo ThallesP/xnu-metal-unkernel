@@ -306,6 +306,8 @@ public:
 	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
 	    IOExternalMethodDispatch *dispatch, OSObject *target, void *reference) APPLE_KEXT_OVERRIDE;
 	IOExternalTrap *getTargetAndTrapForIndex(IOService **targetP, UInt32 index) APPLE_KEXT_OVERRIDE;
+	/* IOConnectGetService (IOUserClient's default is NULL) */
+	IOService *getService(void) APPLE_KEXT_OVERRIDE { return getProvider(); }
 
 	SurfaceRef *find(uint32_t id);
 	IOReturn attachSurface(XNUWasmSurface *s, LockResult *out);
