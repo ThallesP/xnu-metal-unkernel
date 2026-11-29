@@ -258,7 +258,35 @@ if [ "$PROFILE" = full ]; then
 	copy /System/Library/Frameworks
 	copy /System/Library/PrivateFrameworks
 	copy /System/Library/Fonts
+	# the desktop session's other pieces over 4 MiB (the small ones are copied
+	# above): WindowServer's HID event system loads HIDPlugins (without them it
+	# never checks in com.apple.iohideventsystem and waits on itself in
+	# WSInitialize), CoreImage filters, audio, input methods, app extensions.
+	# Not: AssetsV2 (~28 GB), LinguisticData, Templates, kernels.
+	for p in HIDPlugins CoreImage Components Audio "Input Methods" ExtensionKit QuickLook PreferencePanes Wallpapers UserNotifications Video; do
+		copy "/System/Library/$p"
+	done
 fi
+
+# ---- launchd jobs that cannot run here (networking agent) ----
+# launchd keeps the Mach ports of a job whose daemon never checks in, so its
+# callers wait forever: LaunchDaemons whose program is not on this image (7
+# on cli) go to LaunchDaemons-missing, and without the GUI (profiles other
+# than full) WindowServer too: its ports (com.apple.iohideventsystem, ...)
+# held configd's network plug-ins: no DHCP in multi-user.
+mkdir -p "$MNT/System/Library/LaunchDaemons-missing"
+moved=0
+for f in "$MNT"/System/Library/LaunchDaemons/*.plist; do
+	p=$(plutil -extract Program raw "$f" 2>/dev/null || plutil -extract ProgramArguments.0 raw "$f" 2>/dev/null || true)
+	if [ -n "$p" ] && [ ! -e "$MNT$p" ] && [ ! -L "$MNT$p" ]; then
+		mv "$f" "$MNT/System/Library/LaunchDaemons-missing/" && moved=$((moved + 1))
+	fi
+done
+if [ "$PROFILE" != full ] && [ -e "$MNT/System/Library/LaunchDaemons/com.apple.WindowServer.plist" ]; then
+	mv "$MNT/System/Library/LaunchDaemons/com.apple.WindowServer.plist" "$MNT/System/Library/LaunchDaemons-missing/" && moved=$((moved + 1))
+fi
+echo "make-disk: $moved launchd jobs set aside (LaunchDaemons-missing)"
+# ---- end launchd jobs ----
 
 # ---- Metal device (tools/xnu-gpu): a built XnuCpuMetal.bundle, if any ----
 # XNU_WASM_GPU_BUNDLE, else the repo's build output. The kernel's IOAccelerator

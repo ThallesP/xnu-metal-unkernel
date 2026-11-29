@@ -22,6 +22,8 @@
 #include <net/ethernet.h>
 #include <net/kpi_interface.h>
 #include <net/bpf.h>
+#include <net/if_media.h>
+#include <sys/kern_event.h>
 #include <kern/thread.h>
 #include <kern/startup.h>
 #include <kern/clock.h>
@@ -71,8 +73,17 @@ wasm_net_output(ifnet_t ifp, mbuf_t m)
 	return 0;
 }
 
+/*
+ * The link is always up (the host is the other end). configd's
+ * KernelEventMonitor and IPConfiguration read it with SIOCGIFMEDIA and wait for
+ * KEV_DL_LINK_ON: without them multi-user's DHCP stopped at "status = 'media
+ * inactive'" (as bsd/net/if_fake.c does it).
+ */
+#define WASM_NET_MEDIA (IFM_ETHER | IFM_1000_T | IFM_FDX)
+static int wasm_net_media_list[] = { WASM_NET_MEDIA };
+
 static errno_t
-wasm_net_ioctl(ifnet_t ifp, u_long cmd, void *data __unused)
+wasm_net_ioctl(ifnet_t ifp, u_long cmd, void *data)
 {
 	switch (cmd) {
 	case SIOCSIFADDR:
@@ -82,9 +93,54 @@ wasm_net_ioctl(ifnet_t ifp, u_long cmd, void *data __unused)
 	case SIOCADDMULTI:
 	case SIOCDELMULTI:
 		return 0;
+	case SIOCGIFMEDIA32:
+	case SIOCGIFMEDIA64: {
+		struct ifmediareq32 *ifmr = (struct ifmediareq32 *)data;
+		user_addr_t ulist = (cmd == SIOCGIFMEDIA64) ? ((struct ifmediareq64 *)data)->ifmu_ulist :
+		    CAST_USER_ADDR_T(((struct ifmediareq32 *)data)->ifmu_ulist);
+		int count = ifmr->ifm_count;
+		ifmr->ifm_current = WASM_NET_MEDIA;
+		ifmr->ifm_active = WASM_NET_MEDIA;
+		ifmr->ifm_mask = 0;
+		ifmr->ifm_status = IFM_AVALID | IFM_ACTIVE;
+		ifmr->ifm_count = 1;
+		if (ulist != USER_ADDR_NULL && count > 0) {
+			return copyout(wasm_net_media_list, ulist, sizeof(wasm_net_media_list));
+		}
+		return 0;
+	}
+	case SIOCGIFDEVMTU: {
+		struct ifreq *ifr = (struct ifreq *)data;
+		ifr->ifr_devmtu.ifdm_current = ifnet_mtu(ifp);
+		ifr->ifr_devmtu.ifdm_max = WASM_NET_MTU;
+		ifr->ifr_devmtu.ifdm_min = IF_MINMTU;
+		return 0;
+	}
 	default:
 		return EOPNOTSUPP;
 	}
+}
+
+static void
+wasm_net_link_event(ifnet_t ifp, u_int32_t code)
+{
+	struct event {
+		u_int32_t ifnet_family;
+		u_int32_t unit;
+		char if_name[IFNAMSIZ];
+	};
+	_Alignas(struct kern_event_msg) char message[sizeof(struct kern_event_msg) + sizeof(struct event)] = { 0 };
+	struct kern_event_msg *header = (struct kern_event_msg *)message;
+	struct event *ev = (struct event *)(message + offsetof(struct kern_event_msg, event_data));
+	header->total_size = sizeof(message);
+	header->vendor_code = KEV_VENDOR_APPLE;
+	header->kev_class = KEV_NETWORK_CLASS;
+	header->kev_subclass = KEV_DL_SUBCLASS;
+	header->event_code = code;
+	ev->ifnet_family = ifnet_family(ifp);
+	ev->unit = (u_int32_t)ifnet_unit(ifp);
+	strlcpy(ev->if_name, ifnet_name(ifp), IFNAMSIZ);
+	ifnet_event(ifp, header);
 }
 
 static void
@@ -166,6 +222,7 @@ wasm_net_thread(void *arg __unused, wait_result_t wr __unused)
 		printf("xnu-wasm: en0: ifnet_set_lladdr failed (%d)\n", error);
 	}
 	bpfattach(wasm_ifp, DLT_EN10MB, sizeof(struct ether_header));
+	wasm_net_link_event(wasm_ifp, KEV_DL_LINK_ON);
 	nanoseconds_to_absolutetime(NSEC_PER_MSEC, &wasm_net_poll_abs);
 	PE_parse_boot_argn("wasm_net_trace", &wasm_net_trace, sizeof(wasm_net_trace));
 	printf("xnu-wasm: en0: host network, %02x:%02x:%02x:%02x:%02x:%02x\n",

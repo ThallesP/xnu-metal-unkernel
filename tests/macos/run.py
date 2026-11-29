@@ -9,6 +9,7 @@ BUILD_DIR: boot-iter.sh's output (default work/bi). The disk image:
 XNU_MACOS_IMG (default work/macos-cli.img; every case is skipped without it).
 Cases needing the network (--net) reach the internet through this machine.
 """
+import glob
 import os, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -34,16 +35,21 @@ CASES = {
     # sometimes stalls (an XPC reply from launchd that does not come; agent-log): not checked
     'multi-user': ('multi-user.txt', True, ['multi-user shell, pid', 'parent 1', 'uid=0',
                                            'Connection to 1.1.1.1 port 80', 'end-of-script']),
+    # multi-user networking on the plain cli image (a clone): configd's DHCP gives en0 its address,
+    # IPMonitor the resolver, curl reaches a host by name over HTTPS (single-user boot, then exit)
+    # (images from an older make-disk get its fixes typed in first: net_multi_user_input)
+    'net-multi-user': ('net-multi-user.txt', True, ['en0 address: 10.0.2.15', 'nameserver[0] : 10.0.2.3',
+                                                   'by name: HTTP 200', 'end-of-script']),
     # Postgres 19 downloaded (74 MB), initdb, the server, SQL over TCP on 127.0.0.1 (a clone: ~400 MB written)
     'postgres': ('postgres.txt', True, ['Success. You can now start', 'server started',
                                         'row: 2 PostgreSQL 19', 'row: 100000 5000050000', 'row: ']),
 }
 # cases that run on a throwaway clone (cp -c) of the image: they write a lot
-CLONE = {'postgres'}
+CLONE = {'postgres', 'net-multi-user'}
 DMG = os.environ.get('XNU_MACOS_DMG', os.path.join(ROOT, 'work', 'macos-cli.dmg'))
 MU_IMG = os.path.join(ROOT, 'work', 'macos-mu.img')
 # cases run only when named
-OPT_IN = {'postgres'}
+OPT_IN = {'postgres', 'net-multi-user'}
 
 
 def prepare_multi_user():
@@ -54,6 +60,21 @@ def prepare_multi_user():
     for c in (['node', os.path.join(tools, 'udif-expand.mjs'), DMG, MU_IMG], ['bash', os.path.join(tools, 'multiuser-standins.sh'), MU_IMG],
               ['node', os.path.join(tools, 'hfs-rootown.mjs'), MU_IMG]):
         subprocess.run(c, check=True, capture_output=True)
+
+
+def net_multi_user_input():
+    """The single-user prep for net-multi-user: what scripts/make-disk.sh now does, for older images: launchd
+    jobs whose program is missing and WindowServer set aside, Security.framework's MDS databases (securityd;
+    mDNSResponder's lookups need it) from this Mac, then the case's own lines."""
+    res = '/System/Library/Frameworks/Security.framework/Versions/A/Resources'
+    mds = sorted(glob.glob(res + '/*.mdsinfo')) + [res + '/mdsDirectory.db', res + '/mdsObject.db', res + '/csp_capabilities_common.mds']
+    inject = subprocess.run(['bash', os.path.join(ROOT, 'tools', 'xnu-node', 'inject-lines.sh')] + mds,
+                            check=True, capture_output=True, text=True).stdout
+    cleanup = next(l for l in open(os.path.join(ROOT, 'web', 'multiuser-prep.sh')) if l.startswith('mkdir -p /System/Library/LaunchDaemons-missing'))
+    path = os.path.join(ROOT, 'work', 'net-multi-user.input')
+    with open(path, 'w') as f:
+        f.write('mount -uw /\n' + cleanup + inject + open(os.path.join(HERE, 'net-multi-user.txt')).read())
+    return path
 
 
 def run(build, name):
@@ -76,9 +97,9 @@ def run(build, name):
         subprocess.run(['cp', '-c', img, clone], check=True)
         img = clone
     cmd = ['node', os.path.join(ROOT, 'tools', 'xnu-node', 'run.mjs'), os.path.join(build, 'xnu.wasm'), '--boot',
-           '--disk', img, '--input', os.path.join(HERE, script)] + (['--net'] if net else [])
+           '--disk', img, '--input', net_multi_user_input() if name == 'net-multi-user' else os.path.join(HERE, script)] + (['--net'] if net else [])
     env = dict(os.environ, XNU_BOOTARGS=('' if mu else '-s ') + os.environ.get('XNU_BOOTARGS', ''),
-               XNU_TIMEOUT=os.environ.get('XNU_TIMEOUT', '600' if mu else '300'))
+               XNU_TIMEOUT=os.environ.get('XNU_TIMEOUT', '600' if mu or name == 'net-multi-user' else '300'))
     if mu:
         env['XNU_PROMPT'] = 'xnu-wasm# '
     try:
