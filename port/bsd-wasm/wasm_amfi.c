@@ -26,6 +26,7 @@ static const char *const wasm_entitlements_never[] = {
 	"com.apple.developer.arcade-operations",
 	"com.apple.developer.on-demand-install-capable",   /* App Clip: NECP denies its sockets */
 	"com.apple.private.custom-x18-abi",                /* changes the x18 ABI */
+	"com.apple.developer.media-device-discovery-extension",   /* NECP drops its loopback traffic (127.0.0.1: EHOSTUNREACH) */
 };
 
 static bool
