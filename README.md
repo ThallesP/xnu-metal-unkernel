@@ -3,30 +3,58 @@
 Experimental: XNU, Apple's open-source kernel, compiled to WebAssembly, with
 Darwin arm64e user space run by an emulated AArch64 CPU (kwemu, from
 [unkernel](https://github.com/pithings/unkernel)) in a separate wasm module.
+Users bring their own macOS system disk; nothing of Apple's closed software is
+in this repository or served by its page.
 
-Status: feasibility spikes. See [agent-log.md](agent-log.md) and [docs/machine-layer.md](docs/machine-layer.md).
+Status (2026-11-29): this Mac's own macOS user space runs on it, in Node and in
+a browser tab (headless Chrome on macOS, Linux and Windows in CI):
 
-Where it stands (2026-11-28): every machine-independent XNU source the macOS
-config selects (C and C++) compiles to wasm64 objects; they link with 738
-undefined symbols, 597 of which are the machine layer to write. A static
-Darwin arm64e Mach-O runs on the emulated CPU with pointer authentication.
+- single-user boot to Apple's bash in ~4 s; ps, sed, awk, tar, openssl,
+  sqlite3, perl, zsh, python3, git, and clang compiling and running C
+- a network (en0 to the host, unkernel's user-mode stack; a Wisp proxy in the
+  browser): curl over HTTPS downloads jq, ripgrep and fzf from GitHub, and
+  they run
+- multi-user boot: launchd runs every boot task and ~55 daemons (configd,
+  logd, opendirectoryd, securityd, ...); a console shell is not there yet
+- not yet: the GUI (WindowServer needs a display driver), Docker
 
-Reproduce from scratch (Linux, ~25 min on 2 cores):
+See [agent-log.md](agent-log.md) (decisions, how-tos, lessons, next steps) and
+[docs/machine-layer.md](docs/machine-layer.md).
+
+## Run it (on a Mac)
 
 ```
-W=$PWD/work scripts/setup.sh           # kwemu + patches, tests
-W=$PWD/work scripts/xnu-triage-all.sh  # XNU inputs, syntax, objects, link
+scripts/setup.sh && scripts/xnu-prepare.sh        # upstreams, kwemu, XNU's inputs
+scripts/xnu-triage-all.sh                          # the XNU objects (~1 min on 10 cores)
+node tools/xnu-node/vendor-net.mjs                 # unkernel's network stack -> work/vendor
+W=$PWD/work; bash tools/xnu-node/boot-iter.sh $W/xnugen/cfg $W/triage/objects/obj $W/bi
+
+XNU_WASM_OUT=$PWD/work/macos-cli.dmg scripts/make-disk.sh cli   # a disk from this Mac (no sudo)
+node tools/xnu-node/udif-expand.mjs work/macos-cli.dmg work/macos-cli.img
+node tools/xnu-node/hfs-rootown.mjs work/macos-cli.img
+XNU_BOOTARGS=-s node tools/xnu-node/run.mjs work/bi/xnu.wasm --boot --disk work/macos-cli.img --net
 ```
 
-- `patches/kwemu/`: changes carried on a pinned unkernel (pointer authentication for arm64e, TPIDRRO_EL0)
-- `tests/a64/`: AArch64 test guests for those changes
-- `tools/xnu-triage/`: differential compile of XNU for arm64 vs wasm64
-- `tools/xnu-gen/`, `tools/migcom/`: build XNU's generated inputs (MIG, config, syscalls) on Linux
-- `tools/macho/`: build static arm64e Mach-O test binaries without Apple's toolchain
-- `port/include/`, `patches/xnu/`: the wasm compatibility layer and XNU patches
-- `scripts/setup.sh`: fetch pinned upstreams, apply kwemu patches, build, test
-- `scripts/xnu-prepare.sh`: patch XNU and generate its build inputs
-- `scripts/xnu-triage-all.sh`: the whole compile/link pipeline
-- `tools/xnu-link/`: trial link and undefined-symbol classification
+The last line is an interactive macOS shell (Ctrl-] quits). In the browser:
+`node web/serve.mjs` (after `cd web && npm install --ignore-scripts`), open
+`http://localhost:8080/?XNU_BOOTARGS=-s&net=1` and drop the .dmg on the page:
+it is inflated into the page's private storage (OPFS), never uploaded.
 
-No Apple closed-source software is included or distributed. Users supply their own system disk.
+Tests: `python3 tests/guests/run.py work/bi` (static guests, HFS+ roots),
+`python3 tests/macos/run.py` (macOS user space), `cd tests/browser && npx
+playwright test` (the same in Chrome), `tests/link/arm64_div.test.mjs`.
+
+## Layout
+
+- `port/`: the wasm machine layer (pmap, fibers, interrupts, user mode on
+  kwemu, devices: disk, console, network) and stand-ins for closed kexts
+  (AMFI, Sandbox policies); `patches/xnu/`, `patches/kwemu/`,
+  `patches/libpthread/`, `patches/libdispatch/`: changes carried on pinned
+  upstreams
+- `host/`: the one host (kernel imports, fibers, disk, UDIF, HFS+ ownership),
+  used by `tools/xnu-node/run.mjs` (Node) and `web/` (page + Worker)
+- `tools/xnu-gen/`, `tools/migcom/`, `tools/xnu-triage/`, `tools/xnu-link/`:
+  XNU's generated inputs, the compile and the link (`arm64_div.mjs` gives the
+  module arm64's division semantics)
+- `scripts/make-disk.sh`: a bootable disk image from this Mac's macOS
+- `.github/workflows/browser.yml`: build on Linux, boot in Chrome on Linux and Windows

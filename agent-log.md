@@ -624,3 +624,51 @@ Work autonomously: try small versions, test, bug-bash; don't wait.
     xnulinux's XnuDisplay/XnuCpuMetal kexts + its CPU Metal stack, a canvas;
     (3) profile kwemu (pauth/generic ops) and the kernel (sha256 for code
     signing pages, audit_worker).
+
+## Status after the first Mac session (2026-11-29 ~03:30)
+Against STARTING_ON_MAC.md:
+1. Setup: done (setup.sh, xnu-prepare.sh run on macOS; fixes committed).
+2. Full build with XNU_PLATFORM_MacOSX: done, 54 s on 10 cores.
+3. Browser host + browser tests: done (host/kernel.mjs shared; web/ with
+   xterm.js, OPFS, UDIF import, Wisp network; tests/browser 9/9; CI builds on
+   ubuntu and boots in Chrome on ubuntu + windows).
+4. Real root disk: done (make-disk.sh works: cli/dev/full profiles, journaled
+   case-sensitive HFS+, dslocal from dscl, no prompts; file_static; the
+   whole macOS user space boots single-user and multi-user).
+5. Dynamic programs: done far beyond hello_dyn: pmap_nest, the shared cache,
+   PAC off (KW_ISA_PAUTH_NOP + TBI-aware strip), the real pthread kext,
+   libdispatch's kernel firehose, pseudo-devices (ioconf.c), RTC, en0.
+6. Graphics: not started. Finding: xnulinux's XnuDisplay subclasses Apple's
+   closed IOMobileFramebufferLegacy (xnulinux runs Apple's kexts natively;
+   we cannot run arm64 kexts in a wasm kernel). Options: reimplement the
+   IOMobileFramebuffer family surface WindowServer uses, or check whether
+   arm64 WindowServer still accepts an IOFramebuffer (IOGraphics is open).
+7. Profile/speed: JIT tier on (6.7x on integer code, same in Chrome and
+   Node); boot-to-shell 4 s; idle sleeps when interactive. Profiles:
+   kwemu runOps and JIT code dominate; SHA-256 (code signing) ~4 %.
+Owner's app goals: shell, keyboard, network, download-and-run (jq, ripgrep,
+fzf), dev tools (clang, python3, git) all work single-user, in Node and
+Chrome. Not yet: Terminal.app / Ghostty / Chrome (GUI: task 6), Docker
+(needs Hypervisor.framework), multi-user console (below).
+
+Next, in order:
+1. Multi-user console: bash (org.xnu-wasm.console, multiuser-standins.sh)
+   blocks in getpwuid: opendirectoryd (pid ~69) runs but its main thread
+   waits in mach_msg2 for a reply nobody sends. Get its os_log (log show
+   from single-user against /var/db/diagnostics, or a firehose reader on the
+   host), find the service it waits on. Then configd's DHCP on en0 and
+   mDNSResponder give getaddrinfo without /etc/hosts.
+2. Task 6 as above; WindowServer (full profile image: frameworks).
+3. The journal question: an image this kernel mounted read-write got
+   corrupted when macOS attached it afterwards (unreplayed transactions,
+   maybe a block-size mismatch in the replay): find out before shipping the
+   browser import of user disks that are written to.
+4. AppleKeyStore: applekeystored is a stand-in that exits 0; FileVault/
+   keybag-dependent services will misbehave until there is a real answer.
+Lessons of the night (each cost time): JS `p += f()` reads p first; APFS
+directory order exposed a header-forwarding bug; arm64 division never traps
+(tools/xnu-link/arm64_div.mjs); PAC must keep the top byte for D keys;
+ISR_EL1 must be modelled; grant-all entitlements bite (Arcade, App Clips);
+config's ioconf.c (pseudo_inits) is not optional; kernel VAs here have no
+bit 55; wasm has no frame chain (backtraces empty); taskgated upcalls block
+exec without code signing; never mount a guest-written image on the host.
