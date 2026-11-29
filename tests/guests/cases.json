@@ -1,16 +1,34 @@
 {
-  "_doc": "Boot cases shared by tests/guests/run.py (Node) and tests/browser (Playwright). ramdisk: a static guest from tests/darwin/mac-built booted as /sbin/launchd; want = expected lines (or wantFile, the dynamic twin's output on the real Mac), compared after normalizing 0x... numbers; end = regex for a good ending. disk: an image made by the named maker, booted with rd=wd0.",
+  "_doc": "Boot cases shared by tests/guests/run.py (Node) and tests/browser (Playwright). ramdisk: a static guest from tests/darwin/mac-built booted as /sbin/launchd; want = expected lines (or wantFile, the dynamic twin's output on the real Mac), compared after normalizing 0x... numbers; end = regex for a good ending. disk: an image made by the named maker, booted with rd=wd0. file_root: a case-sensitive HFS+ volume with file_static as /sbin/launchd and hello.c as /test/hello.c (macOS only: hdiutil -srcfolder).",
   "exitOk": "initproc failed to start .*exit status 0 \\)",
   "ramdisk": {
-    "hello_static": { "want": ["hi"] },
-    "trap_static": { "wantFile": "trap_dyn.out" },
-    "mem_static": { "wantFile": "mem_dyn.out" }
+    "hello_static": {
+      "want": [
+        "hi"
+      ]
+    },
+    "trap_static": {
+      "wantFile": "trap_dyn.out"
+    },
+    "mem_static": {
+      "wantFile": "mem_dyn.out"
+    }
   },
   "disk": {
     "hfs_empty_root": {
       "image": "empty_hfs",
-      "want": ["hfs: mounted testroot on device b(1, 0)"],
+      "want": [
+        "hfs: mounted testroot on device b(1, 0)"
+      ],
       "end": "exec of /sbin/launchd failed, errno 2"
+    },
+    "hfs_file_static": {
+      "image": "file_root",
+      "want": [
+        "hfs: mounted xnuroot on device b(1, 0)",
+        "#include <stdio.h>"
+      ],
+      "end": "initproc failed to start .*exit status 0 \\)"
     }
   }
 }

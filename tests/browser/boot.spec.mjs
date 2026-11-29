@@ -17,6 +17,17 @@ const norm = (l) => l.replace(/0x[0-9a-fA-F]+/g, '0xN').trimEnd();
 const TIMEOUT = Number(process.env.XNU_TIMEOUT || 90);
 
 const MAKERS = {
+  file_root(file) {   // file_static as init, reading /test/hello.c (macOS: hdiutil -srcfolder)
+    if (process.platform !== 'darwin') return false;
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'xnu-root-'));
+    for (const s of ['sbin', 'test', 'dev']) fs.mkdirSync(path.join(d, s));
+    fs.copyFileSync(path.join(MB, 'file_static'), path.join(d, 'sbin/launchd'));
+    fs.copyFileSync(path.join(MB, 'hello.c'), path.join(d, 'test/hello.c'));
+    execFileSync('hdiutil', ['create', '-quiet', '-size', '32m', '-fs', 'Case-sensitive HFS+', '-volname', 'xnuroot',
+      '-srcfolder', d, '-format', 'UDRW', file + '.dmg']);
+    fs.renameSync(file + '.dmg', file);
+    fs.rmSync(d, { recursive: true, force: true });
+  },
   empty_hfs(file) {
     if (process.platform === 'darwin') {
       fs.rmSync(file, { force: true });
@@ -68,7 +79,7 @@ for (const [name, c] of Object.entries(CASES.disk)) {
   test(`disk ${name}`, async ({ page }, testInfo) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xnu-disk-'));
     const img = path.join(dir, `${name}.img`);
-    MAKERS[c.image](img);
+    test.skip(MAKERS[c.image](img) === false, `cannot make ${c.image} on ${process.platform}`);
     const x = await bootInPage(page, img, testInfo, name);
     fs.rmSync(dir, { recursive: true, force: true });
     check(x, c.want.map(norm), new RegExp(c.end));

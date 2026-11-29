@@ -42,7 +42,23 @@ def empty_hfs(path):
             subprocess.run(tool + [path], check=True, capture_output=True)
             return True
     return False
-MAKERS = {'empty_hfs': empty_hfs}
+def file_root(path):
+    """file_static as init, reading /test/hello.c from HFS+ (macOS: hdiutil -srcfolder)."""
+    if sys.platform != 'darwin':
+        return False
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        for sub in ('sbin', 'test', 'dev'):
+            os.makedirs(os.path.join(d, sub))
+        shutil.copy(os.path.join(MB, 'file_static'), os.path.join(d, 'sbin', 'launchd'))
+        shutil.copy(os.path.join(MB, 'hello.c'), os.path.join(d, 'test', 'hello.c'))
+        if os.path.exists(path):
+            os.remove(path)
+        subprocess.run(['hdiutil', 'create', '-quiet', '-size', '32m', '-fs', 'Case-sensitive HFS+', '-volname', 'xnuroot',
+                        '-srcfolder', d, '-format', 'UDRW', path + '.dmg'], check=True)
+        os.rename(path + '.dmg', path)
+    return True
+MAKERS = {'empty_hfs': empty_hfs, 'file_root': file_root}
 DISKS = {n: (MAKERS[c['image']], c['want'], re.compile(c['end'])) for n, c in CASES['disk'].items()}
 
 
@@ -64,7 +80,7 @@ def run(build, guest, timeout):
         make, want, end = DISKS[guest]
         img = os.path.join(build, guest + '.img')
         if not make(img):
-            return guest, ['SKIP: no mkfs.hfsplus / newfs_hfs'], 0, ''
+            return guest, ['SKIP: cannot make the image here'], 0, ''
         boot = ['--disk', img]
         want = [norm(l) for l in want]
     else:
