@@ -37,7 +37,7 @@ const MAKERS = {
     } else {
       fs.writeFileSync(file, '');
       fs.truncateSync(file, 64 << 20);
-      execFileSync('mkfs.hfsplus', ['-s', '-v', 'testroot', file]);
+      try { execFileSync('mkfs.hfsplus', ['-s', '-v', 'testroot', file]); } catch { return false; }   // Windows: none
     }
   },
 };

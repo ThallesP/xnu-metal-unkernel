@@ -1,0 +1,81 @@
+# Build the kernel on Linux, then boot it in headless Chrome (Playwright) on
+# Linux and Windows: tests/browser/boot.spec.mjs (the static guests; the HFS+
+# disk cases where mkfs.hfsplus exists). The macOS-disk tests need the
+# owner's Mac (work/macos-cli.dmg) and skip here.
+name: browser
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Toolchain (LLVM 18, bison/flex, hfsprogs, binaryen 133)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-18 lld-18 llvm-18 bison flex hfsprogs
+          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz | tar xz -C $HOME
+          echo "$HOME/binaryen-version_133/bin" >> $GITHUB_PATH
+      - name: Fetch upstreams, build kwemu (scripts/setup.sh)
+        run: scripts/setup.sh
+      - name: XNU inputs, syntax, objects, trial link (scripts/xnu-triage-all.sh)
+        env:
+          XNU_CC: clang-18
+        run: scripts/xnu-triage-all.sh
+      - name: Boot build (tools/xnu-node/boot-iter.sh)
+        env:
+          XNU_CC: clang-18
+          XNU_TIMEOUT: '5'
+        run: |
+          W=$PWD/work
+          bash tools/xnu-node/boot-iter.sh $W/xnugen/cfg $W/triage/objects/obj $W/bi | tail -5
+      - name: Guest regression in Node (tests/guests/run.py)
+        run: python3 tests/guests/run.py work/bi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel
+          path: |
+            work/bi/xnu.wasm
+            work/bi/kwemu.wasm
+          retention-days: 7
+  chrome:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel
+          path: work/bi
+      - name: hfsprogs (Linux: the HFS+ disk cases)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y -q hfsprogs
+      - name: Playwright
+        working-directory: tests/browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test boot.spec.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transcripts-${{ matrix.os }}
+          path: tests/browser/test-results
+          retention-days: 7
