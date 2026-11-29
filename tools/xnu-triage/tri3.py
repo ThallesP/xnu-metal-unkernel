@@ -60,7 +60,7 @@ TOOLCHAIN_COMPAT = os.environ.get('XNU_TOOLCHAIN_COMPAT', os.path.join(os.path.d
 defines = ['-DAPPLE', '-DKERNEL', '-DKERNEL_PRIVATE', '-DXNU_KERNEL_PRIVATE', '-DPRIVATE', '-D__MACHO__=1',
            '-Dvolatile=__volatile', '-DXNU_KERN_EVENT_DATA_IS_VLA', '-DCURRENT_MACHINE_CONFIG_LC=vmapple',
            '-DARM64_BOARD_CONFIG_VMAPPLE', '-Darm64', '-DARM64', '-D__ARM64__', '-DLP64', '-DPAGE_SIZE_FIXED', '-D__API__=v4',
-           '-DXNU_TARGET_OS_OSX=1', '-DTARGET_OS_OSX=1',
+           '-DXNU_TARGET_OS_OSX=1', '-DTARGET_OS_OSX=1', '-DXNU_PLATFORM_MacOSX',  # macOS VM layout (47-bit user VA)
            '-DOS_FIREHOSE_SPI=1']  # libdispatch's os/firehose_buffer_private.h hides everything behind it
 defines += [l.strip() for l in open(os.path.join(GEN, 'defines.txt')) if l.strip()]
 comp_flags = {
@@ -201,7 +201,11 @@ def ensure(f):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         # Exported under another path (XNU's EXPORT_HDRS remaps, e.g. san/memory/kasan.h -> <san/kasan.h>)?
         base = os.path.basename(h)
-        allc = [c for c in TREE.get(base, []) if not re.search(r'/(tests|i386|x86_64)/', c)]
+        # kernel headers only (libsyscall/libkdd/tools are user space: libsyscall's mach/string.h
+        # once won <string.h> over osfmk/libsa's on macOS, whose directory walk order differs)
+        # machine-dependent copies (arm/, machine/) last: <string.h> is osfmk/libsa's, <_types.h> bsd/sys's
+        allc = sorted((c for c in TREE.get(base, []) if not re.search(r'/(tests|i386|x86_64|libsyscall|libkdd|tools|SETUP)/', c[len(X):])),
+                      key=lambda c: (bool(re.search(r'/(arm|arm64|machine)/', c[len(X):])), c))
         cands = [c for c in allc if c.endswith(h.split('/', 1)[-1]) or os.path.dirname(h).split('/')[0] in c]
         if not cands and len(allc) == 1:
             cands = allc  # exported under another directory (e.g. libkern/firehose -> <os/...>)

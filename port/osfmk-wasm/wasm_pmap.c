@@ -415,6 +415,28 @@ sv_walk(pmap_t pmap, vm_map_offset_t va, bool alloc)
 	return &t[(va >> 12) & 511];
 }
 
+/*
+ * First address >= va that can have a user mapping: va itself when its leaf
+ * table exists, else the end of the absent subtree. Range loops (remove,
+ * protect, resident count) use it so that pmap_destroy's pmap_remove of the
+ * whole map (47 bits of user VA with XNU_PLATFORM_MacOSX) costs per table,
+ * not per page.
+ */
+static vm_map_offset_t
+sv_next_mapped(pmap_t pmap, vm_map_offset_t va)
+{
+	uint64_t *t = (uint64_t *)pmap->tte;
+	for (int level = 3; level > 0; level--) {
+		uint64_t e = t[(va >> (12 + 9 * level)) & 511];
+		if (!(e & SV_V)) {
+			vm_map_offset_t span = 1ULL << (12 + 9 * level);
+			return (va & ~(span - 1)) + span;
+		}
+		t = sv_next(e);
+	}
+	return va;
+}
+
 static void
 user_flush(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e)
 {
@@ -739,8 +761,14 @@ pmap_remove_options(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, __unused 
 			kernel_unmap_page((vm_offset_t)va);
 		}
 	} else {
-		for (vm_map_offset_t va = s; va < e; va += PAGE_SIZE) {
+		for (vm_map_offset_t va = s; va < e;) {
+			vm_map_offset_t n = sv_next_mapped(pmap, va);
+			if (n != va) {
+				va = trunc_page(n);   /* table spans are page multiples */
+				continue;
+			}
 			user_remove_page(pmap, va);
+			va += PAGE_SIZE;
 		}
 		user_flush(pmap, s, e);
 	}
@@ -766,6 +794,11 @@ pmap_protect_options(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, vm_prot_
 	}
 	PMAP_LOCK();
 	for (vm_map_offset_t va = trunc_page(s); va < e; va += 4096) {
+		vm_map_offset_t n = sv_next_mapped(pmap, va);
+		if (n != va) {
+			va = n - 4096;
+			continue;
+		}
 		uint64_t *pte = sv_walk(pmap, va, false);
 		if (pte && (*pte & SV_V)) {
 			uint64_t keep = *pte & ~(SV_W | SV_X | SV_D);
@@ -890,6 +923,13 @@ pmap_query_resident(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, mach_vm_s
 		*compressed_bytes_p = 0;
 	}
 	for (vm_map_offset_t va = trunc_page(s); va < e; va += PAGE_SIZE) {
+		if (pmap != kernel_pmap) {
+			vm_map_offset_t n = sv_next_mapped(pmap, va);
+			if (n != va) {
+				va = n - PAGE_SIZE;
+				continue;
+			}
+		}
 		if (pmap_find_phys(pmap, va)) {
 			n += PAGE_SIZE;
 		}

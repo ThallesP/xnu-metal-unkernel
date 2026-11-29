@@ -1,0 +1,238 @@
+// The xnu-wasm host: everything the kernel module imports (xnu_host.*),
+// kernel threads as fibers (Asyncify), and kwemu (the user-mode CPU, a second
+// module over the kernel's memory). Platform-neutral: the Node CLI
+// (tools/xnu-node/run.mjs) and the browser Worker (web/worker.mjs) both use
+// it and only supply bytes, a console sink and a disk.
+//
+//   const k = await createKernel({ kernel, kwemu, ramdisk, disk, env, print });
+//   k.selfTest(); const result = k.boot();
+//
+// kernel, kwemu: module bytes (Uint8Array). ramdisk: Uint8Array or null.
+// disk: a raw block device or null: { size, ro, read(u8, pos) -> bytes read,
+// write(u8, pos) -> bytes written } (Node: a file descriptor; browser: an OPFS
+// FileSystemSyncAccessHandle; both synchronous, like the kernel's disk calls).
+// A GPT image exposes its first HFS+ partition (hfsVolume below).
+// env: the XNU_* knobs (Node: process.env; browser: the page's query string).
+// print(text): console output, also the host's own messages.
+import { makeSysregs } from './sysregs.mjs';
+import { funcSigs, SIG_CODES } from './wasmsig.mjs';
+
+class Unimplemented extends Error {}
+class FiberRestart { constructor(to) { this.to = to; } }
+
+// The first HFS+ partition of a GPT disk (hdiutil UDRW/raw images), else the
+// whole device.
+export function hfsVolume(raw, name, print) {
+  const hdr = new Uint8Array(512);
+  raw.read(hdr, 512);
+  const dv = new DataView(hdr.buffer);
+  const sig = String.fromCharCode(...hdr.subarray(0, 8));
+  if (sig !== 'EFI PART') {
+    print(`disk: ${name}: ${Math.floor(raw.size / 2 ** 20)} MiB\n`);
+    return raw;
+  }
+  const entLba = Number(dv.getBigUint64(72, true)), n = dv.getUint32(80, true), esz = dv.getUint32(84, true);
+  const ents = new Uint8Array(n * esz);
+  raw.read(ents, entLba * 512);
+  // 48465300-0000-11AA-AA11-00306543ECAC, in GPT's mixed-endian byte order
+  const HFS = [0x00, 0x53, 0x46, 0x48, 0x00, 0x00, 0xaa, 0x11, 0xaa, 0x11, 0x00, 0x30, 0x65, 0x43, 0xec, 0xac];
+  for (let i = 0; i < n; i++) {
+    const e = ents.subarray(i * esz, (i + 1) * esz);
+    if (!HFS.every((b, j) => e[j] === b)) continue;
+    const ev = new DataView(e.buffer, e.byteOffset, e.byteLength);
+    const first = Number(ev.getBigUint64(32, true)), last = Number(ev.getBigUint64(40, true));
+    const base = first * 512, size = (last - first + 1) * 512;
+    print(`disk: ${name}: GPT, HFS+ partition at ${base}, ${Math.floor(size / 2 ** 20)} MiB\n`);
+    return {
+      size, ro: raw.ro,
+      read: (u8, pos) => raw.read(u8, base + pos),
+      write: (u8, pos) => raw.write(u8, base + pos),
+    };
+  }
+  throw new Error(`${name}: GPT without an HFS+ partition`);
+}
+
+export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print }) {
+  const log = (s) => print(s + '\n');
+  let mem, ex;
+  const dec = new TextDecoder();
+  const cstr = (p) => {
+    const u8 = new Uint8Array(mem.buffer);
+    let e = Number(p);
+    while (u8[e]) e++;
+    return dec.decode(u8.subarray(Number(p), e));
+  };
+  let fiberPending = null;
+  let sigs = null;
+  let seed = Number(env.XNU_SEED ?? 1);
+  const now24MHz = () => performance.now() * 24000;
+  const sysregs = makeSysregs({ now24MHz, trace: !!env.XNU_TRACE_SYSREG, log });
+  const calls = [];
+  const stats = { idleSpins: 0, switches: 0 };
+  const view = (p, n) => new Uint8Array(mem.buffer, Number(p), Number(n));
+  const host = {
+    unimplemented(namePtr) {
+      const name = cstr(namePtr);
+      calls.push(name);
+      throw new Unimplemented(name);
+    },
+    trap(code, fatal) {
+      throw new Error(`XNU trap 0x${code.toString(16)}${fatal ? ' (fatal)' : ''}`);
+    },
+    rsr64(regPtr) { return sysregs.read(cstr(regPtr)); },
+    // returns 1 when the write leaves an unmasked interrupt pending: the
+    // caller (port/raw/wasm_sysreg.c) then takes it (wasm_intr.c)
+    wsr64(regPtr, v) { sysregs.write(cstr(regPtr), v); return sysregs.pending() ? 1 : 0; },
+    intr_pending() { return sysregs.pending(); },
+    ramdisk_size() { return BigInt(ramdisk ? ramdisk.length : 0); },
+    ramdisk_read(dst, off, len) {
+      view(dst, len).set(ramdisk.subarray(Number(off), Number(off) + Number(len)));
+    },
+    disk_size() { return BigInt(disk ? disk.size : 0); },
+    disk_readonly() { return disk && disk.ro ? 1 : 0; },
+    disk_read(dst, off, len) {
+      if (!disk || off + len > BigInt(disk.size)) return 1;
+      const b = view(dst, len);
+      return disk.read(b, Number(off)) === b.length ? 0 : 1;
+    },
+    disk_write(src, off, len) {
+      if (!disk || disk.ro || off + len > BigInt(disk.size)) return 1;
+      const b = view(src, len);
+      return disk.write(b, Number(off)) === b.length ? 0 : 1;
+    },
+    irq_set(level) { sysregs.setIrq(level); return sysregs.pending() ? 1 : 0; },
+    console_write(buf, len) {
+      let t = dec.decode(view(buf, len));
+      // XNU_TS=1: stamp each console line with host milliseconds (timing guests)
+      if (env.XNU_TS) t = t.replace(/(^|\n)(?=.)/g, (m) => `${m}[${performance.now().toFixed(0)} ms] `);
+      print(t);
+    },
+    abstime() { return sysregs.counter(); },  // 24 MHz
+    console_read() { return -1; },
+    fiber_switch(from, to) {
+      if (ex.asyncify_get_state() === 2) { ex.asyncify_stop_rewind(); return; }   // resumed
+      new DataView(mem.buffer).setBigUint64(Number(from) + 16, ex.__stack_pointer.value, true);
+      fiberPending = to;
+      ex.asyncify_start_unwind(from);
+    },
+    fiber_restart(to) { throw new FiberRestart(to); },
+    // Signature class of the function behind a C function pointer (a table index).
+    fn_sig(idx) {
+      sigs ??= funcSigs(kernel);
+      const f = ex.__indirect_function_table.get(Number(idx));
+      if (!f) return 0;
+      return SIG_CODES[sigs[Number(f.name)]] ?? 0;
+    },
+    // entropy: deterministic (seeded) unless XNU_RANDOM=1, so boots reproduce
+    random_bytes(buf, len) {
+      const out = view(buf, len);
+      if (env.XNU_RANDOM) { crypto.getRandomValues(out); return; }
+      for (let i = 0; i < out.length; i++) { seed = (seed * 1103515245 + 12345) >>> 0; out[i] = seed >>> 24; }
+    },
+    user_set_root(root) { if (env.XNU_TRACE_MMU) log(`[mmu] root 0x${root.toString(16)}`); },
+    user_tlb_flush(root, s, e) { if (env.XNU_TRACE_MMU) log(`[mmu] flush 0x${root.toString(16)} [0x${s.toString(16)}, 0x${e.toString(16)})`); },
+    tlbi(opPtr, operand) { if (env.XNU_TRACE_TLBI) log(`[tlbi] ${cstr(opPtr)} 0x${BigInt.asUintN(64, operand).toString(16)}`); },
+    backtrace() {
+      const frames = String(new Error().stack).split('\n').slice(2)
+        .filter((l) => l.includes('wasm-function') || l.includes('wasm://'))
+        .map((l) => l.trim().replace(/^at xnu\.wasm\.| \(wasm:.*$/g, ''));
+      log('  wasm backtrace: ' + frames.slice(0, 40).join(' < '));
+    },
+    // WFE/WFI: wait for an interrupt (skip the clock to the timer: virtual time)
+    wfe() { if (!sysregs.idle()) stats.idleSpins++; return sysregs.pending() ? 1 : 0; },
+  };
+  let kw = null;
+  const KW_FNS = ['kw_cpu_init', 'kw_run', 'kw_set_pgd', 'kw_flush_tlb_all', 'kw_flush_tlb_range',
+    'kw_clear_reservation', 'kw_abi_version', 'kw_set_pac_keys', 'kw_set_tpidrro', 'kw_set_isa', 'kw_isa_supported'];
+  const kwImports = Object.fromEntries(KW_FNS.map((n) => [n, (...a) => {
+    if (!kw) throw new Error(`kwemu not loaded (${n})`);
+    return kw.exports[n](...a);
+  }]));
+  ({ exports: ex } = (await WebAssembly.instantiate(kernel, { xnu_host: host, kwemu: kwImports })).instance);
+  mem = ex.memory;
+  if (kwemu) {
+    kw = (await WebAssembly.instantiate(kwemu, { env: { memory: mem } })).instance;
+    log(`kwemu: ABI ${kw.exports.kw_abi_version()}`);
+  }
+  // XNU_BOOTARGS: appended to the kernel's built-in boot-args
+  // (port/osfmk-wasm/wasm_init.c xnu_wasm_boot_args), e.g. wasm_user_trace=1
+  if (env.XNU_BOOTARGS && ex.xnu_wasm_boot_args) {
+    const at = Number(ex.xnu_wasm_boot_args.value), u8b = new Uint8Array(mem.buffer);
+    let e = at; while (u8b[e]) e++;
+    const add = new TextEncoder().encode(' ' + env.XNU_BOOTARGS + '\0');
+    if (e - at + add.length > 1024) throw new Error('XNU_BOOTARGS too long');
+    u8b.set(add, e);
+  }
+  log(`instantiated: ${Object.keys(ex).length} exports, memory ${(mem.buffer.byteLength / 2 ** 20).toFixed(1)} MiB`);
+
+  const tryCall = (label, f) => {
+    try { const r = f(); log(`${label} -> ${r}`); return r; }
+    catch (e) {
+      log(`${label} -> ${e instanceof Unimplemented ? 'stub: ' + e.message : e.message}`);
+      if (env.XNU_STACK || !(e instanceof Unimplemented)) log(String(e.stack).split('\n').slice(1, 14).join('\n'));
+      return null;
+    }
+  };
+
+  // A few self-contained kernel routines (libkern, osfmk printf)
+  function selfTest() {
+    // scratch space: grow memory by one page (memory64: page counts are BigInts)
+    let page;
+    try { page = mem.grow(1n); } catch { page = mem.grow(1); }
+    const scratch = BigInt(page) * 65536n;
+    const put = (off, s) => { const b = new TextEncoder().encode(s + '\0'); new Uint8Array(mem.buffer).set(b, Number(scratch + BigInt(off))); return scratch + BigInt(off); };
+    if (ex.crc32) tryCall('crc32(0, "hello", 5)', () => '0x' + (ex.crc32(0, put(0, 'hello'), 5n) >>> 0).toString(16));
+    if (ex.strtol) tryCall('strtol("-12345", NULL, 10)', () => ex.strtol(put(64, '-12345'), 0n, 10));
+    if (ex.OSKextParseVersionString) tryCall('OSKextParseVersionString("25.1.3b2")', () => ex.OSKextParseVersionString(put(128, '25.1.3b2')));
+    if (ex.snprintf) tryCall('snprintf(buf, 64, "Darwin Kernel %s", "25.0.0")', () => {
+      // wasm C varargs: a pointer to an in-memory argument area (8-byte slots on wasm64)
+      const fmt = put(256, 'Darwin Kernel %s'), arg = put(320, '25.0.0'), va = scratch + 512n, buf = scratch + 1024n;
+      new DataView(mem.buffer).setBigUint64(Number(va), arg, true);
+      const n = ex.snprintf(buf, 64n, fmt, va);
+      return `${n}, "${cstr(buf)}"`;
+    });
+    if (ex.version) tryCall('version[]', () => cstr(ex.version.value ?? ex.version));
+  }
+
+  // Kernel threads as fibers (port/osfmk-wasm/wasm_cswitch.c). struct wasm_fiber:
+  //   0 as_cur, 8 as_end (Asyncify save area), 16 sp, 24 state, 28 mode
+  // fiber_switch(from, to): unwind the current wasm stack into `from` (Asyncify),
+  // then run `to`: rewind its saved stack, or start it fresh in
+  // xnu_wasm_fiber_entry(). fiber_restart(to): abandon the current stack (throw
+  // through it) and run `to`.
+  function fiberLoop() {
+    let next = () => ex.xnu_wasm_start();
+    const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();
+    for (;;) {
+      if (performance.now() - t0 > limit) return `stopped after ${limit / 1000} s (XNU_TIMEOUT), ${stats.switches} switches`;
+      let to = null;
+      try {
+        next();
+        if (ex.asyncify_get_state() !== 1) return `kernel returned to the host after ${stats.switches} switches`;
+        ex.asyncify_stop_unwind();
+        to = fiberPending; fiberPending = null;
+      } catch (e) {
+        if (!(e instanceof FiberRestart)) throw e;
+        to = e.to;
+      }
+      stats.switches++;
+      const v = new DataView(mem.buffer);
+      ex.__stack_pointer.value = v.getBigUint64(Number(to) + 16, true);
+      const state = v.getUint32(Number(to) + 24, true);
+      if (env.XNU_TRACE_FIBERS) log(`[fiber] -> 0x${to.toString(16)} ${state === 1 ? 'rewind' : 'fresh'} sp 0x${ex.__stack_pointer.value.toString(16)}`);
+      if (state === 1) ex.asyncify_start_rewind(to);
+      next = () => ex.xnu_wasm_fiber_entry(to);
+    }
+  }
+
+  function boot() {
+    let r;
+    if (ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) r = tryCall('xnu_wasm_start() [fibers]', fiberLoop);
+    else if (ex.xnu_wasm_start) r = tryCall('xnu_wasm_start()', () => ex.xnu_wasm_start());
+    else if (ex.kernel_bootstrap) r = tryCall('kernel_bootstrap()', () => ex.kernel_bootstrap());
+    if (calls.length) log(`machine-layer stubs hit: ${[...new Set(calls)].join(', ')}`);
+    return r;
+  }
+
+  return { exports: ex, memory: mem, stats, calls, selfTest, boot };
+}

@@ -14,7 +14,7 @@ const ALIAS = {
 const DAIF_I = 1n << 7n, DAIF_F = 1n << 6n;
 const CTL_ENABLE = 1n, CTL_IMASK = 2n, CTL_ISTATUS = 4n;
 
-export function makeSysregs({ now24MHz, trace = false } = {}) {
+export function makeSysregs({ now24MHz, trace = false, log = console.log } = {}) {
   const regs = new Map(Object.entries({
     // Apple implementer (0x61), an M1-class part; XNU reads it to pick CPU
     // family quirks (osfmk/arm/cpuid.c)
@@ -58,7 +58,7 @@ export function makeSysregs({ now24MHz, trace = false } = {}) {
           return (regs.get(name) & ~CTL_ISTATUS) | (timerFiring() ? CTL_ISTATUS : 0n);
       }
       if (!regs.has(name)) {
-        if (trace && !seen.has(name)) { seen.add(name); console.log(`[sysreg] read of unmodelled ${name} -> 0`); }
+        if (trace && !seen.has(name)) { seen.add(name); log(`[sysreg] read of unmodelled ${name} -> 0`); }
         return 0n;
       }
       return regs.get(name);
@@ -73,7 +73,7 @@ export function makeSysregs({ now24MHz, trace = false } = {}) {
         case 'CNTV_TVAL_EL0': deadline = counter() + BigInt.asIntN(32, v & 0xffffffffn); return;
         case 'CNTV_CVAL_EL0': deadline = v; return;
       }
-      if (trace && !regs.has(name) && !seen.has(name)) { seen.add(name); console.log(`[sysreg] write of unmodelled ${name} = 0x${v.toString(16)}`); }
+      if (trace && !regs.has(name) && !seen.has(name)) { seen.add(name); log(`[sysreg] write of unmodelled ${name} = 0x${v.toString(16)}`); }
       regs.set(name, v);
     },
     setIrq(level) { irq = !!level; },

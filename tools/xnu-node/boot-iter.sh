@@ -49,4 +49,4 @@ zig wasm-ld -mwasm64 --no-entry --import-memory --global-base="$EMU" -z stack-si
   "$KWEMU_O" -o "$OUT/kwemu64.wasm"
 python3 "$ROOT/tools/xnu-link/table32.py" "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" > /dev/null
 t3=$(date +%s); echo "[iter] compile $((t1-t0))s link $((t2-t1))s asyncify $((t3-t2))s"
-node --experimental-wasm-memory64 "$ROOT/tools/xnu-node/run.mjs" "$OUT/xnu.wasm" --boot ${XNU_RAMDISK:+--ramdisk "$XNU_RAMDISK"} ${XNU_DISK:+--disk "$XNU_DISK"}
+node "$ROOT/tools/xnu-node/run.mjs" "$OUT/xnu.wasm" --boot ${XNU_RAMDISK:+--ramdisk "$XNU_RAMDISK"} ${XNU_DISK:+--disk "$XNU_DISK"}

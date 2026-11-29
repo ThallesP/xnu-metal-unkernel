@@ -3,12 +3,13 @@
 #   1. arm64 vs wasm64 syntax check of every C/C++ file the config selects
 #   2. wasm64 objects (-O1) for every file clean on both, plus generated sources
 #   3. trial link: undefined symbols and signature mismatches
-# Usage: scripts/xnu-triage-all.sh [OUT]     (2 jobs; about 15 minutes on 2 cores)
+# Usage: scripts/xnu-triage-all.sh [OUT]     (all cores; ~1 h on 2 cores)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W=${W:-$ROOT/work}
 OUT=${1:-$W/triage}
-eval "$("$ROOT/scripts/xnu-prepare.sh" | sed -n '/^export /p')"   # idempotent; prints the env
+"$ROOT/scripts/xnu-prepare.sh" >/dev/null   # idempotent
+export W; . "$ROOT/tools/env.sh"   # the same compiler (LLVM 18) and paths as boot-iter.sh
 J=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
 CFG=$W/xnugen/cfg
 mkdir -p "$OUT"

@@ -33,6 +33,13 @@ EXIT_OK = re.compile(r'initproc failed to start .*exit status 0 \)')
 # image, expected lines, regex for a good end). An empty HFS+ volume proves the
 # disk driver and the HFS kext mount the root; init is missing, so exec fails.
 def empty_hfs(path):
+    if sys.platform == 'darwin':  # newfs_hfs on macOS formats devices only; hdiutil makes a flat UDRW image
+        if os.path.exists(path):
+            os.remove(path)
+        subprocess.run(['hdiutil', 'create', '-quiet', '-size', '64m', '-fs', 'HFS+', '-volname', 'testroot',
+                        '-layout', 'NONE', '-type', 'UDIF', path + '.dmg'], check=True)
+        os.rename(path + '.dmg', path)
+        return True
     open(path, 'wb').truncate(64 << 20)
     for tool in (['mkfs.hfsplus', '-s', '-v', 'testroot'], ['newfs_hfs', '-s', '-v', 'testroot']):
         if shutil.which(tool[0]):
@@ -69,7 +76,7 @@ def run(build, guest, timeout):
     else:
         boot = ['--ramdisk', os.path.join(MB, guest)]
         want, end = expected(guest), EXIT_OK
-    p = subprocess.run(['node', '--experimental-wasm-memory64', RUN,
+    p = subprocess.run(['node', RUN,
                         os.path.join(build, 'xnu.wasm'), '--boot'] + boot,
                        capture_output=True, text=True, env=env, timeout=timeout + 120)
     out = p.stdout + p.stderr

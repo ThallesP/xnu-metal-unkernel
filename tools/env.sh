@@ -1,8 +1,11 @@
 # Source me: environment for tri3.py / boot-iter.sh, given a work dir
-# prepared by scripts/xnu-prepare.sh (W defaults to /tmp/e2e).
-W=${W:-/tmp/e2e}
+# prepared by scripts/xnu-prepare.sh (W defaults to the repo's work/, setup.sh's
+# default, else /tmp/e2e as in the cloud sessions).
 ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
-export XNU_SRC=${XNU_SRC:-/tmp/xnu/src}
+if [ -z "${W:-}" ]; then [ -d "$ROOT/work/xnu" ] && W=$ROOT/work || W=/tmp/e2e; fi
+export W
+if [ -z "${XNU_SRC:-}" ]; then [ -d "$W/xnu/osfmk" ] && XNU_SRC=$W/xnu || XNU_SRC=/tmp/xnu/src; fi
+export XNU_SRC
 export XNU_GEN=${XNU_GEN:-$W/xnugen}
 export XNU_COMPAT=${XNU_COMPAT:-$ROOT/port/include/wasm_compat.h}
 export XNU_EXTRA_INC=${XNU_EXTRA_INC:-$W/puredarwin/src/Kernel/xnu/EXTERNAL_HEADERS:$W/libdispatch:$W/droidvm/k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT}
@@ -13,6 +16,8 @@ for _cc in /opt/homebrew/opt/llvm@18/bin/clang /usr/local/opt/llvm@18/bin/clang;
 done
 export XNU_CC=${XNU_CC:-clang}
 export XNU_CC_INCLUDE=${XNU_CC_INCLUDE:-$($XNU_CC -print-resource-dir)/include}
+# zig 0.16 from scripts/setup.sh's venv (when the system has no zig 0.16)
+[ -x "$W/bin/zig" ] && case ":$PATH:" in *:"$W/bin":*) ;; *) export PATH=$W/bin:$PATH;; esac
 # macOS: Homebrew's node@24 is keg-only
 [ -d /opt/homebrew/opt/node@24/bin ] && case ":$PATH:" in *:/opt/homebrew/opt/node@24/bin:*) ;; *) export PATH=/opt/homebrew/opt/node@24/bin:$PATH;; esac
 # binaryen's wasm-opt (Asyncify for context switches where JSPI is missing)
