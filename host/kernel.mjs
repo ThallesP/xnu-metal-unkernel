@@ -239,7 +239,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       const t0 = performance.now();
       try {
         const bytes = new Uint8Array(mem.buffer, Number(ptr), Number(len)).slice();
-        jitInstall(slot, bytes);
+        const inst = jitInstall(slot, bytes);
         jitModules.set(slot, bytes);   // snapshots keep them (capture)
         if (flags & 1) inst.exports.f(0n, 0n, 0n, 0n);   // returns 0 at once: makes V8 compile it now
         stats.jitCompiles++; stats.jitBytes += Number(len);
@@ -262,6 +262,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     const i = jitIdx(slot);
     if (!jitSaved.has(slot)) jitSaved.set(slot, kwTable.get(i));
     kwTable.set(i, inst.exports.f);
+    return inst;
   }
   if (kwemu) {
     kw = (await WebAssembly.instantiate(kwemu, { env: { memory: mem }, unkernel: jitImports })).instance;

@@ -169,6 +169,10 @@ const k = await createKernel({
   events,
 });
 kRef = k;
+process.on('exit', () => {   // --input exits before the kernel returns: the JIT's counts here too
+  const st = k.stats;
+  if (st.jitCompiles || st.jitFailures) process.stdout.write(`[run.mjs] jit: ${st.jitCompiles} blocks compiled (${(st.jitMs).toFixed(0)} ms), ${st.jitFailures} failed\n`);
+});
 if (snapHeader) {
   const { meta } = snapHeader;
   if (meta.extra.kernel !== kernelHash || meta.extra.kwemu !== kwemuHash) {
