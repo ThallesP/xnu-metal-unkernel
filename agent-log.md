@@ -992,3 +992,14 @@ minutes to symbolicate), work/bin/cache-sym, `log stream` works in multi-user
 Images: work/macos-full-gpu.img = full + Metal bundle + desktop dirs
 (HIDPlugins, CoreImage, ...) + desktop user xnu (autologin) + xnu-inputd;
 boot it with XNU_DRAM_MIB=2048.
+- (~16:45) Open: `dscl . -authonly xnu xnu` (and so likely loginwindow's
+  autologin) hangs in CFOpenDirectory ODNodeCreateWithNameAndOptions ->
+  transaction_simple: dscl's XPC pipe message to opendirectoryd's API port
+  ('w00t' to pid 73) is answered, then its message to a per-connection port
+  (id 0x10000000, receiver opendirectoryd name 0x1438b) never gets a reply.
+  libinfo/membership RPCs work. Next: opendirectoryd's stacks
+  (kern.wasm_ustack) while dscl waits; its log for the node-open request.
+  Forks at the stop: ISA (kwemu FP16 + coverage scan; WindowServer dies on
+  FMOV Hd,#imm), crash-loopers (CS_SIGNED root cause; hook disabled 5a6c551),
+  perf (EL0 timebase back on). GPU fast path landed (61e4787: Metal on host
+  WebGPU via Dawn in Node, 57x lavapipe; browser untested).
