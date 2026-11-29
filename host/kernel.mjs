@@ -434,7 +434,8 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();   // XNU_TIMEOUT=0: no limit
     let lastYield = performance.now();
     for (;;) {
-      if (performance.now() - lastYield > 8) { await macrotask(); lastYield = performance.now(); }
+      // every ~8 ms; at once while the host GPU waits on a readback (mapAsync completes in the event loop)
+      if (performance.now() - lastYield > 8 || gpu?.busy?.()) { await macrotask(); lastYield = performance.now(); }
       if (limit && performance.now() - t0 > limit) return `stopped after ${limit / 1000} s (XNU_TIMEOUT), ${stats.switches} switches`;
       let to = null;
       try {

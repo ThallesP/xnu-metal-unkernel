@@ -29,7 +29,8 @@ History and how-tos: agent-log.md (read its last sections first).
 - [ ] kwemu FEAT_FP16 (and whatever else the ISA coverage scan finds): fork in progress.
 - [ ] First frame on the display; loginwindow (runs) -> autologin user xnu (staged).
 - [ ] OD authentication hangs (dscl -authonly: node-open reply never comes; agent-log).
-- [ ] WindowServer on the host GPU path (61e4787; browser ?gpu=1 untested).
+- [x] Guest Metal on the host GPU in the page (?gpu=1, tests/browser/gpu.spec.mjs; 0.5 ms/frame).
+- [ ] WindowServer on the host GPU path (blocked on FP16 above; then IOSurface -> scanout).
 - [x] Memory-pressure panic fixed; XNU_DRAM_MIB=2048; 8 GiB on branch wasm-16g-va.
 - [ ] Dock, Finder, menu bar, Terminal.app; then the frames in the page (canvas works).
 

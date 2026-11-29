@@ -1003,3 +1003,25 @@ boot it with XNU_DRAM_MIB=2048.
   FMOV Hd,#imm), crash-loopers (CS_SIGNED root cause; hook disabled 5a6c551),
   perf (EL0 timebase back on). GPU fast path landed (61e4787: Metal on host
   WebGPU via Dawn in Node, 57x lavapipe; browser untested).
+
+## The guest's Metal on the page's WebGPU (GPU fork, 2026-11-29 ~17:30-18:00)
+- ?gpu=1 works in Chrome: tests/browser/gpu.spec.mjs (headless Chrome 159,
+  navigator.gpu in the kernel's Worker, AirWgsl wasm from /gpu/) boots the
+  staged full image single-user and runs metalprobe (fill, clear, compute
+  correct) and metalbench (pixels = the Mac's own Metal). Nothing in
+  host/gpu.mjs needed changing for the browser itself.
+- ?direct=1 (web/worker.mjs fileDisk): a raw image is read where it is
+  (FileReaderSync on the picked File), writes in a RAM overlay: the 24 GB
+  image boots to the prompt in 7-8 s with no OPFS copy (disk here is too
+  full for one). Good for tests and read-mostly boots.
+- Frame time 9 ms -> 0.44-0.56 ms (Node 0.70): batches replayed only at the
+  kernel loop's next yield (every ~8 ms). Now a batch without readbacks runs
+  and submits inside the doorbell call; readback batches go through the
+  event loop and the loop yields on every switch while one is pending
+  (gpu.busy(), host/kernel.mjs). tests/gpu/replay.test.mjs 4/4; boot, fb,
+  input browser specs 7/7.
+- Not done: WindowServer on this path. It still dies in QuartzCore's CPU code
+  (FMOV Hd,#imm, the ISA fork's kwemu FP16) before using the GPU; the image
+  for it is macos-full-gpu.img + stage-host-backend.sh (the host backend
+  replaces lavapipe in the same bundle). Then the compositor's IOSurfaces
+  need to reach the display scanout (onFrame in host/gpu.mjs is unused).

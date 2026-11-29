@@ -6,13 +6,15 @@
 //
 // Messages in:  { type: 'boot', kernelUrl, kwemuUrl, ramdisk?: ArrayBuffer,
 //                 diskFile?: File, diskName?: string (already in OPFS), env,
+//                 direct?: true (diskFile is a raw image used in place: no OPFS copy, writes in RAM),
 //                 input?: SharedArrayBuffer (keyboard ring, web/main.mjs),
 //                 events?: SharedArrayBuffer (GUI input records, web/main.mjs),
 //                 wisp?: URL (a network: unkernel's NetStack over a Wisp proxy),
 //                 gpu?: { airwgslUrl } (the host GPU for the guest's Metal: host/gpu.mjs on navigator.gpu) }
 // Messages out: { type: 'out', text } (console), { type: 'status', text },
 //               { type: 'fb', width, height, rgba: ArrayBuffer } (the display),
-//               { type: 'done', result, stats } or { type: 'error', message }
+//               { type: 'done', result, stats } or { type: 'error', message },
+//               { type: 'gpuStats', stats } (the answer to a { type: 'gpuStats' } message; the boot loop yields every ~8 ms)
 import { createKernel, hfsVolume } from '../host/kernel.mjs';
 import { udifExpand } from '../host/udif.mjs';
 import { hfsRootOwn } from '../host/hfs-rootown.mjs';
@@ -78,6 +80,44 @@ async function opfsDisk(file, name, ro) {
   return dev;
 }
 
+// A raw image used where it is (?direct=1): reads straight from the picked
+// File (FileReaderSync: synchronous, Worker-only; no copy into OPFS, so a
+// 16-24 GB sparse image costs no browser storage), writes into a RAM overlay
+// of 4 KiB blocks that is lost when the page closes. For read-mostly boots
+// (single-user tests, XNU_DISK_RO=1) of images too big to import.
+function fileDisk(file, ro) {
+  const B = 4096, over = new Map(), fr = new FileReaderSync();
+  const readFile = (u8, pos) => u8.set(new Uint8Array(fr.readAsArrayBuffer(file.slice(pos, pos + u8.length))));
+  const dev = {
+    size: file.size, ro, overlayBytes: () => over.size * B,
+    read(u8, pos) {
+      readFile(u8, pos);
+      if (over.size) for (let b = Math.floor(pos / B); b * B < pos + u8.length; b++) {
+        const o = over.get(b); if (!o) continue;
+        const s = Math.max(pos, b * B), e = Math.min(pos + u8.length, (b + 1) * B);
+        u8.set(o.subarray(s - b * B, e - b * B), s - pos);
+      }
+      return u8.length;
+    },
+    write(u8, pos) {
+      for (let b = Math.floor(pos / B); b * B < pos + u8.length; b++) {
+        let o = over.get(b);
+        const s = Math.max(pos, b * B), e = Math.min(pos + u8.length, (b + 1) * B);
+        if (!o) { o = new Uint8Array(B); if (e - s < B) readFile(o, b * B); over.set(b, o); }
+        o.set(u8.subarray(s - pos, e - pos), s - b * B);
+      }
+      return u8.length;
+    },
+    close() {},
+  };
+  try {
+    const r = hfsRootOwn(hfsVolume(dev, file.name, () => {}), 'org.xnu-wasm.console.plist');
+    dev.multiUserReady = r.found;
+  } catch (e) { post({ type: 'status', text: `${file.name}: not HFS+ (${e.message})` }); }
+  post({ type: 'status', text: `${file.name}: ${(file.size / 2 ** 30).toFixed(1)} GB raw image used in place (writes stay in memory)` });
+  return dev;
+}
+
 // The display (XNUWasmDisplay.cpp's scanout, BGRA with stride): frames go to
 // the page as RGBA (transferred, not copied again), at most ~30 a second. A
 // frame that comes too soon is kept and sent with the next one or when the
@@ -134,7 +174,9 @@ function ringEvents(sab) {
   };
 }
 
+let gpuStats = null;   // the host GPU's counters (host/gpu.mjs stats), for { type: 'gpuStats' }
 self.onmessage = async ({ data: m }) => {
+  if (m.type === 'gpuStats') { post({ type: 'gpuStats', stats: gpuStats ? { ...gpuStats } : null }); return; }
   if (m.type !== 'boot') return;
   let raw = null;
   try {
@@ -142,7 +184,8 @@ self.onmessage = async ({ data: m }) => {
     post({ type: 'status', text: 'loading kernel' });
     const [kernel, kwemu] = await Promise.all([fetchBytes(m.kernelUrl), fetchBytes(m.kwemuUrl)]);
     const tFetch = performance.now();
-    if (m.diskFile || m.diskName) raw = await opfsDisk(m.diskFile, m.diskName || 'disk.img', !!m.env.XNU_DISK_RO);
+    if (m.diskFile && m.direct) raw = fileDisk(m.diskFile, !!m.env.XNU_DISK_RO);
+    else if (m.diskFile || m.diskName) raw = await opfsDisk(m.diskFile, m.diskName || 'disk.img', !!m.env.XNU_DISK_RO);
     const tDisk = performance.now();
     if (raw) {   // single- or multi-user (web/main.mjs `mode`)
       const ready = !!raw.multiUserReady;
@@ -165,6 +208,7 @@ self.onmessage = async ({ data: m }) => {
       const { createGpu } = await import('../host/gpu.mjs');
       const aw = await fetchBytes(m.gpu.airwgslUrl).catch(() => null);
       gpu = await createGpu({ gpu: navigator.gpu, memory: () => gpuMem.buffer, airwgsl: aw, log: (t) => print(t + '\n'), env: m.env });
+      gpuStats = gpu.stats;
       post({ type: 'status', text: `host GPU: WebGPU${aw ? '' : ' (no shader translator)'}` });
     }
     const k = await createKernel({

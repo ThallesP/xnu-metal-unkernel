@@ -11,7 +11,7 @@ Status (2026-11-29, host-only prototype, no guest yet): **shader translation of
 the system's own metallibs works for most of what the desktop needs, and a
 translated SkyLight draw replays correctly on wgpu.** Code: `gpu/metal2webgpu/`.
 
-## 0. The guest -> host path (2026-11-29, works in Node)
+## 0. The guest -> host path (2026-11-29, works in Node and in Chrome)
 
 The guest's Metal now renders on the host GPU: the XnuCpuMetal plugin
 (unchanged) over our `libxnu_m2v.dylib` host backend, the XNUWasmGPU user
@@ -24,8 +24,25 @@ AIR -> WGSL. Evidence, single-user boot of the full image on this Mac (Dawn's
 | metalprobe: fill / clear / compute from source | all correct | all correct | - |
 | device open | 368 ms | 4,262-6,035 ms | 24 ms |
 | metalbench: textured quad, 1024x768, pixels | 0xff000000 0xff428075 0xff81e912 | same | same |
-| metalbench: frame (after the first) | 8.6 ms mean, 7.6 best | 491 ms mean | 0.46 ms |
+| metalbench: frame (after the first) | 0.70 ms mean, 0.32 best (Chrome: 0.44 / 0.25; both 8.5-9 ms before batches ran in the doorbell) | 491 ms mean | 0.46 ms |
 | boot + metalbench, wall | 6 s | 28 s | - |
+
+In the page (tests/browser/gpu.spec.mjs, headless Chrome 159 on this Mac's
+Metal through navigator.gpu in the kernel's Worker): the same results and
+pixels; boot to the prompt 8 s with the 24 GB image read in place
+(`?direct=1`: web/worker.mjs reads the picked File with FileReaderSync,
+writes go to a RAM overlay; no OPFS copy), both probes 3.4 s.
+
+Latency: a batch without readbacks is replayed and submitted inside the
+doorbell call (`xnu_host.gpu_submit`), so done_seq is set before the guest's
+next instruction; before, replay waited for the kernel loop's next yield
+(~8 ms), which was the whole frame time. Batches that read back (getBytes,
+shared buffers a shader wrote, memory-backed textures) finish in the event
+loop after mapAsync; while one is pending the kernel loop yields on every
+fiber switch (`gpu.busy()`). metalbench's 35 batches in Chrome: 0.52 ms each
+on average on the host (decode, encode, submit; including the pipeline
+compile and three 1-pixel readbacks, 0.27 ms of it waiting on the GPU);
+`window.xnu.gpuStats()` gives the counters.
 
 Pieces:
 - `gpu/metal2webgpu/guest/m2w_proto.h`: the wire protocol (commands as u64
@@ -54,7 +71,10 @@ Run:
     cp -c work/macos-full-gpu.img work/gfx.img
     gpu/metal2webgpu/tools/stage-host-backend.sh work/gfx.img $PWD/work/bin/metalbench
     XNU_GPU=1 XNU_BOOTARGS=-s node tools/xnu-node/run.mjs KERNEL --boot --disk work/gfx.img
-    # page: ?gpu=1 (navigator.gpu in the Worker; /gpu/airwgsl_js.wasm)
+    # page: ?gpu=1 (navigator.gpu in the Worker; /gpu/airwgsl_js.wasm); test:
+    cp -c work/macos-full-gpu.img work/gfx.img && gpu/metal2webgpu/tools/stage-host-backend.sh work/gfx.img \
+      $PWD/work/bin/metalprobe $PWD/work/bin/metalbench
+    (cd tests/browser && XNU_BUILD=$PWD/../../work/bi-gfx npx playwright test gpu.spec.mjs)
 
 Lessons: Dawn's Node binding needs the GPU instance kept alive (a collected
 instance crashes in `InstanceBase::ProcessEvents`) and cannot take guest-memory

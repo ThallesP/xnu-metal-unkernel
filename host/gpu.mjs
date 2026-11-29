@@ -78,7 +78,8 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const arenas = new Map();   // arena haddr -> { objects }
   let cur = null;             // the batch being replayed: { useBuffer, written, destroyLater }
   let chain = Promise.resolve();
-  const stats = { batches: 0, commands: 0, draws: 0, dispatches: 0, compiles: 0, ms: 0, upBytes: 0, downBytes: 0, waitMs: 0 };
+  const stats = { batches: 0, readbackBatches: 0, commands: 0, draws: 0, dispatches: 0, compiles: 0, ms: 0, upBytes: 0, downBytes: 0, waitMs: 0 };
+  let inflight = 0;   // batches queued or waiting on a readback
 
   const u8 = () => new Uint8Array(memory());
   // guest bytes as their own small buffer: WebGPU bindings (Dawn's under Node) take offsets into a
@@ -96,7 +97,9 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   }
 
   // one batch: decode, encode on WebGPU, submit, read back, mark done
-  async function runBatch(st, h, len, arena, seq) {
+  // returns a Promise only when the batch reads back from the GPU (mapAsync needs the event loop); else it is
+  // complete on return, in the doorbell call itself, so the guest sees done_seq without waiting for a yield
+  function runBatch(st, h, len, arena, seq) {
     const t0 = performance.now();
     if (trace) log(`[gpu] batch ${seq}: ${len} bytes at 0x${h.toString(16)}`);
     const O = st.objects;
@@ -471,21 +474,28 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         onFrame?.(t);
       });
     }
-    if (trace) log(`[gpu] batch ${seq}: submit (${post.length} readbacks)`);
+    if (trace) log(`[gpu] batch ${seq}: submit (${readbacks} readbacks)`);
     if (enc) queue.submit([enc.finish()]);
-    const tw = performance.now();
-    for (const f of post) await f();
+    const finish = () => {
+      for (const b of destroyLater) b.destroy();
+      cur = null;
+      const v = dv();
+      if (v.getUint32(arena, true) === MAGIC) v.setBigUint64(arena + 16, seq, true);   // done_seq
+      stats.batches++;
+      stats.ms += performance.now() - t0;
+      if (trace) log(`[gpu] batch ${seq}: ${n} commands, ${(performance.now() - t0).toFixed(2)} ms`);
+    };
     // nothing to read back: what the guest can observe next (a readback, a later batch) is ordered after this
     // work on the queue anyway, so the batch is complete for the guest once submitted
-    if (readbacks) await queue.onSubmittedWorkDone();
-    stats.waitMs += performance.now() - tw;
-    for (const b of destroyLater) b.destroy();
-    cur = null;
-    const v = dv();
-    if (v.getUint32(arena, true) === MAGIC) v.setBigUint64(arena + 16, seq, true);   // done_seq
-    stats.batches++;
-    stats.ms += performance.now() - t0;
-    if (trace) log(`[gpu] batch ${seq}: ${n} commands, ${(performance.now() - t0).toFixed(2)} ms`);
+    if (!readbacks) { for (const f of post) f(); finish(); return null; }
+    stats.readbackBatches++;
+    return (async () => {
+      const tw = performance.now();
+      for (const f of post) await f();
+      await queue.onSubmittedWorkDone();
+      stats.waitMs += performance.now() - tw;
+      finish();
+    })();
   }
 
   // ---- pipeline variants: AirWgsl compiles per pipeline + bindings ----
@@ -643,9 +653,22 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       const a = Number(arena);
       if (!arenas.has(a)) arenas.set(a, { objects: new Map() });
       const st = arenas.get(a);
-      chain = chain.then(() => runBatch(st, Number(h), Number(len), a, BigInt(seq))).catch((e) => { cur = null; log(`[gpu] batch failed: ${e.stack ?? e}`); });
+      const run = () => runBatch(st, Number(h), Number(len), a, BigInt(seq));
+      const failed = (e) => { cur = null; log(`[gpu] batch failed: ${e.stack ?? e}`); };
+      if (!inflight) {   // in order: run it now unless an earlier batch still waits on its readback
+        let r = null;
+        try { r = run(); } catch (e) { failed(e); }
+        if (!r) return;
+        inflight++;
+        chain = r.catch(failed).finally(() => inflight--);
+        return;
+      }
+      inflight++;
+      chain = chain.then(run).catch(failed).finally(() => inflight--);
     },
     idle: () => chain,
+    // work that needs the event loop (a readback's mapAsync): the kernel's loop should yield soon
+    busy: () => inflight > 0,
     stats,
     device,
     // the WebGPU instance must outlive its devices (Dawn's Node binding: its event processing uses it; a collected

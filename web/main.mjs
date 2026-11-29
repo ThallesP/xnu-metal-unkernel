@@ -68,6 +68,9 @@ function send(bytes) {
   Atomics.notify(ringIdx, 0);   // wake an idle kernel (worker.mjs sleep)
 }
 xnu.type = (text) => send(new TextEncoder().encode(text));
+// the host GPU's counters (?gpu=1; host/gpu.mjs stats: batches, commands, draws, ms, waitMs, ...), or null
+const gpuWaiters = [];
+xnu.gpuStats = () => new Promise((res) => { if (!worker) return res(null); gpuWaiters.push(res); worker.postMessage({ type: 'gpuStats' }); });
 
 // GUI events ring: Int32 [0] write index, [1] read index (records), then records of
 // u8 type, u8 modifiers, u16 code, i32 x, i32 y, i32 0 (port/iokit-wasm/XNUWasmInput.cpp)
@@ -176,6 +179,8 @@ function boot(msg) {
     } else if (m.type === 'mode') {   // the worker's choice (web/worker.mjs)
       prepPending = m.prep;
       xnu.mode = m.mode;
+    } else if (m.type === 'gpuStats') {
+      for (const f of gpuWaiters.splice(0)) f(m.stats);
     } else if (m.type === 'status') {
       status.textContent = m.text;
     } else if (m.type === 'done') {
@@ -202,13 +207,15 @@ async function bootFile(file) {
   const macho = head[0] === 0xcf && head[1] === 0xfa && head[2] === 0xed && head[3] === 0xfe;
   // a raw (uncompressed) image is copied byte for byte into browser storage:
   // make-disk.sh's .dmg is ~4 GB; refuse raw images over 8 GB unless ?raw=1
-  if (!macho && !/\.dmg$/i.test(file.name) && file.size > 8 * 2 ** 30 && !q.has('raw')) {
+  // ?direct=1: a raw image is read in place instead (web/worker.mjs fileDisk; writes kept in memory)
+  const direct = !macho && !/\.dmg$/i.test(file.name) && q.get('direct') === '1';
+  if (!macho && !direct && !/\.dmg$/i.test(file.name) && file.size > 8 * 2 ** 30 && !q.has('raw')) {
     status.textContent = `${file.name} is a raw ${(file.size / 2 ** 30).toFixed(0)} GB image: drop the .dmg that make-disk.sh made instead (it is compressed; ?raw=1 to force).`;
     return;
   }
   status.textContent = `${file.name}: ${macho ? 'Mach-O, booting it as init from a RAM disk' : 'disk image'}`;
   if (macho) boot({ ramdisk: await file.arrayBuffer() });
-  else boot({ diskFile: file });
+  else boot({ diskFile: file, direct });
 }
 
 // delete whatever this site keeps in OPFS (the imported disk)
