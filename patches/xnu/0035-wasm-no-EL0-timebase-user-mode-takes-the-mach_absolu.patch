@@ -1,0 +1,41 @@
+From 339195aaa7b7728992f456b76a1dce25db929d9f Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 15:38:56 -0500
+Subject: [PATCH 35/35] wasm: no EL0 timebase (user mode takes the
+ mach_absolute_time trap)
+
+kwemu's CNTVCT_EL0 counts retired instructions, not the kernel's 24 MHz
+virtual clock, so the commpage's EL0 mach_absolute_time() disagreed with the
+kernel's timers: in multi-user no dispatch or CFRunLoop timer of a daemon
+fired (IPConfiguration sent one router solicitation and never a DHCP
+DISCOVER), in single-user they fired early.
+---
+ osfmk/arm64/machine_routines.c | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+index bea8ec0..6346a77 100644
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -493,7 +493,17 @@ user_cont_hwclock_allowed(void)
+ uint8_t
+ user_timebase_type(void)
+ {
+-#if HAS_ACNTVCT
++#if defined(__wasm__)
++	/*
++	 * wasm: user mode runs on kwemu, whose CNTVCT_EL0 counts retired
++	 * instructions, not the kernel's (virtual, idle-skipping) 24 MHz clock: a
++	 * commpage mach_absolute_time() read in EL0 disagreed with the kernel's
++	 * timers (a 1 s dispatch_after fired at once, CFRunLoop timers 3x fast or
++	 * never: IPConfiguration's DHCP never retransmitted in multi-user). No EL0
++	 * timebase: libsystem takes the mach_absolute_time trap.
++	 */
++	return USER_TIMEBASE_NONE;
++#elif HAS_ACNTVCT
+ 	return USER_TIMEBASE_NOSPEC_APPLE;
+ #elif HAS_APPLE_GENERIC_TIMER
+ 	// Conveniently, S3_4_C15_C10_6 and ACNTVCT_EL0 have identical encodings
+-- 
+2.56.1
+
