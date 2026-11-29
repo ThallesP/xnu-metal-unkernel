@@ -19,3 +19,9 @@ bsd/miscfs/specfs/spec_vnops.c
 bsd/miscfs/devfs/devfs_fdesc_support.c
 bsd/miscfs/fifofs/fifo_vnops.c
 bsd/kern/kern_exec.c
+osfmk/vm/vm_fault.c
+osfmk/vm/vm_compressor.c
+osfmk/vm/vm_compressor_backing_store.c
+bsd/vfs/vfs_cluster.c
+osfmk/vm/vm_map.c
+iokit/Kernel/IOUserServer.cpp

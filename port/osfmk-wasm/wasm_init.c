@@ -112,7 +112,7 @@ uint64_t xnu_wasm_dram_size = 512ULL << 20;
 
 __attribute__((used, visibility("default")))
 /* vm_compression_limit: the compressor reserves 16x DRAM of kernel VA by default */
-char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v -noprogress debug=0x8 -enable_kprintf_spam serial=3 vm_compression_limit=16384 wasm_user_trace=1 wasm_init_console=1";
+char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v -noprogress debug=0x8 -enable_kprintf_spam serial=3 vm_compression_limit=16384 wasm_init_console=1";
 
 static uint64_t
 wasm_dram_setup(uint64_t *base_out)

@@ -109,6 +109,15 @@ mem = ex.memory;
     console.log(`kwemu: ${kwPath}, ABI ${kw.exports.kw_abi_version()}`);
   }
 }
+// XNU_BOOTARGS: appended to the kernel's built-in boot-args
+// (port/osfmk-wasm/wasm_init.c xnu_wasm_boot_args), e.g. wasm_user_trace=1
+if (process.env.XNU_BOOTARGS && ex.xnu_wasm_boot_args) {
+  const at = Number(ex.xnu_wasm_boot_args.value), u8b = new Uint8Array(mem.buffer);
+  let e = at; while (u8b[e]) e++;
+  const add = new TextEncoder().encode(' ' + process.env.XNU_BOOTARGS + '\0');
+  if (e - at + add.length > 1024) throw new Error('XNU_BOOTARGS too long');
+  u8b.set(add, e);
+}
 console.log(`instantiated: ${Object.keys(ex).length} exports, memory ${(mem.buffer.byteLength / 2 ** 20).toFixed(1)} MiB`);
 
 // scratch space: grow memory by one page and use it
