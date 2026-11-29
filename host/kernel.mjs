@@ -79,10 +79,10 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   const names = new Map();
   const regName = (p) => { let n = names.get(p); if (n === undefined) { n = cstr(p); names.set(p, n); } return n; };
   let fiberPending = null;
-  const blockedAt = new Map();
-  let tsLineStart = true;
   let snapRequest = null;   // requestSnapshot(): taken at the next fiber switch
   let resumeTo = null;      // restore(): the fiber the saved kernel was about to run
+  const blockedAt = new Map();
+  let tsLineStart = true;
   let sigs = null;
   let seed = Number(env.XNU_SEED ?? 1);
   const now24MHz = () => performance.now() * 24000;
@@ -245,23 +245,23 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       } finally { stats.jitMs += performance.now() - t0; }
     },
     kw_host_jit_free(slot) {
+      jitModules.delete(slot);
       if (!jitSaved.has(slot)) return;
       kwTable.set(jitIdx(slot), jitSaved.get(slot));
       jitSaved.delete(slot);
     },
   };
-      jitModules.delete(slot);
-  if (kwemu) {
-    kw = (await WebAssembly.instantiate(kwemu, { env: { memory: mem }, unkernel: jitImports })).instance;
-    kwTable = kw.exports.__indirect_function_table ?? null;
-    log(`kwemu: ABI ${kw.exports.kw_abi_version()}${kwTable && env.XNU_JIT !== '0' ? ', JIT tier on' : ''}`);
-  }
   const jitModules = new Map();   // slot -> module bytes (installed now)
   function jitInstall(slot, bytes) {
     const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { memory: mem, table: kwTable } });
     const i = jitIdx(slot);
     if (!jitSaved.has(slot)) jitSaved.set(slot, kwTable.get(i));
     kwTable.set(i, inst.exports.f);
+  }
+  if (kwemu) {
+    kw = (await WebAssembly.instantiate(kwemu, { env: { memory: mem }, unkernel: jitImports })).instance;
+    kwTable = kw.exports.__indirect_function_table ?? null;
+    log(`kwemu: ABI ${kw.exports.kw_abi_version()}${kwTable && env.XNU_JIT !== '0' ? ', JIT tier on' : ''}`);
   }
   // XNU_BOOTARGS: appended to the kernel's built-in boot-args
   // (port/osfmk-wasm/wasm_init.c xnu_wasm_boot_args), e.g. wasm_user_trace=1
@@ -333,12 +333,6 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   // a macrotask (sockets, WebSockets, messages run in between)
   const macrotask = typeof setImmediate === 'function' ? () => new Promise((r) => setImmediate(r))
     : (() => { const ch = new MessageChannel(); const q = []; ch.port1.onmessage = () => q.shift()?.(); return () => new Promise((r) => { q.push(r); ch.port2.postMessage(0); }); })();
-  async function fiberLoopAsync() { return fiberLoop(true); }
-  function fiberLoop(yielding = false) {
-    if (yielding) return fiberLoopYielding();
-    let next = resumeTo !== null ? enter(resumeTo) : () => ex.xnu_wasm_start();
-    resumeTo = null;
-    const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();   // XNU_TIMEOUT=0: no limit
   // run fiber `to` next: rewind its saved stack, or start it fresh
   function enter(to) {
     const v = new DataView(mem.buffer);
@@ -392,6 +386,12 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   }
   function requestSnapshot(cb) { snapRequest = cb; }
 
+  async function fiberLoopAsync() { return fiberLoop(true); }
+  function fiberLoop(yielding = false) {
+    if (yielding) return fiberLoopYielding();
+    let next = resumeTo !== null ? enter(resumeTo) : () => ex.xnu_wasm_start();
+    resumeTo = null;
+    const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();   // XNU_TIMEOUT=0: no limit
     for (;;) {
       if (limit && performance.now() - t0 > limit) return `stopped after ${limit / 1000} s (XNU_TIMEOUT), ${stats.switches} switches`;
       let to = null;

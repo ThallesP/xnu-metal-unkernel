@@ -106,8 +106,6 @@ if (opt('--wisp')) {   // --wisp ws://...: the browser's path (a Wisp proxy, e.g
   net = new NetStack({ backend: wispBackend(opt('--wisp')), log: (m) => print(m + '\n') });
   process.on('exit', () => process.stdout.write(`[run.mjs] net: ${JSON.stringify(net.stats)}\n`));
 } else if (argv.includes('--net')) {
-const kernelBytes = fs.readFileSync(path), kwemuBytes = fs.existsSync(kwPath) ? fs.readFileSync(kwPath) : null;
-kernelHash = fileHash(kernelBytes); kwemuHash = kwemuBytes ? fileHash(kwemuBytes) : null;
   const vendor = new URL('../../work/vendor/', import.meta.url);
   const { NetStack } = await import(new URL('net.mjs', vendor));
   const { directBackend } = await import(new URL('net-node.mjs', vendor));
@@ -135,6 +133,8 @@ if (process.env.XNU_FB) {
   process.on('exit', () => { if (pending) write(pending); process.stdout.write(`[run.mjs] display: ${frames} frames -> ${file}\n`); });
 }
 const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
+const kernelBytes = fs.readFileSync(path), kwemuBytes = fs.existsSync(kwPath) ? fs.readFileSync(kwPath) : null;
+kernelHash = fileHash(kernelBytes); kwemuHash = kwemuBytes ? fileHash(kwemuBytes) : null;
 const k = await createKernel({
   kernel: kernelBytes,
   kwemu: kwemuBytes,
