@@ -750,3 +750,36 @@ Each layer hid the next; the tools that found them are now in the tree.
 - Still open: getpwuid(0) fails (`id` prints uid=0 without "root";
   CFPreferences then thinks root has no home), logd refuses `log show`,
   kmutil traps at start, crash-looping hardware daemons.
+
+## Handoff (2026-11-29 ~12:10)
+State: TODO.md is the ordered list. Live site: https://xnu-wasm.lucasgelfond.online
+(Cloudflare Pages project "xnu-wasm"; relay Worker "xnu-wasm-wisp" routed at /wisp/
+on the same host; wrangler is logged in on this Mac; DNS edits need the owner).
+Deployed build predates: en0-in-IOKit, Clear stored disk button, raw-image guard,
+boot mode by image. Redeploy: `XNU_SITE_URL=https://xnu-wasm.lucasgelfond.online
+bash deploy/build-site.sh && (cd deploy && wrangler pages deploy)` from a clean tree.
+
+Multi-user networking, where it stands: configd plug-ins run (Plugin:KernelEventMonitor,
+Plugin:IPConfiguration, Plugin:InterfaceNamer in the store; State:/Network/Interface
+lists en0); en0 is published in IOKit (port/iokit-wasm/XNUWasmEthernet.cpp) with the
+properties SCNetworkInterface.c reads; IONetworkStack stand-in accepts naming. Yet no
+Setup:/Network/Service is created, `ipconfig set en0 DHCP` sends nothing (net tx 0),
+`networksetup -listallhardwareports` hangs, scutil --dns is empty. configd's own log:
+under launchd it logs only with `-d` (os_log otherwise; OS_ACTIVITY_DT_MODE alone does
+nothing there): the single-user script work/mu25.txt inserts -d -v and
+StandardErrorPath=/var/log/configd.log into its plist, then multi-user `cat`s it; it
+shows only PPPController lines, i.e. InterfaceNamer/PreferencesMonitor log at a level
+-v does not show. Next ideas: run `networksetup` with the user trace
+(wasm_user_trace_name=networksetup) to see what it waits on (receiver names);
+`scutil --prefs` / create the service by hand with `networksetup -createnetworkservice`
+once it stops hanging; check that SCNetworkInterfaceCopyAll sees en0 (it needs a "bus"
+parent above the controller: ours is XNUWasmPlatform).
+Test images: work/macos-cli.dmg (current make-disk, multi-user baked in) expanded to
+work/macos-cli.img; boot clones with `cp -c` (work/macos-mu3.img). Prompts: single-user
+"root# ", multi-user "xnu-wasm# ". run.mjs --input waits for XNU_PROMPT per line.
+
+GUI: an agent (this session) is implementing docs/gui-plan.md in port/iokit-wasm/
+XNUWasmDisplay.cpp, XNUWasmIOSurface.cpp, XNUWasmHID.cpp (+ guiprobe test program),
+building to work/bi-gui with work/gui-*.img; its changes to host/kernel.mjs,
+wasm_dt.c, hfs-rootown, make-disk.sh, run.mjs were uncommitted at handoff: review and
+commit them (or check `git status`) before starting new GUI work.
