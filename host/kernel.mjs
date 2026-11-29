@@ -76,6 +76,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   const names = new Map();
   const regName = (p) => { let n = names.get(p); if (n === undefined) { n = cstr(p); names.set(p, n); } return n; };
   let fiberPending = null;
+  let tsLineStart = true;
   let sigs = null;
   let seed = Number(env.XNU_SEED ?? 1);
   const now24MHz = () => performance.now() * 24000;
@@ -124,8 +125,17 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     irq_set(level) { sysregs.setIrq(level); return sysregs.pending() ? 1 : 0; },
     console_write(buf, len) {
       let t = dec.decode(view(buf, len));
-      // XNU_TS=1: stamp each console line with host milliseconds (timing guests)
-      if (env.XNU_TS) t = t.replace(/(^|\n)(?=.)/g, (m) => `${m}[${performance.now().toFixed(0)} ms] `);
+      // XNU_TS=1: stamp each console line with host milliseconds (timing guests);
+      // output arrives in pieces (often a character), so line starts carry over
+      if (env.XNU_TS) {
+        let o = '';
+        for (const ch of t) {
+          if (tsLineStart && ch !== '\n') o += `[${performance.now().toFixed(0)} ms] `;
+          o += ch;
+          tsLineStart = ch === '\n';
+        }
+        t = o;
+      }
       print(t);
     },
     abstime() { return sysregs.counter(); },  // 24 MHz
