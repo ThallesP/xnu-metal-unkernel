@@ -346,13 +346,25 @@ What arbitrary macOS user space needs, roughly in dependency order:
   code signing as "everything valid, Apple binaries = platform"; no sandbox
   (Sandbox.kext is closed: its MAC hooks stay unregistered); AMFI as above;
   launchd's needs (Mach ports and XPC run in XNU itself).
-- Devices (IOKit drivers over host JS): block storage, console/tty, a
-  framebuffer + HID for anything graphical, a virtual NIC to the browser's
-  fetch/WebSocket, RTC, entropy. WindowServer and the GPU are the hard
-  wall: Metal has no open implementation, and WindowServer (closed)
-  expects GPU drivers. CLI tools, daemons and anything headless are
-  realistic; AppKit apps need a separate, large effort (a software
-  framebuffer path for WindowServer, or a different display server).
+- Devices (IOKit drivers over host JS): block storage (done: wd0), console/
+  tty, a display + HID, a virtual NIC to the browser's fetch/WebSocket, RTC,
+  entropy.
+- Graphics: CORRECTED 2026-11-28 (an earlier note here said Metal had no
+  open implementation; wrong). AFK-surf/xnulinux runs the full desktop
+  (loginwindow, WindowServer, Dock, Finder, Safari) with: kexts/XnuDisplay
+  (derived from macOS-DroidVM; imitates AppleParavirtDisplay, WindowServer
+  swaps into a framebuffer the host reads), kexts/XnuCpuMetal (an
+  IOAccelerator naming a Metal plugin), and gpu/xnu-cpu-metal: a Metal plugin
+  in /Library/GPUBundles (an IOGPUMetalDevice subclass) over metal2vulkan
+  (steelbrain/metal2vulkan, GPL: AIR -> SPIR-V, Metal runtime on Vulkan) over
+  Mesa lavapipe (CPU, llvmpipe JIT) or Venus through a DRM bridge kext to the
+  host GPU. Needs CSR_ALLOW_UNRESTRICTED_FS for /Library/GPUBundles. For us:
+  the CPU path is guest user space + two kexts, so it runs on kwemu as is
+  (port the kexts, blit the framebuffer to a canvas); slow until kwemu has a
+  JIT (llvmpipe's generated code is emulated). Fast path in the browser:
+  not Venus (no Vulkan in browsers) but a Metal-plugin-level bridge that
+  replays command buffers on WebGPU. GPL pieces stay outside the APSL
+  kernel module, like kwemu.
 - CPU: kwemu covers ARMv8.x + PAuth + the crypto extensions; an illegal
   instruction is a test-suite bug (below). hw.optional.* sysctls must match
   what kwemu implements, so programs do not pick unsupported code paths.
