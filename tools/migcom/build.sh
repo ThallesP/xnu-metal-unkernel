@@ -11,7 +11,7 @@ FLEX=$(command -v flex || true)
 if [ -z "$FLEX" ]; then
   [ -x flexi/bin/flex ] || {
     curl -sL -o flex.tgz https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz
-    tar xzf flex.tgz && (cd flex-2.6.4 && ./configure -q --prefix="$W/flexi" CFLAGS="-O2 -D_GNU_SOURCE" >/dev/null && make -s -j"$(nproc)" >/dev/null && make -s install >/dev/null)
+    tar xzf flex.tgz && (cd flex-2.6.4 && ./configure -q --prefix="$W/flexi" CFLAGS="-O2 -D_GNU_SOURCE" >/dev/null && make -s -j"$(getconf _NPROCESSORS_ONLN)" >/dev/null && make -s install >/dev/null)
   }
   FLEX=$W/flexi/bin/flex
 fi

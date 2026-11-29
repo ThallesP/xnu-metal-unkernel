@@ -325,9 +325,12 @@ Lessons (each cost time):
    copies around kw_run (keep kw_regs as the thread's state).
 
 ## On the Mac (owner's laptop session): plan
-1. `scripts/setup.sh && scripts/xnu-prepare.sh` (both use GNU-isms in a few
-   places: `nproc` -> `sysctl -n hw.ncpu`, `sed -i` -> `sed -i ''`,
-   `readlink -f` (macOS 13+ has it); fix as they fail).
+1. `scripts/setup.sh && scripts/xnu-prepare.sh`. Made portable on
+   2026-11-28 (getconf _NPROCESSORS_ONLN, sed -i.bak; env.sh picks
+   Homebrew's llvm@18 clang, since Apple's clang has no wasm backend, and
+   node@24). patches/xnu 0001-0015 verified to `git am` cleanly onto
+   f6217f8 and reproduce the working tree exactly. Untested on macOS:
+   fix what fails.
 2. Full object rebuild with -DXNU_PLATFORM_MacOSX (add it to tri3.py's
    defines; MACH_VM_MAX_ADDRESS becomes 0x7FFFFE000000) on 10 cores.
 3. A populated HFS+ root (above) with the static guests, then file_static.

@@ -9,7 +9,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W=${W:-$ROOT/work}
 OUT=${1:-$W/triage}
 eval "$("$ROOT/scripts/xnu-prepare.sh" | sed -n '/^export /p')"   # idempotent; prints the env
-J=${JOBS:-$(nproc)}
+J=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
 CFG=$W/xnugen/cfg
 mkdir -p "$OUT"
 
