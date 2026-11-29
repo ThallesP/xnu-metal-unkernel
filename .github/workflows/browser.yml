@@ -64,7 +64,7 @@ jobs:
         with:
           name: kernel
           path: work/bi
-      - name: hfsprogs (Linux: the HFS+ disk cases)
+      - name: "hfsprogs (Linux: the HFS+ disk cases)"
         if: runner.os == 'Linux'
         run: sudo apt-get install -y -q hfsprogs
       - name: Playwright
