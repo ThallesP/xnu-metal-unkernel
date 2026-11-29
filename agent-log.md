@@ -371,9 +371,20 @@ What arbitrary macOS user space needs, roughly in dependency order:
   so one host renderer serves both, and on a Mac host it sits on real Metal.
   Shaders: AIR -> SPIR-V (metal2vulkan, which emits Shader/Logical SPIR-V) ->
   naga spv-in -> WGSL (browser) or MSL (Mac host). naga has no AIR or MSL
-  front-end. Limits to design around: WebGPU/WGSL has no raw pointers or
-  physical storage buffers and limited bindless (argument buffers), no
-  geometry/tessellation; check WindowServer/CoreAnimation's shaders first.
+  front-end. WebGPU/WGSL lacks raw pointers, u64, bindless (argument
+  buffers), framebuffer fetch, tessellation; all of it can be lowered in
+  software (owner, rightly: "this stuff is all software"), at a performance
+  cost, not a feasibility one: pointers -> offsets into heap storage
+  buffers (u64 as 2x u32); argument buffers -> flattened into bind groups
+  per draw by the replay engine, which sees their contents at submit time
+  (dynamic indexing -> texture arrays/atlases); tessellation -> the fixed
+  tessellator in a compute pass (Metal's is compute-fed already; no geometry
+  shaders in Metal); mesh/object shaders -> compute + indirect draw;
+  framebuffer fetch / tile memory -> copy + sample; shared storage ->
+  dirty-range uploads at commit; missing formats (BC/ASTC) -> decode in
+  compute. In the browser this work lives in the translator (AIR -> WGSL
+  lowering passes): WGSL is fixed there. A wgpu fork only adds features for
+  native hosts (Node/Mac), e.g. buffer device address on Vulkan/Metal.
   Guest side: an ABI-compatible Metal device (xnulinux's XnuCpuMetalDevice /
   Darling's Indium as models) that encodes commands into shared memory
   instead of executing them; a kext rings the host.
