@@ -64,13 +64,14 @@ async function opfsDisk(file, name, ro) {
     write: (u8, pos) => h.write(u8, { at: pos }),
     close: () => h.close(),
   };
-  if (file) {
-    try {
-      const r = hfsRootOwn(hfsVolume(dev, file.name, () => {}));
-      if (r.changed) post({ type: 'status', text: `${file.name}: files of uid ${r.uid} made root:wheel (${r.changed})` });
-    } catch (e) { post({ type: 'status', text: `${file.name}: not HFS+ (${e.message}), owners left as they are` }); }
-    h.flush();
-  }
+  // file owners -> root:wheel on import; and whether make-disk.sh prepared
+  // the image for a multi-user boot (its console shell daemon is there)
+  try {
+    const r = hfsRootOwn(hfsVolume(dev, file ? file.name : name, () => {}), 'org.xnu-wasm.console.plist');
+    dev.multiUserReady = r.found;
+    if (r.changed) post({ type: 'status', text: `${file.name}: files of uid ${r.uid} made root:wheel (${r.changed})` });
+  } catch (e) { post({ type: 'status', text: `${file ? file.name : name}: not HFS+ (${e.message}), owners left as they are` }); }
+  if (file) h.flush();
   return dev;
 }
 
@@ -98,6 +99,15 @@ self.onmessage = async ({ data: m }) => {
     const tFetch = performance.now();
     if (m.diskFile || m.diskName) raw = await opfsDisk(m.diskFile, m.diskName || 'disk.img', !!m.env.XNU_DISK_RO);
     const tDisk = performance.now();
+    if (raw) {   // single- or multi-user (web/main.mjs `mode`)
+      const ready = !!raw.multiUserReady;
+      const multi = m.mode === 'multi' || (m.mode === 'auto' && ready);
+      const prep = multi && !ready;   // the page types web/multiuser-prep.sh, then exit
+      const args = m.env.XNU_BOOTARGS || '';
+      if ((!multi || prep) && !/(^|\s)-s(\s|$)/.test(args)) m.env.XNU_BOOTARGS = ('-s ' + args).trim();
+      post({ type: 'mode', mode: multi ? 'multi' : 'single', prep });
+      post({ type: 'status', text: multi ? (prep ? 'multi-user (preparing this image from single-user first)' : 'multi-user boot') : 'single-user boot' });
+    }
     let net = null;
     if (m.wisp) {
       const { NetStack } = await import('/vendor/net.mjs');

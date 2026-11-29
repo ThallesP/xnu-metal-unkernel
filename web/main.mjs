@@ -12,16 +12,17 @@ const q = new URLSearchParams(location.search);
 const env = { XNU_TIMEOUT: '0', ...Object.fromEntries([...q].filter(([k]) => k.startsWith('XNU_'))) };   // interactive: no time limit
 // a disk boots single-user (a root shell) unless ?multiuser=1: multi-user needs
 // the image prepared with stand-ins (tools/xnu-node/multiuser-standins.sh)
-const singleUser = !q.has('multiuser');
-// ?multiuser=1: boot single-user, type web/multiuser-prep.sh (stand-ins for
-// hardware daemons, a console shell daemon), then exit: launchd goes on to a
-// multi-user boot and its console shell ("xnu-wasm# ") takes over
-const multiUser = q.has('multiuser');
+// Boot mode of a disk: ?single=1 (a root shell, no daemons), ?multiuser=1, or
+// by default whatever the image is ready for: an image from the current
+// make-disk.sh boots multi-user (launchd, daemons, a console shell "xnu-wasm# ");
+// an older one single-user. ?multiuser=1 on an older image: boot single-user,
+// type web/multiuser-prep.sh, exit -> launchd goes on to multi-user.
+const mode = q.has('multiuser') ? 'multi' : q.has('single') ? 'single' : 'auto';
 let prepPending = false, prepLines = [], prepSince = 0;
 // one line per prompt (bash's line editor drops input typed far ahead)
 function prepNext() {
   const tail = xnu.output.slice(prepSince);
-  if (!prepLines.length || !/(?:I have no name!# |\n> )$/.test(tail)) return;
+  if (!prepLines.length || !/(?:(?:root|I have no name!)# |\n> )$/.test(tail)) return;
   prepSince = xnu.output.length;
   xnu.type(prepLines.shift() + '\n');
 }
@@ -71,14 +72,13 @@ con.addEventListener('paste', (e) => { xnu.type(e.clipboardData.getData('text'))
 
 function boot(msg) {
   worker?.terminate();
-  prepPending = multiUser && !!(msg.diskFile || msg.diskName);
-  if ((msg.diskFile || msg.diskName) && (singleUser || multiUser) && !/(^|\s)-s(\s|$)/.test(env.XNU_BOOTARGS || '')) env.XNU_BOOTARGS = ('-s ' + (env.XNU_BOOTARGS || '')).trim();
+  prepPending = false;
   con.textContent = ''; term?.reset(); xnu.output = ''; xnu.state = 'running'; xnu.result = xnu.stats = xnu.error = null;
   worker = new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
   worker.onmessage = ({ data: m }) => {
     if (m.type === 'out') {
       xnu.output += m.text;
-      if (prepPending && xnu.output.includes('I have no name!# ')) {
+      if (prepPending && /(?:root|I have no name!)# /.test(xnu.output)) {
         prepPending = false;
         status.textContent = 'single-user: preparing the multi-user boot';
         fetch('multiuser-prep.sh').then((r) => r.text()).then((t) => {
@@ -90,6 +90,9 @@ function boot(msg) {
       const stick = con.scrollTop + con.clientHeight >= con.scrollHeight - 4;
       con.append(m.text);
       if (stick) con.scrollTop = con.scrollHeight;
+    } else if (m.type === 'mode') {   // the worker's choice (web/worker.mjs)
+      prepPending = m.prep;
+      xnu.mode = m.mode;
     } else if (m.type === 'status') {
       status.textContent = m.text;
     } else if (m.type === 'done') {
@@ -107,7 +110,7 @@ function boot(msg) {
     type: 'boot',
     kernelUrl: new URL(q.get('kernel') || 'build/xnu.wasm', location.href).href,
     kwemuUrl: new URL(q.get('kwemu') || 'build/kwemu.wasm', location.href).href,
-    env, input: ring, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
+    env, mode, input: ring, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
   });
 }
 

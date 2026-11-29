@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DMG = process.env.XNU_MACOS_DMG || path.join(ROOT, 'work/macos-cli.dmg');
-const DEFAULT_PROMPT = 'I have no name!# ';
+// single-user bash: "localhost:/ root# " ("I have no name!# " on images without /etc/master.passwd)
+const DEFAULT_PROMPT = /(?:root|I have no name!)# /;
 
 // Boot the image in a persistent profile (the default, incognito-like
 // context's storage quota is far below a disk image's size), run `cmds`,
@@ -34,9 +35,11 @@ async function macos(baseURL, testInfo, query, cmds, PROMPT = DEFAULT_PROMPT) {
     await page.goto('./' + query);
     expect(await page.evaluate(() => self.crossOriginIsolated)).toBe(true);
     await page.setInputFiles('#file', DMG);
-    const prompts = () => page.evaluate((p) => window.xnu.output.split(p).length - 1, PROMPT);
-    const waitPrompt = (n, ms) => page.waitForFunction(([p, n]) => window.xnu.output.split(p).length - 1 >= n || window.xnu.state !== 'running',
-      [PROMPT, n], { timeout: ms, polling: 200 });
+    // count prompts (a string, or a RegExp passed as its source)
+    const src = PROMPT instanceof RegExp ? PROMPT.source : PROMPT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const prompts = () => page.evaluate((p) => window.xnu.output.split(new RegExp(p)).length - 1, src);
+    const waitPrompt = (n, ms) => page.waitForFunction(([p, n]) => window.xnu.output.split(new RegExp(p)).length - 1 >= n || window.xnu.state !== 'running',
+      [src, n], { timeout: ms, polling: 200 });
     await waitPrompt(1, 15 * 60_000);
     const tPrompt = Date.now();
     for (const c of cmds) {
@@ -84,7 +87,9 @@ test('macOS network: download an app over HTTPS and run it', async ({ baseURL },
 
 // What a visitor does: the bare page, pick the image, get a shell (single-user by default)
 test('macOS from the bare page (no query)', async ({ baseURL }, testInfo) => {
-  const x = await macos(baseURL, testInfo, '', ['uname -a', 'echo $((6*7))']);
+  test.setTimeout(30 * 60_000);
+  // an image from the current make-disk.sh boots multi-user (console shell "xnu-wasm# ")
+  const x = await macos(baseURL, testInfo, '', ['uname -a', 'echo $((6*7))'], 'xnu-wasm# ');
   expect(x.error).toBeNull();
   expect(x.output).toContain('Darwin localhost 25.0.0');
   expect(x.output).not.toContain('panic(');

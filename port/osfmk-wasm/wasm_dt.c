@@ -173,6 +173,11 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 	dt_u32("debug-enabled", 1);
 	dt_str("firmware-version", "xnu-wasm");
 	dt_str("system-firmware-version", "xnu-wasm");
+	/* the platform UUID (IOPlatformExpertDevice::generatePlatformUUID hashes
+	 * these two): without it the IOPlatformUUID resource is never published
+	 * and gethostuuid(2) with no timeout waits forever (configd did) */
+	dt_u64("unique-chip-id", 0x7861776d2d756e78ULL);
+	dt_u32("chip-id", 0x8103);
 	/* NVRAM: one 64 KiB bank, handed over like iBoot's proxy data */
 	dt_u32("nvram-bank-size", NVRAM_SIZE);
 	dt_u32("nvram-bank-count", 1);

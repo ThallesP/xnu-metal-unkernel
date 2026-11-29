@@ -1,0 +1,5 @@
+# build-site.sh output and wrangler's local state
+site/
+.wrangler/
+node_modules/
+.dev.vars

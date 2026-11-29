@@ -12,7 +12,7 @@
 //     generates it into work/vendor).
 //   --input FILE: console input, one line at a time, each sent once a new
 //     prompt appeared in the output since the last line (XNU_PROMPT, a regex,
-//     default single-user bash's "I have no name!# " or a line ending in "$ "
+//     default single-user bash's "root# " / "I have no name!# " or a line ending in "$ "
 //     or "# "; daemons may log right after it); without it a TTY stdin is the
 //     console's keyboard (raw).
 // Without --boot it only calls a few self-contained kernel routines.

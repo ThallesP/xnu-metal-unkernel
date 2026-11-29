@@ -20,7 +20,7 @@ DEV_IMG = os.environ.get('XNU_MACOS_DEV_IMG', os.path.join(ROOT, 'work', 'macos-
 # case -> (script, needs the network, expected substrings, in order)
 CASES = {
     'shell-basics': ('shell-basics.txt', False, ['hello from bash 3.2.57', 'Darwin localhost 25.0.0', 'ProductName:\t\tmacOS', '\n42']),
-    'tools': ('tools.txt', False, ['USER   PID', 'uid=0 gid=0(wheel)', 'sed-works', 'a b c', 'awk: 12', '\n15',
+    'tools': ('tools.txt', False, ['USER   PID', 'gid=0(wheel)', 'sed-works', 'a b c', 'awk: 12', '\n15',
                                    '98ea6e4f216f2fb4b69fff9b3a44842c38686ca685f3f55dc48c5d3fb1107be4',
                                    '\n6', 'perl 5.0', 'Mach Virtual Memory Statistics', '/dev/wd0', 'zsh 5.9']),
     'net-basics': ('net-basics.txt', True, ['inet 10.0.2.15', '64 bytes from 10.0.2.2', 'HTTP 301 from 1.1.1.1']),

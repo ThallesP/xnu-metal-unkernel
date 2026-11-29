@@ -1,0 +1,10 @@
+// Cloudflare Pages project for the static site (deploy/build-site.sh -> site/).
+// Deploy from this directory: `npx wrangler pages deploy` (wrangler reads
+// pages_build_output_dir here and compiles ./functions, the Pages Function
+// that serves files split for Pages' 25 MiB per-file limit). The Wisp proxy is
+// a separate Worker: wisp-worker/wrangler.jsonc.
+{
+  "name": "xnu-wasm",
+  "pages_build_output_dir": "./site",
+  "compatibility_date": "2026-11-29"
+}

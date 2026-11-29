@@ -1,0 +1,38 @@
+// The Wisp proxy for xnu-wasm's guest network (src/index.js; deploy/README.md).
+//   npx wrangler dev       local (workerd): ws://localhost:8787/wisp/
+//   npx wrangler deploy    wss://xnu-wasm-wisp.<account subdomain>.workers.dev/wisp/
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "xnu-wasm-wisp",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-29",
+  "workers_dev": true,
+  // One page's WebSocket is one invocation, and its CPU time adds up while it
+  // proxies: 5 minutes is the Workers Paid maximum (default 30 s). The Free
+  // plan's 10 ms is too little for a proxy; remove this line there.
+  "limits": { "cpu_ms": 300000 },
+  "observability": { "enabled": true },
+  "vars": {
+    // page origins that may open the WebSocket, comma-separated: exact, "https://*.host"
+    // (any subdomain), or "*" (any; also no Origin header, e.g. non-browser clients)
+    "ALLOWED_ORIGINS": "https://xnu-wasm.pages.dev,https://*.xnu-wasm.pages.dev",
+    "MAX_STREAMS": "32",                    // open TCP streams per connection
+    "NEW_STREAMS_PER_MINUTE": "240",        // per connection
+    "STREAM_BUFFER": "32",                  // upload credit per stream, in packets (Wisp CONTINUE)
+    "CONNECT_TIMEOUT_SECONDS": "15",
+    "DOWNLOAD_MBIT_PER_SECOND": "32",       // per connection, 0: no cap (Workers' WebSocket has no backpressure)
+    "KEEPALIVE_SECONDS": "30",              // 0: none
+    "BLOCKED_PORTS": "25,465,587,2525",     // SMTP (the platform refuses 25 anyway)
+    "ALLOWED_PORTS": ""                     // non-empty: only these ports, e.g. "22,80,443,9418"
+  },
+  // Per client IP, across connections (Workers Rate Limiting; namespace_id: any
+  // positive integer, unique within the account). Remove either to drop it.
+  "ratelimits": [
+    { "name": "SESSION_LIMITER", "namespace_id": "7301", "simple": { "limit": 30, "period": 60 } },
+    { "name": "STREAM_LIMITER", "namespace_id": "7302", "simple": { "limit": 600, "period": 60 } }
+  ]
+  // Same origin instead (to verify first): with the site on a custom domain in a
+  // Cloudflare zone, a route for /wisp/* on that hostname would let the page's
+  // ?net=1 default (/wisp/) reach this Worker with no page change:
+  // "routes": [{ "pattern": "xnu.example.com/wisp/*", "zone_name": "example.com" }]
+}

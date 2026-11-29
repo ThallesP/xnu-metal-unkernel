@@ -239,3 +239,34 @@ hw_lck_ticket_reserve_orig_allow_invalid(hw_lck_ticket_t *lck)
 		}
 	}
 }
+
+/*
+ * The VM compressor's WKdm codec is arm64 assembly in XNU
+ * (osfmk/arm64/WKdm*.s); LZ4 is too under __arm64__. Until there is a C
+ * version: every page is "incompressible" (-1), which the compressor handles
+ * by storing it as is (tag:WK-INCOMPRESSIBLE) and copying it back without
+ * decompressing. Correct, no memory saved.
+ */
+int
+WKdm_compress_16k(__unused void *src, __unused void *dst, __unused void *scratch, __unused unsigned int limit)
+{
+	return -1;
+}
+
+int
+WKdm_compress_4k(__unused void *src, __unused void *dst, __unused void *scratch, __unused unsigned int limit)
+{
+	return -1;
+}
+
+void
+WKdm_decompress_16k(__unused void *src, __unused void *dst, __unused void *scratch, __unused unsigned int bytes)
+{
+	panic("xnu-wasm: WKdm_decompress_16k: no page is ever WKdm-compressed here");
+}
+
+void
+WKdm_decompress_4k(__unused void *src, __unused void *dst, __unused void *scratch, __unused unsigned int bytes)
+{
+	panic("xnu-wasm: WKdm_decompress_4k: no page is ever WKdm-compressed here");
+}

@@ -267,6 +267,12 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     if (e - at + add.length > 1024) throw new Error('XNU_BOOTARGS too long');
     u8b.set(add, e);
   }
+  // XNU_DRAM_MIB: the machine's RAM (default 1024; multi-user macOS runs ~70
+  // daemons and pages into the compressor at 512)
+  if (ex.xnu_wasm_dram_size instanceof WebAssembly.Global) {
+    const at = Number(ex.xnu_wasm_dram_size.value);
+    new DataView(mem.buffer).setBigUint64(at, BigInt(Number(env.XNU_DRAM_MIB || 1024)) << 20n, true);
+  }
   // XNU_POKE=sym=value[,sym=value...]: set 32-bit kernel globals before boot
   // (debug knobs without a boot-arg, e.g. shared_region_trace_level=4)
   for (const kv of (env.XNU_POKE || '').split(',').filter(Boolean)) {

@@ -1,0 +1,13 @@
+{
+  "name": "xnu-wasm-wisp",
+  "private": true,
+  "description": "Wisp v1 proxy on Cloudflare Workers for the xnu-wasm page's guest network",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "check": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
+    "deploy": "wrangler deploy",
+    "smoke": "node smoke.mjs"
+  },
+  "devDependencies": { "wrangler": "4.73.0" }
+}

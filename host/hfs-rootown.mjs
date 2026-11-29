@@ -11,7 +11,9 @@
 // Returns { records, changed, uid, gid }.
 const be = (u8) => new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
 
-export function hfsRootOwn(vol) {
+// find: a file name to look for (e.g. a marker make-disk.sh leaves); the
+// result's `found` says whether a catalog record of that name exists.
+export function hfsRootOwn(vol, find = null) {
   const vh = new Uint8Array(512);
   vol.read(vh, 1024);
   const h = be(vh);
@@ -54,6 +56,7 @@ export function hfsRootOwn(vol) {
 
   // BSDInfo at offset 32 of a folder (type 1) or file (type 2) record
   const records = [];
+  let found = false;
   for (let n = firstLeaf; n; ) {
     const node = readNode(n, nodeSize), d = be(node);
     const next = d.getUint32(0), kind = d.getInt8(8), num = d.getUint16(10);
@@ -63,6 +66,14 @@ export function hfsRootOwn(vol) {
       const keyLen = d.getUint16(off);
       const rec = off + 2 + keyLen;
       const type = d.getInt16(rec);
+      if (find && !found && type === 2) {
+        const len = d.getUint16(off + 6);   // key: keyLength, parentID, name (length, UTF-16BE)
+        if (len === find.length) {
+          let name = '';
+          for (let i = 0; i < len; i++) name += String.fromCharCode(d.getUint16(off + 8 + 2 * i));
+          found = name === find;
+        }
+      }
       if (type === 1 || type === 2) records.push({ n, at: rec + 32, parent: d.getUint32(off + 2), id: d.getUint32(rec + 8) });
     }
     n = next;
@@ -86,5 +97,5 @@ export function hfsRootOwn(vol) {
       if (dirty) writeNode(n, nodeSize, node);
     }
   }
-  return { records: records.length, changed, uid, gid };
+  return { records: records.length, changed, uid, gid, found };
 }
