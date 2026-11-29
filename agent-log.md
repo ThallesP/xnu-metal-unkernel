@@ -286,9 +286,9 @@ Lessons (each cost time):
 - The stub linker's data stubs (weak, zero-filled) hide missing variables:
   PAGE_SHIFT_CONST (set by arm_init.c, which the port replaces) was 0, so
   HFS's PAGE_SIZE was 1. tools/xnu-link: `grep "char .*\[4096\]"
-  link/stubs.c` lists them (60 now); audit them (nx_enabled,
-  allow_data_exec, allow_stack_exec, page_shift_user32,
-  arm_hardware_page_size... matter for exec on macOS).
+  link/stubs.c` lists them (55 now; nx_enabled, allow_*_exec,
+  page_shift_user32, arm_hardware_page_size are defined since); audit the
+  rest the same way.
 - Extern declarations must match their definitions exactly (wasm checks
   call types): stub_link reports "signature mismatches", keep it at 0.
 - The first copyout of a process's strings goes to another task's map

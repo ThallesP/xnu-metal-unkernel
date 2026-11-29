@@ -45,6 +45,13 @@
 #include <kern/task.h>
 #include <string.h>
 
+/* Variables arm/pmap/pmap.c defines (this file replaces it); without them
+ * the stub linker's zero-filled defaults would stand in (nx_enabled = 0). */
+int nx_enabled = 1;             /* enable no-execute protection */
+int allow_data_exec = 0;        /* no apps may execute data */
+int allow_stack_exec = 0;       /* no apps may execute from the stack */
+const unsigned int arm_hardware_page_size = ARM_PGBYTES;
+
 extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 extern ledger_template_t task_ledger_template;
 
