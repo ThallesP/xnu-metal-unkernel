@@ -783,3 +783,58 @@ XNUWasmDisplay.cpp, XNUWasmIOSurface.cpp, XNUWasmHID.cpp (+ guiprobe test progra
 building to work/bi-gui with work/gui-*.img; its changes to host/kernel.mjs,
 wasm_dt.c, hfs-rootown, make-disk.sh, run.mjs were uncommitted at handoff: review and
 commit them (or check `git status`) before starting new GUI work.
+
+## GUI stage 1: display, IOSurfaceRoot, IOHIDSystem stand-in (2026-11-29, afternoon)
+Done (commit 48e1752; docs/gui-plan.md is the map):
+- port/iokit-wasm/XNUWasmDisplay.cpp: /arm-io/gpu (wasm_dt.c, compatible
+  paravirtualizedgraphics,gpu), AppleParavirtGPU (DisplayPortCount 1),
+  AppleParavirtDisplay : IOMobileFramebuffer (TimingElements/ColorElements as
+  dictionaries shaped like this Mac's `ioreg -c IOMobileFramebufferShim`), the
+  user client (swap begin/end/wait, notifications via the IOConnectSetNotificationPort
+  port with {callback, refcon, type} from selector 0x48, size, digital-out 1...).
+  Scanout: 1024x768 BGRA in kernel memory (boot-arg wasm_fb=WxH); a swap copies
+  layer 0's IOSurface into it and calls xnu_host.fb_present(ptr, w, h, stride).
+  Node: `XNU_FB=work/x.ppm` (run.mjs; at most once a second + the last frame).
+  Browser: createKernel's `fb` callback exists; web/worker.mjs does not use it yet.
+- XNUWasmIOSurface.cpp: IOSurfaceRoot from IOSurface.framework's own code.
+  Selector 0xd (connect) must return a 0x28-byte struct with u16 1 at +0x22
+  (else the framework closes the connection: IOSurfaceCreate just fails); +0/+4
+  alignment masks, +8/+0x10/+0x18 property maxima. Create (0) / lookup (4, 0x22)
+  answer the 0xc68-byte lock result (offsets from the IOSurfaceClientGet*
+  accessors: client+0x70 = result); +0x08 must point to a readable page (seed at
+  +0xc). Traps 2/3 lock/unlock (seed), 4/5 release, 0/1 use count.
+- XNUWasmHID.cpp: IOHIDSystem whose user client hands out EvOffsets+EvGlobals
+  (selector 0, map type 0). Not IOHIDFamily yet (no input events).
+- Evidence: tests/darwin/gui/guiprobe.c (build on the Mac: see its header) run as
+  a LaunchDaemon in a multi-user boot: surface create/draw, seed 1 -> 2, a child
+  process looks the surface up by id and reads its pixels, Mach port round trip,
+  raw IOMFB swap -> "xnu-wasm: display: first frame" and the PPM shows the
+  guest's picture. `guiprobe fw` (IOMobileFramebufferOpen through the private
+  framework) did not return within 4 minutes (its display population waits).
+- tests/guests 5/5 on this kernel.
+How to test: make the full image (`XNU_WASM_SIZE=24g ... make-disk.sh full`; 16g is
+too small for full; ~17 GB allocated once expanded), add files with hdiutil
+(owners off), then `hfs-rootown.mjs IMG --from 501:20` (new option: owners of
+files added after the first run), boot clones. A LaunchDaemon plist with
+StandardOutPath /dev/console is the easiest way to run probes (no shell needed).
+Boot-args: wasm_fb_trace=1, wasm_iosurface_trace=1.
+WindowServer, in order of what stopped it:
+1. realpath() of its home (/var/empty missing): make-disk now creates it.
+2. now: confstr(_CS_DARWIN_USER_TEMP_DIR) after seteuid(88) fails, so exit(1)
+   before any IOKit call. dirhelper's log (OS_ACTIVITY_DT_MODE=1 in its plist):
+   "mbr_uid_to_uuid returned 5, uid=88" (also 65, 205, 282): opendirectoryd's
+   membership service fails for every non-root uid (root's UUID is built in).
+   Same family as "getpwuid(0) fails". opendirectoryd also could not create
+   /Library/Preferences/OpenDirectory/* (no /Library/Preferences on the image:
+   make-disk now creates it; membership still EIO after that).
+   `_windowserver` LaunchDaemons also fail posix_spawn with EACCES (xpcproxy).
+Also: make-disk copies the OS cryptex's extra dylibs to /System/Cryptexes/OS
+(loginwindow needs /usr/lib/libLaunchServicesSupport.dylib; untested in a full
+make-disk run, done by hand on work/gui-full.img).
+Next: (1) membership: run opendirectoryd with the user trace on a mbr call
+(`perl -e '$>=88; system "getconf DARWIN_USER_TEMP_DIR"'` as in the guiprobe
+plist), find which request returns the error; (2) then WindowServer reaches
+IOHIDSystem/IOSurface/IOMFB (plan rows 3-7); (3) Metal: Metal.framework calls
+`initWithAcceleratorPort:` on the plugin's MetalPluginClassName; spike a stub
+plugin (plan 4B) plus an IOAccelerator registry node; (4) IOHIDFamily pinned in
+setup.sh for real input; (5) web/worker.mjs: forward fb frames to a canvas.

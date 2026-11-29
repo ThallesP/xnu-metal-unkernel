@@ -80,7 +80,7 @@ copy() {  # copy SRC [DST]: a file or a tree, symlinks kept, errors on single fi
 	fi
 }
 
-mkdir -p "$MNT"/{dev,tmp,private/var/tmp,private/var/empty,private/var/db,private/var/log/com.apple.xpc.launchd,private/var/folders,Library,System/Library/dyld,Users,Volumes,cores}
+mkdir -p "$MNT"/{dev,tmp,private/var/tmp,private/var/empty,private/var/db,private/var/log/com.apple.xpc.launchd,private/var/folders,Library/Preferences,System/Library/dyld,Users,Volumes,cores}
 ln -s private/etc "$MNT/etc"; ln -s private/var "$MNT/var"
 chmod 1777 "$MNT/tmp" "$MNT/private/var/tmp"
 
