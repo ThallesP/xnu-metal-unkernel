@@ -578,3 +578,16 @@ inside (networking works); keyboard input piped in; download and use an app
 like Ghostty; run Google Chrome inside; ideally Postgres in Docker, connect,
 query (Docker on macOS needs a Linux VM via Hypervisor.framework: last).
 Work autonomously: try small versions, test, bug-bash; don't wait.
+- 2026-11-29 ~01:00 (same session): **an interactive macOS shell.**
+  `XNU_BOOTARGS=-s node tools/xnu-node/run.mjs work/bi/xnu.wasm --boot
+  --disk work/macos-cli.img` (+ `--input tests/macos/shell-basics.txt`, or
+  type: stdin is the keyboard) -> Apple's launchd single-user mode ->
+  `localhost:/ I have no name!#` (bash 3.2.57); uname/sw_vers/ls/cat/wc
+  work; boot-to-prompt + 7 commands = 4.0 s. Image: `XNU_WASM_OUT=$PWD/work/
+  macos-cli.dmg scripts/make-disk.sh cli`, `tools/xnu-node/udif-expand.mjs`,
+  `tools/xnu-node/hfs-rootown.mjs` (what the browser import does).
+  Multi-user boot stops at applekeystored (pid 13): it strcmp()s a NULL
+  preboot mount point (AppleKeyStore kext, Preboot/APFS layout missing).
+  Lessons: kwemu PAC must keep the top byte for D keys (TBI); arm64
+  division never traps (tools/xnu-link/arm64_div.mjs); JS `p += u()` reads
+  p before u() advances it.
