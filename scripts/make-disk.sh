@@ -87,6 +87,17 @@ done
 # symlinks (Versions/Current, Resources) so the layout resolves. ~100 MiB.
 # (kernelmanagerd: "Could not find KernelManagement.framework for
 # configuration file"; the full profile copies the frameworks whole.)
+# and the daemons' own executables that live inside frameworks (fseventsd is
+# in CoreServices.framework; configd's plug-ins block on it): ~160 MiB
+if [ "$PROFILE" != full ]; then
+	echo "make-disk: LaunchDaemons' executables inside frameworks"
+	for f in /System/Library/LaunchDaemons/*.plist; do
+		p=$(plutil -extract Program raw "$f" 2>/dev/null || plutil -extract ProgramArguments.0 raw "$f" 2>/dev/null || true)
+		case "$p" in
+		/System/Library/Frameworks/*|/System/Library/PrivateFrameworks/*) [ -f "$p" ] && copy "$p" ;;
+		esac
+	done
+fi
 if [ "$PROFILE" != full ]; then
 	echo "make-disk: framework bundles (data files only)"
 	( cd / && find System/Library/Frameworks System/Library/PrivateFrameworks \( -type l -o -type f -size -512k \( -name '*.plist' -o -name '*.strings' -o -name '*.json' -o -name '*.sb' -o -name '*.xml' -o -name '*.conf' -o -name '*.cer' -o -name '*.der' -o -name '*.pem' \) \) ! -path '*.lproj/*' 2>/dev/null \

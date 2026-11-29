@@ -717,3 +717,36 @@ Open (next):
   once). Make it reliable: launchd's log off the console (it logs there
   because /var/log/com.apple.xpc.launchd/launchd.log does not open) and
   find the stalled XPC replies.
+
+## Multi-user networking: the chain of blockers (2026-11-29, morning)
+Each layer hid the next; the tools that found them are now in the tree.
+- Console flood: launchd mirrors its log to the console when
+  /var/log/com.apple.xpc.launchd/ is missing (make-disk creates it). The
+  "lost input" was run.mjs's 4 KiB prompt window (now 1 MiB, retested only
+  after new output).
+- Browser multi-user: ?multiuser=1 boots single-user, types
+  web/multiuser-prep.sh one line per prompt, `exit` -> launchd continues to
+  multi-user. No host disk tools needed; tests/browser covers it.
+- curl/scutil hung on com.apple.cfprefsd.daemon (a port only launchd held):
+  cfprefsd exits 254 when qtn_proc_apply_to_self fails -> interim
+  "Quarantine" MAC policy (wasm_sandbox.c). Found with the trace's
+  receiver names ("its name 0x..." matched against `launchctl dumpstate`).
+- decmpfs types 3/4 (zlib) in the kernel (wasm_decmpfs.c): cp keeps macOS's
+  transparent compression; 5,000+ unreadable-file errors per boot before.
+- configd's network plug-ins never started. In order:
+  1. plug-ins missing from the disk (/System/Library/SystemConfiguration;
+     make-disk now copies every small /System/Library dir);
+  2. the IOKit registry never quiet: busy count held for the kext daemon
+     (patch 0027 drops it: no kext collections here);
+  3. InterfaceNamer needs an IONetworkStack connection before it reports
+     done (XNUWasmPlatform publishes a stand-in whose user client accepts
+     the naming commands) -> Plugin:InterfaceNamer appears;
+  4. the plug-in thread then blocks in a MIG call to fseventsd, whose
+     executable lives inside CoreServices.framework (not on the cli image):
+     make-disk copies LaunchDaemons' executables found in frameworks.
+- Reading configd's own log: boot configd's plist aside in the prep step,
+  then run `OS_ACTIVITY_DT_MODE=1 /usr/libexec/configd -d -v` by hand
+  (os_log goes to stderr). Configd's source: apple-oss-distributions/configd.
+- Still open: getpwuid(0) fails (`id` prints uid=0 without "root";
+  CFPreferences then thinks root has no home), logd refuses `log show`,
+  kmutil traps at start, crash-looping hardware daemons.
