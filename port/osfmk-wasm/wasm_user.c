@@ -31,6 +31,7 @@
 #include <pexpert/pexpert.h>
 
 extern int proc_selfpid(void);
+extern void proc_selfname(char *buf, int size);
 
 extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 extern void xnu_wasm_fiber_user_restart(void) __dead2;
@@ -282,6 +283,12 @@ xnu_wasm_user_loop(void)
 				kprintf("[user]   lr 0x%llx fp 0x%llx sp 0x%llx x1 0x%llx x2 0x%llx\n", wasm_kw_regs.x[30],
 				    wasm_kw_regs.x[29], wasm_kw_regs.sp, wasm_kw_regs.x[1], wasm_kw_regs.x[2]);
 			}
+		}
+		if (kind == KW_EV_ILLEGAL) {   /* rare and always worth knowing: an instruction kwemu lacks */
+			char name[32];
+			proc_selfname(name, sizeof(name));
+			kprintf("xnu-wasm: pid %d (%s): illegal instruction 0x%08llx at pc 0x%llx\n", proc_selfpid(),
+			    name, ev->insn, wasm_kw_regs.pc);
 		}
 		uint64_t esr = 0, far = 0;
 
