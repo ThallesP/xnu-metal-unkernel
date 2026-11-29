@@ -15,6 +15,8 @@
 #include <kern/kern_types.h>
 #include <libkern/amfi/amfi.h>
 #include <pexpert/pexpert.h>
+#include <kern/startup.h>
+#include <security/mac_policy.h>
 
 static int wasm_entitlements = 1;
 static int wasm_entitlements_trace;   /* boot-arg wasm_entitlements_trace=1: log every query */
@@ -119,3 +121,45 @@ xnu_wasm_amfi_register(void)
 	wasm_amfi.TrustCache.checkRuntimeForUUID = wasm_tc_check_uuid;
 	amfi_interface_register(&wasm_amfi);
 }
+
+/*
+ * AMFI's policy syscalls (__mac_syscall("AMFI", ...)), which libSystem and
+ * dyld make. Call 90 is amfi_check_dyld_policy_self(in, &out): which dyld
+ * features this process may use; without an answer dyld picks the most
+ * restrictive policy (no @executable_path, no DYLD_* variables), and e.g.
+ * the Command Line Tools' python3 (@executable_path/../Python3) cannot load.
+ * Developer-VM policy: everything allowed.
+ */
+#define WASM_AMFI_DYLD_POLICY 90
+#define WASM_AMFI_DYLD_ALLOW_ALL 0x1ffULL   /* AMFI_DYLD_OUTPUT_ALLOW_* bits 0..8 (dyld DyldProcessConfig.cpp) */
+
+static int
+wasm_amfi_syscall(struct proc *p __unused, int call, user_addr_t arg)
+{
+	if (call == WASM_AMFI_DYLD_POLICY) {
+		struct { uint64_t in_flags; uint64_t out_ptr; } a;
+		int error = copyin(arg, &a, sizeof(a));
+		if (error) {
+			return error;
+		}
+		uint64_t out = WASM_AMFI_DYLD_ALLOW_ALL;
+		return copyout(&out, (user_addr_t)a.out_ptr, sizeof(out));
+	}
+	return ENOTSUP;
+}
+
+static struct mac_policy_ops wasm_amfi_ops = { .mpo_policy_syscall = wasm_amfi_syscall };
+static struct mac_policy_conf wasm_amfi_conf = {
+	.mpc_name = "AMFI",
+	.mpc_fullname = "xnu-wasm interim AMFI (developer-VM policy)",
+	.mpc_ops = &wasm_amfi_ops,
+};
+static mac_policy_handle_t wasm_amfi_handle;
+
+static void
+wasm_amfi_policy_register(void)
+{
+	int error = mac_policy_register(&wasm_amfi_conf, &wasm_amfi_handle, NULL);
+	printf("xnu-wasm: interim AMFI policy registered (%d)\n", error);
+}
+STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, wasm_amfi_policy_register);

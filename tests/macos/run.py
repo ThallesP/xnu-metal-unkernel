@@ -14,6 +14,8 @@ import os, subprocess, sys, time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.dirname(os.path.abspath(__file__))
 IMG = os.environ.get('XNU_MACOS_IMG', os.path.join(ROOT, 'work', 'macos-cli.img'))
+# make-disk.sh dev (cli + the Command Line Tools): the 'dev' case
+DEV_IMG = os.environ.get('XNU_MACOS_DEV_IMG', os.path.join(ROOT, 'work', 'macos-dev.img'))
 
 # case -> (script, needs the network, expected substrings, in order)
 CASES = {
@@ -25,14 +27,19 @@ CASES = {
     'net-download': ('net-download.txt', True, ['jq', '{"kernel":"xnu-wasm","answer":42}']),
     # ripgrep (Rust, a multithreaded directory walk) and fzf (Go: its runtime's threads and syscalls)
     'net-apps': ('net-apps.txt', True, ['ripgrep 14.1.1', 'SystemVersion.plist:1', '0.56.3', 'banana']),
+    # on the dev image: python3, git, and clang compiling and running a C program
+    'dev': ('dev.txt', False, ['python 3.9.6 arm64 499999500000', 'git version', '\n       1', 'compiled in macOS-on-wasm: 42']),
 }
 
 
 def run(build, name):
     script, net, want = CASES[name]
     t = time.time()
+    img = DEV_IMG if name == 'dev' else IMG
+    if not os.path.exists(img):
+        return name, ['SKIP: no ' + img], 0, ''
     cmd = ['node', os.path.join(ROOT, 'tools', 'xnu-node', 'run.mjs'), os.path.join(build, 'xnu.wasm'), '--boot',
-           '--disk', IMG, '--input', os.path.join(HERE, script)] + (['--net'] if net else [])
+           '--disk', img, '--input', os.path.join(HERE, script)] + (['--net'] if net else [])
     env = dict(os.environ, XNU_BOOTARGS='-s ' + os.environ.get('XNU_BOOTARGS', ''), XNU_TIMEOUT=os.environ.get('XNU_TIMEOUT', '300'))
     p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=900)
     out = (p.stdout + p.stderr).replace('\r', '')
@@ -63,6 +70,9 @@ def main():
     fails = 0
     for name in names:   # one at a time: each boots the same disk image read-write
         name, problems, dt, out = run(build, name)
+        if problems and problems[0].startswith('SKIP'):
+            print(f'SKIP {name}: {problems[0][6:]}')
+            continue
         open(os.path.join(logdir, name + '.log'), 'w').write(out)
         fails += bool(problems)
         print(f"{'FAIL' if problems else 'PASS'} {name} ({dt:.0f}s)" + ''.join(f'\n    {p}' for p in problems))

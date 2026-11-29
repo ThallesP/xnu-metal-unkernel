@@ -17,6 +17,7 @@ fi
 rm -rf "$W/xnugen" && mkdir -p "$W/xnugen"
 python3 "$ROOT/tools/xnu-gen/gen_config.py" "$X" "$W/xnugen/cfg"
 mv "$W/xnugen/cfg/options" "$W/xnugen/options"; mv "$W/xnugen/cfg/defines.txt" "$W/xnugen/"
+mkdir -p "$W/xnugen/src"; mv "$W/xnugen/cfg/ioconf.c" "$W/xnugen/src/ioconf.c"   # pseudo_inits[] (config's ioconf.c)
 # EXPORT_HDRS remaps the tree does not mirror (<san/x.h>, <skywalk/x.h>)
 python3 "$ROOT/tools/xnu-gen/gen_exports.py" "$X" "$W/xnugen/gen"
 # libkern/version.h and version.c (config/newvers.pl, perl)

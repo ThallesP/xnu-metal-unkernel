@@ -1,0 +1,7 @@
+mount -uw /
+mkdir -p /var/run /tmp
+python3 -c "import sys, platform; print('python', sys.version.split()[0], platform.machine(), sum(range(10**6)))"
+git --version
+cd /tmp && git init -q repo && cd repo && echo hi > a.txt && git add a.txt && git -c user.name=x -c user.email=x@x commit -qm first && git log --oneline | wc -l
+printf '#include <stdio.h>\nint main(void){printf("compiled in macOS-on-wasm: %%d\\n", 6*7);return 0;}\n' > /tmp/hello.c
+cd /tmp && clang -O1 -o hello hello.c && ./hello

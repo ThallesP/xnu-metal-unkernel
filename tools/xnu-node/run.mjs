@@ -39,7 +39,9 @@ function nodeDisk(file) {
 const diskFile = opt('--disk'), rdFile = opt('--ramdisk');
 
 // console input
-const prompt = new RegExp(process.env.XNU_PROMPT || 'I have no name!# |[#$] $');
+// at a line start, no escape sequence before it on that line: a readline redraw
+// of a long command (ESC[A, prompt, text) is not a new prompt
+const prompt = new RegExp(process.env.XNU_PROMPT || '(?:^|\\n)[^\\n\\x1b]*(?:I have no name!# |[#$] $)');
 let input = null;
 if (opt('--input')) {
   const lines = fs.readFileSync(opt('--input'), 'utf8').split('\n');

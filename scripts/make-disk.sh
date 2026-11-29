@@ -24,7 +24,8 @@
 #   DecompressionStream, no decompressor of ours.
 set -euo pipefail
 SITE=${XNU_WASM_SITE:-xnu-wasm}
-PROFILE=${1:-cli}                # cli: no frameworks' resources (smaller); full: with them
+PROFILE=${1:-cli}                # cli: no frameworks' resources (smaller); full: with them;
+                                 # dev: cli + the Command Line Tools (clang, git, python3), if installed
 # XNU_WASM_SIZE: the volume size (default 16g; cli uses ~7.5 GB). The site
 # expands the image to a disk of that size in browser storage.
 OUT=${XNU_WASM_OUT:-$HOME/Desktop/Upload me to $SITE.dmg}
@@ -71,6 +72,10 @@ done
 for p in LaunchDaemons LaunchAgents CoreServices Filesystems Sandbox Security Preferences UserEventPlugins Perl OpenSSL Displays; do
 	copy "/System/Library/$p"
 done
+if [ "$PROFILE" = dev ] && [ -d /Library/Developer/CommandLineTools ]; then
+	echo "make-disk: Command Line Tools (clang, git, python3)"
+	copy /Library/Developer/CommandLineTools
+fi
 if [ "$PROFILE" = full ]; then
 	echo "make-disk: frameworks' resources (the code is in the shared cache)"
 	copy /System/Library/Frameworks
