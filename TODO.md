@@ -13,6 +13,15 @@ History and how-tos: agent-log.md (read its last sections first).
 - GUI building blocks: in-kernel IOSurfaceRoot, IOMobileFramebuffer display, a frame
   from a guest program reaches the host (work/gui-fb.png). No WindowServer yet.
 
+## Done 2026-11-29 afternoon (agent-log "Crash causes, logd up")
+- [x] Crash lines name signal/pc/backtrace; -disable_aslr + work/bin/cache-sym symbolize.
+- [x] logd stays up (kernel data linked at 0x4000; kern.bootsessionuuid by name works).
+- [x] AirPlayXPCHelper: AMFI call 102 (launch constraints) answered.
+- [ ] `log show` still "Connection to logd failed"; then read opendirectoryd's and
+      configd's own logs.
+- [ ] securityd abort (symbolize its own frame), amfid nil queue; drop syspolicyd,
+      Installer Progress and other GUI/cloud daemons on the cli image.
+
 ## Blocker 1: multi-user networking (DNS/DHCP)
 State: configd plug-ins run; en0 is in IOKit (XNUWasmEthernet.cpp) and in
 State:/Network/Interface; no network service gets created; no DHCP (tx 0); scutil --dns

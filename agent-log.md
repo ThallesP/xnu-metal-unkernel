@@ -859,3 +859,40 @@ setup.sh for real input; (5) web/worker.mjs: forward fb frames to a canvas.
 - Iteration speed: each boot is 2-6 minutes; image clones (`cp -c`) are instant and the
   kernel rebuild is ~10 s, so the boot is the cost: a post-boot snapshot would be the
   biggest speedup (TODO "Faster iteration").
+
+## Crash causes, logd up, the data-below-the-kernel bug (2026-11-29, ~13:30)
+Method (fast, use it first): every crashing process now prints
+`xnu-wasm: crash: pid N (name) signal S exception E code C subcode A pc P lr L
+(cache slide X)` plus `xnu-wasm: crash: bt ...` (fp chain), patch 0028. Boot with
+`-disable_aslr`: the cache slide is 0 and main executables load at 0x100000000,
+so `work/bin/cache-sym ADDR...` (tools/xnu-node/cache-sym.c, this Mac's cache)
+and `lldb --batch -o "dis -s A -e B" /usr/libexec/X` read the pcs directly.
+User trace now prints each traced syscall's result (`-> x0 V` / `-> error E`)
+and wasm_user_trace_name takes a comma list. Single-user boots on the base
+image with XNU_DISK_RO=1 take ~2 s: test kernel-side questions there first
+(perl's syscall() reaches any syscall: work/oidprobe.pl); multi-user ~2.5 min.
+run.mjs: `xnu-wasm# ` counts as a prompt anywhere (daemon logs right after the
+prompt used to stall --input); console lines in multi-user get garbled when
+long: keep --input lines short (heredocs do not work: "> " is not a prompt).
+Fixed:
+- **logd ran never** (so os_log, `log show`, every daemon's own log): libtrace's
+  `_os_trace_get_boot_uuid_slow` brk'd: `sysctlbyname(kern.bootsessionuuid)`
+  ENOENT in multi-user. Root cause: wasm-ld's default --global-base 1024 put
+  ~15 KiB of strings below VM_MIN_KERNEL_ADDRESS (0x4000); copyout() of those
+  panicked (`sysctl -a` at kern.proc.tty's name "tty" = 0x6c6) and name lookups
+  failed. stub_link.sh links with --global-base=16384. logd now stays up
+  (`log show` still says "Connection to logd failed": next).
+- AirPlayXPCHelper crash-looped: libxpc's amfi_launch_constraint_matches_process
+  is `__mac_syscall("AMFI", 102, {token, lwcr, size, result, size})`; ENOTSUP
+  left the caller's zeroed result = AICMR_MATCH while it returned "no match",
+  and libxpc asserts they agree. wasm_amfi.c answers 102 with "match".
+Crash causes still open (cli image, multi-user):
+- securityd: abort() (bt shows only abort; symbolize its 0x1000xxxxx frame).
+- syspolicyd: CloudKit ObjC exception; Installer Progress: HIServices
+  _RegisterApplication (needs WindowServer); both GUI/cloud: drop on cli.
+- amfid: dispatch_sync on a nil queue (its service object never set up; no
+  AMFI kext): drop on cli or stand in.
+- warmd/kmutil: brk (kernel collections); containermanagerd_system SIGSEGV.
+- opendirectoryd membership: dsmemberutil's XPC pipe message ('w00t') to
+  opendirectoryd gets a reply, so it answers with the error itself: read its
+  log now that logd runs.

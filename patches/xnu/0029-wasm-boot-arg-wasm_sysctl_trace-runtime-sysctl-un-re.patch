@@ -1,0 +1,146 @@
+From 4adf5839668cd3cae3cddea267af8dd5382a7329 Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 13:26:12 -0500
+Subject: [PATCH 29/29] wasm: boot-arg wasm_sysctl_trace: runtime sysctl
+ (un)registrations; =2 checks the tree before each call and logs writes
+
+Found that strings below VM_MIN_KERNEL_ADDRESS (the link's data base) made
+copyout() panic in sysctl -a.
+---
+ bsd/kern/kern_newsysctl.c | 85 +++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 85 insertions(+)
+
+diff --git a/bsd/kern/kern_newsysctl.c b/bsd/kern/kern_newsysctl.c
+index 26aaccc..3baf1b5 100644
+--- a/bsd/kern/kern_newsysctl.c
++++ b/bsd/kern/kern_newsysctl.c
+@@ -158,6 +158,11 @@ __SYSCTL_EXTENSION_NODE();
+  * Order by number in each list.
+  */
+ 
++#if defined(__wasm__)
++/* boot-arg wasm_sysctl_trace=1: log sysctl nodes registered and removed after early boot */
++static TUNABLE(int, wasm_sysctl_trace, "wasm_sysctl_trace", 0);
++#endif
++
+ static void
+ sysctl_register_oid_locked(struct sysctl_oid *new_oidp,
+     struct sysctl_oid *oidp)
+@@ -292,6 +297,12 @@ sysctl_register_oid(struct sysctl_oid *new_oidp)
+ 	lck_rw_lock_exclusive(&sysctl_geometry_lock);
+ 	sysctl_register_oid_locked(new_oidp, oidp);
+ 	lck_rw_unlock_exclusive(&sysctl_geometry_lock);
++#if defined(__wasm__)
++	if (wasm_sysctl_trace) {
++		printf("xnu-wasm: sysctl register %s #%d at %p (parent %p) pid %d\n", oidp->oid_name, oidp->oid_number, oidp,
++		    oidp->oid_parent, proc_selfpid());
++	}
++#endif
+ }
+ 
+ __startup_func
+@@ -318,6 +329,11 @@ sysctl_register_oid_early(struct sysctl_oid *oidp)
+ void
+ sysctl_unregister_oid(struct sysctl_oid *oidp)
+ {
++#if defined(__wasm__)
++	if (wasm_sysctl_trace) {
++		printf("xnu-wasm: sysctl unregister %s #%d at %p pid %d\n", oidp->oid_name, oidp->oid_number, oidp, proc_selfpid());
++	}
++#endif
+ 	struct sysctl_oid *removed_oidp = NULL; /* OID removed from tree */
+ #if __x86_64__
+ 	struct sysctl_oid *old_oidp = NULL;     /* OID compatibility copy */
+@@ -2010,6 +2026,67 @@ sysctl_create_user_req(struct sysctl_req *req, struct proc *p, user_addr_t oldp,
+ 	return;
+ }
+ 
++#if defined(__wasm__)
++/*
++ * wasm_sysctl_trace=2: before every sysctl call, check that every node's name
++ * is a kernel address (report the first bad node once, with the node before
++ * it and its bytes) and log every write by name: a node overwritten in memory
++ * hides the nodes after it in its list from name lookups.
++ */
++static int wasm_sysctl_bad_reported;
++static bool
++wasm_sysctl_check_list(struct sysctl_oid_list *l, int depth, const char *who)
++{
++	struct sysctl_oid *o, *prev = NULL;
++	if (depth > 8) {
++		return true;
++	}
++	SLIST_FOREACH(o, l, oid_link) {
++		uintptr_t a = (uintptr_t)o, n = (uintptr_t)o->oid_name;
++		if (a < VM_MIN_KERNEL_ADDRESS || a >= VM_MAX_KERNEL_ADDRESS || n < VM_MIN_KERNEL_ADDRESS || n >= VM_MAX_KERNEL_ADDRESS) {
++			if (!wasm_sysctl_bad_reported++) {
++				const uint64_t *w = (a >= VM_MIN_KERNEL_ADDRESS && a < VM_MAX_KERNEL_ADDRESS) ? (const uint64_t *)o : NULL;
++				printf("xnu-wasm: sysctl: bad node %p (name %p) after %s #%d at %p, seen at a call by %s\n", o, (void *)n,
++				    prev ? prev->oid_name : "(list head)", prev ? prev->oid_number : -1, prev, who);
++				if (w) {
++					printf("xnu-wasm: sysctl: bad node words %llx %llx %llx %llx %llx %llx %llx %llx\n", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
++				}
++			}
++			return false;
++		}
++		if ((o->oid_kind & CTLTYPE) == CTLTYPE_NODE && o->oid_handler == NULL && o->oid_arg1 != NULL) {
++			if (!wasm_sysctl_check_list(o->oid_arg1, depth + 1, who)) {
++				return false;
++			}
++		}
++		prev = o;
++	}
++	return true;
++}
++static void
++wasm_sysctl_check(const int *name, u_int namelen, const char *byname, bool write)
++{
++	if (wasm_sysctl_trace < 2) {
++		return;
++	}
++	char who[32];
++	proc_selfname(who, sizeof(who));
++	if (!wasm_sysctl_bad_reported) {
++		lck_rw_lock_shared(&sysctl_geometry_lock);
++		wasm_sysctl_check_list(&sysctl__children, 0, who);
++		lck_rw_unlock_shared(&sysctl_geometry_lock);
++	}
++	if (write) {
++		if (byname) {
++			printf("xnu-wasm: sysctl: write %s by %s[%d]\n", byname, who, proc_selfpid());
++		} else {
++			printf("xnu-wasm: sysctl: write {%d,%d,%d,%d}/%u by %s[%d]\n", name[0], namelen > 1 ? name[1] : -1,
++			    namelen > 2 ? name[2] : -1, namelen > 3 ? name[3] : -1, namelen, who, proc_selfpid());
++		}
++	}
++}
++#endif
++
+ int
+ sysctl(proc_t p, struct sysctl_args *uap, __unused int32_t *retval)
+ {
+@@ -2030,6 +2107,10 @@ sysctl(proc_t p, struct sysctl_args *uap, __unused int32_t *retval)
+ 	if (error) {
+ 		return error;
+ 	}
++#if defined(__wasm__)
++	/* {0, ...}: the sysctl tree's own queries (name2oid passes the name as new data) */
++	wasm_sysctl_check(name, uap->namelen, NULL, uap->new != USER_ADDR_NULL && name[0] != 0);
++#endif
+ 
+ 	AUDIT_ARG(ctlname, name, uap->namelen);
+ 
+@@ -2118,6 +2199,10 @@ sys_sysctlbyname(proc_t p, struct sysctlbyname_args *uap, __unused int32_t *retv
+ 		kfree_data(name, namelen + 1);
+ 		return error;
+ 	}
++#if defined(__wasm__)
++	name[namelen] = '\0';
++	wasm_sysctl_check(NULL, 0, name, uap->new != USER_ADDR_NULL);
++#endif
+ 	name[namelen] = '\0';
+ 
+ 	/* XXX
+-- 
+2.56.1
+

@@ -118,8 +118,9 @@ static uint64_t wasm_kw_pgd;
 static int wasm_user_trace;
 /* boot-arg wasm_user_trace_pid=N: only that process (default: all) */
 static int wasm_user_trace_pid = -1;
-/* boot-arg wasm_user_trace_name=NAME: only processes of that name (pids vary between boots) */
-static char wasm_user_trace_name[32];
+/* boot-arg wasm_user_trace_name=NAME[,NAME...]: only processes of those names (pids vary between boots) */
+static char wasm_user_trace_name[128];
+static thread_t wasm_trace_syscall_thread;   /* traced syscall in flight (one CPU) */
 
 static bool
 wasm_user_traced(void)
@@ -128,9 +129,19 @@ wasm_user_traced(void)
 		return false;
 	}
 	if (wasm_user_trace_name[0] != '\0') {
+		/* a comma-separated list of names */
 		char name[32];
 		proc_selfname(name, sizeof(name));
-		return strncmp(name, wasm_user_trace_name, sizeof(name)) == 0;
+		size_t n = strlen(name);
+		for (const char *w = wasm_user_trace_name; *w != '\0';) {
+			const char *e = strchr(w, ',');
+			size_t len = e ? (size_t)(e - w) : strlen(w);
+			if (len == n && strncmp(w, name, n) == 0) {
+				return true;
+			}
+			w += len + (e != NULL);
+		}
+		return false;
 	}
 	return true;
 }
@@ -188,6 +199,42 @@ xnu_wasm_user_set_root(uint64_t root)
 		kw_set_pgd(wasm_kw_cpu, root);
 		wasm_kw_pgd = root;
 	}
+}
+
+/* kern_exit.c's crash line: the user pc and lr of the current thread, the shared cache's slide */
+void
+xnu_wasm_user_pcs(uint64_t *pc, uint64_t *lr, uint64_t *slide)
+{
+	thread_t th = current_thread();
+	*slide = (uint64_t)get_threadtask(th)->task_shared_region_slide;
+	if (th->machine.upcb != NULL) {
+		*pc = saved_state64(th->machine.upcb)->pc;
+		*lr = saved_state64(th->machine.upcb)->lr;
+	}
+}
+
+/* kern_exit.c's crash line: return addresses up the user frame chain (fp, lr pairs) */
+void
+xnu_wasm_user_backtrace_print(void)
+{
+	thread_t th = current_thread();
+	if (th->machine.upcb == NULL) {
+		return;
+	}
+	uint64_t fp = saved_state64(th->machine.upcb)->fp;
+	printf("xnu-wasm: crash: bt");
+	for (int i = 0; i < 16 && fp != 0 && (fp & 7) == 0; i++) {
+		uint64_t frame[2];
+		if (copyin((user_addr_t)fp, frame, sizeof(frame)) != 0 || frame[1] == 0) {
+			break;
+		}
+		printf(" 0x%llx", frame[1] & 0x0000ffffffffffffULL);
+		if (frame[0] <= fp) {
+			break;
+		}
+		fp = frame[0];
+	}
+	printf("\n");
 }
 
 /* ---- thread state <-> kw_regs ---- */
@@ -282,6 +329,13 @@ xnu_wasm_user_loop(void)
 			(void)ml_set_interrupts_enabled(FALSE);
 		}
 		th = current_thread();
+		if (wasm_trace_syscall_thread == th) {
+			/* the traced syscall's result (Darwin: carry set = error, x0 = errno);
+			 * syscalls leave through thread_exception_return, not back here */
+			arm_saved_state64_t *ss = saved_state64(th->machine.upcb);
+			kprintf("[user]   -> %s 0x%llx\n", (ss->cpsr & PSR64_C) ? "error" : "x0", ss->x[0]);
+			wasm_trace_syscall_thread = NULL;
+		}
 
 		xnu_wasm_user_set_root((uint64_t)th->map->pmap->ttep);
 		kw_set_tpidrro(wasm_kw_cpu, th->machine.cthread_self);
@@ -368,6 +422,9 @@ xnu_wasm_user_loop(void)
 		}
 		saved_state64(th->machine.upcb)->esr = esr;
 		saved_state64(th->machine.upcb)->far = far;
+		if (wasm_user_trace && kind == KW_EV_SYSCALL && wasm_user_traced()) {
+			wasm_trace_syscall_thread = th;   /* its result is printed on the way back to user */
+		}
 		sleh_synchronous(th->machine.contextData, esr, far, false);
 		/* handled (a page fault, a signal set up, ...): back to user */
 	}

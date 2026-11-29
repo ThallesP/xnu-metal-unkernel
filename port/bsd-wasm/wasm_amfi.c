@@ -131,6 +131,17 @@ xnu_wasm_amfi_register(void)
  * Developer-VM policy: everything allowed.
  */
 #define WASM_AMFI_DYLD_POLICY 90
+/*
+ * Call 102: launch constraint / lightweight code requirement match
+ * (libxpc's amfi_launch_constraint_matches_process: XPC peer requirements).
+ * Its argument (0x40 bytes): audit token, constraint pointer and u32 size at
+ * +0x20/+0x28, result pointer and u32 size at +0x30/+0x38; the result is a
+ * u32 error code (0: AICMR_MATCH) and a message. ENOTSUP left the caller's
+ * zeroed result saying "match" while the call said "no match": libxpc's
+ * assertion `matched == (match_result.error_code == AICMR_MATCH)` aborted
+ * AirPlayXPCHelper on every launch. Developer-VM policy: every constraint matches.
+ */
+#define WASM_AMFI_LWCR_MATCH 102
 #define WASM_AMFI_DYLD_ALLOW_ALL 0x1ffULL   /* AMFI_DYLD_OUTPUT_ALLOW_* bits 0..8 (dyld DyldProcessConfig.cpp) */
 
 int wasm_mac_trace;
@@ -140,7 +151,8 @@ wasm_amfi_syscall(struct proc *p __unused, int call, user_addr_t arg)
 	if (wasm_mac_trace) {
 		char name[32];
 		proc_selfname(name, sizeof(name));
-		printf("xnu-wasm: %s: __mac_syscall(AMFI, %d)%s\n", name, call, call == WASM_AMFI_DYLD_POLICY ? "" : " -> ENOTSUP");
+		printf("xnu-wasm: %s: __mac_syscall(AMFI, %d)%s\n", name, call,
+		    call == WASM_AMFI_DYLD_POLICY || call == WASM_AMFI_LWCR_MATCH ? "" : " -> ENOTSUP");
 	}
 	if (call == WASM_AMFI_DYLD_POLICY) {
 		struct { uint64_t in_flags; uint64_t out_ptr; } a;
@@ -150,6 +162,15 @@ wasm_amfi_syscall(struct proc *p __unused, int call, user_addr_t arg)
 		}
 		uint64_t out = WASM_AMFI_DYLD_ALLOW_ALL;
 		return copyout(&out, (user_addr_t)a.out_ptr, sizeof(out));
+	}
+	if (call == WASM_AMFI_LWCR_MATCH) {
+		struct { uint8_t token[32]; uint64_t lwcr; uint32_t lwcr_size, pad0; uint64_t result; uint32_t result_size, pad1; } a;
+		int error = copyin(arg, &a, sizeof(a));
+		if (error) {
+			return error;
+		}
+		uint32_t match = 0;   /* AICMR_MATCH */
+		return a.result != 0 && a.result_size >= sizeof(match) ? copyout(&match, (user_addr_t)a.result, sizeof(match)) : 0;
 	}
 	return ENOTSUP;
 }

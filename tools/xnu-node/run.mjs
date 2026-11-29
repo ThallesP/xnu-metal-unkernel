@@ -13,7 +13,8 @@
 //   --input FILE: console input, one line at a time, each sent once a new
 //     prompt appeared in the output since the last line (XNU_PROMPT, a regex,
 //     default single-user bash's "root# " / "I have no name!# " or a line ending in "$ "
-//     or "# "; daemons may log right after it); without it a TTY stdin is the
+//     or "# ", or multi-user's console prompt "xnu-wasm# " anywhere: daemons may log
+//     right after it); without it a TTY stdin is the
 //     console's keyboard (raw).
 // Without --boot it only calls a few self-contained kernel routines.
 import fs from 'node:fs';
@@ -44,7 +45,7 @@ const diskFile = opt('--disk'), rdFile = opt('--ramdisk');
 // console input
 // at a line start, no escape sequence before it on that line: a readline redraw
 // of a long command (ESC[A, prompt, text) is not a new prompt
-const prompt = new RegExp(process.env.XNU_PROMPT || '(?:^|\\n)[^\\n\\x1b]*(?:I have no name!# |[#$] $)');
+const prompt = new RegExp(process.env.XNU_PROMPT || '(?:^|\\n)[^\\n\\x1b]*(?:I have no name!# |[#$] $)|xnu-wasm# ');
 let input = null;
 if (opt('--input')) {
   const lines = fs.readFileSync(opt('--input'), 'utf8').split('\n');
