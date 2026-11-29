@@ -11,7 +11,7 @@
 #include <pexpert/device_tree.h>
 #include <string.h>
 
-#define DT_MAX_BYTES  (16 * 1024)
+#define DT_MAX_BYTES  (96 * 1024)     /* the NVRAM image (64 KiB) rides in /chosen */
 #define DT_MAX_DEPTH  8
 
 static uint8_t dt_buf[DT_MAX_BYTES] __attribute__((aligned(16)));
@@ -100,6 +100,54 @@ dt_u64(const char *name, uint64_t v)
 }
 
 /*
+ * An empty Apple CHRP NVRAM image (iokit/Kernel/IONVRAMCHRPHandler.cpp):
+ * the "nvram" bank header (with generation and adler32), then a "common"
+ * and a "system" partition with no variables.
+ */
+#define NVRAM_SIZE 0x10000
+
+struct chrp_hdr {
+	uint8_t sig, cksum;
+	uint16_t len;           /* in 16-byte blocks, header included */
+	char name[12];
+};
+
+static void
+chrp_part(uint8_t *at, uint8_t sig, const char *name, uint32_t bytes)
+{
+	struct chrp_hdr *h = (struct chrp_hdr *)(void *)at;
+	h->sig = sig;
+	h->len = (uint16_t)(bytes / 16);
+	strlcpy(h->name, name, sizeof(h->name));
+	uint16_t sum = h->sig;
+	for (const uint8_t *p = (const uint8_t *)&h->len; p < (const uint8_t *)(h + 1); p++) {
+		sum += *p;
+	}
+	while (sum > 0xff) {
+		sum = (sum & 0xff) + (sum >> 8);
+	}
+	h->cksum = (uint8_t)sum;
+}
+
+static const uint8_t *
+nvram_image(void)
+{
+	static uint8_t img[NVRAM_SIZE] __attribute__((aligned(16)));
+	memset(img, 0, sizeof(img));
+	chrp_part(img, 0x5a, "nvram", 32);                     /* + adler, generation, padding */
+	chrp_part(img + 32, 0x70, "common", 0x8000 - 32);
+	chrp_part(img + 0x8000, 0x70, "system", 0x8000);
+	*(uint32_t *)(void *)(img + 20) = 1;                    /* generation */
+	uint32_t lo = 1, hi = 0;                                /* adler32 from the generation on */
+	for (uint32_t i = 20; i < NVRAM_SIZE; i++) {
+		lo = (lo + img[i]) % 65521;
+		hi = (hi + lo) % 65521;
+	}
+	*(uint32_t *)(void *)(img + 16) = (hi << 16) | lo;
+	return img;
+}
+
+/*
  * Build the tree for a machine with one CPU and `dram_size` bytes of DRAM at
  * `dram_base`. Returns the blob (valid for the kernel's lifetime).
  */
@@ -124,6 +172,11 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint32_t *len_out)
 	dt_u32("debug-enabled", 1);
 	dt_str("firmware-version", "xnu-wasm");
 	dt_str("system-firmware-version", "xnu-wasm");
+	/* NVRAM: one 64 KiB bank, handed over like iBoot's proxy data */
+	dt_u32("nvram-bank-size", NVRAM_SIZE);
+	dt_u32("nvram-bank-count", 1);
+	dt_u32("nvram-current-bank", 0);
+	dt_prop("nvram-proxy-data", nvram_image(), NVRAM_SIZE);
 	{
 		uint8_t seed[64];   /* PE_get_random_seed(): seeds early_random's DRBG */
 		xnu_host_random_bytes(seed, sizeof(seed));
@@ -139,6 +192,10 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint32_t *len_out)
 	dt_u64("lp-sip0", 0);
 	dt_u32("lp-sip1", 1);
 	dt_end();
+	dt_end();
+
+	/* NVRAM variables (IODTNVRAM publishes /options); none persist yet */
+	dt_begin("options");
 	dt_end();
 
 	dt_begin("cpus");

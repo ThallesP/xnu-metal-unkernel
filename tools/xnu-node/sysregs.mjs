@@ -2,6 +2,18 @@
 // modelled for one wasm CPU. Shared by the Node runner and the browser host.
 // __builtin_arm_rsr/wsr(name) become xnu_host.rsr64/wsr64 calls with the
 // register's name (port/include/wasm_compat.h).
+// Interrupts: the CPU has an IRQ line (raised by host devices and the
+// interrupt controller's IPIs, xnu_host.irq_set) and a FIQ line (the
+// virtual timer, CNTV_*). pending() says which unmasked line is asserted;
+// the kernel takes it at its next unmask point (port/osfmk-wasm/wasm_intr.c).
+const ALIAS = {
+  // Apple's EL1 aliases of the virtual timer (osfmk/arm64/machine_routines.c)
+  S3_1_C15_C15_4: 'CNTV_TVAL_EL0', S3_1_C15_C0_5: 'CNTV_CTL_EL0',
+  S3_4_C15_C11_7: 'CNTVCT_EL0', S3_4_C15_C10_6: 'CNTVCTSS_EL0',
+};
+const DAIF_I = 1n << 7n, DAIF_F = 1n << 6n;
+const CTL_ENABLE = 1n, CTL_IMASK = 2n, CTL_ISTATUS = 4n;
+
 export function makeSysregs({ now24MHz, trace = false } = {}) {
   const regs = new Map(Object.entries({
     // Apple implementer (0x61), an M1-class part; XNU reads it to pick CPU
@@ -11,6 +23,7 @@ export function makeSysregs({ now24MHz, trace = false } = {}) {
     CNTFRQ_EL0: 24000000n,
     DAIF: 0x3c0n,               // D, A, I, F masked at reset
     CurrentEL: 1n << 2n,        // EL1
+    pan: 1n << 22n,             // PSTATE.PAN set (XNU panics on a context switch without it)
     SPSel: 1n,
     ID_AA64ISAR0_EL1: 0n,
     ID_AA64ISAR1_EL1: 0n,
@@ -20,15 +33,29 @@ export function makeSysregs({ now24MHz, trace = false } = {}) {
     DCZID_EL0: 0x4n,            // DC ZVA 64 bytes
     CLIDR_EL1: 0x0a200023n,     // L1 split I/D, L2 unified
     CCSIDR_EL1: 0xfe03an,       // 64 KiB, 8-way, 64-byte lines (whatever CSSELR says)
+    CNTV_CTL_EL0: CTL_ENABLE,
   }));
   const seen = new Set();
-  const counter = () => BigInt(Math.floor(now24MHz()));
-  return {
+  let skew = 0;                 // ticks skipped while idle (Node: virtual time)
+  const counter = () => BigInt(Math.floor(now24MHz())) + BigInt(skew);
+  let deadline = null;          // CNTV compare value (absolute ticks)
+  let irq = false;
+  const timerFiring = () => {
+    const ctl = regs.get('CNTV_CTL_EL0');
+    return (ctl & CTL_ENABLE) !== 0n && deadline !== null && counter() >= deadline;
+  };
+  const sr = {
     regs,
+    counter,
     read(name) {
+      name = ALIAS[name] ?? name;
       switch (name) {
         case 'CNTVCT_EL0': case 'CNTPCT_EL0': case 'CNTVCTSS_EL0': case 'CNTPCTSS_EL0':
           return counter();
+        case 'CNTV_TVAL_EL0':
+          return deadline === null ? 0n : BigInt.asUintN(32, deadline - counter());
+        case 'CNTV_CTL_EL0':
+          return (regs.get(name) & ~CTL_ISTATUS) | (timerFiring() ? CTL_ISTATUS : 0n);
       }
       if (!regs.has(name)) {
         if (trace && !seen.has(name)) { seen.add(name); console.log(`[sysreg] read of unmodelled ${name} -> 0`); }
@@ -37,14 +64,36 @@ export function makeSysregs({ now24MHz, trace = false } = {}) {
       return regs.get(name);
     },
     write(name, v) {
+      name = ALIAS[name] ?? name;
       v = BigInt.asUintN(64, BigInt(v));
       switch (name) {
         // MSR DAIFSet/DAIFClr, #imm: the immediate is the DAIF nibble
         case 'DAIFSet': regs.set('DAIF', regs.get('DAIF') | ((v & 0xfn) << 6n)); return;
         case 'DAIFClr': regs.set('DAIF', regs.get('DAIF') & ~((v & 0xfn) << 6n)); return;
+        case 'CNTV_TVAL_EL0': deadline = counter() + BigInt.asIntN(32, v & 0xffffffffn); return;
+        case 'CNTV_CVAL_EL0': deadline = v; return;
       }
       if (trace && !regs.has(name) && !seen.has(name)) { seen.add(name); console.log(`[sysreg] write of unmodelled ${name} = 0x${v.toString(16)}`); }
       regs.set(name, v);
     },
+    setIrq(level) { irq = !!level; },
+    // 0: nothing unmasked is asserted, 1: IRQ, 2: FIQ (timer)
+    pending() {
+      const daif = regs.get('DAIF');
+      const ctl = regs.get('CNTV_CTL_EL0');
+      if (!(daif & DAIF_F) && !(ctl & CTL_IMASK) && timerFiring()) return 2;
+      if (!(daif & DAIF_I) && irq) return 1;
+      return 0;
+    },
+    // WFI with nothing to do: jump the clock to the timer (Node: virtual time).
+    // Returns false when no wake-up source is armed at all.
+    idle() {
+      if (irq || timerFiring()) return true;
+      const ctl = regs.get('CNTV_CTL_EL0');
+      if (deadline === null || !(ctl & CTL_ENABLE) || (ctl & CTL_IMASK)) return false;
+      skew += Number(deadline - counter());
+      return true;
+    },
   };
+  return sr;
 }

@@ -10,10 +10,15 @@ CFG=$1; OBJ=$2; OUT=$3
 mkdir -p "$OUT/port/obj"
 cp -r "$OBJ/../stubs" "$OUT/port/" 2>/dev/null || true
 . "$ROOT/tools/env.sh"
-{ ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" | grep -v '^#' | grep .; } > "$OUT/port.txt"
+{ ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; ls "$ROOT"/port/iokit-wasm/*.cpp | sed 's/^/iokit:/'; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" | grep -v '^#' | grep .; } > "$OUT/port.txt"
 # Incremental (.d files); drop objects whose source left the list (stale duplicates).
 python3 "$ROOT/tools/xnu-node/prune_objs.py" "$OUT/port.txt" "$OUT/port/obj"
 t0=$(date +%s); python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs "$(nproc)" --incremental --only-wasm --obj --extra-flags=-O1 "$OUT/port" $(cat "$OUT/port.txt") | tail -1
+# port/raw: no XNU headers (the sysreg/WFE hooks the XNU objects call)
+for f in "$ROOT"/port/raw/*.c; do
+  "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc -c "$f" \
+    -o "$OUT/port/obj/raw__port__$(basename "$f").o"
+done
 python3 - "$OUT/port/results.json" <<'EOF'
 import json, sys
 for f, a, w, rc in json.load(open(sys.argv[1])):

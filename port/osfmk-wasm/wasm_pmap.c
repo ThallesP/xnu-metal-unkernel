@@ -835,6 +835,25 @@ pmap_find_phys(pmap_t pmap, addr64_t va)
 	return home_to_pn((vm_offset_t)((*pte >> SV_PPN_SHIFT) << 12));
 }
 
+/*
+ * wasm_copyio.c: the linear-memory address behind user va (within its 4 KiB
+ * granule) if the mapping allows the access, else NULL (the caller faults it
+ * in with vm_fault() and retries).
+ */
+void *
+xnu_wasm_user_ptr(pmap_t pmap, vm_map_offset_t va, bool write)
+{
+	uint64_t *pte = sv_walk(pmap, va, false);
+	if (pte == NULL) {
+		return NULL;
+	}
+	uint64_t e = *pte;
+	if (!(e & SV_V) || !(e & SV_U) || !(e & (write ? SV_W : SV_R))) {
+		return NULL;
+	}
+	return (void *)(uintptr_t)(((e >> SV_PPN_SHIFT) << 12) | (va & 0xfff));
+}
+
 ppnum_t
 pmap_find_phys_nofault(pmap_t pmap, addr64_t va)
 {

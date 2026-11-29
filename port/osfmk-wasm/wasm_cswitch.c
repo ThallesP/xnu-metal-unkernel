@@ -116,6 +116,38 @@ fiber_of(thread_t t)
 	panic("xnu-wasm: thread %p has no fiber", t);
 }
 
+/*
+ * The same for IOKit interrupt handlers: IOInterruptHandler is
+ * (target, refCon, nub, source), but AppleARMSMP registers its IPI handler,
+ * a void (void), through a cast.
+ */
+void
+xnu_wasm_call_handler4(void *fn, void *a, void *b, void *c, int d)
+{
+	switch (xnu_host_fn_sig((uintptr_t)fn)) {
+	case 1: ((void (*)(void))fn)(); break;
+	case 2: ((void (*)(void *))fn)(a); break;
+	case 8: ((void (*)(void *, void *))fn)(a, b); break;
+	case 9: ((void (*)(void *, void *, void *, int))fn)(a, b, c, d); break;
+	case 10: ((int (*)(void *, void *, void *, int))fn)(a, b, c, d); break;
+	default:
+		panic("xnu-wasm: handler %p has a signature the port does not know", fn);
+	}
+}
+
+/*
+ * machine_idle(): arm64 saves the idle thread's registers, runs cpu_idle()
+ * on the interrupt stack and comes back through Idle_load_context(). Here
+ * cpu_idle() runs on the idle thread's stack and returns (osfmk/arm64/cpu.c).
+ */
+thread_t
+Idle_context(void)
+{
+	extern void cpu_idle(void);
+	cpu_idle();
+	return current_thread();
+}
+
 /* pcb.c: machine_thread_create() */
 void
 xnu_wasm_fiber_create(thread_t t)
@@ -186,7 +218,9 @@ xnu_wasm_fiber_entry(struct wasm_fiber *f)
 			ml_set_interrupts_enabled(TRUE);
 		}
 		xnu_wasm_call_cont(f->cont, f->param, f->wresult);
-		panic("xnu-wasm: continuation %p of thread %p returned", f->cont, f->thread);
+		/* as arm64's Call_continuation: a thread whose function returns ends */
+		thread_terminate(current_thread());
+		panic("xnu-wasm: thread %p survived thread_terminate", f->thread);
 	default:
 		panic("xnu-wasm: fiber %p: bad mode %u", f, f->mode);
 	}

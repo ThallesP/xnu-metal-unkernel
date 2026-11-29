@@ -1,7 +1,7 @@
 From 82354ed04f7bfd0e79342f0e21abb7b7aa114ff7 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 14:03:58 -0800
-Subject: [PATCH 07/11] wasm: reuse the arm64 machine C (system registers, TLB
+Subject: [PATCH 07/12] wasm: reuse the arm64 machine C (system registers, TLB
  ops, serial)
 
 - proc_reg.h: MRS/MSR become the host's system-register model

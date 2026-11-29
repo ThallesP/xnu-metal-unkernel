@@ -2,3 +2,5 @@
 # (tools/xnu-node/boot-iter.sh compiles these with the port, so the port's
 # objects replace the tree's). One tree-relative path per line.
 libkern/c++/OSRuntime.cpp
+bsd/kern/kern_trustcache.c
+iokit/KernelConfigTables.cpp

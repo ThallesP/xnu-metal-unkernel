@@ -20,17 +20,6 @@ invalidate_icache
 dtrace_flush_caches
 kdp_sync_cache
 # one CPU: no other cores to start, signal or power
-PE_cpu_machine_init
-PE_cpu_machine_quiesce
-PE_cpu_power_disable
-PE_cpu_power_enable
-PE_cpu_power_check_kdp
-PE_cpu_signal
-PE_cpu_signal_cancel
-PE_cpu_signal_deferred
-PE_cpu_start_internal
-PE_cpu_down
-PE_handle_ext_interrupt
 arm_init_cpu
 ClearIdlePop
 SetIdlePop
@@ -39,8 +28,6 @@ arm64_force_wfi_clock_gate
 arm64_prepare_for_sleep
 hvg_hc_kick_cpu
 hvg_hc_wait_for_kick
-_Z15IOCPUInitializev
-_Z16IOCPUSleepKernelv
 # no SME, no debug wrapper, no hardware trace, no read-only region hardware
 arm_sme_version
 arm_sme_svl_b

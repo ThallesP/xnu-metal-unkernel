@@ -53,3 +53,4 @@ bsd/dev/arm64/dtrace_subr_arm.c
 bsd/dev/arm64/fasttrap_isa.c
 bsd/dev/arm64/sdt_arm.c
 bsd/dev/arm64/sysctl.c
+iokit/Kernel/arm/AppleARMSMP.cpp

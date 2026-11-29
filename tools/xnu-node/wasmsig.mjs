@@ -36,4 +36,5 @@ export function funcSigs(buf) {
   return funcs;
 }
 // Codes understood by port/osfmk-wasm/wasm_cswitch.c (xnu_wasm_call_cont).
-export const SIG_CODES = { ':': 1, 'i64:': 2, 'i64,i32:': 3, ':i32': 4, 'i64:i32': 5, 'i64,i32:i32': 6, 'i32:': 7, 'i64,i64:': 8 };
+export const SIG_CODES = { ':': 1, 'i64:': 2, 'i64,i32:': 3, ':i32': 4, 'i64:i32': 5, 'i64,i32:i32': 6, 'i32:': 7, 'i64,i64:': 8,
+  'i64,i64,i64,i32:': 9, 'i64,i64,i64,i32:i32': 10 };

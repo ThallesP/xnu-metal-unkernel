@@ -25,6 +25,7 @@ class Unimplemented extends Error {}
 class FiberRestart { constructor(to) { this.to = to; } }
 let fiberPending = null;
 let sigs = null;
+let idleSpins = 0;
 let seed = Number(process.env.XNU_SEED ?? 1);
 const now24MHz = () => performance.now() * 24000;
 const sysregs = makeSysregs({ now24MHz, trace: !!process.env.XNU_TRACE_SYSREG });
@@ -39,11 +40,15 @@ const host = {
     throw new Error(`XNU trap 0x${code.toString(16)}${fatal ? ' (fatal)' : ''}`);
   },
   rsr64(regPtr) { return sysregs.read(cstr(regPtr)); },
-  wsr64(regPtr, v) { sysregs.write(cstr(regPtr), v); },
+  // returns 1 when the write leaves an unmasked interrupt pending: the
+  // caller (port/raw/wasm_sysreg.c) then takes it (wasm_intr.c)
+  wsr64(regPtr, v) { sysregs.write(cstr(regPtr), v); return sysregs.pending() ? 1 : 0; },
+  intr_pending() { return sysregs.pending(); },
+  irq_set(level) { sysregs.setIrq(level); return sysregs.pending() ? 1 : 0; },
   console_write(buf, len) {
     process.stdout.write(dec.decode(new Uint8Array(mem.buffer, Number(buf), Number(len))));
   },
-  abstime() { return BigInt(Math.floor(now24MHz())); },  // 24 MHz
+  abstime() { return sysregs.counter(); },  // 24 MHz
   console_read() { return -1; },
   fiber_switch(from, to) {
     if (ex.asyncify_get_state() === 2) { ex.asyncify_stop_rewind(); return; }   // resumed
@@ -75,7 +80,8 @@ const host = {
       .filter((l) => l.includes('wasm-function')).map((l) => l.trim().replace(/^at xnu\.wasm\.| \(wasm:.*$/g, ''));
     console.log('  wasm backtrace: ' + frames.slice(0, 40).join(' < '));
   },
-  wfe() {},
+  // WFE/WFI: wait for an interrupt (Node: skip the clock to the timer)
+  wfe() { if (!sysregs.idle()) idleSpins++; return sysregs.pending() ? 1 : 0; },
 };
 const { instance } = await WebAssembly.instantiate(bytes, { xnu_host: host });
 const ex = instance.exports;
