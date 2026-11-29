@@ -34,6 +34,62 @@ index f726872..cde64a5 100644
  /// The features of `isa` that can be on together: SHA512 needs SHA2 (the
  /// architecture has no SHA-512 without SHA-256, and ID_AA64ISAR0_EL1.SHA2
  /// = 2 means both), so a set without SHA2 loses SHA512.
+diff --git a/src/a64/ldst.zig b/src/a64/ldst.zig
+index e0b7f4f..34b573c 100644
+--- a/src/a64/ldst.zig
++++ b/src/a64/ldst.zig
+@@ -13,7 +13,8 @@
+ //! Load/store exclusive and ordered (LDXR, STXR, LDAXR, STLXR, LDXP, STXP,
+ //! LDAXP, STLXP, LDAR, STLR and the B/H forms) are excl.zig; the LSE
+ //! atomics (LDADD and the other atomic memory operations, SWP; CAS and
+-//! CASP through excl.zig) are lse.zig. ILLEGAL: LDAPR/RCpc, MTE tag
++//! CASP through excl.zig) are lse.zig; LDAPR is lse.zig, LDAPUR/STLUR
++//! (LRCPC2) here. ILLEGAL: MTE tag
+ //! loads/stores, LDRAA/LDRAB, LDLAR/STLLR.
+ 
+ const std = @import("std");
+@@ -23,12 +24,41 @@ const lse = @import("lse.zig");
+ 
+ pub fn exec(s: c.St, inst: u32) c.Error!c.Exit {
+     if (inst & 0x3f00_0000 == 0x0800_0000) return exclusive(s, inst);
++    if (inst & 0x3f20_0c00 == 0x1900_0000) return rcpcUnscaled(s, inst);
+     if (inst & 0x3b00_0000 == 0x1800_0000) return literal(s, inst);
+     if (inst & 0x3800_0000 == 0x2800_0000) return pair(s, inst);
+     if (inst & 0x3800_0000 == 0x3800_0000) return single(s, inst);
+     return c.ill(s, inst);
+ }
+ 
++/// LDAPUR/STLUR and LDAPURS (FEAT_LRCPC2, every arm64e CPU has it): `size
++/// 011001 opc 0 imm9 00 Rn Rt`, a load-acquire (RCpc) or store-release at
++/// [Xn|SP + imm9]. One CPU (and seq_cst SMP accesses) cannot tell the
++/// ordering from a plain access. opc 00 STLUR, 01 LDAPUR (zero-extend),
++/// 10 LDAPURS to 64 bits (size 0..2), 11 LDAPURS to 32 bits (size 0..1).
++fn rcpcUnscaled(s: c.St, inst: u32) c.Error!c.Exit {
++    const size: u2 = @intCast(c.bits(inst, 31, 30));
++    const opc = c.bits(inst, 23, 22);
++    const t = c.rd(inst);
++    const va = c.xsp(s, c.rn(inst)) +% c.sextN(c.bits(inst, 20, 12), 9);
++    switch (opc) {
++        0 => try storeN(s, size, va, c.xr(s, t)),
++        1 => c.setX(s, t, try loadN(s, size, va)),
++        2 => {
++            if (size == 3) return c.ill(s, inst);
++            const bitsz: u7 = @as(u7, 8) << size;
++            c.setX(s, t, c.sextN(try loadN(s, size, va), bitsz));
++        },
++        3 => {
++            if (size >= 2) return c.ill(s, inst);
++            const bitsz: u7 = @as(u7, 8) << size;
++            c.setX(s, t, c.sextN(try loadN(s, size, va), bitsz) & 0xffff_ffff);
++        },
++        else => unreachable,
++    }
++    return .next;
++}
++
+ /// Load/store exclusive, load-acquire/store-release (size 001000 o2 L o1 Rs o0 Rt2 Rn Rt).
+ fn exclusive(s: c.St, inst: u32) c.Error!c.Exit {
+     return excl.exec(s, inst);
 diff --git a/src/a64/lse.zig b/src/a64/lse.zig
 index 19c0c77..658de8b 100644
 --- a/src/a64/lse.zig

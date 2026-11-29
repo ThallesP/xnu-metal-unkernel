@@ -23,6 +23,8 @@ CASES = {
                                    '\n6', 'perl 5.0', 'Mach Virtual Memory Statistics', '/dev/wd0', 'zsh 5.9']),
     'net-basics': ('net-basics.txt', True, ['inet 10.0.2.15', '64 bytes from 10.0.2.2', 'HTTP 301 from 1.1.1.1']),
     'net-download': ('net-download.txt', True, ['jq', '{"kernel":"xnu-wasm","answer":42}']),
+    # ripgrep (Rust, a multithreaded directory walk) and fzf (Go: its runtime's threads and syscalls)
+    'net-apps': ('net-apps.txt', True, ['ripgrep 14.1.1', 'SystemVersion.plist:1', '0.56.3', 'banana']),
 }
 
 

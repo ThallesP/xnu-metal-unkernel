@@ -1,0 +1,12 @@
+mount -uw /
+mkdir -p /var/run /tmp
+ifconfig en0 10.0.2.15 netmask 255.255.255.0 up
+route add default 10.0.2.2
+echo "nameserver 10.0.2.3" > /etc/resolv.conf
+for h in github.com objects.githubusercontent.com release-assets.githubusercontent.com; do echo "$(dig +short $h A | grep -E '^[0-9.]+$' | head -1) $h" >> /etc/hosts; done
+cd /tmp && CURL_SSL_BACKEND=openssl curl -sSL -m 120 -o rg.tgz https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-aarch64-apple-darwin.tar.gz && tar xzf rg.tgz && ls -la ripgrep-14.1.1-aarch64-apple-darwin/rg
+/tmp/ripgrep-14.1.1-aarch64-apple-darwin/rg --version | head -1
+/tmp/ripgrep-14.1.1-aarch64-apple-darwin/rg --color=never -c "ProductVersion" /System/Library/CoreServices/
+cd /tmp && CURL_SSL_BACKEND=openssl curl -sSL -m 120 -o fzf.tgz https://github.com/junegunn/fzf/releases/download/v0.56.3/fzf-0.56.3-darwin_arm64.tar.gz && tar xzf fzf.tgz && ls -la fzf
+/tmp/fzf --version
+printf 'apple\nbanana\ncherry\n' | /tmp/fzf --filter=an
