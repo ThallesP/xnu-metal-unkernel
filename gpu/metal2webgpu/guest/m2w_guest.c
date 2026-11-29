@@ -21,6 +21,9 @@
 #include <unistd.h>
 #include <mach/mach.h>
 #include <IOKit/IOKitLib.h>
+#include <dlfcn.h>
+#include <objc/runtime.h>
+#include <objc/message.h>
 #include "m2w_proto.h"
 
 #define EXPORT __attribute__((visibility("default")))
@@ -174,10 +177,16 @@ static uint64_t submit(Vec *cmds, Sig *sigs) {
 	pthread_mutex_unlock(&g_pre_lock);
 	if (kr != KERN_SUCCESS) { err("GPU submit failed: 0x%x", kr); return 0; }
 	if (tracing()) fprintf(stderr, "m2w: batch %llu: %zu bytes\n", (unsigned long long)seq, n);
+	if (sigs && g_hdr->done_seq >= seq) reap();   /* done in the doorbell (no read-back): its events signal now */
 	return seq;
 }
 
-struct SharedEv { uint64_t value; pthread_mutex_t m; pthread_cond_t cv; NotifyFn fn; void *ctx; uint64_t notify_at; };
+/* kev: an IOSurfaceSharedEvent (a kernel event other processes and the display see, newSharedEventWithMachPort:);
+ * its value follows this one's */
+struct SharedEv { uint64_t value; pthread_mutex_t m; pthread_cond_t cv; NotifyFn fn; void *ctx; uint64_t notify_at; id kev; };
+static void kev_set(struct SharedEv *e, uint64_t v) {
+	if (e->kev) ((void (*)(id, SEL, uint64_t))objc_msgSend)(e->kev, sel_registerName("setSignaledValue:"), v);
+}
 static void sig_apply(Sig *s) {
 	while (s) {
 		Sig *n = s->next;
@@ -187,7 +196,9 @@ static void sig_apply(Sig *s) {
 			NotifyFn fn = NULL; void *ctx = NULL;
 			if (s->ev->fn && s->ev->value >= s->ev->notify_at) { fn = s->ev->fn; ctx = s->ev->ctx; s->ev->fn = NULL; }
 			pthread_cond_broadcast(&s->ev->cv);
+			uint64_t kv = s->ev->value;
 			pthread_mutex_unlock(&s->ev->m);
+			kev_set(s->ev, kv);
 			if (fn) fn(ctx, s->value);
 		}
 		free(s); s = n;
@@ -257,7 +268,8 @@ static Dev *open_device(void) {
 	return &g_dev;
 }
 EXPORT Dev *xm2v_device_open(const char *a, const char *b, const char *c) { (void)a; (void)b; (void)c; return open_device(); }
-EXPORT Dev *xm2v_device_open_direct(const char *a, void *f, const char *b, const char *c) { (void)a; (void)f; (void)b; (void)c; return open_device(); }
+static void add_device_methods(void);
+EXPORT Dev *xm2v_device_open_direct(const char *a, void *f, const char *b, const char *c) { (void)a; (void)f; (void)b; (void)c; add_device_methods(); return open_device(); }
 EXPORT void xm2v_device_release(Dev *d) { (void)d; }
 EXPORT size_t xm2v_device_name(const Dev *d, char *out, size_t size) {
 	(void)d; const char *n = "xnu-wasm host GPU (WebGPU)";
@@ -422,19 +434,35 @@ typedef struct Lib { uint32_t id; uint32_t n; char **names; uint32_t *types; } L
 typedef struct Fn { uint32_t id; uint32_t type; } Fn;
 EXPORT Lib *xm2v_library_new_with_data(Dev *dv, const void *bytes, size_t len) {
 	(void)dv;
-	uint8_t *data = arena_alloc(len, 256); if (!data) return NULL;
-	memcpy(data, bytes, len);
-	uint64_t cap = 65536; uint8_t *reply = arena_alloc(cap, 256); if (!reply) { arena_free(data, len); return NULL; }
-	memset(reply, 0, 8);
 	Lib *l = calloc(1, sizeof *l); l->id = new_id();
-	Vec v = {0}; CMD(&v, M2W_LIBRARY_NEW, l->id, h_of(data), len, h_of(reply), cap);
+	uint8_t *data = NULL;
+	uint64_t dataH = 0;
+	if (len <= (8u << 20)) {
+		data = arena_alloc(len, 256); if (!data) { free(l); return NULL; }
+		memcpy(data, bytes, len); dataH = h_of(data);
+	} else {
+		/* bigger than a share of the arena: in 8 MiB pieces the host puts together (dataH 0 = those) */
+		size_t piece = 8u << 20;
+		uint8_t *st = arena_alloc(piece, 256); if (!st) { free(l); return NULL; }
+		for (size_t off = 0; off < len; off += piece) {
+			size_t n = len - off < piece ? len - off : piece;
+			memcpy(st, (const uint8_t *)bytes + off, n);
+			Vec v = {0}; CMD(&v, M2W_LIBRARY_DATA, l->id, off, len, h_of(st), n);
+			bool ok = roundtrip(&v); free(v.p);
+			if (!ok) { arena_free(st, piece); free(l); err("metallib upload failed"); return NULL; }
+		}
+		arena_free(st, piece);
+	}
+	uint64_t cap = 65536; uint8_t *reply = arena_alloc(cap, 256); if (!reply) { if (data) arena_free(data, len); free(l); return NULL; }
+	memset(reply, 0, 8);
+	Vec v = {0}; CMD(&v, M2W_LIBRARY_NEW, l->id, dataH, len, h_of(reply), cap);
 	bool ok = roundtrip(&v); free(v.p);
 	/* reply: u32 status (0 ok), u32 count, then count x {u32 type, u32 name length, name, padded to 4}, or a message */
 	uint32_t status, count;
 	memcpy(&status, reply, 4); memcpy(&count, reply + 4, 4);
 	if (!ok || status) {
 		err("host could not read the metallib: %s", ok ? (char *)reply + 8 : "no reply");
-		arena_free(reply, cap); arena_free(data, len); free(l); return NULL;
+		arena_free(reply, cap); if (data) arena_free(data, len); free(l); return NULL;
 	}
 	l->n = count; l->names = calloc(count, sizeof(char *)); l->types = calloc(count, 4);
 	uint8_t *p = reply + 8;
@@ -443,7 +471,7 @@ EXPORT Lib *xm2v_library_new_with_data(Dev *dv, const void *bytes, size_t len) {
 		l->types[i] = ty; l->names[i] = strndup((char *)p + 8, nl);
 		p += 8 + ((nl + 3) & ~3u);
 	}
-	arena_free(reply, cap); arena_free(data, len);
+	arena_free(reply, cap); if (data) arena_free(data, len);
 	return l;
 }
 EXPORT void xm2v_library_release(Lib *l) {
@@ -460,7 +488,9 @@ EXPORT size_t xm2v_library_function_name_at(const Lib *l, size_t i, char *out, s
 }
 EXPORT size_t xm2v_library_extern_function_count(const Lib *l) { (void)l; return 0; }
 EXPORT size_t xm2v_library_extern_function_name_at(const Lib *l, size_t i, char *o, size_t s) { (void)l; (void)i; (void)o; (void)s; return 0; }
-static Fn *fn_make(Lib *l, const char *name) {
+static Fn *fn_make_c(Lib *l, const char *name, const Constant *c, uint32_t nc);
+static Fn *fn_make(Lib *l, const char *name) { return fn_make_c(l, name, NULL, 0); }
+static Fn *fn_make_c(Lib *l, const char *name, const Constant *c, uint32_t nc) {
 	if (!l || !name) return NULL;
 	uint32_t ty = 0; bool found = false;
 	for (uint32_t i = 0; i < l->n; i++) if (!strcmp(l->names[i], name)) { ty = l->types[i]; found = true; break; }
@@ -468,6 +498,13 @@ static Fn *fn_make(Lib *l, const char *name) {
 	Fn *f = calloc(1, sizeof *f); f->id = new_id(); f->type = ty;
 	pthread_mutex_lock(&g_pre_lock);
 	size_t at = cmd_begin(&g_pre, M2W_FUNCTION_NEW); put(&g_pre, f->id); put(&g_pre, l->id); putbytes(&g_pre, name, strlen(name));
+	/* function constants (MTLFunctionConstantValues): count, then {index, MTLDataType, name, value bytes} each */
+	put(&g_pre, nc);
+	for (uint32_t i = 0; i < nc; i++) {
+		put(&g_pre, c[i].index); put(&g_pre, c[i].data_type);
+		putbytes(&g_pre, c[i].name ? c[i].name : "", c[i].name ? strlen(c[i].name) : 0);
+		putbytes(&g_pre, c[i].bytes, c[i].bytes ? c[i].length : 0);
+	}
 	cmd_end(&g_pre, at);
 	pthread_mutex_unlock(&g_pre_lock);
 	return f;
@@ -475,8 +512,7 @@ static Fn *fn_make(Lib *l, const char *name) {
 EXPORT Fn *xm2v_library_new_function(Lib *l, const char *name) { return fn_make(l, name); }
 EXPORT Fn *xm2v_library_new_extern_function(Lib *l, const char *name) { return fn_make(l, name); }
 EXPORT Fn *xm2v_library_new_function_specialized(Lib *l, const char *name, const Constant *c, uint32_t n) {
-	if (n && tracing()) fprintf(stderr, "m2w: %s: %u function constants not passed yet (zero)\n", name, n);
-	(void)c; return fn_make(l, name);
+	return fn_make_c(l, name, c, n);
 }
 EXPORT Fn *xm2v_library_new_function_specialized_zero_rest(Lib *l, const char *name, const Constant *c, uint32_t n) { return xm2v_library_new_function_specialized(l, name, c, n); }
 EXPORT Fn *xm2v_library_new_function_with_descriptor(Lib *l, const char *name, const char *sn, const Constant *c, uint32_t n, uint64_t o) {
@@ -565,7 +601,7 @@ EXPORT void xm2v_depth_stencil_release(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o
 
 /* ---- queues, command buffers ---- */
 typedef struct CB { Vec v; uint64_t seq; uint32_t status; Sig *sigs; } CB;
-EXPORT Obj *xm2v_queue_new(Dev *d) { (void)d; return calloc(1, sizeof(Obj)); }
+EXPORT Obj *xm2v_queue_new(Dev *d) { (void)d; add_device_methods(); /* the device class exists by now */ return calloc(1, sizeof(Obj)); }
 EXPORT void xm2v_queue_release(Obj *q) { free(q); }
 EXPORT CB *xm2v_command_buffer_new(Obj *q) { (void)q; CB *c = calloc(1, sizeof *c); c->status = 0; return c; }
 EXPORT void xm2v_command_buffer_release(CB *c) { if (c) { free(c->v.p); free(c); } }
@@ -612,16 +648,73 @@ EXPORT struct SharedEv *xm2v_shared_event_new(Dev *d) {
 }
 EXPORT struct SharedEv *xm2v_shared_event_new_with_handle(Dev *d, const void *h) { (void)h; return xm2v_shared_event_new(d); }
 EXPORT void xm2v_shared_event_release(struct SharedEv *e) { (void)e; /* signals in flight may still name it */ }
-EXPORT uint64_t xm2v_shared_event_signaled_value(const struct SharedEv *e) { return e ? e->value : 0; }
+EXPORT uint64_t xm2v_shared_event_signaled_value(const struct SharedEv *e) {
+	if (e && e->kev) return ((uint64_t (*)(id, SEL))objc_msgSend)(e->kev, sel_registerName("signaledValue"));
+	return e ? e->value : 0;
+}
 EXPORT void xm2v_shared_event_set_signaled_value(const struct SharedEv *e, uint64_t v) {
 	if (!e) return;
 	struct SharedEv *m = (struct SharedEv *)e;
 	pthread_mutex_lock(&m->m); m->value = v; pthread_cond_broadcast(&m->cv); pthread_mutex_unlock(&m->m);
+	kev_set(m, v);
 }
 EXPORT bool xm2v_shared_event_wait_until(const struct SharedEv *e, uint64_t v, uint64_t timeout_ms) {
 	if (!e) return false;
+	if (e->kev) {   /* other processes may signal it: the kernel's wait */
+		reap();
+		return ((BOOL (*)(id, SEL, uint64_t, uint64_t))objc_msgSend)(e->kev, sel_registerName("waitUntilSignaledValue:timeoutMS:"), v,
+		    timeout_ms ? timeout_ms : ~0ull >> 1) ? true : false;
+	}
 	for (uint64_t ms = 0; e->value < v; ms++) { if (timeout_ms && ms > timeout_ms) return false; reap(); usleep(1000); }
 	return true;
+}
+
+/*
+ * -[MTLDevice newSharedEventWithMachPort:] (CompositorMetal::SubmitSharedEvent: WindowServer signals the IOSurface
+ * shared event of a display swap from its command buffer). XnuCpuMetal's device class lacks it: added here, an
+ * XnuCpuMetal shared event (its own class, so its encodeSignalEvent: takes it) over a SharedEv tied to the kernel's.
+ */
+static id m2w_new_shared_event_with_port(id self, SEL cmd, uint32_t port) {
+	(void)self; (void)cmd;
+	Class kc = objc_getClass("IOSurfaceSharedEvent"), xc = objc_getClass("XcmSharedEvent");
+	if (!kc || !xc || !port) return nil;
+	id kev = ((id (*)(id, SEL))objc_msgSend)((id)kc, sel_registerName("alloc"));
+	kev = ((id (*)(id, SEL, uint32_t))objc_msgSend)(kev, sel_registerName("initWithMachPort:"), port);
+	if (!kev) return nil;
+	struct SharedEv *e = xm2v_shared_event_new(NULL);
+	e->kev = kev;
+	e->value = ((uint64_t (*)(id, SEL))objc_msgSend)(kev, sel_registerName("signaledValue"));
+	id x = ((id (*)(id, SEL))objc_msgSend)((id)xc, sel_registerName("alloc"));
+	return ((id (*)(id, SEL, void *))objc_msgSend)(x, sel_registerName("initWithHandle:"), e);
+}
+/* -[XcmSharedEvent eventPort]: CoreAnimation takes a device's shared events for IOSurfaceSharedEvents (on Apple's
+ * GPUs they are both); one gets a kernel event at its first use as such, which its value follows from then on */
+static uint32_t m2w_shared_event_port(id self, SEL cmd) {
+	(void)cmd;
+	Ivar iv = class_getInstanceVariable(object_getClass(self), "_handle");
+	struct SharedEv *e = iv ? *(struct SharedEv **)((char *)self + ivar_getOffset(iv)) : NULL;
+	if (!e) return 0;
+	pthread_mutex_lock(&e->m);
+	if (!e->kev) {
+		Class kc = objc_getClass("IOSurfaceSharedEvent");
+		id kev = kc ? ((id (*)(id, SEL))objc_msgSend)((id)kc, sel_registerName("alloc")) : nil;
+		kev = kev ? ((id (*)(id, SEL, uint64_t))objc_msgSend)(kev, sel_registerName("initWithOptions:"), 0) : nil;
+		if (kev) { e->kev = kev; ((void (*)(id, SEL, uint64_t))objc_msgSend)(kev, sel_registerName("setSignaledValue:"), e->value); }
+	}
+	id kev = e->kev;
+	pthread_mutex_unlock(&e->m);
+	return kev ? ((uint32_t (*)(id, SEL))objc_msgSend)(kev, sel_registerName("eventPort")) : 0;
+}
+static void add_device_methods(void) {
+	static bool done;
+	if (done) return;
+	dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface", RTLD_NOW);
+	Class dc = objc_getClass("XcmBackendDevice");
+	if (!dc) return;
+	class_addMethod(dc, sel_registerName("newSharedEventWithMachPort:"), (IMP)m2w_new_shared_event_with_port, "@20@0:8I16");
+	Class sc = objc_getClass("XcmSharedEvent");
+	if (sc) class_addMethod(sc, sel_registerName("eventPort"), (IMP)m2w_shared_event_port, "I16@0:8");
+	done = true;
 }
 EXPORT bool xm2v_shared_event_notify(const struct SharedEv *e, uint64_t v, NotifyFn fn, void *ctx) {
 	if (!e) return false;

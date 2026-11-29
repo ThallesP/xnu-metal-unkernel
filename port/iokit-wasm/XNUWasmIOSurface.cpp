@@ -15,8 +15,8 @@
  * 0xc68-byte "lock result", which it copies to its client object at +0x70;
  * the offsets below are those of the IOSurfaceClientGet* accessors.
  *
- * Not here yet: shared events (Metal/IOMFB fences: answered, never fire),
- * purgeability, tiling/compression, surface notifications, memory pools.
+ * Shared events (Metal/IOMFB fences, listeners) below.
+ * Not here yet: purgeability, tiling/compression, surface notifications, memory pools.
  *
  * The display (XNUWasmDisplay.cpp) finds a swap's pixels with
  * xnu_wasm_surface_pixels().
@@ -31,6 +31,7 @@
 #include <libkern/c++/OSSharedPtr.h>
 #include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
+#include <kern/clock.h>
 
 extern "C" void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 
@@ -109,6 +110,154 @@ public:
 	void free() APPLE_KEXT_OVERRIDE;
 };
 OSDefineMetaClassAndStructors(XNUWasmSurface, OSObject);
+
+/*
+ * IOSurfaceSharedEvent (IOSurface.framework, macOS 26.6): a u64 value in a
+ * page every task that has the event maps read-only (-signaledValue reads it
+ * directly), named by a Mach port. Selector 0x24 creates one (options ->
+ * port name, value address), 0x26 looks one up by port (-> port, value
+ * address, trace id, options); trap 6 waits (port, value, timeout ms; 0 =
+ * signaled), trap 7 signals (port, value). Metal command buffers signal them
+ * (encodeSignalEvent: on a device's newSharedEventWithMachPort:), the display
+ * waits on and signals them in swaps (IOMFB swap fences, XNUWasmDisplay.cpp).
+ */
+class XNUWasmSharedEvent : public OSObject
+{
+	OSDeclareDefaultStructors(XNUWasmSharedEvent);
+public:
+	IOBufferMemoryDescriptor *page;
+	uint64_t options, traceID;
+	struct Notify *notifies;     /* listeners waiting for a value (0x27), under gEventLock */
+	volatile uint64_t *valuep() { return (volatile uint64_t *)page->getBytesNoCopy(); }
+	bool init() APPLE_KEXT_OVERRIDE { return OSObject::init(); }
+	void free() APPLE_KEXT_OVERRIDE;
+};
+OSDefineMetaClassAndStructors(XNUWasmSharedEvent, OSObject);
+/* a listener's request (IOSurfaceSharedEventNotifyEventListener): at `value`, an async result {block, event, value}
+ * to the listener's notification port (registered with 0x28) */
+struct Notify {
+	struct Notify *next;
+	uint64_t value;
+	OSAsyncReference64 ref;
+	uint32_t refCount;
+	io_user_reference_t args[3];
+};
+void
+XNUWasmSharedEvent::free()
+{
+	while (notifies) {
+		Notify *n = notifies;
+		notifies = n->next;
+		IODelete(n, Notify, 1);
+	}
+	OSSafeReleaseNULL(page);
+	OSObject::free();
+}
+static uint64_t gEventTraceIDs;
+
+static XNUWasmSharedEvent *
+shared_event_from_port(task_t task, mach_port_name_t name)
+{
+	OSObject *o = NULL;
+	if (!name || IOUserClient::copyObjectForPortNameInTask(task, name, &o) != kIOReturnSuccess) {
+		return NULL;
+	}
+	XNUWasmSharedEvent *e = OSDynamicCast(XNUWasmSharedEvent, o);
+	if (e == NULL) {
+		OSSafeReleaseNULL(o);
+	}
+	return e;
+}
+
+static IOLock *gEventLock;      /* waiters sleep on their event under it */
+/* IOUserClient::sendAsyncResult64 is protected: reached through a subclass that is never instantiated */
+struct AsyncSender : public IOUserClient {
+	static IOReturn send(OSAsyncReference64 ref, io_user_reference_t *args, uint32_t n)
+	{
+		return sendAsyncResult64(ref, kIOReturnSuccess, args, n);
+	}
+};
+static void
+notify_send(Notify *n, uint64_t value)
+{
+	n->args[2] = value;
+	AsyncSender::send(n->ref, n->args, 3);
+	IODelete(n, Notify, 1);
+}
+static void
+shared_event_signal(XNUWasmSharedEvent *e, uint64_t value)
+{
+	Notify *due = NULL;
+	IOLockLock(gEventLock);
+	*e->valuep() = value;
+	for (Notify **pp = &e->notifies; *pp;) {
+		Notify *n = *pp;
+		if (n->value <= value) {
+			*pp = n->next;
+			n->next = due;
+			due = n;
+		} else {
+			pp = &n->next;
+		}
+	}
+	IOLockWakeup(gEventLock, (event_t)e, false);
+	IOLockUnlock(gEventLock);
+	while (due) {
+		Notify *n = due;
+		due = n->next;
+		notify_send(n, value);
+	}
+}
+
+/* wait until the event's value is at least `value`: 0, or kIOReturnTimeout after timeoutMS (0: no limit) */
+static IOReturn
+shared_event_wait(XNUWasmSharedEvent *e, uint64_t value, uint64_t timeoutMS)
+{
+	uint64_t deadline = 0;
+	if (timeoutMS) {
+		clock_interval_to_deadline((uint32_t)(timeoutMS > 0xffffffffull ? 0xffffffffu : timeoutMS), kMillisecondScale, &deadline);
+	}
+	IOReturn r = kIOReturnSuccess;
+	IOLockLock(gEventLock);
+	while (*e->valuep() < value) {
+		int w = deadline ? IOLockSleepDeadline(gEventLock, (event_t)e, deadline, THREAD_ABORTSAFE)
+		    : IOLockSleep(gEventLock, (event_t)e, THREAD_ABORTSAFE);
+		if (w == THREAD_TIMED_OUT) {
+			r = *e->valuep() >= value ? kIOReturnSuccess : kIOReturnTimeout;
+			break;
+		}
+		if (w == THREAD_INTERRUPTED) {
+			r = kIOReturnAborted;
+			break;
+		}
+	}
+	IOLockUnlock(gEventLock);
+	return r;
+}
+
+/* the display's swap fences (XNUWasmDisplay.cpp): port names in `task` */
+extern "C" bool
+xnu_wasm_shared_event_wait(task_t task, uint32_t port, uint64_t value, uint32_t timeoutMS)
+{
+	XNUWasmSharedEvent *e = shared_event_from_port(task, port);
+	if (e == NULL) {
+		return false;
+	}
+	IOReturn r = shared_event_wait(e, value, timeoutMS);
+	e->release();
+	return r == kIOReturnSuccess;
+}
+extern "C" bool
+xnu_wasm_shared_event_signal(task_t task, uint32_t port, uint64_t value)
+{
+	XNUWasmSharedEvent *e = shared_event_from_port(task, port);
+	if (e == NULL) {
+		return false;
+	}
+	shared_event_signal(e, value);
+	e->release();
+	return true;
+}
 
 void
 XNUWasmSurface::free()
@@ -310,6 +459,9 @@ public:
 	task_t task;
 	SurfaceRef *refs;
 	uint32_t nrefs, caprefs;
+	OSArray *eventMaps;          /* shared events' value pages mapped into the task */
+	struct Listener { uint64_t refcon; OSAsyncReference64 ref; uint32_t refCount; } listeners[16];   /* 0x28 */
+	uint32_t nlisteners;
 
 	bool initWithTask(task_t owningTask, void *securityID, UInt32 type) APPLE_KEXT_OVERRIDE;
 	IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
@@ -331,6 +483,9 @@ public:
 	IOReturn trapUnlock(void *, void *, void *, void *, void *, void *);
 	IOReturn trapRelease(void *, void *, void *, void *, void *, void *);
 	IOReturn trapSuccess(void *, void *, void *, void *, void *, void *);
+	IOReturn trapEventWait(void *, void *, void *, void *, void *, void *);
+	IOReturn trapEventSignal(void *, void *, void *, void *, void *, void *);
+	mach_vm_address_t mapEvent(XNUWasmSharedEvent *e);
 };
 OSDefineMetaClassAndStructors(IOSurfaceRootUserClient, IOUserClient);
 
@@ -448,9 +603,28 @@ IOSurfaceRootUserClient::clientClose(void)
 	return kIOReturnSuccess;
 }
 
+mach_vm_address_t
+IOSurfaceRootUserClient::mapEvent(XNUWasmSharedEvent *e)
+{
+	IOMemoryMap *m = e->page->createMappingInTask(task, 0, kIOMapAnywhere | kIOMapReadOnly);
+	if (m == NULL) {
+		return 0;
+	}
+	if (eventMaps == NULL) {
+		eventMaps = OSArray::withCapacity(16);
+	}
+	if (eventMaps) {
+		eventMaps->setObject(m);
+	}
+	mach_vm_address_t a = m->getAddress();
+	m->release();
+	return a;
+}
+
 void
 IOSurfaceRootUserClient::free()
 {
+	OSSafeReleaseNULL(eventMaps);
 	if (refs) {
 		IODelete(refs, SurfaceRef, caprefs);
 	}
@@ -585,6 +759,115 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		return ret;
 	}
+	case 0x24: {                 /* shared event create: options -> port name, value address */
+		XNUWasmSharedEvent *e = OSTypeAlloc(XNUWasmSharedEvent);
+		if (e == NULL || !e->init()) {
+			OSSafeReleaseNULL(e);
+			return kIOReturnNoMemory;
+		}
+		e->page = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut | kIOMemoryKernelUserShared,
+		    page_size, page_size);
+		if (e->page == NULL) {
+			e->release();
+			return kIOReturnNoMemory;
+		}
+		bzero(e->page->getBytesNoCopy(), page_size);
+		e->options = nin ? in[0] : 0;
+		e->traceID = ++gEventTraceIDs;
+		mach_port_name_t name = 0;
+		IOReturn ret = copyPortNameForObjectInTask(task, e, &name);
+		mach_vm_address_t va = ret ? 0 : mapEvent(e);
+		e->release();            /* the port keeps it */
+		if (ret || !va) {
+			return ret ? ret : kIOReturnNoMemory;
+		}
+		STRACE("IOSurface: shared event %llu: port 0x%x, value at 0x%llx\n", e->traceID, name, va);
+		if (a->scalarOutputCount >= 2) {
+			a->scalarOutput[0] = name;
+			a->scalarOutput[1] = va;
+			a->scalarOutputCount = 2;
+		}
+		return kIOReturnSuccess;
+	}
+	case 0x28: {                 /* add an event listener (async): its notification port and refcon (the listener) */
+		if (!a->asyncWakePort || a->asyncReferenceCount < kIOAsyncCalloutRefconIndex + 1) {
+			return kIOReturnBadArgument;
+		}
+		uint64_t refcon = a->asyncReference[kIOAsyncCalloutRefconIndex];
+		uint32_t i = 0;
+		while (i < nlisteners && listeners[i].refcon != refcon) {
+			i++;
+		}
+		if (i == nlisteners) {
+			if (nlisteners == sizeof(listeners) / sizeof(listeners[0])) {
+				i = 0;   /* full: reuse the oldest */
+			} else {
+				nlisteners++;
+			}
+		}
+		listeners[i].refcon = refcon;
+		listeners[i].refCount = a->asyncReferenceCount < kOSAsyncRef64Count ? a->asyncReferenceCount : kOSAsyncRef64Count;
+		bzero(listeners[i].ref, sizeof(listeners[i].ref));
+		bcopy(a->asyncReference, listeners[i].ref, listeners[i].refCount * sizeof(io_user_reference_t));
+		return kIOReturnSuccess;
+	}
+	case 0x27: {                 /* notify a listener: event port, listener, event object, block, value */
+		if (nin < 5) {
+			return kIOReturnBadArgument;
+		}
+		uint32_t i = 0;
+		while (i < nlisteners && listeners[i].refcon != in[1]) {
+			i++;
+		}
+		XNUWasmSharedEvent *e = i < nlisteners ? shared_event_from_port(task, (mach_port_name_t)in[0]) : NULL;
+		if (e == NULL) {
+			return kIOReturnNotFound;
+		}
+		Notify *n = IONew(Notify, 1);
+		if (n == NULL) {
+			e->release();
+			return kIOReturnNoMemory;
+		}
+		bzero(n, sizeof(*n));
+		bcopy(listeners[i].ref, n->ref, sizeof(n->ref));
+		n->refCount = listeners[i].refCount;
+		n->value = in[4];
+		n->args[0] = in[3];      /* the block */
+		n->args[1] = in[2];      /* the event object */
+		IOLockLock(gEventLock);
+		uint64_t now = *e->valuep();
+		if (now < n->value) {
+			n->next = e->notifies;
+			e->notifies = n;
+			n = NULL;
+		}
+		IOLockUnlock(gEventLock);
+		if (n) {
+			notify_send(n, now);
+		}
+		e->release();
+		return kIOReturnSuccess;
+	}
+	case 0x26: {                 /* shared event lookup: port -> port, value address, trace id, options */
+		XNUWasmSharedEvent *e = nin ? shared_event_from_port(task, (mach_port_name_t)in[0]) : NULL;
+		if (e == NULL) {
+			return kIOReturnNotFound;
+		}
+		mach_vm_address_t va = mapEvent(e);
+		uint64_t tid = e->traceID, opts = e->options;
+		e->release();
+		if (!va) {
+			return kIOReturnNoMemory;
+		}
+		if (a->scalarOutputCount >= 4) {
+			a->scalarOutput[0] = in[0];
+			a->scalarOutput[1] = va;
+			a->scalarOutput[2] = tid;
+			a->scalarOutput[3] = opts;
+			a->scalarOutputCount = 4;
+		}
+		return kIOReturnSuccess;
+	}
 	case 0x9: {                  /* set value: {u32 id, ...} then a serialized array of one dictionary at +0xc */
 		OSData *d = struct_in(a);
 		if (d == NULL || d->getLength() < 0xc) {
@@ -665,7 +948,34 @@ static IOExternalTrap gSurfaceTraps[] = {
 	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapUnlock },     /* 3 */
 	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapRelease },    /* 4 */
 	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapRelease },    /* 5 */
+	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapEventWait },  /* 6 */
+	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapEventSignal }, /* 7 */
 };
+
+/* shared events: wait (port, value, timeout ms), signal (port, value) */
+IOReturn
+IOSurfaceRootUserClient::trapEventWait(void *port, void *value, void *timeoutMS, void *, void *, void *)
+{
+	XNUWasmSharedEvent *e = shared_event_from_port(task, (mach_port_name_t)(uintptr_t)port);
+	if (e == NULL) {
+		return kIOReturnNotFound;
+	}
+	IOReturn r = shared_event_wait(e, (uint64_t)(uintptr_t)value, (uint64_t)(uintptr_t)timeoutMS);
+	e->release();
+	return r;
+}
+
+IOReturn
+IOSurfaceRootUserClient::trapEventSignal(void *port, void *value, void *, void *, void *, void *)
+{
+	XNUWasmSharedEvent *e = shared_event_from_port(task, (mach_port_name_t)(uintptr_t)port);
+	if (e == NULL) {
+		return kIOReturnNotFound;
+	}
+	shared_event_signal(e, (uint64_t)(uintptr_t)value);
+	e->release();
+	return kIOReturnSuccess;
+}
 
 IOExternalTrap *
 IOSurfaceRootUserClient::getTargetAndTrapForIndex(IOService **targetP, UInt32 index)
@@ -767,6 +1077,7 @@ xnu_wasm_iosurface_publish(IOService *parent)
 		gSurfaceTrace = (int)trace;
 	}
 	gSurfaceLock = IOLockAlloc();
+	gEventLock = IOLockAlloc();
 	IOSurfaceRoot *root = OSTypeAlloc(IOSurfaceRoot);
 	if (root == NULL || !root->init() || !root->attach(parent)) {
 		panic("xnu-wasm: cannot create IOSurfaceRoot");

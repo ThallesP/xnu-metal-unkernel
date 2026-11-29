@@ -20,7 +20,7 @@
 
 const OP = {
   BUFFER_NEW: 1, OBJECT_FREE: 2, TEXTURE_NEW: 3, TEXTURE_VIEW: 5, TEXTURE_WRITE: 6, TEXTURE_READ: 7, SAMPLER_NEW: 8,
-  LIBRARY_NEW: 9, FUNCTION_NEW: 10, COMPUTE_PIPELINE_NEW: 11, RENDER_PIPELINE_NEW: 12, DEPTH_STENCIL_NEW: 13,
+  LIBRARY_NEW: 9, FUNCTION_NEW: 10, COMPUTE_PIPELINE_NEW: 11, RENDER_PIPELINE_NEW: 12, DEPTH_STENCIL_NEW: 13, LIBRARY_DATA: 14,
   RENDER_BEGIN: 20, SET_RENDER_PIPELINE: 21, SET_BUFFER: 22, SET_BYTES: 23, SET_TEXTURE: 24, SET_SAMPLER: 25,
   SET_VIEWPORT: 26, SET_SCISSOR: 27, DRAW: 28, DRAW_INDEXED: 29, RENDER_END: 30, SET_CULL: 31, SET_WINDING: 32,
   SET_DEPTH_STENCIL: 33, SET_BLEND_COLOR: 34,
@@ -262,13 +262,24 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
               lod_max: lodMax } });
           break;
         }
+        case OP.LIBRARY_DATA: {   // a piece of a big metallib (LIBRARY_NEW with src 0 takes them)
+          const id = gi(), off = gi(), total = gi(), src = gi(), n = gi();
+          st.pieces ??= new Map();
+          let b = st.pieces.get(id);
+          if (!b || b.length !== total) { b = new Uint8Array(total); st.pieces.set(id, b); }
+          b.set(u8().subarray(src, src + n), off);
+          break;
+        }
         case OP.LIBRARY_NEW: {
           const id = gi(), src = gi(), n = gi(), reply = gi(), cap = gi();
-          const bytes = u8().slice(src, src + n);
+          const bytes = src ? u8().slice(src, src + n) : st.pieces?.get(id);
+          st.pieces?.delete(id);
+          if (!bytes) throw new Error(`library ${id}: no data`);
           if (!aw) throw new Error('no shader translator on this host (gpu/metal2webgpu/airwgsl-js)');
           const r = awCall('m2w_metallib', bytes);
           const out = new DataView(memory(), reply, cap), m = u8();
           if (!r.ok) {
+            log(`[gpu] metallib (${n} bytes) refused: ${String(r.error).slice(0, 300)}`);
             out.setUint32(0, 1, true);
             const e = new TextEncoder().encode(String(r.error).slice(0, cap - 16)); m.set(e, reply + 8); m[reply + 8 + e.length] = 0;
           } else {
@@ -289,7 +300,16 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           const id = gi(), lib = obj(gi(), 'library'), name = new TextDecoder().decode(gs());
           const f = lib.fns.get(name);
           if (!f) throw new Error(`no function ${name}`);
-          O.set(id, { kind: 'function', lib, name, f });
+          // function constants (MTLFunctionConstantValues) for AirWgsl's entry point
+          const constants = [];
+          if (q < p + clen) {
+            const nc = gi();
+            for (let i = 0; i < nc; i++) {
+              const index = gi(), data_type = gi(), cname = new TextDecoder().decode(gs()), value = [...gs()];
+              constants.push({ index, data_type, value, ...(cname ? { name: cname } : {}) });
+            }
+          }
+          O.set(id, { kind: 'function', lib, name, f, constants });
           break;
         }
         case OP.COMPUTE_PIPELINE_NEW: {
@@ -542,7 +562,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const parts = fns.map((f) => f.lib.bytes.subarray(f.f.off, f.f.off + f.f.len));
     const blob = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
     let at = 0;
-    const mods = fns.map((f, i) => { const m = { off: at, len: parts[i].length, function: f.name, function_type: f.f.type }; blob.set(parts[i], at); at += parts[i].length; return m; });
+    const mods = fns.map((f, i) => { const m = { off: at, len: parts[i].length, function: f.name, function_type: f.f.type, constants: f.constants ?? [] }; blob.set(parts[i], at); at += parts[i].length; return m; });
     return { blob, mods };
   }
   function compile(req, blob) {

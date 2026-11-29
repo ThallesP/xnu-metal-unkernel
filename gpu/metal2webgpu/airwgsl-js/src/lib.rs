@@ -149,7 +149,16 @@ fn request(j: &Value, blob: &[u8]) -> Result<(Vec<AirModule>, PipelineDesc), Str
         let entry = m.get("function").and_then(Value::as_str).map(|f| EntryPoint {
             function: f.to_string(),
             function_type: u(m, "function_type", 3),
-            constants: Vec::new(),
+            // MTLFunctionConstantValues the guest set: {index, data_type, value: [bytes], name?}
+            constants: arr(m, "constants")
+                .iter()
+                .map(|c| FunctionConstant {
+                    index: u(c, "index", 0),
+                    name: c.get("name").and_then(Value::as_str).map(str::to_string),
+                    data_type: u(c, "data_type", 0),
+                    value: arr(c, "value").iter().map(|b| b.as_u64().unwrap_or(0) as u8).collect(),
+                })
+                .collect(),
         });
         let mut hash = [0u8; 32];
         hash[..8].copy_from_slice(&(off as u64).to_le_bytes());

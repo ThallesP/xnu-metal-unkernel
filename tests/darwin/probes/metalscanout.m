@@ -23,6 +23,15 @@
 #include <dlfcn.h>
 #include <mach/mach_time.h>
 
+@interface NSObject (SharedEvents)
+- (id)initWithOptions:(uint64_t)o;
+- (BOOL)waitUntilSignaledValue:(uint64_t)v timeoutMS:(uint64_t)ms;
+- (uint64_t)signaledValue;
+- (id<MTLSharedEvent>)newSharedEventWithMachPort:(uint32_t)port;
+- (id)initWithDispatchQueue:(dispatch_queue_t)q;
+- (void)notifyListener:(id)l atValue:(uint64_t)v block:(void (^)(id, uint64_t))b;
+@end
+
 static double now_ms(void) {
 	static mach_timebase_info_data_t tb;
 	if (!tb.denom) mach_timebase_info(&tb);
@@ -174,6 +183,37 @@ int main(int argc, char **argv) {
 		IOSurfaceUnlock(last, 0, NULL);
 		begin(fb, &token); setl(fb, 0, last, all, all, 0); end(fb);
 		printf("metalscanout: expect 928 608 00ff00\n");
+		/* fences as WindowServer uses them (CompositorMetal::SubmitSharedEvent, IOMFB swap events): an IOSurface
+		 * shared event signaled by a command buffer through newSharedEventWithMachPort:, waited on by a swap,
+		 * which signals a second one when the frame is shown */
+		{
+			Class K = NSClassFromString(@"IOSurfaceSharedEvent");
+			id gpuDone = [[K alloc] initWithOptions:0], shown = [[K alloc] initWithOptions:0];
+			uint32_t port = (uint32_t)[[gpuDone valueForKey:@"eventPort"] unsignedIntValue];
+			id<MTLSharedEvent> me = [dev respondsToSelector:@selector(newSharedEventWithMachPort:)]
+			    ? [(id)dev newSharedEventWithMachPort:port] : nil;
+			id<MTLCommandBuffer> cb = [q commandBuffer];
+			if (me) [cb encodeSignalEvent:me value:5];
+			[cb commit];
+			BOOL sig = [gpuDone waitUntilSignaledValue:5 timeoutMS:2000];
+			typedef int (*fn_ev)(void *, int, id, uint64_t);
+			fn_ev setWait = (fn_ev)dlsym(lib, "IOMobileFramebufferSwapSetEventWait"), setSignal = (fn_ev)dlsym(lib, "IOMobileFramebufferSwapSetEventSignal");
+			/* a listener on the shown event (CA's way of waiting for a swap) */
+			id lis = [[NSClassFromString(@"IOSurfaceSharedEventListener") alloc] initWithDispatchQueue:dispatch_get_global_queue(0, 0)];
+			dispatch_semaphore_t heard = dispatch_semaphore_create(0);
+			__block uint64_t heardValue = 0;
+			[shown notifyListener:lis atValue:7 block:^(id ev, uint64_t v) { (void)ev; heardValue = v; dispatch_semaphore_signal(heard); }];
+			int tok = 0;
+			begin(fb, &tok); setl(fb, 0, last, all, all, 0);
+			int rw = setWait(fb, 0, gpuDone, 5), rs2 = setSignal(fb, 0, shown, 7);
+			end(fb);
+			BOOL shownSig = [shown waitUntilSignaledValue:7 timeoutMS:2000];
+			long lr = dispatch_semaphore_wait(heard, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+			printf("metalscanout: listener: %s (value %llu)\n", lr ? "timeout" : "called", (unsigned long long)heardValue);
+			printf("metalscanout: fences: port 0x%x, Metal event %s, gpu signal %s (value %llu), swap set %x %x, shown %s (value %llu)\n",
+			    port, me ? "yes" : "no", sig ? "ok" : "timeout", (unsigned long long)[gpuDone signaledValue], rw, rs2,
+			    shownSig ? "ok" : "timeout", (unsigned long long)[shown signaledValue]);
+		}
 		printf("metalscanout: expect 40 40 204080\n");
 		printf("metalscanout: expect %d %d ff8000\n", (px0 + px1) / 2, H / 2);
 		printf("metalscanout: expect %d %d 204080\n", px1 + 20 < W ? px1 + 20 : W - 1, H / 2);

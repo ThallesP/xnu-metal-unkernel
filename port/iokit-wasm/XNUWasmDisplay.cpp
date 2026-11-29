@@ -36,6 +36,8 @@
 
 extern "C" void xnu_wasm_accelerator_publish(IOService *parent);
 extern "C" void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
+extern "C" bool xnu_wasm_shared_event_wait(task_t task, uint32_t port, uint64_t value, uint32_t timeoutMS);
+extern "C" bool xnu_wasm_shared_event_signal(task_t task, uint32_t port, uint64_t value);
 extern "C" bool xnu_wasm_surface_pixels(uint32_t id, const void **base, uint32_t *width, uint32_t *height,
     uint32_t *bytesPerRow, uint32_t *pixelFormat);
 
@@ -563,8 +565,34 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		if (fb->swaps++ < 3) {
 			FTRACE("IOMFB: swap %u: layer 0 surface %u\n", id, surface);
 		}
+		/*
+		 * the swap's fences (IOSurfaceSharedEvent ports in this task, IOMobileFramebufferSwapSetEvent*): wait
+		 * events (4: +0x2a8 ports, +0x50 values) say the GPU has finished the layers; then the signal-on-glass
+		 * (+0x2b8, +0x70) and signal events (4: +0x2bc, +0x78) once the frame is shown (the scanout is done
+		 * with the previous surfaces at once here)
+		 */
+		bool fences = a->structureInputSize >= 0x2d0;
+		for (int i = 0; fences && i < 4; i++) {
+			uint32_t port = *(const uint32_t *)(rec + 0x2a8 + 4 * i);
+			if (port && !xnu_wasm_shared_event_wait(task, port, *(const uint64_t *)(rec + 0x50 + 8 * i), 1000)) {
+				FTRACE("IOMFB: swap %u: wait event %d (port 0x%x, value %llu) not signaled in 1 s\n", id, i, port,
+				    *(const uint64_t *)(rec + 0x50 + 8 * i));
+			}
+		}
 		if (surface) {
 			fb->present(surface);
+		}
+		if (fences) {
+			uint32_t port = *(const uint32_t *)(rec + 0x2b8);
+			if (port) {
+				xnu_wasm_shared_event_signal(task, port, *(const uint64_t *)(rec + 0x70));
+			}
+			for (int i = 0; i < 4; i++) {
+				port = *(const uint32_t *)(rec + 0x2bc + 4 * i);
+				if (port) {
+					xnu_wasm_shared_event_signal(task, port, *(const uint64_t *)(rec + 0x78 + 8 * i));
+				}
+			}
 		}
 		swapDone(id);
 		return kIOReturnSuccess;

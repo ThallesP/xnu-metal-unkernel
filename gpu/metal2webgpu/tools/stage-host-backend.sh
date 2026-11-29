@@ -15,7 +15,7 @@ trap 'rm -rf "$ST"; hdiutil detach "$MNT" -quiet 2>/dev/null || true' EXIT
 mkdir -p "$ST/XnuCpuMetal.bundle/Contents/Frameworks"
 cp -R "$DIST/Contents/Info.plist" "$DIST/Contents/MacOS" "$DIST/Contents/Resources" "$ST/XnuCpuMetal.bundle/Contents/" 2>/dev/null || true
 B="$ST/XnuCpuMetal.bundle"
-clang -arch arm64 -dynamiclib -O2 -install_name @rpath/libxnu_m2v.dylib -Wl,-fixup_chains -framework IOKit \
+clang -arch arm64 -dynamiclib -O2 -install_name @rpath/libxnu_m2v.dylib -Wl,-fixup_chains -framework IOKit -lobjc \
   -o "$B/Contents/Frameworks/libxnu_m2v.dylib" "$REPO/gpu/metal2webgpu/guest/m2w_guest.c"
 python3 "$REPO/tools/xnu-gpu/relabel-arm64e.py" "$B/Contents/MacOS/XnuCpuMetal" "$B/Contents/Frameworks/libxnu_m2v.dylib" "$@" >/dev/null
 for f in "$B/Contents/Frameworks/libxnu_m2v.dylib" "$B/Contents/MacOS/XnuCpuMetal" "$B" "$@"; do codesign -s - --force "$f" 2>/dev/null; done

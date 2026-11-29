@@ -42,6 +42,8 @@ check('display from the host GPU', out.includes('from the host GPU)'));
 check('frame 0 in the surface memory', out.includes('frame 0 in memory: ff204080 ffff8000'));
 const want = [...out.matchAll(/metalscanout: expect (\d+) (\d+) ([0-9a-f]{6})/g)].map((m) => [+m[1], +m[2], m[3]]);
 check('cpu read after the GPU', out.includes('cpu read after the GPU: ffff8000'));
+check('fences: GPU signal, swap wait and signal', /fences: port 0x[0-9a-f]+, Metal event yes, gpu signal ok \(value 5\), swap set 0 0, shown ok \(value 7\)/.test(out));
+check('shared event listener called', out.includes('metalscanout: listener: called (value 7)'));
 check('probe done', out.includes('metalscanout: done') && want.length === 6);
 if (fs.existsSync(png)) {
   const P = pixels(png);
