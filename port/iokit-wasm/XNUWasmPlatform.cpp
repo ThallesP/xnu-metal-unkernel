@@ -19,6 +19,7 @@
 #include <IOKit/IOInterruptController.h>
 #include <IOKit/IOPMGR.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOUserClient.h>
 #include <libkern/c++/OSSharedPtr.h>
 
 extern "C" void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
@@ -195,6 +196,47 @@ public:
 
 OSDefineMetaClassAndStructors(XNUWasmPlatform, IODTPlatformExpert);
 
+/* ---- network stack ----
+ * configd's InterfaceNamer waits for an IOKit service of class
+ * "IONetworkStack" (IONetworkingFamily, not in this kernel) and opens it to
+ * name interfaces (IOConnectSetCFProperties: register this IONetworkInterface
+ * with a unit). Until it has a connection it never reports the registry
+ * quiet, and configd's KernelEventMonitor, IPMonitor and IPConfiguration
+ * wait on that: no interface state, no DHCP, no DNS. en0 is a BSD interface
+ * already named (port/bsd-wasm/wasm_net.c) with no IOKit object to name, so
+ * the commands are accepted and nothing is done. */
+class IONetworkStack : public IOService
+{
+	OSDeclareDefaultStructors(IONetworkStack);
+public:
+	IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type, IOUserClient **handler) APPLE_KEXT_OVERRIDE;
+};
+OSDefineMetaClassAndStructors(IONetworkStack, IOService);
+
+class XNUWasmNetworkStackUserClient : public IOUserClient
+{
+	OSDeclareDefaultStructors(XNUWasmNetworkStackUserClient);
+public:
+	IOReturn setProperties(OSObject *properties) APPLE_KEXT_OVERRIDE { return kIOReturnSuccess; }
+	IOReturn clientClose(void) APPLE_KEXT_OVERRIDE { terminate(); return kIOReturnSuccess; }
+};
+OSDefineMetaClassAndStructors(XNUWasmNetworkStackUserClient, IOUserClient);
+
+IOReturn
+IONetworkStack::newUserClient(task_t owningTask, void *securityID, UInt32 type, IOUserClient **handler)
+{
+	XNUWasmNetworkStackUserClient *uc = new XNUWasmNetworkStackUserClient;
+	if (uc == NULL || !uc->initWithTask(owningTask, securityID, type) || !uc->attach(this) || !uc->start(this)) {
+		if (uc) {
+			uc->detach(this);
+			uc->release();
+		}
+		return kIOReturnNoMemory;
+	}
+	*handler = uc;
+	return kIOReturnSuccess;
+}
+
 template <class T>
 static T *
 make_child(IOService *parent)
@@ -214,6 +256,7 @@ XNUWasmPlatform::start(IOService *provider)
 		return false;
 	}
 	make_child<XNUWasmPMGR>(this);
+	make_child<IONetworkStack>(this);
 	gWasmInterrupts = make_child<XNUWasmInterrupts>(this);
 	XNUWasmInterrupts::name = OSSymbol::withCStringNoCopy("XNUWasmInterrupts");
 	registerInterruptController((OSSymbol *)XNUWasmInterrupts::name, gWasmInterrupts);

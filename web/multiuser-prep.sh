@@ -16,4 +16,7 @@ cat > /System/Library/LaunchDaemons/org.xnu-wasm.console.plist <<'PLIST'
 </dict>
 </plist>
 PLIST
+# configd's InterfaceNamer waits minutes for IONetworkStack (IONetworkingFamily, not here) before any network plug-in runs
+plutil -replace WaitStackTimeout -float 1 /System/Library/SystemConfiguration/InterfaceNamer.bundle/Contents/Info.plist
+plutil -replace WaitQuietTimeout -float 5 /System/Library/SystemConfiguration/InterfaceNamer.bundle/Contents/Info.plist
 echo multi-user prep done

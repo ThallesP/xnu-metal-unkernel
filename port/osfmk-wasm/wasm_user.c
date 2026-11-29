@@ -297,6 +297,20 @@ xnu_wasm_user_loop(void)
 			kprintf("[user] pid %d tid %p: event %u pc 0x%llx x16 %lld x0 0x%llx addr 0x%llx access %u insn 0x%llx\n",
 			    proc_selfpid(), th, kind, wasm_kw_regs.pc, (long long)wasm_kw_regs.x[16], wasm_kw_regs.x[0],
 			    ev->addr, ev->access, ev->insn);
+			if (kind == KW_EV_SYSCALL) {
+				/* path arguments: open, access, execve, stat64, lstat64, openat, faccessat, fstatat64 */
+				long long nr = (long long)wasm_kw_regs.x[16];
+				int arg = (nr == 5 || nr == 33 || nr == 59 || nr == 338 || nr == 340) ? 0 :
+				    (nr == 463 || nr == 466 || nr == 470) ? 1 : -1;
+				if (arg >= 0) {
+					char path[160];
+					size_t got = 0;
+					if (copyinstr((user_addr_t)wasm_kw_regs.x[arg], path, sizeof(path), &got) == 0 || got > 0) {
+						path[sizeof(path) - 1] = '\0';
+						kprintf("[user]   path \"%s\"\n", path);
+					}
+				}
+			}
 			if (kind == KW_EV_SYSCALL && (long long)wasm_kw_regs.x[16] == -47 && (wasm_kw_regs.x[1] & 1)) {
 				/* mach_msg2 with MACH_SEND_MSG: x3 low = remote name, x4 high = msgh_id */
 				char who[32];

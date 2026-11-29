@@ -1,0 +1,53 @@
+From ce7f9da159e83f861eb041a6532c9bd1bfeda359 Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 09:26:41 -0500
+Subject: [PATCH] wasm: the registry is not held busy for the IOKit daemon
+
+There are no kext collections to load (arm64 kexts cannot run in a wasm
+kernel); the busy count kept IOKit from ever going quiet, and configd's
+InterfaceNamer waited for that before any plug-in started.
+---
+ iokit/Kernel/IOService.cpp    |  2 ++
+ iokit/Kernel/IOStartIOKit.cpp | 11 +++++++++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/iokit/Kernel/IOService.cpp b/iokit/Kernel/IOService.cpp
+index 8fd58c4..79ee94b 100644
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -1236,7 +1236,9 @@ IOService::iokitDaemonLaunched(void)
+ 	}
+ 	IOServiceTrace(IOSERVICE_KEXTD_READY, 0, 0, 0, 0);
+ 	startDeferredMatches();
++#if !defined(__wasm__)   /* xnu-wasm: no busy count was taken (IOStartIOKit.cpp) */
+ 	getServiceRoot()->adjustBusy(-1);
++#endif
+ 	IOService::publishUserResource(gIOResourceIOKitKey);
+ #endif /* !NO_KEXTD */
+ }
+diff --git a/iokit/Kernel/IOStartIOKit.cpp b/iokit/Kernel/IOStartIOKit.cpp
+index 95553a0..b8dc4a4 100644
+--- a/iokit/Kernel/IOStartIOKit.cpp
++++ b/iokit/Kernel/IOStartIOKit.cpp
+@@ -185,7 +185,18 @@ StartIOKitMatching(void)
+ 	}
+ 
+ #if !NO_KEXTD
++#if defined(__wasm__)
++	/*
++	 * xnu-wasm: no busy count for the IOKit daemon. Its job is loading kext
++	 * collections, and there are none here (arm64 kexts cannot run in a wasm
++	 * kernel; every driver is built in). The registry held busy forever kept
++	 * configd's InterfaceNamer (and every plug-in after it) waiting for
++	 * IOKit to go quiet. IOService::iokitDaemonLaunched skips the release.
++	 */
++	if (false) {
++#else
+ 	if (OSKext::iokitDaemonAvailable()) {
++#endif
+ 		/* Add a busy count to keep the registry busy until the IOKit daemon has
+ 		 * completely finished launching. This is decremented when the IOKit daemon
+ 		 * messages the kernel after the in-kernel linker has been
+-- 
+2.56.1
+
