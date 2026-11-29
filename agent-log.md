@@ -377,6 +377,14 @@ What arbitrary macOS user space needs, roughly in dependency order:
   Guest side: an ABI-compatible Metal device (xnulinux's XnuCpuMetalDevice /
   Darling's Indium as models) that encodes commands into shared memory
   instead of executing them; a kext rings the host.
+  Name: metal2webgpu (guest Metal front + AIR->WGSL + wgpu replay), worth a
+  standalone repo: testable on the Mac against real Metal (same program,
+  compare rendered pixels). CPU rendering without a GPU: keep the same bridge
+  and render on the host as wasm (or lavapipe natively under Node via wgpu on
+  Vulkan), never in the emulated guest. Browsers do not give users a
+  software WebGPU adapter (Chrome's fallback adapters are not shipped), so the
+  browser CPU path is our own: a tiled rasterizer in Rust/wasm (SIMD, threads)
+  with shaders compiled from naga IR to wasm at pipeline creation.
 - CPU: kwemu covers ARMv8.x + PAuth + the crypto extensions; an illegal
   instruction is a test-suite bug (below). hw.optional.* sysctls must match
   what kwemu implements, so programs do not pick unsupported code paths.
