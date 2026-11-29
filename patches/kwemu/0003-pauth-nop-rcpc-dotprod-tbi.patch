@@ -227,3 +227,56 @@ index bdba3ef..ffae999 100644
      const Kind = union(enum) { same: si.Op2, long: LOp };
      const kind: Kind = switch (opcode) {
          0b0000 => if (u and !sc) .{ .same = .mla } else return c.ill(s, inst),
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 5b361d5..012c481 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -430,9 +430,18 @@ pub const Cpu = extern struct {
+         return error.PageFault;
+     }
+ 
++    /// TBI (top byte ignore) for data addresses, as Darwin and Linux run EL0
++    /// (TCR_EL1.TBI0 = 1, TBID0 = 1): loads and stores ignore bits 63:56
++    /// (tagged pointers: macOS's allocator, objc); instruction fetches do not.
++    /// Tagged accesses miss the TLB's fast compare and come through here.
++    pub inline fn tbi(va: u64) u64 {
++        return va & 0x00ff_ffff_ffff_ffff;
++    }
++
+     /// Walk the page table for `va` and fill the TLB. Returns the host
+     /// address of the page.
+-    noinline fn translate(self: *Cpu, va: u64, access: core.Access) core.Error!u64 {
++    noinline fn translate(self: *Cpu, va_in: u64, access: core.Access) core.Error!u64 {
++        const va = if (access == .exec) va_in else tbi(va_in);
+         switch (access) {
+             .read => count(self, "walks_r", 1),
+             .write => count(self, "walks_w", 1),
+@@ -478,7 +487,8 @@ pub const Cpu = extern struct {
+     }
+ 
+     /// Host address of `va` for a read (no straddle handling).
+-    inline fn readHost(self: *Cpu, va: u64) core.Error!u64 {
++    inline fn readHost(self: *Cpu, va_in: u64) core.Error!u64 {
++        const va = tbi(va_in);
+         const vpn = va >> page_shift;
+         const e = &self.priv.tlb_r[@intCast(vpn & (dtlb_n - 1))];
+         if (e.tag == vpn) return va +% e.add;
+@@ -508,7 +518,8 @@ pub const Cpu = extern struct {
+ 
+     /// Host address of `va` for a write of `len` bytes that stays in the
+     /// page; handles stores into pages with decoded code.
+-    fn writeHost(self: *Cpu, va: u64, len: u64) core.Error!u64 {
++    fn writeHost(self: *Cpu, va_in: u64, len: u64) core.Error!u64 {
++        const va = tbi(va_in);
+         const vpn = va >> page_shift;
+         const i: usize = @intCast(vpn & (dtlb_n - 1));
+         const e = &self.priv.tlb_w[i];
+@@ -830,7 +841,7 @@ pub const Cpu = extern struct {
+         switch (access) {
+             .read => _ = try self.readHost(va),
+             .write => {
+-                const vpn = va >> page_shift;
++                const vpn = tbi(va) >> page_shift;
+                 if (self.priv.tlb_w[@intCast(vpn & (dtlb_n - 1))].tag & ~code_flag != vpn) _ = try self.translate(va, .write);
+             },
+             .exec => _ = try self.execHost(va),

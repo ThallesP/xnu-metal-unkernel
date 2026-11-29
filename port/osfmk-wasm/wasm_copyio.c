@@ -49,9 +49,15 @@ uaccess(vm_map_t map, user_addr_t va, bool write)
 			}
 			return NULL;
 		}
+		/* as the data-abort vector: PAN set while the fault is handled (it may
+		 * block, and a context switch with PAN clear panics); the caller's
+		 * user_access_enable() state comes back afterwards */
+		uint64_t pan = __builtin_arm_rsr64("pan");
+		__builtin_arm_wsr64("pan", 1);
 		kern_return_t kr = vm_fault(map, vm_map_trunc_page(va, PAGE_MASK),
 		    write ? (VM_PROT_READ | VM_PROT_WRITE) : VM_PROT_READ,
 		    FALSE, VM_KERN_MEMORY_NONE, THREAD_UNINT, NULL, 0);
+		__builtin_arm_wsr64("pan", pan ? 1 : 0);
 		if (kr != KERN_SUCCESS) {
 			if (wasm_copyio_debug) {
 				printf("xnu-wasm: copyio %s 0x%llx: vm_fault %d\n", write ? "out" : "in", (unsigned long long)va, kr);

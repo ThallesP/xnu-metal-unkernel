@@ -5,6 +5,9 @@
 # a VM does not have. The originals are kept as NAME.apple.
 #   applekeystored: AppleKeyStore / Secure Enclave keybags (keystore-init
 #   boot task): a program that exits 0 (tests/darwin/mac-built/hello_static).
+#   watchdogd: the hardware watchdog (closed IOWatchdog driver); it traps when
+#   the service is missing and launchd panics on its consecutive crashes;
+#   an exit-0 stand-in is not restarted (KeepAlive SuccessfulExit = false).
 # Adds /System/Library/LaunchDaemons/org.xnu-wasm.console.plist (/Library ones need BTM approval): bash on the
 # console once launchd is up (there is no GUI login yet).
 # Usage: tools/xnu-node/multiuser-standins.sh IMAGE.img
@@ -15,8 +18,10 @@ mnt=$(mktemp -d)
 hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -noverify -noautofsck -mountpoint "$mnt" "$img" >/dev/null
 trap 'hdiutil detach -quiet "$mnt"; rmdir "$mnt"' EXIT
 d=$mnt/usr/libexec
-[ -e "$d/applekeystored.apple" ] || mv "$d/applekeystored" "$d/applekeystored.apple"
-cp "$ROOT/tests/darwin/mac-built/hello_static" "$d/applekeystored"
+for n in applekeystored watchdogd; do
+  [ -e "$d/$n.apple" ] || mv "$d/$n" "$d/$n.apple"
+  cp "$ROOT/tests/darwin/mac-built/hello_static" "$d/$n"
+done
 mkdir -p "$mnt/System/Library/LaunchDaemons"
 cat > "$mnt/System/Library/LaunchDaemons/org.xnu-wasm.console.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -33,4 +38,8 @@ cat > "$mnt/System/Library/LaunchDaemons/org.xnu-wasm.console.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-echo "multiuser-standins: $img: applekeystored -> stand-in; console shell (org.xnu-wasm.console)"
+if [ -n "${XNU_MU_DIAG:-}" ]; then   # development: a perl script instead of the shell
+  cp "$XNU_MU_DIAG" "$mnt/private/var/xnu-wasm-diag.pl"
+  plutil -replace ProgramArguments -json '["/usr/bin/perl", "/private/var/xnu-wasm-diag.pl"]' "$mnt/System/Library/LaunchDaemons/org.xnu-wasm.console.plist"
+fi
+echo "multiuser-standins: $img: applekeystored, watchdogd -> stand-ins; console shell (org.xnu-wasm.console)"

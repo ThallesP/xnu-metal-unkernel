@@ -36,13 +36,13 @@ for p in "$ROOT"/patches/kwemu/*.patch; do git apply "$p"; done
 zig build -Doptimize=ReleaseFast
 
 H=$W/unkernel/zig-out/bin/kwemu-harness
-for t in pactest fnbench ldapr dot ldapur; do
-  zig cc -target aarch64-linux-musl -mcpu=generic+v8_4a+rcpc_immo+dotprod -mbranch-protection=pac-ret+b-key -static -O2 \
+for t in pactest fnbench ldapr dot ldapur tbi; do
+  zig cc -target aarch64-linux-musl -mcpu=generic+v8_4a+rcpc_immo+dotprod+lse -mbranch-protection=pac-ret+b-key -static -O2 \
     "$ROOT/tests/a64/$t.c" -o "$W/$t.elf"
 done
 cp "$W/pactest.elf" zig-out/guest/a64/pactest.elf
 for m in "" "--ref" "--lockstep 7"; do echo "== pactest $m"; $H $m "$W/pactest.elf"; done
-for t in ldapr dot ldapur; do for m in "" "--ref" "--lockstep 3"; do $H $m "$W/$t.elf" && echo "$t $m: ok"; done; done
+for t in ldapr dot ldapur tbi; do for m in "" "--ref" "--lockstep 3"; do $H $m "$W/$t.elf" && echo "$t $m: ok"; done; done
 echo "== forged call (must fault)"; $H "$W/pactest.elf" forge || echo "faulted as expected (exit $?)"
 for g in hello inttest simdmovetest cryptotest atomictest lsetest simdtest fptest simdfptest; do
   a=""; [ $g = hello ] && a="x y"
