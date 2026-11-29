@@ -97,7 +97,10 @@ for p in /sbin /bin /usr/bin /usr/sbin /usr/lib /usr/libexec /usr/share /usr/sta
 done
 # what boot tasks and daemons reach through /System/Library (e.g. /sbin/fsck_hfs
 # is a symlink into Filesystems/hfs.fs; LaunchDaemons name CoreServices binaries)
-for p in LaunchDaemons LaunchAgents CoreServices Filesystems Sandbox Security Preferences UserEventPlugins Perl OpenSSL Displays OpenDirectory Keychains; do
+# (crash-loopers: Spotlight = mds's importers, without them "Couldn't initialize
+# default schema!" and a brk; Accounts, Services, HIDPlugins: accountsd's
+# plug-ins, NSServices, hidd's/WindowServer's HID plug-ins; ~27 MB together)
+for p in LaunchDaemons LaunchAgents CoreServices Filesystems Sandbox Security Preferences UserEventPlugins Perl OpenSSL Displays OpenDirectory Keychains Spotlight Accounts Services HIDPlugins; do
 	copy "/System/Library/$p"
 done
 # and every small one (< 4 MiB each, ~60 MiB in all): daemons' plug-ins and
@@ -128,6 +131,16 @@ if [ "$PROFILE" != full ]; then
 		/System/Library/Frameworks/*|/System/Library/PrivateFrameworks/*) [ -f "$p" ] && copy "$p" ;;
 		esac
 	done
+	# --- crash-loopers block: frameworks' own executables outside the shared
+	# cache: PlugIns bundles (~3 MB; Security's csparser.bundle: without it
+	# amfid could not parse a code requirement and crashed on a nil object)
+	# and XPC services (~100 MB; e.g. Security's authd.xpc, "Missing
+	# executable detected" in launchd's log). Real paths (find does not follow
+	# the bundles' symlinks).
+	echo "make-disk: frameworks' plug-in and XPC service executables"
+	( cd / && find System/Library/Frameworks System/Library/PrivateFrameworks -type f \( -path '*/PlugIns/*.bundle/Contents/MacOS/*' -o -path '*.xpc/Contents/MacOS/*' \) 2>/dev/null \
+		| tar -c --no-mac-metadata -f - -T - 2>/dev/null | tar -x --no-mac-metadata -f - -C "$MNT" 2>>"$WORK/copy-errors.txt" ) || true
+	# --- end crash-loopers block
 fi
 if [ "$PROFILE" != full ]; then
 	echo "make-disk: framework bundles (data files only)"
@@ -249,6 +262,36 @@ PY
 	for f in "$GB"/Contents/Frameworks/*.dylib "$GB/Contents/MacOS/XnuCpuMetal" "$GB"; do codesign -s - --force "$f" 2>/dev/null || true; done
 fi
 # ---- end Metal device ----
+
+# ---- GUI input (tools/guest/xnu-inputd.c): the page's keyboard and pointer ->
+# CGEventPost, on images with WindowServer. Built here from a repo checkout
+# (cc), else fetched from the site (deploy/build-site.sh publishes it).
+if [ -e "$MNT/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer" ] || [ -e "$MNT/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer" ]; then
+	INPUTD_SRC=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/tools/guest/xnu-inputd.c
+	mkdir -p "$MNT/usr/local/libexec"
+	if [ -f "$INPUTD_SRC" ] && xcrun -f clang >/dev/null 2>&1; then
+		xcrun clang -arch arm64e -O2 -o "$MNT/usr/local/libexec/xnu-inputd" "$INPUTD_SRC" -framework IOKit -framework CoreGraphics -framework CoreFoundation || true
+	else
+		curl -fsSL -o "$MNT/usr/local/libexec/xnu-inputd" "https://$SITE/guest/xnu-inputd" 2>/dev/null && chmod 755 "$MNT/usr/local/libexec/xnu-inputd" || true
+	fi
+	if [ -x "$MNT/usr/local/libexec/xnu-inputd" ]; then
+		echo "make-disk: GUI input daemon (xnu-inputd)"
+		cat > "$MNT/System/Library/LaunchDaemons/org.xnu-wasm.inputd.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>Label</key><string>org.xnu-wasm.inputd</string>
+<key>ProgramArguments</key><array><string>/usr/local/libexec/xnu-inputd</string></array>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ThrottleInterval</key><integer>10</integer>
+</dict>
+</plist>
+PLIST
+	fi
+fi
+# ---- end GUI input ----
 
 sw_vers > "$MNT/.xnu-wasm-source"
 du -sh "$MNT" | sed 's/^/make-disk: contents /'

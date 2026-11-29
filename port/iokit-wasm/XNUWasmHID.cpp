@@ -11,8 +11,8 @@
  * EvGlobals (IOKit/hidsystem/IOHIDShared.h; sizes from the SDK header for
  * arm64: EvGlobals 23264 bytes, version at 44, structSize at 48).
  *
- * Next: real input (IOHIDFamily's IOHIDEventService over a host keyboard and
- * pointer, docs/gui-plan.md section 5).
+ * Input: XNUWasmInput.cpp (host events -> tools/guest/xnu-inputd.c ->
+ * CGEventPost), not IOHIDFamily's event services.
  */
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
@@ -21,6 +21,7 @@
 #include <IOKit/IOKitKeys.h>
 
 extern "C" void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
+extern "C" void xnu_wasm_input_publish(IOService *parent);
 
 static constexpr uint32_t kEvGlobalsSize = 23264, kEvOffsetsSize = 8, kShmemVersion = 4;
 
@@ -133,4 +134,5 @@ xnu_wasm_hid_publish(IOService *parent)
 		panic("xnu-wasm: cannot create IOHIDSystem");
 	}
 	hid->registerService();
+	xnu_wasm_input_publish(parent);   /* XNUWasmInput.cpp: GUI input for xnu-inputd */
 }

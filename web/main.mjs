@@ -5,10 +5,14 @@
 // ?guest=NAME (boot guests/NAME without picking a file), ?disk=opfs (boot the
 // image already in OPFS), ?net=1 (a network through the dev server's Wisp
 // proxy; ?wisp=wss://... names another), and any XNU_* knob (XNU_TIMEOUT, XNU_BOOTARGS, ...).
-// The guest's display (worker 'fb' frames, RGBA) is drawn on #screen.
+// The guest's display (worker 'fb' frames, RGBA) is drawn on #screen; with
+// #screen focused (click it), keys, the pointer, buttons and the wheel go to
+// the guest as 16-byte records in a SharedArrayBuffer ring (the kernel's
+// XNUWasmInput -> tools/guest/xnu-inputd.c -> CGEventPost).
 // window.xnu: { state, output, result, stats, error, type(text), frames, screenStats() } for tests
 // (tests/browser). Keyboard: click the console and type (a SharedArrayBuffer
 // ring to the Worker; needs cross-origin isolation, web/serve.mjs).
+import { VK, modifiers } from './keymap.mjs';
 const q = new URLSearchParams(location.search);
 const env = { XNU_TIMEOUT: '0', ...Object.fromEntries([...q].filter(([k]) => k.startsWith('XNU_'))) };   // interactive: no time limit
 // a disk boots single-user (a root shell) unless ?multiuser=1: multi-user needs
@@ -64,6 +68,32 @@ function send(bytes) {
   Atomics.notify(ringIdx, 0);   // wake an idle kernel (worker.mjs sleep)
 }
 xnu.type = (text) => send(new TextEncoder().encode(text));
+
+// GUI events ring: Int32 [0] write index, [1] read index (records), then records of
+// u8 type, u8 modifiers, u16 code, i32 x, i32 y, i32 0 (port/iokit-wasm/XNUWasmInput.cpp)
+const EV_CAP = 4096;
+const evRing = self.crossOriginIsolated ? new SharedArrayBuffer(8 + 16 * EV_CAP) : null;
+const evIdx = evRing && new Int32Array(evRing, 0, 2), evView = evRing && new DataView(evRing, 8);
+function sendEvent(type, mods, code, x = 0, y = 0) {
+  if (!evRing) return;
+  const w = Atomics.load(evIdx, 0);
+  if (w - Atomics.load(evIdx, 1) >= EV_CAP) return;   // full: drop
+  const o = (w % EV_CAP) * 16;
+  evView.setUint8(o, type); evView.setUint8(o + 1, mods); evView.setUint16(o + 2, code, true);
+  evView.setInt32(o + 4, x | 0, true); evView.setInt32(o + 8, y | 0, true); evView.setInt32(o + 12, 0, true);
+  Atomics.store(evIdx, 0, w + 1);
+  if (ringIdx) Atomics.notify(ringIdx, 0);   // wake an idle kernel (it sleeps on the keyboard ring)
+}
+// tests: the records not yet taken by the guest, decoded
+xnu.pendingEvents = () => {
+  if (!evRing) return [];
+  const out = [];
+  for (let i = Atomics.load(evIdx, 1); i < Atomics.load(evIdx, 0); i++) {
+    const o = (i % EV_CAP) * 16;
+    out.push([evView.getUint8(o), evView.getUint8(o + 1), evView.getUint16(o + 2, true), evView.getInt32(o + 4, true), evView.getInt32(o + 8, true)]);
+  }
+  return out;
+};
 const KEYS = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b', ArrowUp: '\x1b[A', ArrowDown: '\x1b[B',
   ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D', Home: '\x1b[H', End: '\x1b[F', Delete: '\x1b[3~' };
 // xterm.js when installed (web/package.json: npm install): ANSI colours,
@@ -87,6 +117,39 @@ con.addEventListener('keydown', (e) => {
   if (t) { e.preventDefault(); xnu.type(t); }
 });
 con.addEventListener('paste', (e) => { xnu.type(e.clipboardData.getData('text')); e.preventDefault(); });
+
+// pointer position in display pixels (the canvas is scaled to the page)
+const screenPoint = (e) => {
+  const r = screen.getBoundingClientRect();
+  return [Math.round((e.clientX - r.left) * screen.width / r.width), Math.round((e.clientY - r.top) * screen.height / r.height)];
+};
+screen.addEventListener('keydown', (e) => {
+  const vk = VK[e.code];
+  if (vk === undefined) return;
+  e.preventDefault();
+  sendEvent(1, modifiers(e), vk);   // the page's auto-repeat too (a key down again, as a keyboard's repeat would be)
+});
+screen.addEventListener('keyup', (e) => {
+  const vk = VK[e.code];
+  if (vk === undefined) return;
+  e.preventDefault();
+  sendEvent(2, modifiers(e), vk);
+});
+screen.addEventListener('pointermove', (e) => { const [x, y] = screenPoint(e); sendEvent(3, modifiers(e), 0, x, y); });
+// JS buttons 0 left, 1 middle, 2 right -> 0 left, 1 right, 2 middle (CGMouseButton)
+const BTN = [0, 2, 1, 3, 4];
+screen.addEventListener('pointerdown', (e) => {
+  screen.focus({ preventScroll: true }); screen.setPointerCapture?.(e.pointerId);
+  const [x, y] = screenPoint(e); sendEvent(3, modifiers(e), 0, x, y); sendEvent(4, modifiers(e), BTN[e.button] ?? e.button);
+  e.preventDefault();
+});
+screen.addEventListener('pointerup', (e) => { sendEvent(5, modifiers(e), BTN[e.button] ?? e.button); e.preventDefault(); });
+screen.addEventListener('contextmenu', (e) => e.preventDefault());
+screen.addEventListener('wheel', (e) => {
+  const k = e.deltaMode === 1 ? 100 : e.deltaMode === 2 ? 3000 : 100 / 16;   // lines * 100 (a line ~ 16 px)
+  sendEvent(6, modifiers(e), 0, e.deltaX * k, e.deltaY * k);
+  e.preventDefault();
+}, { passive: false });
 
 function boot(msg) {
   worker?.terminate();
@@ -130,7 +193,7 @@ function boot(msg) {
     type: 'boot',
     kernelUrl: new URL(q.get('kernel') || 'build/xnu.wasm', location.href).href,
     kwemuUrl: new URL(q.get('kwemu') || 'build/kwemu.wasm', location.href).href,
-    env, mode, input: ring, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
+    env, mode, input: ring, events: evRing, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
   });
 }
 

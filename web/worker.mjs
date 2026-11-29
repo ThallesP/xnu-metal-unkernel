@@ -7,6 +7,7 @@
 // Messages in:  { type: 'boot', kernelUrl, kwemuUrl, ramdisk?: ArrayBuffer,
 //                 diskFile?: File, diskName?: string (already in OPFS), env,
 //                 input?: SharedArrayBuffer (keyboard ring, web/main.mjs),
+//                 events?: SharedArrayBuffer (GUI input records, web/main.mjs),
 //                 wisp?: URL (a network: unkernel's NetStack over a Wisp proxy) }
 // Messages out: { type: 'out', text } (console), { type: 'status', text },
 //               { type: 'fb', width, height, rgba: ArrayBuffer } (the display),
@@ -118,6 +119,20 @@ function ringInput(sab) {
   };
 }
 
+// GUI events ring (web/main.mjs): Int32 [0] write, [1] read index, 16-byte records
+// from offset 8; the kernel's XNUWasmInput takes them (host/kernel.mjs input_events)
+function ringEvents(sab) {
+  if (!sab) return null;
+  const idx = new Int32Array(sab, 0, 2), recs = new Uint8Array(sab, 8), cap = recs.length / 16;
+  return (u8, max) => {
+    let r = Atomics.load(idx, 1), n = 0;
+    const w = Atomics.load(idx, 0);
+    for (; n < max && r < w; n++, r++) u8.set(recs.subarray((r % cap) * 16, (r % cap) * 16 + 16), n * 16);
+    Atomics.store(idx, 1, r);
+    return n;
+  };
+}
+
 self.onmessage = async ({ data: m }) => {
   if (m.type !== 'boot') return;
   let raw = null;
@@ -151,7 +166,7 @@ self.onmessage = async ({ data: m }) => {
       env: m.env, print, input: ringInput(m.input), net,
       // idle: wait for a key (main.mjs notifies on index 0) or the timer
       sleep: m.input ? ((idx) => (ms) => { fbFlush(); Atomics.wait(idx, 0, Atomics.load(idx, 0), ms); })(new Int32Array(m.input, 0, 2)) : null,
-      fb: fbPresent,
+      fb: fbPresent, events: ringEvents(m.events),
     });
     fbMemory = k.memory;
     const tInst = performance.now();

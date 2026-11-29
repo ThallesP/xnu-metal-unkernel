@@ -135,6 +135,26 @@ if (process.env.XNU_FB) {
 const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
 const kernelBytes = fs.readFileSync(path), kwemuBytes = fs.existsSync(kwPath) ? fs.readFileSync(kwPath) : null;
 kernelHash = fileHash(kernelBytes); kwemuHash = kwemuBytes ? fileHash(kwemuBytes) : null;
+// XNU_INPUT_EVENTS=FILE: GUI input events for the guest (XNUWasmInput, tools/guest/xnu-inputd.c),
+// one per line "type flags code x y" (web/main.mjs's record), handed out after
+// XNU_INPUT_AFTER_MS (default 0) of run time, all at once
+let events = null;
+if (process.env.XNU_INPUT_EVENTS) {
+  const recs = fs.readFileSync(process.env.XNU_INPUT_EVENTS, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+    .map((l) => l.split(/\s+/).map(Number));
+  const after = Date.now() + Number(process.env.XNU_INPUT_AFTER_MS || 0);
+  events = (u8, max) => {
+    if (Date.now() < after) return 0;
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let n = 0;
+    for (; n < max && recs.length; n++) {
+      const [type, flags, code, x, y] = recs.shift();
+      dv.setUint8(n * 16, type); dv.setUint8(n * 16 + 1, flags); dv.setUint16(n * 16 + 2, code, true);
+      dv.setInt32(n * 16 + 4, x, true); dv.setInt32(n * 16 + 8, y, true); dv.setInt32(n * 16 + 12, 0, true);
+    }
+    return n;
+  };
+}
 const k = await createKernel({
   kernel: kernelBytes,
   kwemu: kwemuBytes,
@@ -146,6 +166,7 @@ const k = await createKernel({
   net,
   sleep: ((w) => (ms) => Atomics.wait(w, 0, 0, ms))(new Int32Array(new SharedArrayBuffer(4))),   // idle in real time
   fb,
+  events,
 });
 kRef = k;
 if (snapHeader) {

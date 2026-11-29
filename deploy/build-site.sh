@@ -93,7 +93,9 @@ fi
 mkdir -p "$OUT"/{host,build,vendor,xterm/lib,xterm/css,licenses,source}
 
 # ---- the page, host, network stack, terminal ----
-cp web/index.html web/main.mjs web/worker.mjs web/multiuser-prep.sh "$OUT/"
+cp web/index.html web/main.mjs web/worker.mjs web/keymap.mjs web/multiuser-prep.sh "$OUT/"
+# the guest's GUI input daemon (our code; make-disk.sh fetches it when it cannot build it)
+mkdir -p "$OUT/guest" && xcrun clang -arch arm64e -O2 -o "$OUT/guest/xnu-inputd" tools/guest/xnu-inputd.c -framework IOKit -framework CoreGraphics -framework CoreFoundation
 cp host/*.mjs "$OUT/host/"
 cp "$W"/vendor/*.mjs "$OUT/vendor/"
 cp "$XT/lib/xterm.js" "$OUT/xterm/lib/"

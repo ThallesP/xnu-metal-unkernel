@@ -65,7 +65,9 @@ export function hfsVolume(raw, name, print) {
 // fb(pixels, width, height, stride): the display's scanout changed
 // (port/iokit-wasm/XNUWasmDisplay.cpp): B, G, R, A bytes, rows stride bytes
 // apart; a view of the kernel's memory, valid only during the call.
-export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null }) {
+// events(u8, max): GUI input for the guest (keyboard, pointer): fill u8 with up
+// to max 16-byte records (web/main.mjs documents them), return how many
+export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, events = null }) {
   const log = (s) => print(s + '\n');
   let mem, ex;
   const dec = new TextDecoder();
@@ -149,6 +151,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     utc_ns() { return env.XNU_UTC_NS ? BigInt(env.XNU_UTC_NS) : BigInt(Date.now()) * 1000000n; },
     // the display (port/iokit-wasm/XNUWasmDisplay.cpp): a new frame in the scanout
     fb_present(p, w, h, stride) { if (fb) fb(view(p, h * stride), w, h, stride); },
+    // GUI input (port/iokit-wasm/XNUWasmHID.cpp XNUWasmInput): up to max 16-byte
+    // event records into guest memory at p; events(u8, max) -> count (web/main.mjs's format)
+    input_events(p, max) { return events ? events(view(p, Number(max) * 16), Number(max)) : 0; },
     console_read() {
       const c = input ? input() : -1;
       if (c >= 0 && env.XNU_INTERACTIVE !== '0') interactive = true;
