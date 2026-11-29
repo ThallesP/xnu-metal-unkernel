@@ -561,3 +561,13 @@ What arbitrary macOS user space needs, roughly in dependency order:
     shared_region_pager_data_request_debug=1) via the host; dyld's source
     (dyld-1378) is in ~/xnu-wasm-prep/src/dyld; llvm-objdump + nm on the
     image's /usr/lib/dyld (loaded at 0x1030bc000 in these boots).
+- 2026-11-29 (same session): the real pthread kext is built in
+  (libpthread kern/, tri3 "pthread" component). launchd gets past
+  bsdthread_register and dies of SIGSEGV from stack exhaustion: recursion
+  in libsystem_malloc's _xzm_xzone_malloc_tiny right after mprotect()s of
+  its 0xb23000000 region. Next: find why the xzone allocator falls back into
+  itself (suspects: mprotect/vm_map semantics on the xzone region, DC ZVA
+  size vs DCZID_EL0/commpage, a hw.optional/commpage capability dyld or
+  malloc reads). Symbolicate cache pcs: unslid = pc - slide (0x9374000 in
+  these boots), then `dyld_info -arch arm64e -disassemble
+  /usr/lib/system/<lib>.dylib` on the host (same macOS build).
