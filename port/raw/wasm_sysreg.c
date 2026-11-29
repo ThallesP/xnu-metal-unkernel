@@ -46,3 +46,10 @@ xnu_wasm_daif_write_raw(unsigned long long daif)
 {
 	(void)host_wsr64("DAIF", daif);
 }
+
+/* any register, without taking what the write unmasks */
+void
+xnu_wasm_wsr64_raw(const char *reg, unsigned long long value)
+{
+	(void)host_wsr64(reg, value);
+}

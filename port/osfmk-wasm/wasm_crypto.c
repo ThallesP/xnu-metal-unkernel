@@ -17,6 +17,9 @@
 #include <corecrypto/cchmac.h>
 #include <corecrypto/ccsha1.h>
 #include <corecrypto/ccsha2.h>
+#include <corecrypto/ccmode.h>
+#include <corecrypto/ccaes.h>
+#include <corecrypto/ccrng.h>
 #include <libkern/crypto/register_crypto.h>
 #include <libkern/crypto/rand.h>
 #include <kern/debug.h>
@@ -304,6 +307,215 @@ const struct ccdigest_info ccmd5_ltc_di = {
 	.final = md5_final,
 };
 
+
+/* ---- AES (FIPS-197, byte oriented) in ECB and CBC modes ---- */
+
+struct wasm_aes {
+	uint32_t nr;            /* rounds: 10, 12, 14 */
+	uint8_t rk[240];        /* expanded key */
+};
+_Static_assert(sizeof(struct wasm_aes) <= 280, "fits AES_CBC_CTX_MAX_SIZE (libkern/crypto/aes.h)");
+
+static uint8_t aes_sbox[256], aes_inv_sbox[256];
+
+static inline uint8_t xt(uint8_t x) { return (uint8_t)((x << 1) ^ ((x & 0x80) ? 0x1b : 0)); }
+static uint8_t
+gmul(uint8_t a, uint8_t b)
+{
+	uint8_t p = 0;
+	while (b) {
+		if (b & 1) {
+			p ^= a;
+		}
+		a = xt(a);
+		b >>= 1;
+	}
+	return p;
+}
+
+static void
+aes_tables(void)
+{
+	if (aes_sbox[0] == 0x63) {
+		return;
+	}
+	/* S-box from the multiplicative inverse in GF(2^8) and the affine map */
+	for (int i = 0; i < 256; i++) {
+		uint8_t inv = 0;
+		for (int j = 1; j < 256 && i; j++) {
+			if (gmul((uint8_t)i, (uint8_t)j) == 1) {
+				inv = (uint8_t)j;
+				break;
+			}
+		}
+		uint8_t s = inv, x = inv;
+		for (int k = 0; k < 4; k++) {
+			x = (uint8_t)((x << 1) | (x >> 7));
+			s ^= x;
+		}
+		s ^= 0x63;
+		aes_sbox[i] = s;
+		aes_inv_sbox[s] = (uint8_t)i;
+	}
+}
+
+static int
+aes_expand(struct wasm_aes *a, size_t key_len, const uint8_t *key)
+{
+	if (key_len != 16 && key_len != 24 && key_len != 32) {
+		return -1;
+	}
+	aes_tables();
+	unsigned nk = (unsigned)key_len / 4, nr = nk + 6, total = 4 * (nr + 1);
+	uint8_t rcon = 1;
+	a->nr = nr;
+	memcpy(a->rk, key, key_len);
+	for (unsigned i = nk; i < total; i++) {
+		uint8_t t[4];
+		memcpy(t, &a->rk[4 * (i - 1)], 4);
+		if (i % nk == 0) {
+			uint8_t u = t[0];
+			t[0] = aes_sbox[t[1]] ^ rcon; t[1] = aes_sbox[t[2]]; t[2] = aes_sbox[t[3]]; t[3] = aes_sbox[u];
+			rcon = xt(rcon);
+		} else if (nk > 6 && i % nk == 4) {
+			for (int k = 0; k < 4; k++) {
+				t[k] = aes_sbox[t[k]];
+			}
+		}
+		for (int k = 0; k < 4; k++) {
+			a->rk[4 * i + k] = a->rk[4 * (i - nk) + k] ^ t[k];
+		}
+	}
+	return 0;
+}
+
+static void
+aes_encrypt_block(const struct wasm_aes *a, const uint8_t *in, uint8_t *out)
+{
+	uint8_t s[16], t[16];
+	for (int i = 0; i < 16; i++) {
+		s[i] = in[i] ^ a->rk[i];
+	}
+	for (unsigned r = 1; r <= a->nr; r++) {
+		for (int i = 0; i < 16; i++) {          /* SubBytes + ShiftRows */
+			t[i] = aes_sbox[s[(i + 4 * (i % 4)) % 16]];
+		}
+		if (r != a->nr) {                       /* MixColumns */
+			for (int c = 0; c < 4; c++) {
+				uint8_t *q = &t[4 * c], a0 = q[0], a1 = q[1], a2 = q[2], a3 = q[3];
+				q[0] = xt(a0) ^ (xt(a1) ^ a1) ^ a2 ^ a3;
+				q[1] = a0 ^ xt(a1) ^ (xt(a2) ^ a2) ^ a3;
+				q[2] = a0 ^ a1 ^ xt(a2) ^ (xt(a3) ^ a3);
+				q[3] = (xt(a0) ^ a0) ^ a1 ^ a2 ^ xt(a3);
+			}
+		}
+		for (int i = 0; i < 16; i++) {
+			s[i] = t[i] ^ a->rk[16 * r + i];
+		}
+	}
+	memcpy(out, s, 16);
+}
+
+static void
+aes_decrypt_block(const struct wasm_aes *a, const uint8_t *in, uint8_t *out)
+{
+	uint8_t s[16], t[16];
+	for (int i = 0; i < 16; i++) {
+		s[i] = in[i] ^ a->rk[16 * a->nr + i];
+	}
+	for (unsigned r = a->nr; r >= 1; r--) {
+		for (int i = 0; i < 16; i++) {          /* InvShiftRows + InvSubBytes */
+			t[(i + 4 * (i % 4)) % 16] = aes_inv_sbox[s[i]];
+		}
+		for (int i = 0; i < 16; i++) {
+			t[i] ^= a->rk[16 * (r - 1) + i];
+		}
+		if (r != 1) {                           /* InvMixColumns */
+			for (int c = 0; c < 4; c++) {
+				uint8_t *q = &t[4 * c], a0 = q[0], a1 = q[1], a2 = q[2], a3 = q[3];
+				q[0] = gmul(a0, 14) ^ gmul(a1, 11) ^ gmul(a2, 13) ^ gmul(a3, 9);
+				q[1] = gmul(a0, 9) ^ gmul(a1, 14) ^ gmul(a2, 11) ^ gmul(a3, 13);
+				q[2] = gmul(a0, 13) ^ gmul(a1, 9) ^ gmul(a2, 14) ^ gmul(a3, 11);
+				q[3] = gmul(a0, 11) ^ gmul(a1, 13) ^ gmul(a2, 9) ^ gmul(a3, 14);
+			}
+		}
+		memcpy(s, t, 16);
+	}
+	memcpy(out, s, 16);
+}
+
+static int
+aes_ecb_init(const struct ccmode_ecb *m __unused, ccecb_ctx *ctx, size_t key_len, const void *key)
+{
+	return aes_expand((struct wasm_aes *)(void *)ctx, key_len, key);
+}
+
+static int
+aes_ecb_enc(const ccecb_ctx *ctx, size_t nblocks, const void *in, void *out)
+{
+	for (size_t i = 0; i < nblocks; i++) {
+		aes_encrypt_block((const struct wasm_aes *)(const void *)ctx, (const uint8_t *)in + 16 * i, (uint8_t *)out + 16 * i);
+	}
+	return 0;
+}
+
+static int
+aes_ecb_dec(const ccecb_ctx *ctx, size_t nblocks, const void *in, void *out)
+{
+	for (size_t i = 0; i < nblocks; i++) {
+		aes_decrypt_block((const struct wasm_aes *)(const void *)ctx, (const uint8_t *)in + 16 * i, (uint8_t *)out + 16 * i);
+	}
+	return 0;
+}
+
+static int
+aes_cbc_init(const struct ccmode_cbc *m __unused, cccbc_ctx *ctx, size_t key_len, const void *key)
+{
+	return aes_expand((struct wasm_aes *)(void *)ctx, key_len, key);
+}
+
+static int
+aes_cbc_enc(const cccbc_ctx *ctx, cccbc_iv *ivp, size_t nblocks, const void *in, void *out)
+{
+	uint8_t *iv = (uint8_t *)(void *)ivp, b[16];
+	for (size_t i = 0; i < nblocks; i++) {
+		for (int k = 0; k < 16; k++) {
+			b[k] = ((const uint8_t *)in)[16 * i + k] ^ iv[k];
+		}
+		aes_encrypt_block((const struct wasm_aes *)(const void *)ctx, b, (uint8_t *)out + 16 * i);
+		memcpy(iv, (uint8_t *)out + 16 * i, 16);
+	}
+	return 0;
+}
+
+static int
+aes_cbc_dec(const cccbc_ctx *ctx, cccbc_iv *ivp, size_t nblocks, const void *in, void *out)
+{
+	uint8_t *iv = (uint8_t *)(void *)ivp, c[16];
+	for (size_t i = 0; i < nblocks; i++) {
+		memcpy(c, (const uint8_t *)in + 16 * i, 16);
+		aes_decrypt_block((const struct wasm_aes *)(const void *)ctx, c, (uint8_t *)out + 16 * i);
+		for (int k = 0; k < 16; k++) {
+			((uint8_t *)out)[16 * i + k] ^= iv[k];
+		}
+		memcpy(iv, c, 16);
+	}
+	return 0;
+}
+
+static const struct ccmode_ecb wasm_aes_ecb_encrypt = {
+	.size = sizeof(struct wasm_aes), .block_size = 16, .init = aes_ecb_init, .ecb = aes_ecb_enc,
+};
+static const struct ccmode_ecb wasm_aes_ecb_decrypt = {
+	.size = sizeof(struct wasm_aes), .block_size = 16, .init = aes_ecb_init, .ecb = aes_ecb_dec,
+};
+static const struct ccmode_cbc wasm_aes_cbc_encrypt = {
+	.size = sizeof(struct wasm_aes), .block_size = 16, .init = aes_cbc_init, .cbc = aes_cbc_enc,
+};
+static const struct ccmode_cbc wasm_aes_cbc_decrypt = {
+	.size = sizeof(struct wasm_aes), .block_size = 16, .init = aes_cbc_init, .cbc = aes_cbc_dec,
+};
+
 /* ---- generic entry points ---- */
 
 static void
@@ -339,6 +551,25 @@ wasm_random_uniform(crypto_random_ctx_t ctx __unused, uint64_t bound, uint64_t *
 		xnu_host_random_bytes(&r, sizeof(r));
 	} while (bound && r >= lim);
 	*random = bound ? r % bound : 0;
+}
+
+/* ccrng(): the generator behind cc_rand_generate() and corecrypto users */
+static int
+wasm_ccrng_generate(struct ccrng_state *rng __unused, size_t n, void *out)
+{
+	xnu_host_random_bytes(out, n);
+	return 0;
+}
+
+static struct ccrng_state wasm_ccrng_state = { .generate = wasm_ccrng_generate };
+
+static struct ccrng_state *
+wasm_ccrng(int *error)
+{
+	if (error) {
+		*error = 0;
+	}
+	return &wasm_ccrng_state;
 }
 
 static size_t
@@ -486,6 +717,11 @@ xnu_wasm_crypto_register(void)
 	f->cchmac_update_fn = cchmac_update;
 	f->cchmac_final_fn = cchmac_final;
 	f->cchmac_fn = cchmac;
+	f->ccaes_ecb_encrypt = &wasm_aes_ecb_encrypt;
+	f->ccaes_ecb_decrypt = &wasm_aes_ecb_decrypt;
+	f->ccaes_cbc_encrypt = &wasm_aes_cbc_encrypt;
+	f->ccaes_cbc_decrypt = &wasm_aes_cbc_decrypt;
+	f->ccrng_fn = wasm_ccrng;
 	f->random_generate_fn = wasm_random_generate;
 	f->random_uniform_fn = wasm_random_uniform;
 	f->random_kmem_ctx_size_fn = wasm_random_kmem_ctx_size;
@@ -524,5 +760,17 @@ xnu_wasm_crypto_selftest(void)
 	uint8_t out[32];
 	ccdigest(ccsha256_di(), 3, "abc", out);
 	bad += !(out[0] == 0xba && out[1] == 0x78 && out[2] == 0x16 && out[3] == 0xbf);
+
+	/* FIPS-197 C.1: AES-128 */
+	static const uint8_t key[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+	static const uint8_t pt[16] = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff };
+	static const uint8_t ct[4] = { 0x69, 0xc4, 0xe0, 0xd8 };
+	struct wasm_aes a;
+	uint8_t c[16], d[16];
+	aes_expand(&a, 16, key);
+	aes_encrypt_block(&a, pt, c);
+	aes_decrypt_block(&a, c, d);
+	bad += memcmp(c, ct, 4) != 0;
+	bad += memcmp(d, pt, 16) != 0;
 	return bad;
 }

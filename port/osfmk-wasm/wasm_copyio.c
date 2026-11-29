@@ -26,6 +26,9 @@ extern void *xnu_wasm_user_ptr(pmap_t pmap, vm_map_offset_t va, bool write);
 
 #define GRANULE 4096ULL
 
+/* boot-arg wasm_copyio_debug=1: say why a user copy failed */
+static int wasm_copyio_debug = 0;
+
 /* Pointer to `va`, valid up to the end of its 4 KiB granule; NULL: EFAULT. */
 static void *
 uaccess(vm_map_t map, user_addr_t va, bool write)
@@ -40,12 +43,19 @@ uaccess(vm_map_t map, user_addr_t va, bool write)
 		}
 		/* like a copyio data abort: no faulting with preemption or interrupts off */
 		if (get_preemption_level() != 0 || !ml_get_interrupts_enabled()) {
+			if (wasm_copyio_debug) {
+				printf("xnu-wasm: copyio %s 0x%llx: not mapped, cannot fault (preemption %d, interrupts %d)\n",
+				    write ? "out" : "in", (unsigned long long)va, get_preemption_level(), ml_get_interrupts_enabled());
+			}
 			return NULL;
 		}
 		kern_return_t kr = vm_fault(map, vm_map_trunc_page(va, PAGE_MASK),
 		    write ? (VM_PROT_READ | VM_PROT_WRITE) : VM_PROT_READ,
 		    FALSE, VM_KERN_MEMORY_NONE, THREAD_UNINT, NULL, 0);
 		if (kr != KERN_SUCCESS) {
+			if (wasm_copyio_debug) {
+				printf("xnu-wasm: copyio %s 0x%llx: vm_fault %d\n", write ? "out" : "in", (unsigned long long)va, kr);
+			}
 			return NULL;
 		}
 	}

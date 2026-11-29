@@ -1,7 +1,7 @@
 From 5728b8e3317d343262c36bace61bf25a599ca33c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 15:47:48 -0800
-Subject: [PATCH 10/12] wasm: zone page metadata and kalloc_type without high
+Subject: [PATCH 10/13] wasm: zone page metadata and kalloc_type without high
  kernel addresses or type summaries
 
 Zone PVAs: the page-address top bit is not a sign bit when kernel addresses

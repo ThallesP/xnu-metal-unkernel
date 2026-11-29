@@ -1,7 +1,7 @@
 From ed3853e03926367193e419954c4135c05b8a5c36 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 15:47:48 -0800
-Subject: [PATCH 11/12] wasm: kernel threads as host-switched fibers; static
+Subject: [PATCH 11/13] wasm: kernel threads as host-switched fibers; static
  constructors from __wasm_call_ctors
 
 pcb.c: create/destroy each thread's fiber (port/osfmk-wasm/wasm_cswitch.c)

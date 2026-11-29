@@ -23,6 +23,7 @@
 __attribute__((import_module("xnu_host"), import_name("intr_pending")))
 extern int xnu_host_intr_pending(void);
 extern void xnu_wasm_daif_write_raw(unsigned long long daif);
+extern void xnu_wasm_wsr64_raw(const char *reg, unsigned long long value);
 extern void sleh_irq(arm_saved_state_t *state);
 extern void sleh_fiq(arm_saved_state_t *state);
 
@@ -38,10 +39,14 @@ xnu_wasm_interrupt_check(void)
 	}
 	while ((kind = xnu_host_intr_pending()) != 0) {
 		uint64_t daif = __builtin_arm_rsr64("DAIF");
+		uint64_t pan = __builtin_arm_rsr64("pan");
 		cpu_data_t *cdp = getCpuDatap();
 		arm_context_t ctx;
 
-		xnu_wasm_daif_write_raw(daif | DAIF_STANDARD_DISABLE);      /* as the vector entry: A, I, F masked */
+		/* as the vector entry: A, I, F masked; PAN set (SCTLR_EL1.SPAN = 0), even
+		 * when the interrupted code was copying to or from user memory */
+		xnu_wasm_daif_write_raw(daif | DAIF_STANDARD_DISABLE);
+		xnu_wasm_wsr64_raw("pan", 1);
 		bzero(&ctx, sizeof(ctx));
 		ctx.ss.ash.flavor = ARM_SAVED_STATE64;
 		ctx.ss.ash.count = ARM_SAVED_STATE64_COUNT;
@@ -63,6 +68,7 @@ xnu_wasm_interrupt_check(void)
 				ast_taken_kernel();
 			}
 		}
+		xnu_wasm_wsr64_raw("pan", pan ? 1 : 0);
 		xnu_wasm_daif_write_raw(daif);
 	}
 }

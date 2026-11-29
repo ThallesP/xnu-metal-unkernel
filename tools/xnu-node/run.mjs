@@ -12,6 +12,9 @@ Error.stackTraceLimit = 64;
 
 const path = process.argv[2];
 const boot = process.argv.includes('--boot');
+// --ramdisk FILE: the root device (with mockfs, a Mach-O run as /sbin/launchd)
+const rdi = process.argv.indexOf('--ramdisk');
+const ramdisk = rdi > 0 ? fs.readFileSync(process.argv[rdi + 1]) : null;
 const bytes = fs.readFileSync(path);
 let mem;
 const dec = new TextDecoder();
@@ -44,6 +47,10 @@ const host = {
   // caller (port/raw/wasm_sysreg.c) then takes it (wasm_intr.c)
   wsr64(regPtr, v) { sysregs.write(cstr(regPtr), v); return sysregs.pending() ? 1 : 0; },
   intr_pending() { return sysregs.pending(); },
+  ramdisk_size() { return BigInt(ramdisk ? ramdisk.length : 0); },
+  ramdisk_read(dst, off, len) {
+    new Uint8Array(mem.buffer, Number(dst), Number(len)).set(ramdisk.subarray(Number(off), Number(off) + Number(len)));
+  },
   irq_set(level) { sysregs.setIrq(level); return sysregs.pending() ? 1 : 0; },
   console_write(buf, len) {
     process.stdout.write(dec.decode(new Uint8Array(mem.buffer, Number(buf), Number(len))));
@@ -83,9 +90,25 @@ const host = {
   // WFE/WFI: wait for an interrupt (Node: skip the clock to the timer)
   wfe() { if (!sysregs.idle()) idleSpins++; return sysregs.pending() ? 1 : 0; },
 };
-const { instance } = await WebAssembly.instantiate(bytes, { xnu_host: host });
+// User mode runs on kwemu, a second module over the kernel's memory
+// (tools/xnu-node/boot-iter.sh links it next to the kernel as kwemu.wasm).
+let kw = null;
+const KW_FNS = ['kw_cpu_init', 'kw_run', 'kw_set_pgd', 'kw_flush_tlb_all', 'kw_flush_tlb_range',
+  'kw_clear_reservation', 'kw_abi_version', 'kw_set_pac_keys', 'kw_set_tpidrro', 'kw_set_isa', 'kw_isa_supported'];
+const kwemu = Object.fromEntries(KW_FNS.map((n) => [n, (...a) => {
+  if (!kw) throw new Error(`kwemu not loaded (${n}): put kwemu.wasm next to the kernel or set KWEMU_WASM`);
+  return kw.exports[n](...a);
+}]));
+const { instance } = await WebAssembly.instantiate(bytes, { xnu_host: host, kwemu });
 const ex = instance.exports;
 mem = ex.memory;
+{
+  const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
+  if (fs.existsSync(kwPath)) {
+    kw = (await WebAssembly.instantiate(fs.readFileSync(kwPath), { env: { memory: mem } })).instance;
+    console.log(`kwemu: ${kwPath}, ABI ${kw.exports.kw_abi_version()}`);
+  }
+}
 console.log(`instantiated: ${Object.keys(ex).length} exports, memory ${(mem.buffer.byteLength / 2 ** 20).toFixed(1)} MiB`);
 
 // scratch space: grow memory by one page and use it
@@ -132,7 +155,9 @@ function fiberLoop() {
   const view = () => new DataView(mem.buffer);
   let next = () => ex.xnu_wasm_start();
   let switches = 0;
+  const limit = Number(process.env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();
   for (;;) {
+    if (performance.now() - t0 > limit) return `stopped after ${limit / 1000} s (XNU_TIMEOUT), ${switches} switches`;
     let to = null;
     try {
       next();

@@ -10,10 +10,10 @@ CFG=$1; OBJ=$2; OUT=$3
 mkdir -p "$OUT/port/obj"
 cp -r "$OBJ/../stubs" "$OUT/port/" 2>/dev/null || true
 . "$ROOT/tools/env.sh"
-{ ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; ls "$ROOT"/port/iokit-wasm/*.cpp | sed 's/^/iokit:/'; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" | grep -v '^#' | grep .; } > "$OUT/port.txt"
+{ ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; ls "$ROOT"/port/iokit-wasm/*.cpp | sed 's/^/iokit:/'; ls "$ROOT"/port/bsd-wasm/*.c | sed 's/^/bsd:/'; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" | grep -v '^#' | grep .; } > "$OUT/port.txt"
 # Incremental (.d files); drop objects whose source left the list (stale duplicates).
 python3 "$ROOT/tools/xnu-node/prune_objs.py" "$OUT/port.txt" "$OUT/port/obj"
-t0=$(date +%s); python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs "$(nproc)" --incremental --only-wasm --obj --extra-flags=-O1 "$OUT/port" $(cat "$OUT/port.txt") | tail -1
+t0=$(date +%s); python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs "$(nproc)" --incremental --only-wasm --obj --extra-flags="-O1 -DMOCKFS=1" "$OUT/port" $(cat "$OUT/port.txt") | tail -1
 # port/raw: no XNU headers (the sysreg/WFE hooks the XNU objects call)
 for f in "$ROOT"/port/raw/*.c; do
   "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc -c "$f" \
@@ -28,11 +28,25 @@ for f, a, w, rc in json.load(open(sys.argv[1])):
 EOF
 t1=$(date +%s); "$ROOT/tools/xnu-link/stub_link.sh" "$CFG" "$OUT/link" "$OBJ" "$OUT/port/obj" | tail -2
 python3 "$ROOT/tools/xnu-link/table32.py" "$OUT/link/xnu.wasm" "$OUT/xnu-noasync.wasm" > /dev/null
+# --fpcast-emu: XNU calls many functions through pointers of another type
+# (casts to VOPFUNC, thread_continue_t, strategy routines returning int, ...);
+# arm64 does not care, a wasm call_indirect traps. binaryen gives every
+# address-taken function a thunk of one uniform signature (16 x i64 -> i64).
 # Asyncify: kernel threads are fibers the host switches (wasm_cswitch.c). Only
 # needed where JSPI is missing (Node 22); the browser build can skip it.
 # Unoptimized by default: 45 s instead of ~6 min (ASYNCIFY_OPT=-O1 for size).
 t2=$(date +%s); "$WASM_OPT" --enable-memory64 --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
-  --enable-nontrapping-float-to-int --asyncify --pass-arg=asyncify-imports@xnu_host.fiber_switch \
+  --enable-nontrapping-float-to-int --fpcast-emu --pass-arg=max-func-params@16 \
+  --asyncify --pass-arg=asyncify-imports@xnu_host.fiber_switch \
   ${ASYNCIFY_OPT:-} -g "$OUT/xnu-noasync.wasm" -o "$OUT/xnu.wasm"
+# kwemu (pithings/unkernel, GPL): its own module over the kernel's memory, its
+# data and stack at the kernel's xnu_wasm_emu_area (port/osfmk-wasm/wasm_user.c)
+KWEMU_O=${KWEMU_O:-$W/unkernel/zig-out/lib/kwemu.o}
+EMU=$(python3 "$ROOT/tools/xnu-link/export_addr.py" "$OUT/xnu-noasync.wasm" xnu_wasm_emu_area)
+zig wasm-ld -mwasm64 --no-entry --import-memory --global-base="$EMU" -z stack-size=262144 --stack-first \
+  $(for f in kw_cpu_init kw_run kw_set_pgd kw_flush_tlb_all kw_flush_tlb_range kw_clear_reservation \
+      kw_abi_version kw_set_pac_keys kw_set_tpidrro kw_set_isa kw_isa_supported kw_host_reset; do echo "--export=$f"; done) \
+  "$KWEMU_O" -o "$OUT/kwemu64.wasm"
+python3 "$ROOT/tools/xnu-link/table32.py" "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" > /dev/null
 t3=$(date +%s); echo "[iter] compile $((t1-t0))s link $((t2-t1))s asyncify $((t3-t2))s"
-node --experimental-wasm-memory64 "$ROOT/tools/xnu-node/run.mjs" "$OUT/xnu.wasm" --boot
+node --experimental-wasm-memory64 "$ROOT/tools/xnu-node/run.mjs" "$OUT/xnu.wasm" --boot ${XNU_RAMDISK:+--ramdisk "$XNU_RAMDISK"}

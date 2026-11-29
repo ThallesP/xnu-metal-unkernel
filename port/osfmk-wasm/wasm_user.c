@@ -1,0 +1,303 @@
+/*
+ * User mode. Threads run their AArch64 user code on kwemu, the emulator from
+ * pithings/unkernel, built as its own wasm module (GPL) over the kernel's
+ * linear memory: it walks the user pmap's page tables itself
+ * (wasm_pmap.c, Sv48 layout) and returns to the kernel on every event.
+ * This file is arm64's exception vectors and exception_return for EL0:
+ *
+ *   arm64_thread_exception_return() / thread_bootstrap_return(): abandon the
+ *   kernel stack (the fiber restarts on a fresh one, wasm_cswitch.c) and run
+ *   xnu_wasm_user_loop():
+ *
+ *     loop: user ASTs (ast_taken_user, as locore's check_user_asts) ->
+ *           thread state -> struct kw_regs -> kw_run() -> back ->
+ *           the event as an ESR for sleh_synchronous() (SVC, aborts, BRK,
+ *           undefined instructions, alignment) or an interrupt
+ *
+ * The kernel reaches kwemu through host imports ("kwemu" module, which the
+ * host binds to the kwemu instance's exports); kwemu never calls back.
+ */
+#include <kern/ast.h>
+#include <kern/thread.h>
+#include <kern/misc_protos.h>
+#include <kern/sched_prim.h>
+#include <vm/pmap.h>
+#include <vm/vm_map_xnu.h>
+#include <arm/cpu_data_internal.h>
+#include <arm/thread.h>
+#include <arm64/proc_reg.h>
+#include <mach/arm/thread_status.h>
+#include <machine/machine_routines.h>
+#include <pexpert/pexpert.h>
+
+extern int proc_selfpid(void);
+
+extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
+extern void xnu_wasm_fiber_user_restart(void) __dead2;
+extern void xnu_wasm_daif_write_raw(unsigned long long daif);
+extern void sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, bool did_initiate_panic_lockdown);
+extern void sleh_irq(arm_saved_state_t *state);
+extern void sleh_fiq(arm_saved_state_t *state);
+extern void *xnu_wasm_user_ptr(pmap_t pmap, vm_map_offset_t va, bool write);
+__attribute__((import_module("xnu_host"), import_name("intr_pending")))
+extern int xnu_host_intr_pending(void);
+
+/* ---- kwemu's C ABI (unkernel include/kw_emu.h, ABI 4) ---- */
+
+struct kw_regs {
+	uint64_t x[31];
+	uint64_t sp, pc;
+	uint32_t nzcv, fpcr, fpsr, _pad;
+	uint64_t tpidr_el0;
+	uint64_t v[32][2] __attribute__((aligned(16)));
+} __attribute__((aligned(16)));
+
+struct kw_event {
+	uint32_t kind, access;
+	uint64_t addr, insn;
+};
+
+struct kw_cpu {
+	uint64_t phys_base, pgd;
+	const volatile uint32_t *irq_pending;
+	uint64_t budget, icount;
+	struct kw_event ev;
+	uint32_t jit_busy, flush_all;
+};
+
+enum { KW_EV_BUDGET, KW_EV_SYSCALL, KW_EV_FAULT, KW_EV_ILLEGAL, KW_EV_BREAKPOINT, KW_EV_MISALIGNED, KW_EV_INTERRUPT };
+enum { KW_ACCESS_READ, KW_ACCESS_WRITE, KW_ACCESS_EXEC };
+#define KW_CPU_SIZE (9 * 1024 * 1024)
+#define KW_ABI_VERSION 4
+
+#define KW(name) __attribute__((import_module("kwemu"), import_name(#name)))
+KW(kw_cpu_init) extern void kw_cpu_init(struct kw_cpu *cpu);
+KW(kw_run) extern uint32_t kw_run(struct kw_cpu *cpu, struct kw_regs *regs);
+KW(kw_set_pgd) extern void kw_set_pgd(struct kw_cpu *cpu, uint64_t pgd);
+KW(kw_flush_tlb_all) extern void kw_flush_tlb_all(struct kw_cpu *cpu);
+KW(kw_flush_tlb_range) extern void kw_flush_tlb_range(struct kw_cpu *cpu, uint64_t start, uint64_t end);
+KW(kw_clear_reservation) extern void kw_clear_reservation(struct kw_cpu *cpu);
+KW(kw_abi_version) extern uint32_t kw_abi_version(void);
+KW(kw_set_pac_keys) extern void kw_set_pac_keys(struct kw_cpu *cpu, const uint64_t keys[10]);
+KW(kw_set_tpidrro) extern void kw_set_tpidrro(struct kw_cpu *cpu, uint64_t v);
+
+/*
+ * kwemu's own static data and stack live here: its module is linked with
+ * --global-base at this address (tools/xnu-node/boot-iter.sh reads it from
+ * the kernel's exports) and imports this module's memory.
+ */
+__attribute__((used, visibility("default"), aligned(65536)))
+uint8_t xnu_wasm_emu_area[1 << 20];
+
+static uint8_t wasm_kw_cpu_store[KW_CPU_SIZE] __attribute__((aligned(64)));
+static struct kw_cpu *const wasm_kw_cpu = (struct kw_cpu *)(void *)wasm_kw_cpu_store;
+static struct kw_regs wasm_kw_regs;
+static bool wasm_kw_ready;
+static uint64_t wasm_kw_pgd;
+
+/* boot-arg wasm_user_trace=1: log every user-mode event */
+static int wasm_user_trace;
+
+/* instructions between timer checks while user code runs */
+#define USER_BUDGET 200000
+
+static void
+kw_setup(void)
+{
+	if (wasm_kw_ready) {
+		return;
+	}
+	if (kw_abi_version() != KW_ABI_VERSION) {
+		panic("xnu-wasm: kwemu ABI %u, the port speaks %u", kw_abi_version(), KW_ABI_VERSION);
+	}
+	kw_cpu_init(wasm_kw_cpu);
+	wasm_kw_cpu->phys_base = 0;     /* physical address == linear address */
+	wasm_kw_cpu->irq_pending = NULL;
+	static const uint64_t zero_keys[10];    /* one key set for everyone, for now */
+	kw_set_pac_keys(wasm_kw_cpu, zero_keys);
+	wasm_kw_ready = true;
+	PE_parse_boot_argn("wasm_user_trace", &wasm_user_trace, sizeof(wasm_user_trace));
+	xnu_wasm_log("xnu-wasm: user mode on kwemu (ABI %u, cpu state %u MiB)\n", KW_ABI_VERSION, KW_CPU_SIZE >> 20);
+}
+
+/* wasm_pmap.c: TLB maintenance and address-space switches */
+void
+xnu_wasm_user_tlb_flush(uint64_t root, uint64_t start, uint64_t end)
+{
+	if (wasm_kw_ready && root == wasm_kw_pgd) {
+		kw_flush_tlb_range(wasm_kw_cpu, start, end);
+	}
+}
+
+void
+xnu_wasm_user_set_root(uint64_t root)
+{
+	if (wasm_kw_ready && root != wasm_kw_pgd) {
+		kw_set_pgd(wasm_kw_cpu, root);
+		wasm_kw_pgd = root;
+	}
+}
+
+/* ---- thread state <-> kw_regs ---- */
+
+static void
+state_to_kw(thread_t th, struct kw_regs *r)
+{
+	arm_saved_state64_t *ss = saved_state64(th->machine.upcb);
+	arm_neon_saved_state64_t *ns = &th->machine.uNeon->ns_64;
+
+	for (int i = 0; i < 29; i++) {
+		r->x[i] = ss->x[i];
+	}
+	r->x[29] = ss->fp;
+	r->x[30] = ss->lr;
+	r->sp = ss->sp;
+	r->pc = ss->pc;
+	r->nzcv = ss->cpsr & 0xf0000000u;
+	r->fpcr = ns->fpcr;
+	r->fpsr = ns->fpsr;
+	r->tpidr_el0 = getCpuDatap()->cpu_tpidr_el0;
+	memcpy(r->v, ns->v.q, sizeof(r->v));
+}
+
+static void
+kw_to_state(const struct kw_regs *r, thread_t th)
+{
+	arm_saved_state64_t *ss = saved_state64(th->machine.upcb);
+	arm_neon_saved_state64_t *ns = &th->machine.uNeon->ns_64;
+
+	for (int i = 0; i < 29; i++) {
+		ss->x[i] = r->x[i];
+	}
+	ss->fp = r->x[29];
+	ss->lr = r->x[30];
+	ss->sp = r->sp;
+	ss->pc = r->pc;
+	ss->cpsr = (ss->cpsr & ~0xf0000000u) | (r->nzcv & 0xf0000000u);
+	ns->fpcr = r->fpcr;
+	ns->fpsr = r->fpsr;
+	memcpy(ns->v.q, r->v, sizeof(r->v));
+}
+
+/* ---- events -> exceptions ---- */
+
+static uint64_t
+abort_esr(uint32_t ec, thread_t th, uint64_t va, bool write)
+{
+	/* translation fault if nothing is mapped there, else a permission fault */
+	uint64_t fsc = xnu_wasm_user_ptr(th->map->pmap, va, false) ? FSC_PERMISSION_FAULT_L3 : FSC_TRANSLATION_FAULT_L3;
+	return ((uint64_t)ec << ESR_EC_SHIFT) | ESR_IL | (write ? ISS_DA_WNR : 0) | fsc;
+}
+
+/* An interrupt while user code ran (the budget ran out or a line was raised). */
+static void
+user_interrupts(thread_t th)
+{
+	int kind;
+	cpu_data_t *cdp = getCpuDatap();
+
+	/* EL0 runs with IRQ and FIQ unmasked: what would have been taken meanwhile? */
+	xnu_wasm_daif_write_raw(0);
+	kind = xnu_host_intr_pending();
+	xnu_wasm_daif_write_raw(DAIF_STANDARD_DISABLE | DAIF_DEBUGF);
+	if (kind == 0) {
+		return;
+	}
+	cdp->cpu_int_state = th->machine.upcb;
+	if (kind == 2) {
+		sleh_fiq(th->machine.upcb);
+	} else {
+		sleh_irq(th->machine.upcb);
+	}
+	cdp->cpu_int_state = NULL;
+}
+
+__dead2 void
+xnu_wasm_user_loop(void)
+{
+	kw_setup();
+	for (;;) {
+		thread_t th = current_thread();
+
+		/* exception_return to EL0: interrupts masked, then the user ASTs */
+		(void)ml_set_interrupts_enabled(FALSE);
+		if (wasm_user_trace > 1) {
+			kprintf("[user] return to user: thread %p task %p pid %d pc 0x%llx asts 0x%x thread ast 0x%x\n", th, get_threadtask(th),
+			    proc_selfpid(), saved_state64(th->machine.upcb)->pc, getCpuDatap()->cpu_pending_ast, th->ast);
+		}
+		while (getCpuDatap()->cpu_pending_ast & AST_ALL) {
+			ast_taken_user();
+			(void)ml_set_interrupts_enabled(FALSE);
+		}
+		th = current_thread();
+
+		xnu_wasm_user_set_root((uint64_t)th->map->pmap->ttep);
+		kw_set_tpidrro(wasm_kw_cpu, th->machine.cthread_self);
+		kw_clear_reservation(wasm_kw_cpu);
+		state_to_kw(th, &wasm_kw_regs);
+		wasm_kw_cpu->budget = USER_BUDGET;
+
+		uint32_t kind = kw_run(wasm_kw_cpu, &wasm_kw_regs);
+
+		kw_to_state(&wasm_kw_regs, th);
+		const struct kw_event *ev = &wasm_kw_cpu->ev;
+		if (wasm_user_trace && kind != KW_EV_BUDGET) {
+			kprintf("[user] pid %d tid %p: event %u pc 0x%llx x16 %lld x0 0x%llx addr 0x%llx access %u insn 0x%llx\n",
+			    proc_selfpid(), th, kind, wasm_kw_regs.pc, (long long)wasm_kw_regs.x[16], wasm_kw_regs.x[0],
+			    ev->addr, ev->access, ev->insn);
+		}
+		uint64_t esr = 0, far = 0;
+
+		switch (kind) {
+		case KW_EV_BUDGET:
+		case KW_EV_INTERRUPT:
+			user_interrupts(th);
+			continue;
+		case KW_EV_SYSCALL:
+			/* SVC #0x80 (Darwin); pc is already past it, as ELR_EL1 would be */
+			esr = ((uint64_t)ESR_EC_SVC_64 << ESR_EC_SHIFT) | ESR_IL | 0x80;
+			break;
+		case KW_EV_FAULT:
+			far = ev->addr;
+			if (ev->access == KW_ACCESS_EXEC) {
+				esr = abort_esr(ESR_EC_IABORT_EL0, th, far, false);
+			} else {
+				esr = abort_esr(ESR_EC_DABORT_EL0, th, far, ev->access == KW_ACCESS_WRITE);
+			}
+			break;
+		case KW_EV_BREAKPOINT:
+			esr = ((uint64_t)ESR_EC_BRK_AARCH64 << ESR_EC_SHIFT) | ESR_IL | ((ev->insn >> 5) & ISS_BRK_COMMENT_MASK);
+			break;
+		case KW_EV_MISALIGNED:
+			far = ev->addr;
+			if (ev->addr == wasm_kw_regs.pc) {
+				esr = ((uint64_t)ESR_EC_PC_ALIGN << ESR_EC_SHIFT) | ESR_IL;
+			} else {
+				esr = ((uint64_t)ESR_EC_DABORT_EL0 << ESR_EC_SHIFT) | ESR_IL | FSC_ALIGNMENT_FAULT;
+			}
+			break;
+		case KW_EV_ILLEGAL:
+		default:
+			esr = ((uint64_t)ESR_EC_UNCATEGORIZED << ESR_EC_SHIFT) | ESR_IL;
+			break;
+		}
+		saved_state64(th->machine.upcb)->esr = esr;
+		saved_state64(th->machine.upcb)->far = far;
+		sleh_synchronous(th->machine.contextData, esr, far, false);
+		/* handled (a page fault, a signal set up, ...): back to user */
+	}
+}
+
+/* arm64 locore: the return to user mode of every exception (sleh.c's
+ * thread_exception_return()) and of a thread's first run */
+__dead2 void
+arm64_thread_exception_return(void)
+{
+	xnu_wasm_fiber_user_restart();
+}
+
+__dead2 void
+thread_bootstrap_return(void)
+{
+	xnu_wasm_fiber_user_restart();
+}

@@ -1,7 +1,7 @@
 From 05b9aad821733c9b5b4878eda456be401be79b67 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 16:12:57 -0800
-Subject: [PATCH 12/12] wasm: trust caches without AMFI/Image4, built-in
+Subject: [PATCH 12/13] wasm: trust caches without AMFI/Image4, built-in
  platform personality, idle without an interrupt stack
 
 kern_trustcache.c: no AppleImage4/AMFI kext, so no trust caches.

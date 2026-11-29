@@ -48,11 +48,11 @@
 extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 extern ledger_template_t task_ledger_template;
 
-/* the host forwards these to the CPU emulator (kw_flush_tlb_range / kw_set_pgd) */
-__attribute__((import_module("xnu_host"), import_name("user_tlb_flush")))
-extern void xnu_host_user_tlb_flush(uint64_t root, uint64_t start, uint64_t end);
-__attribute__((import_module("xnu_host"), import_name("user_set_root")))
-extern void xnu_host_user_set_root(uint64_t root);
+/* the CPU emulator's TLB and address space (wasm_user.c: kw_flush_tlb_range / kw_set_pgd) */
+extern void xnu_wasm_user_tlb_flush(uint64_t root, uint64_t start, uint64_t end);
+extern void xnu_wasm_user_set_root(uint64_t root);
+#define xnu_host_user_tlb_flush xnu_wasm_user_tlb_flush
+#define xnu_host_user_set_root  xnu_wasm_user_set_root
 
 /* ---- globals the machine-independent VM and arm code expect ------------- */
 
@@ -647,11 +647,21 @@ pmap_require(__unused pmap_t pmap)
 {
 }
 
+/* machine_switch_context(): the CPU now runs a thread of another address space */
+void
+pmap_switch(pmap_t pmap, __unused thread_t thread)
+{
+	if (pmap != kernel_pmap) {
+		xnu_host_user_set_root((uint64_t)pmap->ttep);
+	}
+}
+
+/* vm_map_switch(), swap_task_map(): the thread now uses `map` */
 void
 pmap_switch_user(thread_t th, vm_map_t map)
 {
 	pmap_t pmap = map->pmap;
-	(void)th;
+	th->map = map;
 	if (pmap != kernel_pmap) {
 		xnu_host_user_set_root((uint64_t)pmap->ttep);
 	}
@@ -1246,14 +1256,15 @@ pmap_get_tpro(__unused pmap_t pmap)
 }
 
 void
-pmap_set_vm_map_cs_enforced(__unused pmap_t pmap, __unused bool new_value)
+pmap_set_vm_map_cs_enforced(pmap_t pmap, bool new_value)
 {
+	pmap->pmap_vm_map_cs_enforced = new_value;
 }
 
 bool
-pmap_get_vm_map_cs_enforced(__unused pmap_t pmap)
+pmap_get_vm_map_cs_enforced(pmap_t pmap)
 {
-	return false;
+	return pmap->pmap_vm_map_cs_enforced;
 }
 
 bool

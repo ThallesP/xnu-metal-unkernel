@@ -152,7 +152,8 @@ nvram_image(void)
  * `dram_base`. Returns the blob (valid for the kernel's lifetime).
  */
 void *
-xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint32_t *len_out)
+xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint64_t rd_size,
+    uint32_t *len_out)
 {
 	static const char compatible[] = "xnu-wasm\0wasm64";
 
@@ -188,6 +189,13 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint32_t *len_out)
 	 * lp-sip0: the SIP configuration (0 = fully enabled); lp-sip1: allow an
 	 * unauthenticated (unsealed) root volume, which a user-supplied disk is.
 	 */
+	if (rd_size) {
+		/* IOFindBSDRoot() turns /chosen/memory-map RAMDisk into /dev/md0 */
+		uint64_t rd[2] = { rd_base, rd_size };
+		dt_begin("memory-map");
+		dt_prop("RAMDisk", rd, sizeof(rd));
+		dt_end();
+	}
 	dt_begin("asmb");
 	dt_u64("lp-sip0", 0);
 	dt_u32("lp-sip1", 1);

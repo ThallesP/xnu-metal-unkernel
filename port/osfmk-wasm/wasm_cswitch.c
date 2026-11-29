@@ -52,6 +52,7 @@ struct wasm_fiber {
 
 #define MODE_THREAD_CONTINUE   0
 #define MODE_CONTINUATION      1
+#define MODE_USER              2       /* return to user mode (wasm_user.c) */
 
 #define FIBER_SAVE_AREA  (128 * 1024)
 
@@ -76,7 +77,7 @@ xnu_wasm_call_cont(thread_continue_t cont, void *param, wait_result_t wresult)
 	switch (xnu_host_fn_sig((uintptr_t)cont)) {
 	case 1: ((void (*)(void))(void *)cont)(); break;
 	case 2: ((void (*)(void *))(void *)cont)(param); break;
-	case 3: cont(param, wresult); break;
+	case 3: case 99: cont(param, wresult); break;   /* 99: an --fpcast-emu thunk */
 	case 4: ((int (*)(void))(void *)cont)(); break;
 	case 5: ((int (*)(void *))(void *)cont)(param); break;
 	case 6: ((int (*)(void *, wait_result_t))(void *)cont)(param, wresult); break;
@@ -117,9 +118,9 @@ fiber_of(thread_t t)
 }
 
 /*
- * The same for IOKit interrupt handlers: IOInterruptHandler is
- * (target, refCon, nub, source), but AppleARMSMP registers its IPI handler,
- * a void (void), through a cast.
+ * The same for other callbacks registered through casts: IOKit interrupt
+ * handlers (target, refCon, nub, source; AppleARMSMP's IPI handler is a
+ * void (void)) and thread calls (param0, param1).
  */
 void
 xnu_wasm_call_handler4(void *fn, void *a, void *b, void *c, int d)
@@ -128,8 +129,12 @@ xnu_wasm_call_handler4(void *fn, void *a, void *b, void *c, int d)
 	case 1: ((void (*)(void))fn)(); break;
 	case 2: ((void (*)(void *))fn)(a); break;
 	case 8: ((void (*)(void *, void *))fn)(a, b); break;
-	case 9: ((void (*)(void *, void *, void *, int))fn)(a, b, c, d); break;
+	case 5: ((int (*)(void *))fn)(a); break;
+	case 4: ((int (*)(void))fn)(); break;
+	case 9: case 99: ((void (*)(void *, void *, void *, int))fn)(a, b, c, d); break;
 	case 10: ((int (*)(void *, void *, void *, int))fn)(a, b, c, d); break;
+	case 11: ((int (*)(void *, void *))fn)(a, b); break;
+	case 12: ((void (*)(void *, void *, void *))fn)(a, b, c); break;
 	default:
 		panic("xnu-wasm: handler %p has a signature the port does not know", fn);
 	}
@@ -146,6 +151,18 @@ Idle_context(void)
 	extern void cpu_idle(void);
 	cpu_idle();
 	return current_thread();
+}
+
+/* one pointer argument; the result if the function has one, else 0 */
+int
+xnu_wasm_call1_int(void *fn, void *a)
+{
+	switch (xnu_host_fn_sig((uintptr_t)fn)) {
+	case 2: ((void (*)(void *))fn)(a); return 0;
+	case 5: case 99: return ((int (*)(void *))fn)(a);
+	default:
+		panic("xnu-wasm: function %p has a signature the port does not know", fn);
+	}
 }
 
 /* pcb.c: machine_thread_create() */
@@ -213,6 +230,10 @@ xnu_wasm_fiber_entry(struct wasm_fiber *f)
 	switch (f->mode) {
 	case MODE_THREAD_CONTINUE:
 		thread_continue(f->prev);
+	case MODE_USER: {
+		extern void xnu_wasm_user_loop(void) __dead2;
+		xnu_wasm_user_loop();
+	}
 	case MODE_CONTINUATION:
 		if (f->enable_interrupts) {
 			ml_set_interrupts_enabled(TRUE);
@@ -297,4 +318,17 @@ Shutdown_context(void (*doshutdown)(processor_t), processor_t processor)
 	/* arm64 switches to the interrupt stack first; one stack is as good as another here */
 	doshutdown(processor);
 	return current_thread();
+}
+
+/*
+ * thread_exception_return(), thread_bootstrap_return(): arm64 resets SP to
+ * the top of the kernel stack and erets to EL0. Here: start this thread's
+ * fiber over on a fresh stack, in the user-mode loop.
+ */
+__dead2 void
+xnu_wasm_fiber_user_restart(void)
+{
+	struct wasm_fiber *f = fiber_of(current_thread());
+	fiber_prepare_fresh(f, MODE_USER);
+	xnu_host_fiber_restart(f);
 }

@@ -23,7 +23,14 @@
 #include <console/serial_protos.h>
 
 extern int vsnprintf(char *, size_t, const char *, va_list) __printflike(3, 0);
-extern void *xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint32_t *len_out);
+extern void *xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint64_t rd_size,
+    uint32_t *len_out);
+
+/* the host's RAM disk (a root image: with mockfs, the Mach-O run as /sbin/launchd) */
+__attribute__((import_module("xnu_host"), import_name("ramdisk_size")))
+extern uint64_t xnu_host_ramdisk_size(void);
+__attribute__((import_module("xnu_host"), import_name("ramdisk_read")))
+extern void xnu_host_ramdisk_read(void *dst, uint64_t off, uint64_t len);
 extern void kernel_startup_bootstrap(void);
 extern void cpu_bootstrap(void);
 extern void rtclock_early_init(void);
@@ -105,7 +112,7 @@ uint64_t xnu_wasm_dram_size = 512ULL << 20;
 
 __attribute__((used, visibility("default")))
 /* vm_compression_limit: the compressor reserves 16x DRAM of kernel VA by default */
-char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v -noprogress debug=0x8 -enable_kprintf_spam serial=3 vm_compression_limit=16384";
+char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v -noprogress debug=0x8 -enable_kprintf_spam serial=3 vm_compression_limit=16384 wasm_user_trace=1 wasm_init_console=1";
 
 static uint64_t
 wasm_dram_setup(uint64_t *base_out)
@@ -148,10 +155,20 @@ xnu_wasm_start(void)
 	args->physBase = dram_base;
 	args->memSize = dram_size;
 	args->memSizeActual = dram_size;
-	args->topOfKernelData = dram_base;
-	args->deviceTreeP = xnu_wasm_dt_build(dram_base, dram_size, &dt_len);
+	/* like iBoot: the RAM disk sits at the start of DRAM, below the kernel's free memory */
+	uint64_t rd_size = xnu_host_ramdisk_size(), rd_base = dram_base;
+	if (rd_size) {
+		xnu_host_ramdisk_read((void *)(uintptr_t)rd_base, 0, rd_size);
+		rd_size = (rd_size + PAGE_MAX_SIZE - 1) & ~(uint64_t)(PAGE_MAX_SIZE - 1);
+	}
+	args->topOfKernelData = dram_base + rd_size;
+	args->deviceTreeP = xnu_wasm_dt_build(dram_base, dram_size, rd_base, rd_size, &dt_len);
 	args->deviceTreeLength = dt_len;
 	strlcpy(args->CommandLine, xnu_wasm_boot_args, sizeof(args->CommandLine));
+	if (rd_size) {
+		strlcat(args->CommandLine, " rd=md0", sizeof(args->CommandLine));
+		xnu_wasm_log("xnu-wasm: RAM disk %llu KiB at 0x%llx\n", rd_size >> 10, rd_base);
+	}
 	BootArgs = args;
 	xnu_wasm_log("xnu-wasm: DRAM %llu MiB at 0x%llx, device tree %u bytes, boot-args \"%s\"\n",
 	    dram_size >> 20, dram_base, dt_len, args->CommandLine);
@@ -227,9 +244,15 @@ xnu_wasm_start(void)
 		extern int xnu_wasm_crypto_selftest(void);
 		extern void xnu_wasm_prng_register(void);
 		xnu_wasm_crypto_register();
-		xnu_wasm_log("xnu-wasm: crypto: md5 sha1 sha256 sha384 sha512, %d known-answer failures\n",
+		xnu_wasm_log("xnu-wasm: crypto: md5 sha1 sha256 sha384 sha512 aes, %d known-answer failures\n",
 		    xnu_wasm_crypto_selftest());
 		xnu_wasm_prng_register();
+	}
+	{
+		extern void xnu_wasm_pthread_register(void);
+		xnu_wasm_pthread_register();    /* the pthread kext's job */
+		extern void xnu_wasm_amfi_register(void);
+		xnu_wasm_amfi_register();       /* AMFI's (entitlement queries) */
 	}
 	machine_startup(args);
 	/* NOTREACHED: kernel_bootstrap() switches to the first thread */

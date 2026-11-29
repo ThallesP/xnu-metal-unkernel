@@ -1,7 +1,7 @@
 From 8ce7914174bb3ab42902746f720425e3487716c0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 14:37:56 -0800
-Subject: [PATCH 09/12] wasm: kernel addresses are linear-memory addresses;
+Subject: [PATCH 09/13] wasm: kernel addresses are linear-memory addresses;
  reuse loose_ends/pe_fiq
 
 - mach/arm/vm_param.h: on wasm the kernel lives in [16 KiB, 8 GiB) (no MMU)
