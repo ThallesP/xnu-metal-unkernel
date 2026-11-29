@@ -1,0 +1,33 @@
+From 44f8ee3a1440e114d4f9fd3b719cd53961f8fd90 Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Sun, 29 Nov 2026 01:52:31 -0500
+Subject: [PATCH] wasm: kernel backtraces are empty (no call stack to walk)
+
+---
+ osfmk/kern/backtrace.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/osfmk/kern/backtrace.c b/osfmk/kern/backtrace.c
+index 05e612a..3402f76 100644
+--- a/osfmk/kern/backtrace.c
++++ b/osfmk/kern/backtrace.c
+@@ -106,6 +106,16 @@ backtrace_internal(backtrace_pack_t packing, uint8_t *bt,
+ 	assert(bt != NULL);
+ 	assert(btsize > 0);
+ 
++#if __XNU_WASM__
++	/* wasm has no addressable call stack (no frame pointers to walk) */
++	(void)thread; (void)fp; (void)size_used; (void)top; (void)bottom; (void)in_valid_stack;
++	(void)packing; (void)start_frame; (void)addr_offset;
++	if (info_out) {
++		*info_out = BTI_NONE;
++	}
++	return 0;
++#endif /* __XNU_WASM__ */
++
+ 	fp = start_frame;
+ #if defined(HAS_APPLE_PAC)
+ 	fp = ptrauth_strip(fp, ptrauth_key_frame_pointer);
+-- 
+2.56.1
+

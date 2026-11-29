@@ -64,7 +64,7 @@ chmod 1777 "$MNT/tmp" "$MNT/private/var/tmp"
 echo "make-disk: dyld shared cache (arm64e)"
 for f in "$CACHE"/dyld_shared_cache_arm64e*; do cp "$f" "$MNT/System/Library/dyld/"; done
 echo "make-disk: dyld, launchd, command-line tools, /usr"
-for p in /sbin /bin /usr/bin /usr/sbin /usr/lib /usr/libexec /usr/share /usr/standalone /private/etc; do
+for p in /sbin /bin /usr/bin /usr/sbin /usr/lib /usr/libexec /usr/share /usr/standalone /private/etc /private/var/db/timezone; do
 	copy "$p"
 done
 # what boot tasks and daemons reach through /System/Library (e.g. /sbin/fsck_hfs
