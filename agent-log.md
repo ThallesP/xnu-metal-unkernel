@@ -527,3 +527,37 @@ What arbitrary macOS user space needs, roughly in dependency order:
     page's file input; **4/4 pass, boot ~0.45-0.5 s each, fetch+instantiate
     ~80 ms, wasm memory 8192 MiB declared/reserved (22.7 MiB at
     instantiation)**. Disk case: 64 MiB image into OPFS in 60 ms.
+- 2026-11-29 early (same Mac session): tasks 4 and part of 5.
+  - file_static reads /test/hello.c from an HFS+ root (Node + Chrome,
+    case hfs_file_static: hdiutil -srcfolder on macOS). 5/5 both.
+  - Real root: `hdiutil convert ~/xnu-wasm-prep/xnuroot.sparseimage -format
+    UDRW -o work/xnuroot.dmg` (a real 12 GB on APFS: the Mac had 24 GB
+    free, 8.7 GB after; too big to also copy into the browser's OPFS here),
+    then `node tools/xnu-node/hfs-rootown.mjs work/xnuroot.dmg`, then
+    `node tools/xnu-node/run.mjs work/bi/xnu.wasm --boot --disk
+    work/xnuroot.dmg` (add XNU_BOOTARGS=init=/test/file_static for a guest).
+  - **Apple's /sbin/launchd runs**: libignition prints its banner and boot
+    spec, preboot fails (no Preboot volume: error 25, harmless), dyld maps
+    the 13-file shared cache through shared_region_map_and_slide_2_np, slides
+    it (v5), runs cache code, and libSystem's init reaches
+    bsdthread_register: the pthread kext (Next steps 4) is the next wall.
+  - What it took, in order (each was the next failure): thread_selfid in the
+    pthread stand-in; trust cache lock init without AMFI (0017); an empty
+    trust cache interface in the AMFI stand-in; root:wheel ownership
+    (hfs-rootown); SIP off in the device tree (lp-sip0 0x67); pmap_nest
+    (copyin of the slide info from the nested region); PAC: decided **off**
+    for user space instead of a software PAC in the kernel: kwemu
+    KW_ISA_PAUTH_NOP + arm_user_jop_disabled() = TRUE, the kernel writes
+    unsigned pointers everywhere (0018 compiles the dyld pager's arm64e
+    formats; 0019 fixes XNU never storing auth rebases without ptrauth);
+    dyld's dynamic config page (0020: kernel accesses to a fresh pageable
+    kernel mapping cannot fault pages in; vm_fault() them first; wiring
+    instead broke vm_map_seal's copy-strategy assert); LDAPR in kwemu;
+    hw_lck_ticket_reserve_orig_allow_invalid.
+  - General lesson: any XNU code that vm_map_enter()s an object into the
+    kernel map and then touches it relies on kernel page faults, which this
+    port does not have; grep for that pattern when data goes missing.
+  - Debug knobs: XNU_POKE=shared_region_trace_level=4 (and
+    shared_region_pager_data_request_debug=1) via the host; dyld's source
+    (dyld-1378) is in ~/xnu-wasm-prep/src/dyld; llvm-objdump + nm on the
+    image's /usr/lib/dyld (loaded at 0x1030bc000 in these boots).
