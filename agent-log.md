@@ -896,3 +896,18 @@ Crash causes still open (cli image, multi-user):
 - opendirectoryd membership: dsmemberutil's XPC pipe message ('w00t') to
   opendirectoryd gets a reply, so it answers with the error itself: read its
   log now that logd runs.
+- (~14:00) **securityd runs**: it aborted at start ("load cssm failed:
+  -2147413737" = CSSMERR_DL_DATASTORE_DOESNOT_EXIST): macOS ships the MDS
+  databases prebuilt in Security.framework/Resources (mdsDirectory.db,
+  mdsObject.db, *.mds, *.mdsinfo), which the cli image's framework data copy
+  skipped. make-disk copies *.db/*.mds/*.mdsinfo (+332 KiB). Tested by
+  injecting them: "CSSM ready", `security list-keychains` answers.
+  How the cause was found: the plist trick for any daemon's own log (prep
+  step: `plutil -insert EnvironmentVariables.OS_ACTIVITY_DT_MODE -string 1
+  P; plutil -insert StandardErrorPath -string /dev/console P`), then the user
+  trace's paths + results (`-> error 0x2` on the .db).
+  tools/xnu-node/inject-lines.sh FILES... > lines: host files into the guest
+  through --input (base64 echo lines; ~190 lines for 20 small files, 7 s).
+  Getting files out: `tar czf - X | base64` on the console, decode the
+  run.mjs log (~20 KB/s); the guest's tracev3 store is readable with
+  `strings` for %s arguments (the host's `log show` rejects the archive).

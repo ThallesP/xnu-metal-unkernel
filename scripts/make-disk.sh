@@ -113,6 +113,9 @@ done
 # Info.plists and data daemons look up through their bundle (configuration
 # files, sandbox profiles, certificates; no localizations), and the bundles'
 # symlinks (Versions/Current, Resources) so the layout resolves. ~100 MiB.
+# (*.db, *.mds, *.mdsinfo: Security.framework's prebuilt MDS databases;
+# without them securityd aborts at start: "load cssm failed",
+# CSSMERR_DL_DATASTORE_DOESNOT_EXIST.)
 # (kernelmanagerd: "Could not find KernelManagement.framework for
 # configuration file"; the full profile copies the frameworks whole.)
 # and the daemons' own executables that live inside frameworks (fseventsd is
@@ -128,7 +131,7 @@ if [ "$PROFILE" != full ]; then
 fi
 if [ "$PROFILE" != full ]; then
 	echo "make-disk: framework bundles (data files only)"
-	( cd / && find System/Library/Frameworks System/Library/PrivateFrameworks \( -type l -o -type f -size -512k \( -name '*.plist' -o -name '*.strings' -o -name '*.json' -o -name '*.sb' -o -name '*.xml' -o -name '*.conf' -o -name '*.cer' -o -name '*.der' -o -name '*.pem' \) \) ! -path '*.lproj/*' 2>/dev/null \
+	( cd / && find System/Library/Frameworks System/Library/PrivateFrameworks \( -type l -o -type f -size -512k \( -name '*.plist' -o -name '*.strings' -o -name '*.json' -o -name '*.sb' -o -name '*.xml' -o -name '*.conf' -o -name '*.cer' -o -name '*.der' -o -name '*.pem' -o -name '*.db' -o -name '*.mds' -o -name '*.mdsinfo' \) \) ! -path '*.lproj/*' 2>/dev/null \
 		| tar -c --no-mac-metadata -f - -T - 2>/dev/null | tar -x --no-mac-metadata -f - -C "$MNT" 2>>"$WORK/copy-errors.txt" ) || true
 fi
 # The local directory (users and groups) opendirectoryd serves: dslocal itself

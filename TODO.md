@@ -19,7 +19,8 @@ History and how-tos: agent-log.md (read its last sections first).
 - [x] AirPlayXPCHelper: AMFI call 102 (launch constraints) answered.
 - [ ] `log show` still "Connection to logd failed"; then read opendirectoryd's and
       configd's own logs.
-- [ ] securityd abort (symbolize its own frame), amfid nil queue; drop syspolicyd,
+- [x] securityd (MDS databases from Security.framework, make-disk).
+- [ ] amfid nil queue; UserEventAgent "error on event stream"; drop syspolicyd,
       Installer Progress and other GUI/cloud daemons on the cli image.
 
 ## Blocker 1: multi-user networking (DNS/DHCP)

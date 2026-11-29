@@ -121,6 +121,7 @@ static int wasm_user_trace_pid = -1;
 /* boot-arg wasm_user_trace_name=NAME[,NAME...]: only processes of those names (pids vary between boots) */
 static char wasm_user_trace_name[128];
 static thread_t wasm_trace_syscall_thread;   /* traced syscall in flight (one CPU) */
+static long long wasm_trace_syscall_nr;
 
 static bool
 wasm_user_traced(void)
@@ -330,10 +331,11 @@ xnu_wasm_user_loop(void)
 		}
 		th = current_thread();
 		if (wasm_trace_syscall_thread == th) {
-			/* the traced syscall's result (Darwin: carry set = error, x0 = errno);
-			 * syscalls leave through thread_exception_return, not back here */
+			/* the traced syscall's result (BSD: carry set = error, x0 = errno; Mach
+			 * traps, x16 < 0: x0 is a kern_return_t); syscalls leave through
+			 * thread_exception_return, not back here */
 			arm_saved_state64_t *ss = saved_state64(th->machine.upcb);
-			kprintf("[user]   -> %s 0x%llx\n", (ss->cpsr & PSR64_C) ? "error" : "x0", ss->x[0]);
+			kprintf("[user]   -> %s 0x%llx\n", wasm_trace_syscall_nr >= 0 && (ss->cpsr & PSR64_C) ? "error" : "x0", ss->x[0]);
 			wasm_trace_syscall_thread = NULL;
 		}
 
@@ -424,6 +426,7 @@ xnu_wasm_user_loop(void)
 		saved_state64(th->machine.upcb)->far = far;
 		if (wasm_user_trace && kind == KW_EV_SYSCALL && wasm_user_traced()) {
 			wasm_trace_syscall_thread = th;   /* its result is printed on the way back to user */
+			wasm_trace_syscall_nr = (long long)wasm_kw_regs.x[16];
 		}
 		sleh_synchronous(th->machine.contextData, esr, far, false);
 		/* handled (a page fault, a signal set up, ...): back to user */
