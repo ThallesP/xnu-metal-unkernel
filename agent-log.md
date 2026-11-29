@@ -602,3 +602,25 @@ Work autonomously: try small versions, test, bug-bash; don't wait.
   kwemu's JIT tier is on. Lessons: ISR_EL1 must be modelled (WFI with
   interrupts masked); grant-all entitlements bite again (App Clip ->
   NECP denies sockets); mbuf_allocpacket may chain (ask for one buffer).
+- 2026-11-29 ~01:45 (same session): bug-bash and apps.
+  - tests/macos/run.py 5/5: shell-basics, tools (ps id sysctl sed sort awk
+    find bc tar gzip openssl shasum sqlite3 perl vm_stat df plutil zsh),
+    net-basics, net-download (jq), net-apps (ripgrep: Rust, threads; fzf: Go).
+  - Fixed on the way: kwemu UDOT/SDOT (file), LDAPUR (ripgrep), copyio bit 55
+    (ps, patch 0022), the RTC (date was 1970), XNU_TS shredding lines,
+    --input prompt detection, idle busy-looping at a prompt (now sleeps).
+  - Browser: xterm.js console; Wisp server in web/serve.mjs + ?net=1: the
+    browser's macOS downloads jq over HTTPS and runs it; tests/browser 9/9
+    incl. bench.spec.mjs (JIT: int 228 -> 34 ms in Chrome, same as Node).
+  - CI (.github/workflows/browser.yml): the whole pipeline builds from
+    scratch on ubuntu-24.04 and Chrome boots the guests on ubuntu + windows.
+  - Not done: multi-user boot (applekeystored needs the APFS Preboot/keybag
+    layout via IOKit: big); configd/mDNSResponder (getaddrinfo: use
+    /etc/hosts via dig for now); GUI (Terminal.app, Ghostty, Chrome need
+    WindowServer: task 6); Docker (needs Hypervisor.framework); python3 and
+    git are Xcode shims (need the Command Line Tools on the image).
+  - Next, in order: (1) multi-user boot: AppleKeyStore stand-in or skip the
+    keystore boot task; IOMedia for wd0 (disk0 naming); (2) task 6 stage 1:
+    xnulinux's XnuDisplay/XnuCpuMetal kexts + its CPU Metal stack, a canvas;
+    (3) profile kwemu (pauth/generic ops) and the kernel (sha256 for code
+    signing pages, audit_worker).
