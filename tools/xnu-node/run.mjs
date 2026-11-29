@@ -155,6 +155,21 @@ if (process.env.XNU_INPUT_EVENTS) {
     return n;
   };
 }
+// XNU_GPU=1: the host GPU for the guest's Metal (host/gpu.mjs, port/iokit-wasm/XNUWasmGPU.cpp): WebGPU
+// from Dawn's `webgpu` npm package (XNU_WEBGPU_PKG: its node_modules dir, default work/gpu-node/node_modules)
+// and the AIR -> WGSL translator (XNU_AIRWGSL: gpu/metal2webgpu/airwgsl-js built for wasm32)
+let gpu = null, kMem = null;
+if (process.env.XNU_GPU) {
+  const { createRequire } = await import('node:module');
+  const pkg = process.env.XNU_WEBGPU_PKG ?? new URL('../../work/gpu-node/node_modules/', import.meta.url).pathname;
+  const { create, globals } = createRequire(pkg.replace(/\/?$/, '/'))('webgpu');
+  Object.assign(globalThis, globals);
+  const awPath = process.env.XNU_AIRWGSL ?? new URL('../../work/m2w/target-js/wasm32-unknown-unknown/release/airwgsl_js.wasm', import.meta.url).pathname;
+  const { createGpu } = await import('../../host/gpu.mjs');
+  gpu = await createGpu({ gpu: create([]), memory: () => kMem.buffer, airwgsl: fs.existsSync(awPath) ? fs.readFileSync(awPath) : null,
+    log: (m) => print(m + '\n'), env: process.env });
+  process.on('exit', () => process.stdout.write(`[run.mjs] gpu: ${JSON.stringify(gpu.stats)}\n`));
+}
 const k = await createKernel({
   kernel: kernelBytes,
   kwemu: kwemuBytes,
@@ -167,8 +182,10 @@ const k = await createKernel({
   sleep: ((w) => (ms) => Atomics.wait(w, 0, 0, ms))(new Int32Array(new SharedArrayBuffer(4))),   // idle in real time
   fb,
   events,
+  gpu,
 });
 kRef = k;
+kMem = k.memory;
 process.on('exit', () => {   // --input exits before the kernel returns: the JIT's counts here too
   const st = k.stats;
   if (st.jitCompiles || st.jitFailures) process.stdout.write(`[run.mjs] jit: ${st.jitCompiles} blocks compiled (${(st.jitMs).toFixed(0)} ms), ${st.jitFailures} failed\n`);

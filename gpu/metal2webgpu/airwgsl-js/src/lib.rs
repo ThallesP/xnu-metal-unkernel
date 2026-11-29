@@ -1,0 +1,323 @@
+//! AirWgsl behind a tiny C ABI for JavaScript (host/gpu.mjs): JSON in, JSON out.
+//!
+//!   m2w_alloc(n) -> ptr, m2w_free(ptr, n)
+//!   m2w_metallib(ptr, len) -> result   [{name, type (MTLFunctionType), off, len}] (module ranges in the metallib)
+//!   m2w_compile(json, jlen, blob, blen) -> result
+//!   m2w_result_ptr(), m2w_result_len()  the last result's UTF-8 JSON
+//!
+//! The compile request names modules as ranges of `blob` (the host concatenates the metallib modules a pipeline
+//! uses) plus the pipeline state and the bindings of the draw or dispatch; the reply carries AirWgsl's WGSL, binding
+//! layout and pass plans, or its refusal.
+use std::sync::Arc;
+
+use airwgsl::api::*;
+use serde_json::{Value, json};
+
+static mut RESULT: Vec<u8> = Vec::new();
+
+fn set_result(v: Value) -> u32 {
+    let s = v.to_string().into_bytes();
+    let n = s.len() as u32;
+    unsafe { RESULT = s };
+    n
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn m2w_alloc(n: usize) -> *mut u8 {
+    let mut v = Vec::<u8>::with_capacity(n.max(1));
+    let p = v.as_mut_ptr();
+    std::mem::forget(v);
+    p
+}
+
+/// # Safety
+/// `p` and `n` from `m2w_alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn m2w_free(p: *mut u8, n: usize) {
+    unsafe { drop(Vec::from_raw_parts(p, 0, n.max(1))) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn m2w_result_ptr() -> *const u8 {
+    #[allow(static_mut_refs)]
+    unsafe {
+        RESULT.as_ptr()
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn m2w_result_len() -> usize {
+    #[allow(static_mut_refs)]
+    unsafe {
+        RESULT.len()
+    }
+}
+
+fn slice<'a>(p: *const u8, n: usize) -> &'a [u8] {
+    if n == 0 { &[] } else { unsafe { std::slice::from_raw_parts(p, n) } }
+}
+
+/// # Safety
+/// `p` points at `n` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn m2w_metallib(p: *const u8, n: usize) -> u32 {
+    let data = slice(p, n);
+    // a bare metallib, or one inside a container (a serialized MTLDynamicLibrary: a fat file with AIR slices)
+    let parsed = airwgsl::parse_metallib(data).or_else(|e| {
+        airwgsl::mtlb::embedded_metallibs(data, &[]).into_iter().next().map(|(_, m)| m).ok_or(e)
+    });
+    set_result(match parsed {
+        Ok(lib) => {
+            let base = data.as_ptr() as usize;
+            let fns: Vec<Value> = lib
+                .functions
+                .iter()
+                .filter(|f| f.alias_of.is_none())
+                .map(|f| {
+                    let (off, len) = f.module.map(|m| (m.as_ptr() as usize - base, m.len())).unwrap_or((0, 0));
+                    // metallib function types: vertex 0, fragment 1, compute 2 -> MTLFunctionType 1, 2, 3
+                    json!({"name": f.name, "type": f.function_type as u64 + 1, "off": off, "len": len})
+                })
+                .collect();
+            json!({"ok": true, "functions": fns})
+        }
+        Err(e) => json!({"ok": false, "error": format!("{e:?}")}),
+    })
+}
+
+fn u(v: &Value, k: &str, d: u64) -> u64 {
+    v.get(k).and_then(Value::as_u64).unwrap_or(d)
+}
+fn b(v: &Value, k: &str, d: bool) -> bool {
+    v.get(k).and_then(Value::as_bool).unwrap_or(d)
+}
+fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] {
+    v.get(k).and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[])
+}
+
+fn stage(s: &str) -> MetalStage {
+    match s {
+        "vertex" => MetalStage::Vertex,
+        "fragment" => MetalStage::Fragment,
+        "tile" => MetalStage::Tile,
+        _ => MetalStage::Kernel,
+    }
+}
+fn stage_name(s: MetalStage) -> &'static str {
+    match s {
+        MetalStage::Vertex => "vertex",
+        MetalStage::Fragment => "fragment",
+        MetalStage::Kernel => "kernel",
+        MetalStage::Tile => "tile",
+    }
+}
+
+fn texture_slot(t: &Value) -> TextureSlot {
+    TextureSlot {
+        index: u(t, "index", 0),
+        texture_type: u(t, "texture_type", 2),
+        pixel_format: u(t, "pixel_format", 80),
+        sample_count: u(t, "sample_count", 1),
+        swizzle: [2, 3, 4, 5],
+        mipmap_level_count: u(t, "mips", 1),
+    }
+}
+fn sampler_slot(s: &Value) -> SamplerSlot {
+    let a = arr(s, "address");
+    let am = |i: usize| a.get(i).and_then(Value::as_u64).unwrap_or(0);
+    SamplerSlot {
+        index: u(s, "index", 0),
+        min_filter: u(s, "min", 0),
+        mag_filter: u(s, "mag", 0),
+        mip_filter: u(s, "mip", 0),
+        address_modes: [am(0), am(1), am(2)],
+        border_color: u(s, "border", 0),
+        normalized_coordinates: b(s, "normalized", true),
+        compare_function: u(s, "compare", 0),
+        max_anisotropy: u(s, "anisotropy", 1),
+        lod_min_clamp: s.get("lod_min").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+        lod_max_clamp: s.get("lod_max").and_then(Value::as_f64).unwrap_or(f32::MAX as f64) as f32,
+        lod_average: false,
+    }
+}
+
+fn request(j: &Value, blob: &[u8]) -> Result<(Vec<AirModule>, PipelineDesc), String> {
+    let mut modules = Vec::new();
+    for m in arr(j, "modules") {
+        let (off, len) = (u(m, "off", 0) as usize, u(m, "len", 0) as usize);
+        let bc = blob.get(off..off + len).ok_or("module range outside the blob")?;
+        let entry = m.get("function").and_then(Value::as_str).map(|f| EntryPoint {
+            function: f.to_string(),
+            function_type: u(m, "function_type", 3),
+            constants: Vec::new(),
+        });
+        let mut hash = [0u8; 32];
+        hash[..8].copy_from_slice(&(off as u64).to_le_bytes());
+        hash[8..16].copy_from_slice(&(len as u64).to_le_bytes());
+        modules.push(AirModule { hash, bitcode: Arc::from(bc), entry });
+    }
+    let bindings = arr(j, "bindings")
+        .iter()
+        .map(|s| StageBindings {
+            stage: stage(s.get("stage").and_then(Value::as_str).unwrap_or("kernel")),
+            buffers: arr(s, "buffers")
+                .iter()
+                .map(|i| BufferSlot { index: i.as_u64().unwrap_or(0), alias_group: None, also_vertex_or_index_buffer: false })
+                .collect(),
+            textures: arr(s, "textures").iter().map(texture_slot).collect(),
+            samplers: arr(s, "samplers").iter().map(sampler_slot).collect(),
+            argument_buffers: Vec::new(),
+        })
+        .collect();
+    let kind = match j.get("kind").and_then(Value::as_str).unwrap_or("compute") {
+        "render" => {
+            let colors = arr(j, "colors")
+                .iter()
+                .map(|c| ColorAttachment {
+                    pixel_format: u(c, "pixel_format", 0),
+                    blending_enabled: b(c, "blending", false),
+                    rgb_blend_operation: u(c, "rgb_op", 0),
+                    alpha_blend_operation: u(c, "alpha_op", 0),
+                    source_rgb_blend_factor: u(c, "src_rgb", 1),
+                    destination_rgb_blend_factor: u(c, "dst_rgb", 0),
+                    source_alpha_blend_factor: u(c, "src_alpha", 1),
+                    destination_alpha_blend_factor: u(c, "dst_alpha", 0),
+                    write_mask: u(c, "write_mask", 15),
+                })
+                .collect();
+            let vd = j.get("vertex_descriptor").map(|v| VertexDescriptor {
+                layouts: arr(v, "layouts")
+                    .iter()
+                    .map(|l| VertexBufferLayout {
+                        stride: u(l, "stride", 0),
+                        step_function: u(l, "step_function", 1),
+                        step_rate: u(l, "step_rate", 1),
+                    })
+                    .collect(),
+                attributes: arr(v, "attributes")
+                    .iter()
+                    .map(|a| VertexAttribute {
+                        format: u(a, "format", 0),
+                        offset: u(a, "offset", 0),
+                        buffer_index: u(a, "buffer_index", 0),
+                    })
+                    .collect(),
+            });
+            PipelineKind::Render(RenderState {
+                vertex_descriptor: vd,
+                color_attachments: colors,
+                depth_attachment_pixel_format: u(j, "depth_format", 0),
+                stencil_attachment_pixel_format: u(j, "stencil_format", 0),
+                raster_sample_count: u(j, "sample_count", 1),
+                alpha_to_coverage_enabled: false,
+                alpha_to_one_enabled: false,
+                rasterization_enabled: true,
+                input_primitive_topology: u(j, "topology_class", 3),
+                primitive_type: j.get("primitive_type").and_then(Value::as_u64),
+                tessellation: None,
+                max_vertex_amplification_count: 1,
+            })
+        }
+        _ => {
+            let t = arr(j, "threads_per_threadgroup");
+            let ti = |i: usize| t.get(i).and_then(Value::as_u64).unwrap_or(1);
+            PipelineKind::Compute(ComputeState {
+                threads_per_threadgroup: [ti(0), ti(1), ti(2)],
+                non_uniform_grid: b(j, "non_uniform_grid", false),
+                threadgroup_memory_lengths: arr(j, "threadgroup_memory").iter().filter_map(Value::as_u64).collect(),
+                stage_input: None,
+            })
+        }
+    };
+    Ok((modules, PipelineDesc { kind, bindings }))
+}
+
+fn resource_json(r: &BindingResource) -> Value {
+    match r {
+        BindingResource::Buffer { ty, has_dynamic_offset, min_binding_size } => json!({"kind": "buffer",
+            "type": match ty { BufferBindingType::Uniform => "uniform", BufferBindingType::Storage => "storage",
+                BufferBindingType::ReadOnlyStorage => "read-only-storage" },
+            "has_dynamic_offset": has_dynamic_offset, "min_binding_size": min_binding_size}),
+        BindingResource::Sampler { ty } => json!({"kind": "sampler",
+            "type": match ty { SamplerBindingType::Filtering => "filtering",
+                SamplerBindingType::NonFiltering => "non-filtering", SamplerBindingType::Comparison => "comparison" }}),
+        BindingResource::Texture { sample_type, view_dimension, multisampled } => json!({"kind": "texture",
+            "sample_type": match sample_type { TextureSampleType::Float => "float",
+                TextureSampleType::UnfilterableFloat => "unfilterable-float", TextureSampleType::Depth => "depth",
+                TextureSampleType::Sint => "sint", TextureSampleType::Uint => "uint" },
+            "view_dimension": dim(*view_dimension), "multisampled": multisampled}),
+        BindingResource::StorageTexture { access, format, view_dimension } => json!({"kind": "storage-texture",
+            "access": match access { StorageTextureAccess::WriteOnly => "write-only",
+                StorageTextureAccess::ReadOnly => "read-only", StorageTextureAccess::ReadWrite => "read-write" },
+            "format": format, "view_dimension": dim(*view_dimension)}),
+    }
+}
+fn dim(d: TextureViewDimension) -> &'static str {
+    match d {
+        TextureViewDimension::D1 => "1d",
+        TextureViewDimension::D2 => "2d",
+        TextureViewDimension::D2Array => "2d-array",
+        TextureViewDimension::Cube => "cube",
+        TextureViewDimension::CubeArray => "cube-array",
+        TextureViewDimension::D3 => "3d",
+    }
+}
+fn uniform_json(v: &UniformValue) -> Value {
+    match v {
+        UniformValue::BaseVertex => json!({"kind": "base_vertex"}),
+        UniformValue::BaseInstance => json!({"kind": "base_instance"}),
+        UniformValue::ResidualOffset { stage, index } =>
+            json!({"kind": "residual_offset", "stage": stage_name(*stage), "index": index}),
+        UniformValue::BufferLength { stage, index } =>
+            json!({"kind": "buffer_length", "stage": stage_name(*stage), "index": index}),
+        other => json!({"kind": format!("{other:?}")}),
+    }
+}
+fn source_json(s: &BindingSource) -> Value {
+    match s {
+        BindingSource::MetalBuffer { stage, index } => json!({"kind": "buffer", "stage": stage_name(*stage), "index": index}),
+        BindingSource::MetalTexture { stage, index } => json!({"kind": "texture", "stage": stage_name(*stage), "index": index}),
+        BindingSource::MetalTextureLevel { stage, index, level } =>
+            json!({"kind": "texture_level", "stage": stage_name(*stage), "index": index, "level": level}),
+        BindingSource::MetalSampler { stage, index } => json!({"kind": "sampler", "stage": stage_name(*stage), "index": index}),
+        BindingSource::ConstantSampler { encoding } => json!({"kind": "constant_sampler", "encoding": encoding}),
+        BindingSource::Uniforms(block) => json!({"kind": "uniforms", "size": block.size,
+            "fields": block.fields.iter().map(|f| json!({"offset": f.offset, "value": uniform_json(&f.value)})).collect::<Vec<_>>()}),
+        other => json!({"kind": format!("{other:?}")}),
+    }
+}
+
+/// # Safety
+/// `jp`/`jn` and `bp`/`bn` point at readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn m2w_compile(jp: *const u8, jn: usize, bp: *const u8, bn: usize) -> u32 {
+    let reply = (|| -> Result<Value, String> {
+        let j: Value = serde_json::from_slice(slice(jp, jn)).map_err(|e| e.to_string())?;
+        let (modules, desc) = request(&j, slice(bp, bn))?;
+        let mut host = HostCaps::default();
+        for f in arr(&j, "features") {
+            if let Some(s) = f.as_str() {
+                host.features.insert(s.to_string());
+            }
+        }
+        match compile(&modules, &desc, &host) {
+            Ok(c) => Ok(json!({
+                "ok": true,
+                "wgsl": c.wgsl.iter().map(|s| json!({"stage": match s.stage { ShaderStage::Vertex => "vertex",
+                    ShaderStage::Fragment => "fragment", ShaderStage::Compute => "compute" },
+                    "entry_point": s.entry_point, "source": s.source})).collect::<Vec<_>>(),
+                "layout": c.layout.groups.iter().map(|g| json!({"group": g.group,
+                    "entries": g.entries.iter().map(|e| json!({"binding": e.binding, "visibility": e.visibility.0,
+                        "resource": resource_json(&e.resource), "source": source_json(&e.source)})).collect::<Vec<_>>()}))
+                    .collect::<Vec<_>>(),
+                "passes": c.passes.iter().map(|p| match p { PassPlan::Direct => json!("direct"),
+                    other => json!(format!("{other:?}")) }).collect::<Vec<_>>(),
+            })),
+            Err(r) => Ok(json!({"ok": false, "refusal": r.to_string()})),
+        }
+    })();
+    set_result(match reply {
+        Ok(v) => v,
+        Err(e) => json!({"ok": false, "error": e}),
+    })
+}

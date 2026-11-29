@@ -11,6 +11,61 @@ Status (2026-11-29, host-only prototype, no guest yet): **shader translation of
 the system's own metallibs works for most of what the desktop needs, and a
 translated SkyLight draw replays correctly on wgpu.** Code: `gpu/metal2webgpu/`.
 
+## 0. The guest -> host path (2026-11-29, works in Node)
+
+The guest's Metal now renders on the host GPU: the XnuCpuMetal plugin
+(unchanged) over our `libxnu_m2v.dylib` host backend, the XNUWasmGPU user
+client (arena + doorbell), `host/gpu.mjs` replaying on WebGPU, AirWgsl for
+AIR -> WGSL. Evidence, single-user boot of the full image on this Mac (Dawn's
+`webgpu` npm package on Metal under Node):
+
+| guest test | host GPU (this) | lavapipe in the guest | the Mac's own Metal |
+|---|---|---|---|
+| metalprobe: fill / clear / compute from source | all correct | all correct | - |
+| device open | 368 ms | 4,262-6,035 ms | 24 ms |
+| metalbench: textured quad, 1024x768, pixels | 0xff000000 0xff428075 0xff81e912 | same | same |
+| metalbench: frame (after the first) | 8.6 ms mean, 7.6 best | 491 ms mean | 0.46 ms |
+| boot + metalbench, wall | 6 s | 28 s | - |
+
+Pieces:
+- `gpu/metal2webgpu/guest/m2w_proto.h`: the wire protocol (commands as u64
+  fields; object ids; host addresses; header with submit/done sequence numbers).
+- `gpu/metal2webgpu/guest/m2w_guest.c`: the bridge's C ABI (145 `xm2v_*`
+  functions) encoding into the arena: buffers live in the arena (zero copy),
+  textures on the host, readbacks synchronous, events signaled at completion.
+- `port/iokit-wasm/XNUWasmGPU.cpp`: per-process 64 MiB arena (wired kernel
+  memory = host linear memory), doorbell `xnu_host.gpu_submit`, user range
+  translation (IOSurfaces); published only when the host has a GPU
+  (`xnu_host.gpu_present`).
+- `host/gpu.mjs`: the executor (WebGPU objects per guest id, pipeline variants
+  compiled by AirWgsl per draw/dispatch bindings, buffers uploaded on first use
+  per batch and read back when GPU-written, memory-backed textures synced both
+  ways, completion without a GPU wait when nothing is read back).
+- `gpu/metal2webgpu/airwgsl-js`: AirWgsl as a 2.9 MB wasm32 module with a JSON
+  C ABI (Node and the page); AGPL-3.0 through AirWgsl: built locally, served at
+  `/gpu/` by web/serve.mjs, never committed.
+- `tests/gpu/replay.test.mjs` (host only), `tests/darwin/probes/metalbench.m`.
+
+Run:
+
+    (cd work/gpu-node && npm install --ignore-scripts webgpu@0.6.2)        # Dawn for Node
+    AIRWGSL_INTRINSICS=$PWD/work/m2w/intrinsics.toml CARGO_TARGET_DIR=$PWD/work/m2w/target-js \
+      cargo build --release --target wasm32-unknown-unknown --manifest-path gpu/metal2webgpu/airwgsl-js/Cargo.toml
+    cp -c work/macos-full-gpu.img work/gfx.img
+    gpu/metal2webgpu/tools/stage-host-backend.sh work/gfx.img $PWD/work/bin/metalbench
+    XNU_GPU=1 XNU_BOOTARGS=-s node tools/xnu-node/run.mjs KERNEL --boot --disk work/gfx.img
+    # page: ?gpu=1 (navigator.gpu in the Worker; /gpu/airwgsl_js.wasm)
+
+Lessons: Dawn's Node binding needs the GPU instance kept alive (a collected
+instance crashes in `InstanceBase::ProcessEvents`) and cannot take guest-memory
+views above 4 GiB (memory64): uploads copy the range first. Metal reads and
+writes only `width x bytes-per-pixel` of each row in getBytes/replaceRegion.
+
+Next: an automatic backend choice in one bundle (host GPU when XNUWasmGPU
+exists, lavapipe otherwise); function constants and argument buffers; the
+display scanning out host textures directly (no IOSurface readback); compute
+non-uniform grids (AirWgsl's A10X profile refuses them); a page test.
+
 ## 1. Shader translation: which translator
 
 | candidate | result on this Mac (macOS 26.6.1, AIR from system metallibs, no Xcode) |

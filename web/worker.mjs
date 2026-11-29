@@ -8,7 +8,8 @@
 //                 diskFile?: File, diskName?: string (already in OPFS), env,
 //                 input?: SharedArrayBuffer (keyboard ring, web/main.mjs),
 //                 events?: SharedArrayBuffer (GUI input records, web/main.mjs),
-//                 wisp?: URL (a network: unkernel's NetStack over a Wisp proxy) }
+//                 wisp?: URL (a network: unkernel's NetStack over a Wisp proxy),
+//                 gpu?: { airwgslUrl } (the host GPU for the guest's Metal: host/gpu.mjs on navigator.gpu) }
 // Messages out: { type: 'out', text } (console), { type: 'status', text },
 //               { type: 'fb', width, height, rgba: ArrayBuffer } (the display),
 //               { type: 'done', result, stats } or { type: 'error', message }
@@ -159,6 +160,13 @@ self.onmessage = async ({ data: m }) => {
       net = new NetStack({ backend: wispBackend(m.wisp), log: (t) => print(t + '\n') });
       post({ type: 'status', text: `network: Wisp ${m.wisp}` });
     }
+    let gpu = null, gpuMem = null;
+    if (m.gpu && self.navigator?.gpu) {
+      const { createGpu } = await import('../host/gpu.mjs');
+      const aw = await fetchBytes(m.gpu.airwgslUrl).catch(() => null);
+      gpu = await createGpu({ gpu: navigator.gpu, memory: () => gpuMem.buffer, airwgsl: aw, log: (t) => print(t + '\n'), env: m.env });
+      post({ type: 'status', text: `host GPU: WebGPU${aw ? '' : ' (no shader translator)'}` });
+    }
     const k = await createKernel({
       kernel, kwemu,
       ramdisk: m.ramdisk ? new Uint8Array(m.ramdisk) : null,
@@ -166,9 +174,10 @@ self.onmessage = async ({ data: m }) => {
       env: m.env, print, input: ringInput(m.input), net,
       // idle: wait for a key (main.mjs notifies on index 0) or the timer
       sleep: m.input ? ((idx) => (ms) => { fbFlush(); Atomics.wait(idx, 0, Atomics.load(idx, 0), ms); })(new Int32Array(m.input, 0, 2)) : null,
-      fb: fbPresent, events: ringEvents(m.events),
+      fb: fbPresent, events: ringEvents(m.events), gpu,
     });
     fbMemory = k.memory;
+    gpuMem = k.memory;
     const tInst = performance.now();
     post({ type: 'status', text: 'booting' });
     k.selfTest();

@@ -241,6 +241,7 @@ IONetworkStack::newUserClient(task_t owningTask, void *securityID, UInt32 type, 
 extern "C" void xnu_wasm_iosurface_publish(IOService *parent);
 extern "C" void xnu_wasm_display_publish(IOService *parent);
 extern "C" void xnu_wasm_hid_publish(IOService *parent);
+extern "C" void xnu_wasm_gpu_publish(IOService *parent);
 extern "C" void xnu_wasm_ethernet_publish(IOService *parent);
 
 template <class T>
@@ -267,6 +268,7 @@ XNUWasmPlatform::start(IOService *provider)
 	xnu_wasm_iosurface_publish(this);     /* XNUWasmIOSurface.cpp */
 	xnu_wasm_display_publish(this);       /* XNUWasmDisplay.cpp */
 	xnu_wasm_hid_publish(this);           /* XNUWasmHID.cpp */
+	xnu_wasm_gpu_publish(this);           /* XNUWasmGPU.cpp: the host GPU, when the host has one */
 	gWasmInterrupts = make_child<XNUWasmInterrupts>(this);
 	XNUWasmInterrupts::name = OSSymbol::withCStringNoCopy("XNUWasmInterrupts");
 	registerInterruptController((OSSymbol *)XNUWasmInterrupts::name, gWasmInterrupts);

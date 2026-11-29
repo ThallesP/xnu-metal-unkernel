@@ -22,6 +22,8 @@ const routes = [
   ['/build/', build],
   ['/guests/', path.join(ROOT, 'tests', 'darwin', 'mac-built')],
   ['/vendor/', path.join(ROOT, 'work', 'vendor')],
+  // the optional AIR -> WGSL translator for ?gpu=1 (gpu/metal2webgpu/airwgsl-js, AGPL: built locally, not committed)
+  ['/gpu/', path.join(ROOT, 'work', 'm2w', 'target-js', 'wasm32-unknown-unknown', 'release')],
   ['/THIRD_PARTY_NOTICES.md', path.join(ROOT, 'THIRD_PARTY_NOTICES.md')],
   ['/', path.join(ROOT, 'web')],
 ];

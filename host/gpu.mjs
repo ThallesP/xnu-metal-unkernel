@@ -1,0 +1,655 @@
+// The host GPU for the guest's Metal (gpu/metal2webgpu): replays the command
+// batches the guest's Metal plugin encodes (gpu/metal2webgpu/guest/m2w_proto.h)
+// on WebGPU: navigator.gpu in the page, an off-the-shelf WebGPU under Node
+// (Dawn's `webgpu` npm package). Shaders: the guest sends its metallibs (AIR);
+// AirWgsl (an optional, separately built wasm: gpu/metal2webgpu/airwgsl-js)
+// compiles each pipeline variant to WGSL when a draw or dispatch uses it.
+//
+//   const g = await createGpu({ gpu, memory: () => mem.buffer, airwgsl: wasmBytes, log });
+//   createKernel({ ..., gpu: g })     // XNUWasmGPU's doorbell calls g.submit(haddr, len, arena, seq)
+//
+// Guest memory is this wasm memory: commands and buffers are read in place,
+// readbacks written straight back, and done_seq in the arena's header tells
+// the guest a batch is complete. Batches run in order, one at a time.
+
+const OP = {
+  BUFFER_NEW: 1, OBJECT_FREE: 2, TEXTURE_NEW: 3, TEXTURE_VIEW: 5, TEXTURE_WRITE: 6, TEXTURE_READ: 7, SAMPLER_NEW: 8,
+  LIBRARY_NEW: 9, FUNCTION_NEW: 10, COMPUTE_PIPELINE_NEW: 11, RENDER_PIPELINE_NEW: 12, DEPTH_STENCIL_NEW: 13,
+  RENDER_BEGIN: 20, SET_RENDER_PIPELINE: 21, SET_BUFFER: 22, SET_BYTES: 23, SET_TEXTURE: 24, SET_SAMPLER: 25,
+  SET_VIEWPORT: 26, SET_SCISSOR: 27, DRAW: 28, DRAW_INDEXED: 29, RENDER_END: 30, SET_CULL: 31, SET_WINDING: 32,
+  SET_DEPTH_STENCIL: 33, SET_BLEND_COLOR: 34,
+  COMPUTE_BEGIN: 40, SET_COMPUTE_PIPELINE: 41, DISPATCH_THREADS: 42, DISPATCH_GROUPS: 43, COMPUTE_END: 44,
+  SET_THREADGROUP_MEMORY: 45,
+  BLIT_FILL: 50, BLIT_B2B: 51, BLIT_B2T: 52, BLIT_T2B: 53, BLIT_T2T: 54, GENERATE_MIPMAPS: 55,
+};
+const STAGES = ['vertex', 'fragment', 'kernel'];
+const MAGIC = 0x4757324d;
+
+// MTLPixelFormat -> GPUTextureFormat, bytes per texel
+const FORMATS = {
+  10: ['r8unorm', 1], 13: ['r8uint', 1], 14: ['r8sint', 1], 25: ['r16float', 2], 23: ['r16uint', 2], 30: ['rg8unorm', 2],
+  53: ['r32uint', 4], 54: ['r32sint', 4], 55: ['r32float', 4], 60: ['rg16uint', 4], 65: ['rg16float', 4],
+  70: ['rgba8unorm', 4], 71: ['rgba8unorm-srgb', 4], 73: ['rgba8uint', 4], 80: ['bgra8unorm', 4], 81: ['bgra8unorm-srgb', 4],
+  90: ['rgb10a2unorm', 4], 92: ['rg11b10ufloat', 4], 103: ['rg32uint', 8], 105: ['rg32float', 8],
+  113: ['rgba16uint', 8], 115: ['rgba16float', 8], 123: ['rgba32uint', 16], 125: ['rgba32float', 16],
+  250: ['depth16unorm', 2], 252: ['depth32float', 4], 253: ['stencil8', 1], 255: ['depth24plus-stencil8', 4],
+  260: ['depth32float-stencil8', 8],
+};
+const BLEND_FACTOR = ['zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'dst', 'one-minus-dst',
+  'dst-alpha', 'one-minus-dst-alpha', 'src-alpha-saturated', 'constant', 'one-minus-constant', 'constant', 'one-minus-constant'];
+const BLEND_OP = ['add', 'subtract', 'reverse-subtract', 'min', 'max'];
+const TOPOLOGY = ['point-list', 'line-list', 'line-strip', 'triangle-list', 'triangle-strip'];
+const TOPOLOGY_CLASS = [1, 2, 2, 3, 3];   // MTLPrimitiveTopologyClass of each MTLPrimitiveType
+const ADDRESS = ['clamp-to-edge', 'mirror-repeat', 'repeat', 'mirror-repeat', 'clamp-to-edge', 'clamp-to-edge'];
+const COMPARE = ['never', 'less', 'equal', 'less-equal', 'greater', 'not-equal', 'greater-equal', 'always'];
+const CULL = ['none', 'front', 'back'];
+const align = (n, a) => Math.ceil(n / a) * a;
+
+export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, env = {}, onFrame = null }) {
+  const adapter = await gpu.requestAdapter();
+  if (!adapter) throw new Error('no WebGPU adapter');
+  const want = ['shader-f16', 'float32-filterable', 'bgra8unorm-storage', 'depth32float-stencil8'];
+  const requiredFeatures = want.filter((f) => adapter.features.has(f));
+  // the adapter's own limits (Metal's are higher than WebGPU's defaults: color bytes per sample, bindings, buffer sizes)
+  const requiredLimits = {};
+  for (const k in adapter.limits) if (typeof adapter.limits[k] === 'number') requiredLimits[k] = adapter.limits[k];
+  const device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
+  const queue = device.queue;
+  const trace = !!env.XNU_GPU_TRACE;
+  device.addEventListener?.('uncapturederror', (e) => log(`[gpu] WebGPU error: ${e.error?.message}`));
+  const info = adapter.info ?? {};
+  log(`[gpu] host GPU: ${info.vendor ?? '?'} ${info.architecture ?? ''} ${info.description ?? ''} (features ${requiredFeatures.join(' ')})`);
+  const GU = globalThis.GPUBufferUsage, TU = globalThis.GPUTextureUsage, MM = globalThis.GPUMapMode;
+
+  // AirWgsl (JSON C ABI): metallib function lists and pipeline compiles
+  let aw = null;
+  if (airwgsl) {
+    const inst = await WebAssembly.instantiate(airwgsl instanceof WebAssembly.Module ? airwgsl : await WebAssembly.compile(airwgsl), {});
+    aw = (inst.instance ?? inst).exports;
+  }
+  const awCall = (fn, ...bufs) => {
+    const ptrs = bufs.map((u8) => { const p = aw.m2w_alloc(u8.length); new Uint8Array(aw.memory.buffer, Number(p), u8.length).set(u8); return [p, u8.length]; });
+    aw[fn](...ptrs.flat());
+    const out = JSON.parse(new TextDecoder().decode(new Uint8Array(aw.memory.buffer, aw.m2w_result_ptr(), aw.m2w_result_len())));
+    for (const [p, n] of ptrs) aw.m2w_free(p, n);
+    return out;
+  };
+
+  const arenas = new Map();   // arena haddr -> { objects }
+  let cur = null;             // the batch being replayed: { useBuffer, written, destroyLater }
+  let chain = Promise.resolve();
+  const stats = { batches: 0, commands: 0, draws: 0, dispatches: 0, compiles: 0, ms: 0, upBytes: 0, downBytes: 0, waitMs: 0 };
+
+  const u8 = () => new Uint8Array(memory());
+  // guest bytes as their own small buffer: WebGPU bindings (Dawn's under Node) take offsets into a
+  // memory64 buffer above 4 GiB badly (a crash), so uploads copy the range first
+  const bytes = (h, n) => { stats.upBytes += n; return new Uint8Array(memory(), h, n).slice(); };
+  const dv = () => new DataView(memory());
+
+  function fail(arena, msg) {
+    log(`[gpu] ${msg}`);
+    const v = dv();
+    if (v.getUint32(arena, true) !== MAGIC) return;
+    v.setBigUint64(arena + 24, v.getBigUint64(arena + 24, true) + 1n, true);
+    const b = new TextEncoder().encode(msg.slice(0, 440));
+    const m = u8(); m.set(b, arena + 64); m[arena + 64 + b.length] = 0;
+  }
+
+  // one batch: decode, encode on WebGPU, submit, read back, mark done
+  async function runBatch(st, h, len, arena, seq) {
+    const t0 = performance.now();
+    if (trace) log(`[gpu] batch ${seq}: ${len} bytes at 0x${h.toString(16)}`);
+    const O = st.objects;
+    if (dv().getUint32(arena, true) !== MAGIC) return;   // the process closed its arena
+    const cmds = u8().slice(h, h + len);   // a copy: the guest may reuse the memory once the batch is done
+    const c = new DataView(cmds.buffer);
+    let enc = null, pass = null, passKind = null;
+    const uploaded = new Set(), written = new Set(), backedWritten = new Set(), post = [];
+    let readbacks = 0;
+    let rs = null, cs = null;   // render / compute encoder state
+    const E = () => (enc ??= device.createCommandEncoder());
+    const endPass = () => { if (pass) { pass.end(); pass = null; passKind = null; } };
+    const obj = (id, kind) => {
+      const o = O.get(id);
+      if (!o) throw new Error(`no ${kind} ${id}`);
+      return o;
+    };
+    // a buffer's contents: guest memory is authoritative between batches
+    const useBuffer = (b) => {
+      if (!uploaded.has(b)) { uploaded.add(b); queue.writeBuffer(b.gpu, 0, bytes(b.h, b.size4)); }
+      return b;
+    };
+    const texOf = (t) => (t.kind === 'view' ? t.parent : t);
+    const useTexture = (t) => {
+      const base = texOf(t);
+      if (base.backing && !uploaded.has(base)) {
+        uploaded.add(base);
+        queue.writeTexture({ texture: base.gpu }, bytes(base.backing.h, base.backing.bpr * base.h), { bytesPerRow: base.backing.bpr, rowsPerImage: base.h },
+          [base.w, base.h, 1]);
+      }
+      return base;
+    };
+    const viewOf = (t, extra = {}) => {
+      if (t.kind === 'view') {
+        return t.parent.gpu.createView({ format: t.format, baseMipLevel: t.level0, mipLevelCount: t.levels,
+          baseArrayLayer: t.slice0, arrayLayerCount: t.slices, ...extra });
+      }
+      return t.gpu.createView(extra);
+    };
+    const markWritten = (t) => { const b = texOf(t); if (b.backing) backedWritten.add(b); };
+    const destroyLater = [];
+    cur = { useBuffer, written, destroyLater };
+
+    let p = 0, n = 0;
+    while (p + 8 <= len) {
+      const op = c.getUint32(p, true), clen = c.getUint32(p + 4, true);
+      if (clen < 8 || p + clen > len) { fail(arena, `bad command at ${p} (op ${op}, len ${clen})`); break; }
+      let q = p + 8;
+      const g = () => { const v = c.getBigUint64(q, true); q += 8; return v; };
+      const gi = () => Number(g());
+      const gd = () => { const v = c.getFloat64(q, true); q += 8; return v; };
+      const gf = () => { const v = c.getFloat32(q, true); q += 8; return v; };
+      const gs = () => { const n = gi(); const b = cmds.slice(q, q + n); q += align(n, 8); return b; };
+      n++;
+      if (trace) log(`[gpu] batch ${seq} op ${op} len ${clen}`);
+      try {
+        switch (op) {
+        case OP.BUFFER_NEW: {
+          const id = gi(), size = gi(), bh = gi();
+          const size4 = Math.max(4, align(size, 4));
+          const gb = device.createBuffer({ size: size4, usage: GU.STORAGE | GU.UNIFORM | GU.VERTEX | GU.INDEX | GU.COPY_SRC | GU.COPY_DST | GU.INDIRECT });
+          O.set(id, { kind: 'buffer', size, size4, h: bh, gpu: gb });
+          break;
+        }
+        case OP.OBJECT_FREE: {
+          const id = gi(); const o = O.get(id);
+          if (o?.gpu?.destroy) post.push(() => o.gpu.destroy());
+          O.delete(id);
+          break;
+        }
+        case OP.TEXTURE_NEW: {
+          const id = gi(), type = gi(), fmt = gi(), w = gi(), hh = gi(), d = gi(), mips = gi(), samples = gi(), layers = gi(),
+            usage = gi(), bh = gi(), bpr = gi();
+          const f = FORMATS[fmt];
+          if (!f) throw new Error(`pixel format ${fmt} has no WebGPU format`);
+          const depth = f[0].startsWith('depth') || f[0].startsWith('stencil');
+          let tu = TU.TEXTURE_BINDING | TU.COPY_SRC | TU.COPY_DST;
+          if (usage & 4 || depth) tu |= TU.RENDER_ATTACHMENT;   // MTLTextureUsageRenderTarget
+          if (usage & 2 && !depth && samples === 1) tu |= TU.STORAGE_BINDING;   // MTLTextureUsageShaderWrite
+          if (!(tu & TU.RENDER_ATTACHMENT) && !depth) tu |= TU.RENDER_ATTACHMENT;
+          let gt;
+          const desc = { size: [w, hh, type === 7 ? d : layers], format: f[0], mipLevelCount: mips, sampleCount: samples,
+            dimension: type === 7 ? '3d' : '2d', usage: tu };
+          try { gt = device.createTexture(desc); } catch { desc.usage &= ~TU.STORAGE_BINDING; gt = device.createTexture(desc); }
+          O.set(id, { kind: 'texture', type, mtlFormat: fmt, format: f[0], bpp: f[1], w, h: hh, d, mips, samples, layers, gpu: gt,
+            backing: bh ? { h: bh, bpr } : null });
+          break;
+        }
+        case OP.TEXTURE_VIEW: {
+          const id = gi(), parent = obj(gi(), 'texture'), fmt = gi(), type = gi(), level0 = gi(), levels = gi(), slice0 = gi(), slices = gi();
+          const base = texOf(parent);
+          O.set(id, { kind: 'view', parent: base, mtlFormat: fmt, format: FORMATS[fmt]?.[0] ?? base.format, type, level0, levels, slice0,
+            slices, w: base.w >> level0, h: base.h >> level0 });
+          break;
+        }
+        case OP.TEXTURE_WRITE: {
+          const t = useTexture(obj(gi(), 'texture')), x = gi(), y = gi(), z = gi(), w = gi(), hh = gi(), d = gi(), level = gi(),
+            slice = gi(), bpr = gi(), bpi = gi(), src = gi();
+          queue.writeTexture({ texture: t.gpu, mipLevel: level, origin: [x, y, t.type === 7 ? z : slice] }, bytes(src, (bpi || bpr * hh) * d),
+            { bytesPerRow: bpr, rowsPerImage: bpi ? bpi / bpr : hh }, [w, hh, d]);
+          if (t.backing) backedWritten.add(t);
+          break;
+        }
+        case OP.TEXTURE_READ: {
+          const t = useTexture(obj(gi(), 'texture')), x = gi(), y = gi(), z = gi(), w = gi(), hh = gi(), d = gi(), level = gi(),
+            slice = gi(), bpr = gi(), bpi = gi(), dst = gi();
+          endPass();
+          const row = align(w * t.bpp, 256);
+          const sb = device.createBuffer({ size: row * hh * d, usage: GU.COPY_DST | GU.MAP_READ });
+          E().copyTextureToBuffer({ texture: t.gpu, mipLevel: level, origin: [x, y, t.type === 7 ? z : slice] },
+            { buffer: sb, bytesPerRow: row, rowsPerImage: hh }, [w, hh, d]);
+          readbacks++; post.push(async () => {
+            await sb.mapAsync(MM.READ);
+            const src = new Uint8Array(sb.getMappedRange()), m = u8();
+            for (let k = 0; k < d; k++) for (let r = 0; r < hh; r++) {
+              m.set(src.subarray((k * hh + r) * row, (k * hh + r) * row + w * t.bpp), dst + k * (bpi || bpr * hh) + r * bpr);
+            }
+            sb.unmap(); sb.destroy();
+          });
+          break;
+        }
+        case OP.SAMPLER_NEW: {
+          const id = gi(), min = gi(), mag = gi(), mip = gi(), s = gi(), t = gi(), r = gi(), aniso = gi(), cmp = gi(),
+            lodMin = gf(), lodMax = gf(), normalized = gi();
+          const desc = { minFilter: min ? 'linear' : 'nearest', magFilter: mag ? 'linear' : 'nearest',
+            mipmapFilter: mip === 2 ? 'linear' : 'nearest', addressModeU: ADDRESS[s], addressModeV: ADDRESS[t], addressModeW: ADDRESS[r],
+            lodMinClamp: lodMin, lodMaxClamp: Math.min(lodMax, 32), maxAnisotropy: Math.max(1, Math.min(aniso, 16)) };
+          if (desc.maxAnisotropy > 1 && (desc.minFilter !== 'linear' || desc.magFilter !== 'linear' || desc.mipmapFilter !== 'linear')) desc.maxAnisotropy = 1;
+          if (cmp && cmp !== 7 && cmp !== 0) desc.compare = COMPARE[cmp];
+          O.set(id, { kind: 'sampler', gpu: device.createSampler(desc),
+            slot: { min, mag, mip, address: [s, t, r], normalized: !!normalized, compare: cmp, anisotropy: aniso || 1, lod_min: lodMin,
+              lod_max: lodMax } });
+          break;
+        }
+        case OP.LIBRARY_NEW: {
+          const id = gi(), src = gi(), n = gi(), reply = gi(), cap = gi();
+          const bytes = u8().slice(src, src + n);
+          if (!aw) throw new Error('no shader translator on this host (gpu/metal2webgpu/airwgsl-js)');
+          const r = awCall('m2w_metallib', bytes);
+          const out = new DataView(memory(), reply, cap), m = u8();
+          if (!r.ok) {
+            out.setUint32(0, 1, true);
+            const e = new TextEncoder().encode(String(r.error).slice(0, cap - 16)); m.set(e, reply + 8); m[reply + 8 + e.length] = 0;
+          } else {
+            const fns = new Map(r.functions.map((f) => [f.name, f]));
+            O.set(id, { kind: 'library', bytes, fns });
+            out.setUint32(0, 0, true); out.setUint32(4, r.functions.length, true);
+            let at = 8;
+            for (const f of r.functions) {
+              const nm = new TextEncoder().encode(f.name);
+              if (at + 8 + align(nm.length, 4) > cap) break;
+              out.setUint32(at, f.type, true); out.setUint32(at + 4, nm.length, true); m.set(nm, reply + at + 8);
+              at += 8 + align(nm.length, 4);
+            }
+          }
+          break;
+        }
+        case OP.FUNCTION_NEW: {
+          const id = gi(), lib = obj(gi(), 'library'), name = new TextDecoder().decode(gs());
+          const f = lib.fns.get(name);
+          if (!f) throw new Error(`no function ${name}`);
+          O.set(id, { kind: 'function', lib, name, f });
+          break;
+        }
+        case OP.COMPUTE_PIPELINE_NEW: {
+          const id = gi(), fn = obj(gi(), 'function');
+          O.set(id, { kind: 'compute', fn, variants: new Map() });
+          break;
+        }
+        case OP.RENDER_PIPELINE_NEW: {
+          const id = gi(), vs = obj(gi(), 'function'), fsId = gi(), fs = fsId ? obj(fsId, 'function') : null, ncolor = gi();
+          const colors = [];
+          for (let i = 0; i < 8; i++) {
+            const col = { pixel_format: gi(), blending: !!gi(), rgb_op: gi(), alpha_op: gi(), src_rgb: gi(), dst_rgb: gi(),
+              src_alpha: gi(), dst_alpha: gi(), write_mask: gi() };
+            if (i < ncolor) colors.push(col);
+          }
+          const depthFormat = gi(), stencilFormat = gi(), samples = gi();
+          const nattr = gi(), attrs = [];
+          for (let i = 0; i < nattr; i++) attrs.push({ index: gi(), format: gi(), offset: gi(), buffer_index: gi() });
+          const nlayout = gi(), layouts = [];
+          for (let i = 0; i < nlayout; i++) layouts.push({ index: gi(), stride: gi(), step_function: gi(), step_rate: gi() });
+          let vd;
+          if (nattr || nlayout) {
+            const L = [], A = [];
+            for (const l of layouts) L[l.index] = { stride: l.stride, step_function: l.step_function, step_rate: l.step_rate };
+            for (const a of attrs) A[a.index] = { format: a.format, offset: a.offset, buffer_index: a.buffer_index };
+            vd = { layouts: Array.from(L, (x) => x ?? { stride: 0, step_function: 1, step_rate: 1 }),
+              attributes: Array.from(A, (x) => x ?? { format: 0, offset: 0, buffer_index: 0 }) };
+          }
+          O.set(id, { kind: 'render', vs, fs, colors, depthFormat, stencilFormat, samples, vd, variants: new Map() });
+          break;
+        }
+        case OP.DEPTH_STENCIL_NEW: {
+          const id = gi(), cmp = gi(), write = !!gi();
+          O.set(id, { kind: 'depthStencil', compare: COMPARE[cmp] ?? 'always', write });
+          break;
+        }
+
+        case OP.RENDER_BEGIN: {
+          endPass();
+          const ncolor = gi(), colorAttachments = [];
+          const targets = [];
+          for (let i = 0; i < ncolor; i++) {
+            const tid = gi(), level = gi(), slice = gi(), load = gi(), store = gi(), r = gd(), gg = gd(), b = gd(), a = gd();
+            if (!tid) { colorAttachments.push(null); continue; }
+            const t = obj(tid, 'texture'); const base = useTexture(t);
+            colorAttachments.push({ view: viewOf(t, t.kind === 'view' ? {} : { baseMipLevel: level, mipLevelCount: 1, baseArrayLayer: slice, arrayLayerCount: 1, dimension: '2d' }),
+              loadOp: load === 2 ? 'clear' : 'load', storeOp: 'store', clearValue: { r, g: gg, b, a } });
+            targets.push(t); markWritten(t);
+            void base;
+          }
+          const did = gi(), dload = gi(), dstore = gi(), clearDepth = gd();
+          let depthStencilAttachment;
+          if (did) {
+            const t = useTexture(obj(did, 'texture'));
+            depthStencilAttachment = { view: t.gpu.createView(), depthLoadOp: dload === 2 ? 'clear' : 'load', depthStoreOp: 'store',
+              depthClearValue: clearDepth };
+            if (t.format.includes('stencil')) Object.assign(depthStencilAttachment, { stencilLoadOp: 'load', stencilStoreOp: 'store' });
+          }
+          pass = E().beginRenderPass({ colorAttachments, depthStencilAttachment }); passKind = 'render';
+          rs = { targets, depth: did ? obj(did, 'texture') : null, bind: [{}, {}, {}].map(() => ({ buffers: new Map(), textures: new Map(), samplers: new Map() })),
+            pipeline: null, ds: null, cull: 'none', front: 'cw', blend: null };
+          break;
+        }
+        case OP.SET_RENDER_PIPELINE: rs.pipeline = obj(gi(), 'render pipeline'); break;
+        case OP.SET_DEPTH_STENCIL: { const id = gi(); rs.ds = id ? obj(id, 'depth stencil') : null; break; }
+        case OP.SET_CULL: rs.cull = CULL[gi()] ?? 'none'; break;
+        case OP.SET_WINDING: rs.front = gi() === 1 ? 'ccw' : 'cw'; break;   // MTLWinding: clockwise 0, counter-clockwise 1
+        case OP.SET_BLEND_COLOR: pass.setBlendConstant([gd(), gd(), gd(), gd()]); break;
+        case OP.SET_VIEWPORT: { const x = gd(), y = gd(), w = gd(), hh = gd(), zn = gd(), zf = gd(); pass.setViewport(x, y, w, hh, Math.max(0, Math.min(zn, zf)), Math.min(1, Math.max(zn, zf))); break; }
+        case OP.SET_SCISSOR: pass.setScissorRect(gi(), gi(), gi(), gi()); break;
+        case OP.SET_BUFFER: case OP.SET_BYTES: case OP.SET_TEXTURE: case OP.SET_SAMPLER: {
+          const stage = gi(), index = gi();
+          const B = (stage === 2 ? cs : rs)?.bind[stage];
+          if (!B) throw new Error(`argument set outside an encoder (op ${op})`);
+          if (op === OP.SET_BUFFER) {
+            const id = gi(), off = gi();
+            if (!id) B.buffers.delete(index); else B.buffers.set(index, { buf: obj(id, 'buffer'), off });
+          } else if (op === OP.SET_BYTES) {
+            const bytes = gs();
+            const size4 = Math.max(16, align(bytes.length, 16));
+            const tb = device.createBuffer({ size: size4, usage: GU.STORAGE | GU.UNIFORM | GU.COPY_DST | GU.COPY_SRC });
+            const pad = new Uint8Array(size4); pad.set(bytes);
+            queue.writeBuffer(tb, 0, pad);
+            post.push(() => tb.destroy());
+            B.buffers.set(index, { buf: { kind: 'bytes', size: bytes.length, size4, gpu: tb }, off: 0 });
+          } else if (op === OP.SET_TEXTURE) {
+            const id = gi(); if (!id) B.textures.delete(index); else B.textures.set(index, obj(id, 'texture'));
+          } else {
+            const id = gi(); if (!id) B.samplers.delete(index); else B.samplers.set(index, obj(id, 'sampler'));
+          }
+          break;
+        }
+        case OP.DRAW: case OP.DRAW_INDEXED: {
+          let prim, vstart = 0, count, inst, binst, ib = null, itype = 0, ioff = 0, bvertex = 0;
+          if (op === OP.DRAW) { prim = gi(); vstart = gi(); count = gi(); inst = gi(); binst = gi(); }
+          else { prim = gi(); count = gi(); itype = gi(); ib = obj(gi(), 'buffer'); ioff = gi(); inst = gi(); bvertex = Number(BigInt.asIntN(64, g())); binst = gi(); }
+          const v = renderVariant(rs, prim);
+          pass.setPipeline(v.pipeline);
+          bindGroups(pass, v, rs.bind, { base_vertex: bvertex || vstart, base_instance: binst });
+          if (ib) { useBuffer(ib); pass.setIndexBuffer(ib.gpu, itype === 0 ? 'uint16' : 'uint32', ioff); pass.drawIndexed(count, inst || 1, 0, bvertex, binst); }
+          else pass.draw(count, inst || 1, vstart, binst);
+          stats.draws++;
+          break;
+        }
+        case OP.RENDER_END: endPass(); rs = null; break;
+
+        case OP.COMPUTE_BEGIN:
+          endPass();
+          pass = E().beginComputePass(); passKind = 'compute';
+          cs = { bind: [{}, {}, {}].map(() => ({ buffers: new Map(), textures: new Map(), samplers: new Map() })), pipeline: null, tgmem: [] };
+          break;
+        case OP.SET_COMPUTE_PIPELINE: cs.pipeline = obj(gi(), 'compute pipeline'); break;
+        case OP.SET_THREADGROUP_MEMORY: { const i = gi(); cs.tgmem[i] = gi(); break; }
+        case OP.DISPATCH_THREADS: case OP.DISPATCH_GROUPS: {
+          const gx = gi(), gy = gi(), gz = gi(), tx = gi(), ty = gi(), tz = gi();
+          const threads = op === OP.DISPATCH_THREADS;
+          const groups = threads ? [Math.ceil(gx / tx), Math.ceil(gy / ty), Math.ceil(gz / tz)] : [gx, gy, gz];
+          const nonUniform = threads && (gx % tx || gy % ty || gz % tz);
+          const v = computeVariant(cs, [tx, ty, tz], !!nonUniform);
+          pass.setPipeline(v.pipeline);
+          bindGroups(pass, v, cs.bind, {});
+          pass.dispatchWorkgroups(...groups);
+          stats.dispatches++;
+          break;
+        }
+        case OP.COMPUTE_END: endPass(); cs = null; break;
+
+        case OP.BLIT_FILL: {
+          const b = useBuffer(obj(gi(), 'buffer')), off = gi(), n = gi(), value = gi() & 0xff;
+          endPass();
+          if (value === 0 && off % 4 === 0 && n % 4 === 0) E().clearBuffer(b.gpu, off, n);
+          else {
+            const a0 = off & ~3, a1 = align(off + n, 4);
+            const sb = device.createBuffer({ size: a1 - a0, usage: GU.COPY_SRC, mappedAtCreation: true });
+            const t = new Uint8Array(sb.getMappedRange());
+            t.set(bytes(b.h + a0, a1 - a0)); t.fill(value, off - a0, off - a0 + n); sb.unmap();
+            E().copyBufferToBuffer(sb, 0, b.gpu, a0, a1 - a0); post.push(() => sb.destroy());
+          }
+          written.add(b);
+          break;
+        }
+        case OP.BLIT_B2B: {
+          const s = useBuffer(obj(gi(), 'buffer')), so = gi(), d = useBuffer(obj(gi(), 'buffer')), dO = gi(), n = gi();
+          endPass(); E().copyBufferToBuffer(s.gpu, so, d.gpu, dO, align(n, 4)); written.add(d);
+          break;
+        }
+        case OP.BLIT_B2T: {
+          const s = obj(gi(), 'buffer'), so = gi(), bpr = gi(), bpi = gi(), w = gi(), hh = gi(), d = gi(), t = useTexture(obj(gi(), 'texture')),
+            slice = gi(), level = gi(), x = gi(), y = gi(), z = gi();
+          // from guest memory (WebGPU's buffer copies need 256-byte rows; writeTexture does not)
+          queue.writeTexture({ texture: t.gpu, mipLevel: level, origin: [x, y, t.type === 7 ? z : slice] }, bytes(s.h + so, (bpi || bpr * hh) * d),
+            { bytesPerRow: bpr, rowsPerImage: bpi ? bpi / bpr : hh }, [w, hh, d]);
+          if (t.backing) backedWritten.add(t);
+          break;
+        }
+        case OP.BLIT_T2B: {
+          const t = useTexture(obj(gi(), 'texture')), slice = gi(), level = gi(), x = gi(), y = gi(), z = gi(), w = gi(), hh = gi(), d = gi(),
+            b = obj(gi(), 'buffer'), off = gi(), bpr = gi(), bpi = gi();
+          endPass();
+          const row = align(w * t.bpp, 256);
+          const sb = device.createBuffer({ size: row * hh * d, usage: GU.COPY_DST | GU.MAP_READ });
+          E().copyTextureToBuffer({ texture: t.gpu, mipLevel: level, origin: [x, y, t.type === 7 ? z : slice] }, { buffer: sb, bytesPerRow: row, rowsPerImage: hh }, [w, hh, d]);
+          readbacks++; post.push(async () => {
+            await sb.mapAsync(MM.READ);
+            const src = new Uint8Array(sb.getMappedRange()), m = u8();
+            for (let k = 0; k < d; k++) for (let r = 0; r < hh; r++) m.set(src.subarray((k * hh + r) * row, (k * hh + r) * row + w * t.bpp), b.h + off + k * (bpi || bpr * hh) + r * bpr);
+            sb.unmap(); sb.destroy();
+          });
+          break;
+        }
+        case OP.BLIT_T2T: {
+          const s = useTexture(obj(gi(), 'texture')), ss = gi(), sl = gi(), sx = gi(), sy = gi(), sz = gi(), w = gi(), hh = gi(), d = gi(),
+            t = useTexture(obj(gi(), 'texture')), ds = gi(), dl = gi(), dx = gi(), dy = gi(), dz = gi();
+          endPass();
+          E().copyTextureToTexture({ texture: s.gpu, mipLevel: sl, origin: [sx, sy, s.type === 7 ? sz : ss] },
+            { texture: t.gpu, mipLevel: dl, origin: [dx, dy, t.type === 7 ? dz : ds] }, [w, hh, d]);
+          if (t.backing) backedWritten.add(t);
+          break;
+        }
+        case OP.GENERATE_MIPMAPS: gi(); if (trace) log('[gpu] generateMipmaps: not yet (ignored)'); break;
+        default:
+          throw new Error(`unknown op ${op}`);
+        }
+      } catch (e) {
+        fail(arena, `op ${op}: ${e.message}`);
+        if (trace) log(String(e.stack));
+      }
+      p += clen;
+    }
+    endPass();
+    stats.commands += n;
+
+    // GPU-written buffers and memory-backed textures go back to guest memory
+    for (const b of written) {
+      if (b.kind !== 'buffer') continue;
+      const sb = device.createBuffer({ size: b.size4, usage: GU.COPY_DST | GU.MAP_READ });
+      E().copyBufferToBuffer(b.gpu, 0, sb, 0, b.size4);
+      readbacks++; post.push(async () => { await sb.mapAsync(MM.READ); u8().set(new Uint8Array(sb.getMappedRange(), 0, b.size), b.h); stats.downBytes += b.size; sb.unmap(); sb.destroy(); });
+    }
+    for (const t of backedWritten) {
+      const row = align(t.w * t.bpp, 256);
+      const sb = device.createBuffer({ size: row * t.h, usage: GU.COPY_DST | GU.MAP_READ });
+      E().copyTextureToBuffer({ texture: t.gpu }, { buffer: sb, bytesPerRow: row, rowsPerImage: t.h }, [t.w, t.h, 1]);
+      readbacks++; post.push(async () => {
+        await sb.mapAsync(MM.READ);
+        const src = new Uint8Array(sb.getMappedRange()), m = u8();
+        for (let r = 0; r < t.h; r++) m.set(src.subarray(r * row, r * row + t.w * t.bpp), t.backing.h + r * t.backing.bpr);
+        stats.downBytes += t.w * t.bpp * t.h;
+        sb.unmap(); sb.destroy();
+        onFrame?.(t);
+      });
+    }
+    if (trace) log(`[gpu] batch ${seq}: submit (${post.length} readbacks)`);
+    if (enc) queue.submit([enc.finish()]);
+    const tw = performance.now();
+    for (const f of post) await f();
+    // nothing to read back: what the guest can observe next (a readback, a later batch) is ordered after this
+    // work on the queue anyway, so the batch is complete for the guest once submitted
+    if (readbacks) await queue.onSubmittedWorkDone();
+    stats.waitMs += performance.now() - tw;
+    for (const b of destroyLater) b.destroy();
+    cur = null;
+    const v = dv();
+    if (v.getUint32(arena, true) === MAGIC) v.setBigUint64(arena + 16, seq, true);   // done_seq
+    stats.batches++;
+    stats.ms += performance.now() - t0;
+    if (trace) log(`[gpu] batch ${seq}: ${n} commands, ${(performance.now() - t0).toFixed(2)} ms`);
+  }
+
+  // ---- pipeline variants: AirWgsl compiles per pipeline + bindings ----
+  function bindingsJson(bind, stages) {
+    return stages.map((s) => {
+      const B = bind[s];
+      return { stage: STAGES[s], buffers: [...B.buffers.keys()],
+        textures: [...B.textures].map(([index, t]) => ({ index, texture_type: t.type ?? 2, pixel_format: t.mtlFormat, mips: t.levels ?? t.mips ?? 1,
+          sample_count: (t.kind === 'view' ? t.parent : t).samples })),
+        samplers: [...B.samplers].map(([index, s]) => ({ index, ...s.slot })) };
+    });
+  }
+  function moduleBlob(fns) {
+    // the pipeline's modules, concatenated (AirWgsl takes ranges of one blob)
+    const parts = fns.map((f) => f.lib.bytes.subarray(f.f.off, f.f.off + f.f.len));
+    const blob = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
+    let at = 0;
+    const mods = fns.map((f, i) => { const m = { off: at, len: parts[i].length, function: f.name, function_type: f.f.type }; blob.set(parts[i], at); at += parts[i].length; return m; });
+    return { blob, mods };
+  }
+  function compile(req, blob) {
+    stats.compiles++;
+    req.features = [...device.features];
+    const r = awCall('m2w_compile', new TextEncoder().encode(JSON.stringify(req)), blob);
+    if (!r.ok) throw new Error(`shader: ${r.refusal ?? r.error}`);
+    if (r.passes.some((p) => p !== 'direct')) throw new Error(`pass plan ${r.passes} not supported yet`);
+    if (trace) for (const s of r.wgsl) log(`[gpu] WGSL ${s.stage}:\n${s.source}`);
+    const layouts = r.layout.map((g) => device.createBindGroupLayout({ entries: g.entries.map((e) => {
+      const x = { binding: e.binding, visibility: e.visibility };
+      const R = e.resource;
+      if (R.kind === 'buffer') x.buffer = { type: R.type, hasDynamicOffset: false, minBindingSize: 0 };
+      else if (R.kind === 'sampler') x.sampler = { type: R.type };
+      else if (R.kind === 'texture') x.texture = { sampleType: R.sample_type, viewDimension: R.view_dimension, multisampled: R.multisampled };
+      else x.storageTexture = { access: R.access, format: R.format, viewDimension: R.view_dimension };
+      return x;
+    }) }));
+    const groupIndex = new Map(r.layout.map((g, i) => [g.group, i]));
+    const maxGroup = Math.max(-1, ...r.layout.map((g) => g.group));
+    const bgls = [];
+    for (let g = 0; g <= maxGroup; g++) bgls.push(groupIndex.has(g) ? layouts[groupIndex.get(g)] : device.createBindGroupLayout({ entries: [] }));
+    const modules = Object.fromEntries(r.wgsl.map((s) => [s.stage, { module: device.createShaderModule({ code: s.source }), entryPoint: s.entry_point }]));
+    return { r, bgls, layout: device.createPipelineLayout({ bindGroupLayouts: bgls }), modules };
+  }
+  function computeVariant(cs, tpt, nonUniform) {
+    const P = cs.pipeline;
+    const binds = bindingsJson(cs.bind, [2]);
+    const key = JSON.stringify([tpt, nonUniform, binds]);
+    let v = P.variants.get(key);
+    if (v) return v;
+    const { blob, mods } = moduleBlob([P.fn]);
+    const c = compile({ kind: 'compute', threads_per_threadgroup: tpt, non_uniform_grid: nonUniform, modules: mods, bindings: binds,
+      threadgroup_memory: cs.tgmem.map((x) => x ?? 0) }, blob);
+    v = { ...c, pipeline: device.createComputePipeline({ layout: c.layout, compute: c.modules.compute }) };
+    P.variants.set(key, v);
+    return v;
+  }
+  function renderVariant(rs, prim) {
+    const P = rs.pipeline;
+    const binds = bindingsJson(rs.bind, P.fs ? [0, 1] : [0]);
+    const fmts = rs.targets.map((t) => t.format);
+    const key = JSON.stringify([prim, binds, fmts, rs.ds?.compare, rs.ds?.write, rs.cull, rs.front]);
+    let v = P.variants.get(key);
+    if (v) return v;
+    const { blob, mods } = moduleBlob(P.fs ? [P.vs, P.fs] : [P.vs]);
+    const c = compile({ kind: 'render', modules: mods, bindings: binds, colors: P.colors, depth_format: P.depthFormat,
+      stencil_format: P.stencilFormat, sample_count: P.samples, topology_class: TOPOLOGY_CLASS[prim] ?? 3, primitive_type: prim,
+      vertex_descriptor: P.vd }, blob);
+    const targets = P.colors.map((col, i) => {
+      if (!col.pixel_format) return null;   // MTLPixelFormatInvalid: an unused slot
+      const t = { format: FORMATS[col.pixel_format]?.[0] ?? fmts[i] ?? 'bgra8unorm', writeMask: col.write_mask & 0xf };
+      // MTLColorWriteMask: red 8, green 4, blue 2, alpha 1; GPUColorWrite: red 1, green 2, blue 4, alpha 8
+      const m = col.write_mask; t.writeMask = (m & 8 ? 1 : 0) | (m & 4 ? 2 : 0) | (m & 2 ? 4 : 0) | (m & 1 ? 8 : 0);
+      if (col.blending) t.blend = {
+        color: { operation: BLEND_OP[col.rgb_op], srcFactor: BLEND_FACTOR[col.src_rgb], dstFactor: BLEND_FACTOR[col.dst_rgb] },
+        alpha: { operation: BLEND_OP[col.alpha_op], srcFactor: BLEND_FACTOR[col.src_alpha], dstFactor: BLEND_FACTOR[col.dst_alpha] } };
+      return t;
+    });
+    const desc = { layout: c.layout, vertex: c.modules.vertex, primitive: { topology: TOPOLOGY[prim] ?? 'triangle-list', cullMode: rs.cull,
+      frontFace: rs.front, ...(prim === 2 || prim === 4 ? {} : {}) }, multisample: { count: P.samples || 1 } };
+    while (targets.length && targets[targets.length - 1] === null) targets.pop();
+    if (c.modules.fragment) desc.fragment = { ...c.modules.fragment, targets };
+    if (rs.depth) desc.depthStencil = { format: rs.depth.format, depthWriteEnabled: !!rs.ds?.write, depthCompare: rs.ds?.compare ?? 'always' };
+    v = { ...c, pipeline: device.createRenderPipeline(desc) };
+    P.variants.set(key, v);
+    return v;
+  }
+  // bind groups for a draw/dispatch from the variant's layout and the encoder's argument tables
+  function bindGroups(pass, v, bind, draw) {
+    const minAlign = device.limits.minStorageBufferOffsetAlignment ?? 256;
+    const stageIx = (s) => STAGES.indexOf(s);
+    const slot = (src) => {
+      const B = bind[stageIx(src.stage)];
+      const b = B?.buffers.get(src.index);
+      if (!b) throw new Error(`nothing bound at ${src.stage} buffer ${src.index}`);
+      return b;
+    };
+    v.r.layout.forEach((g, gi) => {
+      const entries = g.entries.map((e) => {
+        const s = e.source;
+        if (s.kind === 'buffer') {
+          const b = slot(s), buf = b.buf.kind === 'buffer' ? cur.useBuffer(b.buf) : b.buf;
+          if (e.resource.type === 'storage' && b.buf.kind === 'buffer') cur.written.add(b.buf);   // the shader may write it
+          const base = b.off - (b.off % minAlign);
+          return { binding: e.binding, resource: { buffer: buf.gpu, offset: base, size: buf.size4 - base } };
+        }
+        if (s.kind === 'texture' || s.kind === 'texture_level') {
+          const t = bind[stageIx(s.stage)].textures.get(s.index);
+          if (!t) throw new Error(`nothing bound at ${s.stage} texture ${s.index}`);
+          return { binding: e.binding, resource: t.kind === 'view' ? t.parent.gpu.createView({ format: t.format, baseMipLevel: t.level0 + (s.level ?? 0),
+            mipLevelCount: e.resource.kind === 'storage-texture' ? 1 : t.levels }) : t.gpu.createView(s.level !== undefined ? { baseMipLevel: s.level, mipLevelCount: 1 } : {}) };
+        }
+        if (s.kind === 'sampler') {
+          const sm = bind[stageIx(s.stage)].samplers.get(s.index);
+          if (!sm) throw new Error(`nothing bound at ${s.stage} sampler ${s.index}`);
+          return { binding: e.binding, resource: sm.gpu };
+        }
+        if (s.kind === 'constant_sampler') return { binding: e.binding, resource: constantSampler(s.encoding) };
+        if (s.kind === 'uniforms') {
+          const words = new Uint32Array(Math.max(4, align(s.size, 16) / 4));
+          for (const f of s.fields) {
+            const k = f.value.kind;
+            let val = 0;
+            if (k === 'base_vertex') val = draw.base_vertex ?? 0;
+            else if (k === 'base_instance') val = draw.base_instance ?? 0;
+            else if (k === 'residual_offset') { const b = slot(f.value); val = b.off % minAlign; }
+            else if (k === 'buffer_length') { const b = slot(f.value); val = b.buf.size - b.off; }
+            else throw new Error(`uniform ${k} not supported yet`);
+            words[f.offset / 4] = val >>> 0;
+          }
+          const ub = device.createBuffer({ size: words.byteLength, usage: GU.UNIFORM | GU.COPY_DST });
+          queue.writeBuffer(ub, 0, words);
+          cur.destroyLater.push(ub);
+          return { binding: e.binding, resource: { buffer: ub } };
+        }
+        throw new Error(`binding source ${s.kind} not supported yet`);
+      });
+      pass.setBindGroup(g.group, device.createBindGroup({ layout: v.bgls[g.group], entries }));
+      void gi;
+    });
+  }
+  const samplerCache = new Map();
+  function constantSampler(enc) {
+    // AIR constant-sampler encoding (MSL constexpr sampler): filter and address fields; the common cases
+    const k = String(enc);
+    if (!samplerCache.has(k)) {
+      const e = BigInt(enc);
+      const linear = ((e >> 4n) & 3n) === 1n || ((e >> 6n) & 3n) === 1n;
+      samplerCache.set(k, device.createSampler({ minFilter: linear ? 'linear' : 'nearest', magFilter: linear ? 'linear' : 'nearest' }));
+    }
+    return samplerCache.get(k);
+  }
+
+  return {
+    submit(h, len, arena, seq) {
+      const a = Number(arena);
+      if (!arenas.has(a)) arenas.set(a, { objects: new Map() });
+      const st = arenas.get(a);
+      chain = chain.then(() => runBatch(st, Number(h), Number(len), a, BigInt(seq))).catch((e) => { cur = null; log(`[gpu] batch failed: ${e.stack ?? e}`); });
+    },
+    idle: () => chain,
+    stats,
+    device,
+    // the WebGPU instance must outlive its devices (Dawn's Node binding: its event processing uses it; a collected
+    // instance crashed the process in InstanceBase::ProcessEvents)
+    instance: gpu,
+  };
+}

@@ -1,0 +1,23 @@
+[package]
+name = "airwgsl-js"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "AirWgsl (AIR -> WGSL) as a wasm32 module with a JSON C ABI, for host/gpu.mjs (Node and the page)"
+# This crate is our code; it links AirWgsl (AGPL-3.0-only), so the built .wasm
+# is AGPL: an optional host component, never committed (owner decides).
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+# fetched by gpu/metal2webgpu (work/m2w/AirWgsl + its patches/airwgsl); build
+# with AIRWGSL_INTRINSICS=work/m2w/intrinsics.toml
+airwgsl = { path = "../../../work/m2w/AirWgsl" }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

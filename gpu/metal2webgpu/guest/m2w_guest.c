@@ -1,0 +1,720 @@
+/*
+ * libxnu_m2v.dylib, host backend: the C ABI xnulinux's XnuCpuMetal plugin
+ * calls (its xnu-m2v-bridge, "xm2v_*"), implemented by encoding the calls
+ * into the metal2webgpu protocol (m2w_proto.h) for the host's WebGPU
+ * (host/gpu.mjs) instead of running metal2vulkan + lavapipe in the guest.
+ * Drop-in: the plugin loads @rpath/libxnu_m2v.dylib from its Frameworks/.
+ * MIT OR Apache-2.0 (our code; the ABI is declared here, not included).
+ *
+ * Build (on the Mac, then relabeled arm64e like the rest of the bundle):
+ *   clang -arch arm64 -dynamiclib -O2 -install_name @rpath/libxnu_m2v.dylib \
+ *     -Wl,-fixup_chains -framework IOKit -o libxnu_m2v.dylib m2w_guest.c
+ */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <mach/mach.h>
+#include <IOKit/IOKitLib.h>
+#include "m2w_proto.h"
+
+#define EXPORT __attribute__((visibility("default")))
+
+/* ---- the ABI's descriptor structs (xnu_m2v.h layout) ---- */
+typedef struct { uint64_t texture_type, pixel_format, width, height, depth, mipmap_level_count, sample_count,
+	array_length, resource_options, usage; } TexDesc;
+typedef struct { uint64_t pixel_format; bool blending_enabled; uint64_t rgb_blend_op, alpha_blend_op, src_rgb_blend,
+	dst_rgb_blend, src_alpha_blend, dst_alpha_blend, write_mask; } ColorDesc;
+typedef struct { uint32_t index; uint64_t format; uint32_t offset; uint32_t buffer_index; } VAttr;
+typedef struct { uint32_t index; uint64_t stride; uint64_t step_function; uint32_t step_rate; bool dynamic_stride; } VLayout;
+struct Fn;
+typedef struct {
+	struct Fn *vertex_function, *fragment_function;
+	uint32_t color_attachment_count;
+	ColorDesc color_attachments[8];
+	uint64_t depth_attachment_pixel_format, stencil_attachment_pixel_format, sample_count;
+	struct Fn *const *vertex_linked_functions; uint32_t vertex_linked_function_count;
+	struct Fn *const *vertex_private_linked_functions; uint32_t vertex_private_linked_function_count;
+	struct Fn *const *fragment_linked_functions; uint32_t fragment_linked_function_count;
+	struct Fn *const *fragment_private_linked_functions; uint32_t fragment_private_linked_function_count;
+	const VAttr *vertex_attributes; uint32_t vertex_attribute_count;
+	const VLayout *vertex_layouts; uint32_t vertex_layout_count;
+} RPDesc;
+struct Tex;
+typedef struct { struct Tex *texture; uint64_t level, slice, load_action, store_action; double r, g, b, a; } PassColor;
+typedef struct {
+	uint32_t color_attachment_count; PassColor color_attachments[8];
+	struct Tex *depth_texture; uint64_t depth_load_action, depth_store_action; double clear_depth;
+	struct Tex *stencil_texture; uint64_t stencil_load_action, stencil_store_action; uint32_t clear_stencil;
+} PassDesc;
+typedef struct { uint64_t min_filter, mag_filter, mip_filter, s, t, r, max_anisotropy, compare;
+	float lod_min, lod_max; bool normalized; } SampDesc;
+typedef struct { bool enabled; uint64_t cmp, fail, dfail, pass; uint32_t rmask, wmask; } StencilDesc;
+typedef struct { uint64_t depth_compare_function; bool depth_write_enabled; StencilDesc front, back; } DSDesc;
+typedef struct { uint64_t data_type; uint32_t index; const char *name; const void *bytes; size_t length; } Constant;
+typedef void (*DeallocFn)(void *ptr, uint64_t length, void *ctx);
+typedef void (*NotifyFn)(void *ctx, uint64_t value);
+
+/* ---- errors, logging ---- */
+static __thread char g_err[256];
+static void err(const char *fmt, ...) {
+	va_list ap; va_start(ap, fmt); vsnprintf(g_err, sizeof(g_err), fmt, ap); va_end(ap);
+	if (getenv("XNU_M2W_TRACE")) fprintf(stderr, "m2w: %s\n", g_err);
+}
+static int tracing(void) { static int t = -1; if (t < 0) t = getenv("XNU_M2W_TRACE") != NULL; return t; }
+EXPORT const char *xm2v_last_error(void) { return g_err[0] ? g_err : NULL; }
+
+/* ---- the arena ---- */
+static io_connect_t g_conn;
+static uint8_t *g_arena;           /* user address */
+static uint64_t g_arena_size, g_arena_h;
+static struct m2w_header *g_hdr;
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+
+typedef struct Blk { uint64_t off, len; struct Blk *next; } Blk;   /* free list, sorted by offset */
+static Blk *g_free;
+
+static uint64_t h_of(const void *p) { return g_arena_h + (uint64_t)((const uint8_t *)p - g_arena); }
+static bool in_arena(const void *p) { return (const uint8_t *)p >= g_arena && (const uint8_t *)p < g_arena + g_arena_size; }
+
+static void *arena_alloc(uint64_t len, uint64_t align) {
+	if (align < 256) align = 256;
+	len = (len + 255) & ~255ull;
+	pthread_mutex_lock(&g_lock);
+	for (Blk **pp = &g_free; *pp; pp = &(*pp)->next) {
+		Blk *b = *pp;
+		uint64_t start = (b->off + align - 1) & ~(align - 1);
+		if (start + len > b->off + b->len) continue;
+		uint64_t head = start - b->off, tail = b->off + b->len - (start + len);
+		if (head) {   /* keep the head free, split the rest */
+			Blk *t = malloc(sizeof *t); t->off = start + len; t->len = tail; t->next = b->next;
+			b->len = head; if (tail) b->next = t; else free(t);
+		} else if (tail) { b->off += len; b->len = tail; }
+		else { *pp = b->next; free(b); }
+		pthread_mutex_unlock(&g_lock);
+		return g_arena + start;
+	}
+	pthread_mutex_unlock(&g_lock);
+	err("GPU arena full (%llu bytes asked)", (unsigned long long)len);
+	return NULL;
+}
+static void arena_free(void *p, uint64_t len) {
+	if (!p) return;
+	uint64_t off = (uint64_t)((uint8_t *)p - g_arena);
+	len = (len + 255) & ~255ull;
+	pthread_mutex_lock(&g_lock);
+	Blk **pp = &g_free;
+	while (*pp && (*pp)->off < off) pp = &(*pp)->next;
+	Blk *b = malloc(sizeof *b); b->off = off; b->len = len; b->next = *pp; *pp = b;
+	if (b->next && b->off + b->len == b->next->off) { Blk *n = b->next; b->len += n->len; b->next = n->next; free(n); }
+	for (Blk *q = g_free; q && q->next; q = q->next)
+		if (q->off + q->len == q->next->off) { Blk *n = q->next; q->len += n->len; q->next = n->next; free(n); }
+	pthread_mutex_unlock(&g_lock);
+}
+
+/* ---- command encoding ---- */
+typedef struct { uint8_t *p; size_t n, cap; } Vec;
+static void vgrow(Vec *v, size_t more) {
+	if (v->n + more <= v->cap) return;
+	size_t c = v->cap ? v->cap * 2 : 4096; while (c < v->n + more) c *= 2;
+	v->p = realloc(v->p, c); v->cap = c;
+}
+static size_t cmd_begin(Vec *v, uint32_t op) { vgrow(v, 8); size_t at = v->n; memcpy(v->p + at, &op, 4); v->n += 8; return at; }
+static void put(Vec *v, uint64_t x) { vgrow(v, 8); memcpy(v->p + v->n, &x, 8); v->n += 8; }
+static void putd(Vec *v, double d) { uint64_t x; memcpy(&x, &d, 8); put(v, x); }
+static void putf(Vec *v, float f) { uint32_t x; memcpy(&x, &f, 4); put(v, x); }
+static void putbytes(Vec *v, const void *b, size_t n) {
+	put(v, n); vgrow(v, (n + 7) & ~7ull); memcpy(v->p + v->n, b, n); memset(v->p + v->n + n, 0, ((n + 7) & ~7ull) - n);
+	v->n += (n + 7) & ~7ull;
+}
+static void cmd_end(Vec *v, size_t at) { uint32_t len = (uint32_t)(v->n - at); memcpy(v->p + at + 4, &len, 4); }
+#define CMD(v, op, ...) do { size_t _at = cmd_begin(v, op); uint64_t _a[] = { __VA_ARGS__ }; \
+	for (size_t _i = 0; _i < sizeof _a / sizeof _a[0]; _i++) put(v, _a[_i]); cmd_end(v, _at); } while (0)
+
+/* resource commands not yet sent: they go out ahead of the next batch */
+static Vec g_pre;
+static pthread_mutex_t g_pre_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t g_next_id = 1;
+static uint32_t new_id(void) { return __atomic_fetch_add(&g_next_id, 1, __ATOMIC_RELAXED); }
+#define PRE(op, ...) do { pthread_mutex_lock(&g_pre_lock); CMD(&g_pre, op, __VA_ARGS__); pthread_mutex_unlock(&g_pre_lock); } while (0)
+
+/* ---- batches in flight ---- */
+typedef struct Sig { uint64_t *value_slot; uint64_t value; struct SharedEv *ev; struct Sig *next; } Sig;
+typedef struct Pending { uint64_t seq; void *mem; uint64_t len; Sig *sigs; struct Pending *next; } Pending;
+static Pending *g_pending;
+static pthread_mutex_t g_pend_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_pend_cv = PTHREAD_COND_INITIALIZER;
+static uint64_t g_seq;
+static void reap(void);
+
+/* send `cmds` (after the queued resource commands) as one batch; returns its seq, 0 on failure */
+static uint64_t submit(Vec *cmds, Sig *sigs) {
+	pthread_mutex_lock(&g_pre_lock);
+	size_t n = g_pre.n + (cmds ? cmds->n : 0);
+	uint8_t *mem = n ? arena_alloc(n, 256) : NULL;
+	if (n && !mem) { reap(); mem = arena_alloc(n, 256); }
+	if (n && !mem) { pthread_mutex_unlock(&g_pre_lock); return 0; }
+	if (g_pre.n) memcpy(mem, g_pre.p, g_pre.n);
+	if (cmds && cmds->n) memcpy(mem + g_pre.n, cmds->p, cmds->n);
+	g_pre.n = 0;
+	pthread_mutex_lock(&g_pend_lock);
+	uint64_t seq = ++g_seq;
+	Pending *p = calloc(1, sizeof *p); p->seq = seq; p->mem = mem; p->len = n; p->sigs = sigs;
+	Pending **pp = &g_pending; while (*pp) pp = &(*pp)->next; *pp = p;
+	g_hdr->submit_seq = seq;
+	uint64_t in[3] = { mem ? h_of(mem) : 0, n, seq };
+	kern_return_t kr = IOConnectCallScalarMethod(g_conn, kM2WSubmit, in, 3, NULL, NULL);
+	pthread_cond_broadcast(&g_pend_cv);
+	pthread_mutex_unlock(&g_pend_lock);
+	pthread_mutex_unlock(&g_pre_lock);
+	if (kr != KERN_SUCCESS) { err("GPU submit failed: 0x%x", kr); return 0; }
+	if (tracing()) fprintf(stderr, "m2w: batch %llu: %zu bytes\n", (unsigned long long)seq, n);
+	return seq;
+}
+
+struct SharedEv { uint64_t value; pthread_mutex_t m; pthread_cond_t cv; NotifyFn fn; void *ctx; uint64_t notify_at; };
+static void sig_apply(Sig *s) {
+	while (s) {
+		Sig *n = s->next;
+		if (s->ev) {
+			pthread_mutex_lock(&s->ev->m);
+			if (s->value > s->ev->value) s->ev->value = s->value;
+			NotifyFn fn = NULL; void *ctx = NULL;
+			if (s->ev->fn && s->ev->value >= s->ev->notify_at) { fn = s->ev->fn; ctx = s->ev->ctx; s->ev->fn = NULL; }
+			pthread_cond_broadcast(&s->ev->cv);
+			pthread_mutex_unlock(&s->ev->m);
+			if (fn) fn(ctx, s->value);
+		}
+		free(s); s = n;
+	}
+}
+/* free completed batches, apply their event signals */
+static void bury(uint64_t done);
+static void reap(void) {
+	uint64_t done = g_hdr->done_seq;
+	bury(done);
+	pthread_mutex_lock(&g_pend_lock);
+	while (g_pending && g_pending->seq <= done) {
+		Pending *p = g_pending; g_pending = p->next;
+		pthread_mutex_unlock(&g_pend_lock);
+		arena_free(p->mem, p->len); sig_apply(p->sigs); free(p);
+		pthread_mutex_lock(&g_pend_lock);
+	}
+	pthread_mutex_unlock(&g_pend_lock);
+}
+static void *reaper(void *arg) {
+	(void)arg;
+	for (;;) {
+		pthread_mutex_lock(&g_pend_lock);
+		while (!g_pending) pthread_cond_wait(&g_pend_cv, &g_pend_lock);
+		pthread_mutex_unlock(&g_pend_lock);
+		reap();
+		usleep(500);
+	}
+	return NULL;
+}
+static bool wait_seq(uint64_t seq, uint64_t timeout_ms) {
+	uint64_t spins = 0, us = 20;
+	while (g_hdr->done_seq < seq) {
+		usleep((useconds_t)us);
+		if (us < 1000) us += us / 2 + 1;
+		spins += us;
+		if (timeout_ms && spins / 1000 > timeout_ms) { err("GPU batch %llu timed out", (unsigned long long)seq); return false; }
+	}
+	reap();
+	return true;
+}
+/* send what is queued plus `cmds` and wait for it */
+static bool roundtrip(Vec *cmds) { uint64_t s = submit(cmds, NULL); return s && wait_seq(s, 60000); }
+
+/* ---- device ---- */
+typedef struct Dev { int dummy; } Dev;
+static Dev g_dev;
+static Dev *open_device(void) {
+	if (g_conn) return &g_dev;
+	io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("XNUWasmGPU"));
+	if (!s) { err("no XNUWasmGPU service (host GPU)"); return NULL; }
+	kern_return_t kr = IOServiceOpen(s, mach_task_self(), 0, &g_conn);
+	IOObjectRelease(s);
+	if (kr != KERN_SUCCESS) { err("IOServiceOpen(XNUWasmGPU): 0x%x", kr); g_conn = 0; return NULL; }
+	mach_vm_address_t addr = 0; mach_vm_size_t size = 0;
+	kr = IOConnectMapMemory64(g_conn, 0, mach_task_self(), &addr, &size, kIOMapAnywhere);
+	if (kr != KERN_SUCCESS) { err("arena map: 0x%x", kr); return NULL; }
+	uint64_t out[3] = {0}; uint32_t outn = 3;
+	kr = IOConnectCallScalarMethod(g_conn, kM2WInfo, NULL, 0, out, &outn);
+	if (kr != KERN_SUCCESS) { err("arena info: 0x%x", kr); return NULL; }
+	g_arena = (uint8_t *)addr; g_arena_size = size; g_arena_h = out[0];
+	g_hdr = (struct m2w_header *)g_arena;
+	g_free = malloc(sizeof *g_free); g_free->off = M2W_HEADER_SIZE; g_free->len = size - M2W_HEADER_SIZE; g_free->next = NULL;
+	pthread_t t; pthread_create(&t, NULL, reaper, NULL); pthread_detach(t);
+	if (tracing()) fprintf(stderr, "m2w: arena %llu MiB at %p (host 0x%llx)\n", (unsigned long long)(size >> 20), g_arena,
+	    (unsigned long long)g_arena_h);
+	return &g_dev;
+}
+EXPORT Dev *xm2v_device_open(const char *a, const char *b, const char *c) { (void)a; (void)b; (void)c; return open_device(); }
+EXPORT Dev *xm2v_device_open_direct(const char *a, void *f, const char *b, const char *c) { (void)a; (void)f; (void)b; (void)c; return open_device(); }
+EXPORT void xm2v_device_release(Dev *d) { (void)d; }
+EXPORT size_t xm2v_device_name(const Dev *d, char *out, size_t size) {
+	(void)d; const char *n = "xnu-wasm host GPU (WebGPU)";
+	if (out && size) snprintf(out, size, "%s", n);
+	return strlen(n);
+}
+EXPORT uint64_t xm2v_device_max_buffer_length(const Dev *d) { (void)d; return g_arena_size / 2; }
+EXPORT bool xm2v_device_max_threads_per_threadgroup(const Dev *d, uint64_t out[3]) { (void)d; out[0] = 256; out[1] = 256; out[2] = 64; return true; }
+EXPORT bool xm2v_device_supports_family(const Dev *d, int64_t f) {
+	(void)d;   /* Apple1-7, Common1-3, Mac2: what WebGPU's core features cover */
+	return (f >= 1001 && f <= 1007) || (f >= 3001 && f <= 3003) || f == 2002;
+}
+
+/* ---- buffers ---- */
+typedef struct Buf { uint32_t id; uint8_t *ptr; uint64_t len, h; bool own; DeallocFn dealloc; void *ctx; } Buf;
+static Buf *buf_make(uint8_t *ptr, uint64_t len, uint64_t h, bool own) {
+	Buf *b = calloc(1, sizeof *b); b->id = new_id(); b->ptr = ptr; b->len = len; b->h = h; b->own = own;
+	PRE(M2W_BUFFER_NEW, b->id, len, h);
+	return b;
+}
+EXPORT Buf *xm2v_buffer_new(Dev *d, uint64_t len, uint64_t opts, const void *bytes) {
+	(void)d; (void)opts;
+	uint8_t *p = arena_alloc(len ? len : 1, 256);
+	if (!p) return NULL;
+	if (bytes) memcpy(p, bytes, len); else memset(p, 0, len);
+	return buf_make(p, len, h_of(p), true);
+}
+EXPORT Buf *xm2v_buffer_new_page_aligned(Dev *d, uint64_t len, uint64_t opts, const void *bytes) {
+	(void)d; (void)opts;
+	uint8_t *p = arena_alloc(len ? len : 1, 16384);
+	if (!p) return NULL;
+	if (bytes) memcpy(p, bytes, len); else memset(p, 0, len);
+	return buf_make(p, len, h_of(p), true);
+}
+static uint64_t translate(const void *p, uint64_t len) {
+	if (in_arena(p)) return h_of(p);
+	uint64_t in[2] = { (uint64_t)(uintptr_t)p, len }, out[1] = {0}; uint32_t outn = 1;
+	if (IOConnectCallScalarMethod(g_conn, kM2WTranslate, in, 2, out, &outn) != KERN_SUCCESS) return 0;
+	return out[0];
+}
+EXPORT Buf *xm2v_buffer_new_no_copy_dealloc(Dev *d, void *ptr, uint64_t len, uint64_t opts, DeallocFn fn, void *ctx) {
+	(void)d; (void)opts;
+	uint64_t h = translate(ptr, len);
+	if (!h) { err("no-copy buffer %p+%llu is not contiguous in host memory", ptr, (unsigned long long)len); return NULL; }
+	Buf *b = buf_make(ptr, len, h, false); b->dealloc = fn; b->ctx = ctx;
+	return b;
+}
+EXPORT Buf *xm2v_buffer_new_no_copy(Dev *d, void *ptr, uint64_t len, uint64_t opts) { return xm2v_buffer_new_no_copy_dealloc(d, ptr, len, opts, NULL, NULL); }
+/* buffers freed after the batch that carries their free command completes (the host may still read them) */
+typedef struct Zombie { Buf *b; uint64_t after; struct Zombie *next; } Zombie;
+static Zombie *g_zombies;
+static void bury(uint64_t done) {
+	pthread_mutex_lock(&g_pend_lock);
+	Zombie **pp = &g_zombies, *dead = NULL;
+	while (*pp) { Zombie *z = *pp; if (z->after <= done) { *pp = z->next; z->next = dead; dead = z; } else pp = &z->next; }
+	pthread_mutex_unlock(&g_pend_lock);
+	while (dead) {
+		Zombie *z = dead; dead = z->next; Buf *b = z->b;
+		if (b->own) arena_free(b->ptr, b->len);
+		if (b->dealloc) b->dealloc(b->ptr, b->len, b->ctx);
+		free(b); free(z);
+	}
+}
+EXPORT void xm2v_buffer_release(Buf *b) {
+	if (!b) return;
+	pthread_mutex_lock(&g_pre_lock);
+	CMD(&g_pre, M2W_OBJECT_FREE, b->id);
+	Zombie *z = calloc(1, sizeof *z); z->b = b;
+	pthread_mutex_lock(&g_pend_lock); z->after = g_seq + 1; z->next = g_zombies; g_zombies = z; pthread_mutex_unlock(&g_pend_lock);
+	pthread_mutex_unlock(&g_pre_lock);
+}
+EXPORT void *xm2v_buffer_contents(const Buf *b) { return b ? b->ptr : NULL; }
+EXPORT uint64_t xm2v_buffer_length(const Buf *b) { return b ? b->len : 0; }
+EXPORT uint64_t xm2v_buffer_gpu_address(const Buf *b) { return b ? b->h : 0; }
+EXPORT void xm2v_buffer_did_modify_range(const Buf *b, uint64_t loc, uint64_t len) { (void)b; (void)loc; (void)len; }
+
+/* ---- textures ---- */
+typedef struct Tex { uint32_t id; TexDesc d; } Tex;
+static Tex *tex_make(const TexDesc *d, uint64_t backing, uint64_t bpr) {
+	Tex *t = calloc(1, sizeof *t); t->id = new_id(); t->d = *d;
+	PRE(M2W_TEXTURE_NEW, t->id, d->texture_type, d->pixel_format, d->width, d->height ? d->height : 1, d->depth ? d->depth : 1,
+	    d->mipmap_level_count ? d->mipmap_level_count : 1, d->sample_count ? d->sample_count : 1,
+	    d->array_length ? d->array_length : 1, d->usage, backing, bpr);
+	return t;
+}
+EXPORT Tex *xm2v_texture_new(Dev *dv, const TexDesc *d) { (void)dv; return tex_make(d, 0, 0); }
+EXPORT Tex *xm2v_buffer_new_texture(Buf *b, const TexDesc *d, uint64_t off, uint64_t bpr) { return b ? tex_make(d, b->h + off, bpr) : NULL; }
+EXPORT Tex *xm2v_buffer_new_linear_texture(Buf *b, const TexDesc *d, uint64_t off, uint64_t bpr, uint64_t bpi) { (void)bpi; return xm2v_buffer_new_texture(b, d, off, bpr); }
+EXPORT bool xm2v_pixel_format_is_ycbcr(uint64_t f) { return f >= 500 && f < 600; }
+EXPORT Tex *xm2v_buffer_new_texture_with_iosurface_ycbcr(Buf *b, const TexDesc *d, uint64_t lo, uint64_t lbpr, bool planar,
+    uint32_t spf, uint64_t plane, uint64_t sw, uint64_t sh, uint64_t co, uint64_t cbpr, const char *m) {
+	(void)b; (void)d; (void)lo; (void)lbpr; (void)planar; (void)spf; (void)plane; (void)sw; (void)sh; (void)co; (void)cbpr; (void)m;
+	err("YCbCr IOSurface textures: not yet"); return NULL;
+}
+EXPORT Tex *xm2v_texture_new_view(Tex *t, uint64_t fmt, uint64_t type, uint64_t l0, uint64_t nl, uint64_t s0, uint64_t ns) {
+	if (!t) return NULL;
+	Tex *v = calloc(1, sizeof *v); v->id = new_id(); v->d = t->d; v->d.pixel_format = fmt; v->d.texture_type = type;
+	v->d.mipmap_level_count = nl;
+	PRE(M2W_TEXTURE_VIEW, v->id, t->id, fmt, type, l0, nl, s0, ns);
+	return v;
+}
+EXPORT void xm2v_texture_release(Tex *t) { if (t) { PRE(M2W_OBJECT_FREE, t->id); free(t); } }
+EXPORT uint64_t xm2v_texture_gpu_resource_id(const Tex *t) { return t ? t->id : 0; }
+static uint64_t region_bytes(uint64_t bpr, uint64_t bpi, uint64_t h, uint64_t d) { return bpi && d > 1 ? bpi * d : bpr * h; }
+/* bytes per texel of the formats host/gpu.mjs maps (0: unknown) */
+static uint64_t texel_bytes(uint64_t f) {
+	switch (f) {
+	case 10: case 13: case 14: case 253: return 1;
+	case 25: case 23: case 30: case 250: return 2;
+	case 53: case 54: case 55: case 60: case 65: case 70: case 71: case 73: case 80: case 81: case 90: case 92: case 252: case 255: return 4;
+	case 103: case 105: case 113: case 115: case 260: return 8;
+	case 123: case 125: return 16;
+	default: return 0;
+	}
+}
+/* copy a region row by row: Metal touches w texels of each of h rows (of d images), not whole strides */
+static void copy_region(uint8_t *dst, const uint8_t *src, uint64_t bpr, uint64_t bpi, uint64_t w, uint64_t h, uint64_t d, uint64_t bpp) {
+	uint64_t row = bpp ? w * bpp : bpr, img = bpi ? bpi : bpr * h;
+	if (row > bpr) row = bpr;
+	for (uint64_t k = 0; k < d; k++)
+		for (uint64_t r = 0; r < h; r++) memcpy(dst + k * img + r * bpr, src + k * img + r * bpr, row);
+}
+EXPORT bool xm2v_texture_replace_region(const Tex *t, uint64_t x, uint64_t y, uint64_t z, uint64_t w, uint64_t h, uint64_t d,
+    uint64_t lvl, uint64_t slice, const void *bytes, uint64_t bpr, uint64_t bpi) {
+	if (!t) return false;
+	uint64_t n = region_bytes(bpr, bpi, h, d);
+	uint8_t *st = arena_alloc(n, 256); if (!st) return false;
+	copy_region(st, bytes, bpr, bpi, w, h, d ? d : 1, texel_bytes(t->d.pixel_format));
+	Vec v = {0}; CMD(&v, M2W_TEXTURE_WRITE, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, h_of(st));
+	bool ok = roundtrip(&v); free(v.p); arena_free(st, n);
+	return ok;
+}
+EXPORT bool xm2v_texture_get_bytes(const Tex *t, void *out, uint64_t bpr, uint64_t bpi, uint64_t x, uint64_t y, uint64_t z,
+    uint64_t w, uint64_t h, uint64_t d, uint64_t lvl, uint64_t slice) {
+	if (!t) return false;
+	uint64_t n = region_bytes(bpr, bpi, h, d);
+	uint8_t *st = arena_alloc(n, 256); if (!st) return false;
+	Vec v = {0}; CMD(&v, M2W_TEXTURE_READ, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, h_of(st));
+	bool ok = roundtrip(&v); free(v.p);
+	if (ok) copy_region(out, st, bpr, bpi, w, h, d ? d : 1, texel_bytes(t->d.pixel_format));
+	arena_free(st, n);
+	return ok;
+}
+
+/* ---- libraries, functions ---- */
+typedef struct Lib { uint32_t id; uint32_t n; char **names; uint32_t *types; } Lib;
+typedef struct Fn { uint32_t id; uint32_t type; } Fn;
+EXPORT Lib *xm2v_library_new_with_data(Dev *dv, const void *bytes, size_t len) {
+	(void)dv;
+	uint8_t *data = arena_alloc(len, 256); if (!data) return NULL;
+	memcpy(data, bytes, len);
+	uint64_t cap = 65536; uint8_t *reply = arena_alloc(cap, 256); if (!reply) { arena_free(data, len); return NULL; }
+	memset(reply, 0, 8);
+	Lib *l = calloc(1, sizeof *l); l->id = new_id();
+	Vec v = {0}; CMD(&v, M2W_LIBRARY_NEW, l->id, h_of(data), len, h_of(reply), cap);
+	bool ok = roundtrip(&v); free(v.p);
+	/* reply: u32 status (0 ok), u32 count, then count x {u32 type, u32 name length, name, padded to 4}, or a message */
+	uint32_t status, count;
+	memcpy(&status, reply, 4); memcpy(&count, reply + 4, 4);
+	if (!ok || status) {
+		err("host could not read the metallib: %s", ok ? (char *)reply + 8 : "no reply");
+		arena_free(reply, cap); arena_free(data, len); free(l); return NULL;
+	}
+	l->n = count; l->names = calloc(count, sizeof(char *)); l->types = calloc(count, 4);
+	uint8_t *p = reply + 8;
+	for (uint32_t i = 0; i < count; i++) {
+		uint32_t ty, nl; memcpy(&ty, p, 4); memcpy(&nl, p + 4, 4);
+		l->types[i] = ty; l->names[i] = strndup((char *)p + 8, nl);
+		p += 8 + ((nl + 3) & ~3u);
+	}
+	arena_free(reply, cap); arena_free(data, len);
+	return l;
+}
+EXPORT void xm2v_library_release(Lib *l) {
+	if (!l) return;
+	PRE(M2W_OBJECT_FREE, l->id);
+	for (uint32_t i = 0; i < l->n; i++) free(l->names[i]);
+	free(l->names); free(l->types); free(l);
+}
+EXPORT size_t xm2v_library_function_count(const Lib *l) { return l ? l->n : 0; }
+EXPORT size_t xm2v_library_function_name_at(const Lib *l, size_t i, char *out, size_t size) {
+	if (!l || i >= l->n) return 0;
+	if (out && size) snprintf(out, size, "%s", l->names[i]);
+	return strlen(l->names[i]);
+}
+EXPORT size_t xm2v_library_extern_function_count(const Lib *l) { (void)l; return 0; }
+EXPORT size_t xm2v_library_extern_function_name_at(const Lib *l, size_t i, char *o, size_t s) { (void)l; (void)i; (void)o; (void)s; return 0; }
+static Fn *fn_make(Lib *l, const char *name) {
+	if (!l || !name) return NULL;
+	uint32_t ty = 0; bool found = false;
+	for (uint32_t i = 0; i < l->n; i++) if (!strcmp(l->names[i], name)) { ty = l->types[i]; found = true; break; }
+	if (!found) { err("no function %s in the library", name); return NULL; }
+	Fn *f = calloc(1, sizeof *f); f->id = new_id(); f->type = ty;
+	pthread_mutex_lock(&g_pre_lock);
+	size_t at = cmd_begin(&g_pre, M2W_FUNCTION_NEW); put(&g_pre, f->id); put(&g_pre, l->id); putbytes(&g_pre, name, strlen(name));
+	cmd_end(&g_pre, at);
+	pthread_mutex_unlock(&g_pre_lock);
+	return f;
+}
+EXPORT Fn *xm2v_library_new_function(Lib *l, const char *name) { return fn_make(l, name); }
+EXPORT Fn *xm2v_library_new_extern_function(Lib *l, const char *name) { return fn_make(l, name); }
+EXPORT Fn *xm2v_library_new_function_specialized(Lib *l, const char *name, const Constant *c, uint32_t n) {
+	if (n && tracing()) fprintf(stderr, "m2w: %s: %u function constants not passed yet (zero)\n", name, n);
+	(void)c; return fn_make(l, name);
+}
+EXPORT Fn *xm2v_library_new_function_specialized_zero_rest(Lib *l, const char *name, const Constant *c, uint32_t n) { return xm2v_library_new_function_specialized(l, name, c, n); }
+EXPORT Fn *xm2v_library_new_function_with_descriptor(Lib *l, const char *name, const char *sn, const Constant *c, uint32_t n, uint64_t o) {
+	(void)sn; (void)o; return xm2v_library_new_function_specialized(l, name, c, n);
+}
+EXPORT void xm2v_function_release(Fn *f) { if (f) { PRE(M2W_OBJECT_FREE, f->id); free(f); } }
+EXPORT uint32_t xm2v_function_type(const Fn *f) { return f ? f->type : 0; }
+
+/* ---- argument encoders: not yet (argument buffers need the host's flattening) ---- */
+typedef struct ArgEnc ArgEnc;
+EXPORT ArgEnc *xm2v_function_new_argument_encoder(Fn *f, uint32_t i) { (void)f; (void)i; err("argument buffers: not yet"); return NULL; }
+EXPORT void xm2v_argument_encoder_release(ArgEnc *e) { (void)e; }
+EXPORT uint64_t xm2v_argument_encoder_encoded_length(const ArgEnc *e) { (void)e; return 0; }
+EXPORT uint64_t xm2v_argument_encoder_alignment(const ArgEnc *e) { (void)e; return 16; }
+EXPORT bool xm2v_argument_encoder_set_argument_buffer(ArgEnc *e, Buf *b, uint64_t o) { (void)e; (void)b; (void)o; return false; }
+EXPORT bool xm2v_argument_encoder_set_argument_buffer_array_element(ArgEnc *e, Buf *b, uint64_t o, uint64_t i) { (void)e; (void)b; (void)o; (void)i; return false; }
+EXPORT bool xm2v_argument_encoder_set_buffer(const ArgEnc *e, Buf *b, uint64_t o, uint32_t i) { (void)e; (void)b; (void)o; (void)i; return false; }
+EXPORT bool xm2v_argument_encoder_set_texture(const ArgEnc *e, Tex *t, uint32_t i) { (void)e; (void)t; (void)i; return false; }
+EXPORT bool xm2v_argument_encoder_set_sampler(const ArgEnc *e, void *s, uint32_t i) { (void)e; (void)s; (void)i; return false; }
+EXPORT bool xm2v_argument_encoder_set_compute_pipeline(const ArgEnc *e, void *p, uint32_t i) { (void)e; (void)p; (void)i; return false; }
+EXPORT bool xm2v_argument_encoder_set_render_pipeline(const ArgEnc *e, void *p, uint32_t i) { (void)e; (void)p; (void)i; return false; }
+EXPORT void *xm2v_argument_encoder_constant_data(const ArgEnc *e, uint32_t i) { (void)e; (void)i; return NULL; }
+EXPORT ArgEnc *xm2v_argument_encoder_new_nested(const ArgEnc *e, uint32_t i) { (void)e; (void)i; return NULL; }
+
+/* ---- pipelines, states ---- */
+typedef struct Obj { uint32_t id; } Obj;
+EXPORT Obj *xm2v_compute_pipeline_new(Dev *d, Fn *f) {
+	(void)d; if (!f) return NULL;
+	Obj *o = calloc(1, sizeof *o); o->id = new_id(); PRE(M2W_COMPUTE_PIPELINE_NEW, o->id, f->id); return o;
+}
+EXPORT Obj *xm2v_compute_pipeline_new_with_linked(Dev *d, Fn *f, Fn *const *l, uint32_t ln, Fn *const *p, uint32_t pn) {
+	(void)l; (void)p;
+	if ((ln || pn) && tracing()) fprintf(stderr, "m2w: linked functions not passed yet\n");
+	return xm2v_compute_pipeline_new(d, f);
+}
+EXPORT void xm2v_compute_pipeline_release(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o->id); free(o); } }
+EXPORT uint64_t xm2v_compute_pipeline_max_threads(const Obj *o) { (void)o; return 256; }
+EXPORT uint64_t xm2v_compute_pipeline_thread_width(const Obj *o) { (void)o; return 32; }
+EXPORT uint64_t xm2v_compute_pipeline_static_tg_mem(const Obj *o) { (void)o; return 0; }
+EXPORT Obj *xm2v_render_pipeline_new(Dev *dv, const RPDesc *d) {
+	(void)dv;
+	if (!d || !d->vertex_function) { err("render pipeline without a vertex function"); return NULL; }
+	Obj *o = calloc(1, sizeof *o); o->id = new_id();
+	pthread_mutex_lock(&g_pre_lock);
+	Vec *v = &g_pre; size_t at = cmd_begin(v, M2W_RENDER_PIPELINE_NEW);
+	put(v, o->id); put(v, d->vertex_function->id); put(v, d->fragment_function ? d->fragment_function->id : 0);
+	put(v, d->color_attachment_count);
+	for (int i = 0; i < 8; i++) {
+		const ColorDesc *c = &d->color_attachments[i];
+		put(v, c->pixel_format); put(v, c->blending_enabled); put(v, c->rgb_blend_op); put(v, c->alpha_blend_op);
+		put(v, c->src_rgb_blend); put(v, c->dst_rgb_blend); put(v, c->src_alpha_blend); put(v, c->dst_alpha_blend);
+		put(v, c->write_mask);
+	}
+	put(v, d->depth_attachment_pixel_format); put(v, d->stencil_attachment_pixel_format); put(v, d->sample_count ? d->sample_count : 1);
+	put(v, d->vertex_attribute_count);
+	for (uint32_t i = 0; i < d->vertex_attribute_count; i++) {
+		const VAttr *a = &d->vertex_attributes[i]; put(v, a->index); put(v, a->format); put(v, a->offset); put(v, a->buffer_index);
+	}
+	put(v, d->vertex_layout_count);
+	for (uint32_t i = 0; i < d->vertex_layout_count; i++) {
+		const VLayout *l = &d->vertex_layouts[i]; put(v, l->index); put(v, l->stride); put(v, l->step_function); put(v, l->step_rate);
+	}
+	cmd_end(v, at);
+	pthread_mutex_unlock(&g_pre_lock);
+	return o;
+}
+EXPORT void xm2v_render_pipeline_release(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o->id); free(o); } }
+EXPORT Obj *xm2v_sampler_new(Dev *dv, const SampDesc *d) {
+	(void)dv; Obj *o = calloc(1, sizeof *o); o->id = new_id();
+	pthread_mutex_lock(&g_pre_lock);
+	size_t at = cmd_begin(&g_pre, M2W_SAMPLER_NEW);
+	put(&g_pre, o->id); put(&g_pre, d->min_filter); put(&g_pre, d->mag_filter); put(&g_pre, d->mip_filter);
+	put(&g_pre, d->s); put(&g_pre, d->t); put(&g_pre, d->r); put(&g_pre, d->max_anisotropy); put(&g_pre, d->compare);
+	putf(&g_pre, d->lod_min); putf(&g_pre, d->lod_max); put(&g_pre, d->normalized);
+	cmd_end(&g_pre, at);
+	pthread_mutex_unlock(&g_pre_lock);
+	return o;
+}
+EXPORT void xm2v_sampler_release(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o->id); free(o); } }
+EXPORT uint64_t xm2v_sampler_gpu_resource_id(const Obj *o) { return o ? o->id : 0; }
+EXPORT Obj *xm2v_depth_stencil_new(Dev *dv, const DSDesc *d) {
+	(void)dv; Obj *o = calloc(1, sizeof *o); o->id = new_id();
+	PRE(M2W_DEPTH_STENCIL_NEW, o->id, d->depth_compare_function, d->depth_write_enabled); return o;
+}
+EXPORT void xm2v_depth_stencil_release(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o->id); free(o); } }
+
+/* ---- queues, command buffers ---- */
+typedef struct CB { Vec v; uint64_t seq; uint32_t status; Sig *sigs; } CB;
+EXPORT Obj *xm2v_queue_new(Dev *d) { (void)d; return calloc(1, sizeof(Obj)); }
+EXPORT void xm2v_queue_release(Obj *q) { free(q); }
+EXPORT CB *xm2v_command_buffer_new(Obj *q) { (void)q; CB *c = calloc(1, sizeof *c); c->status = 0; return c; }
+EXPORT void xm2v_command_buffer_release(CB *c) { if (c) { free(c->v.p); free(c); } }
+EXPORT bool xm2v_command_buffer_commit(CB *c) {
+	if (!c) return false;
+	c->seq = submit(&c->v, c->sigs); c->sigs = NULL;
+	c->status = c->seq ? 2 /* committed */ : 5 /* error */;
+	return c->seq != 0;
+}
+EXPORT bool xm2v_command_buffer_wait_until_completed(CB *c, uint64_t timeout_ms) {
+	if (!c || !c->seq) return false;
+	bool ok = wait_seq(c->seq, timeout_ms);
+	if (ok) c->status = 4;   /* MTLCommandBufferStatusCompleted */
+	return ok;
+}
+EXPORT uint32_t xm2v_command_buffer_status(const CB *c) {
+	if (!c) return 0;
+	if (c->status == 2 && g_hdr && g_hdr->done_seq >= c->seq) return 4;
+	return c->status;
+}
+EXPORT size_t xm2v_command_buffer_error(const CB *c, char *out, size_t size) {
+	(void)c; const char *m = g_hdr && g_hdr->errors ? g_hdr->last_error : "";
+	if (out && size) snprintf(out, size, "%s", m);
+	return strlen(m);
+}
+typedef struct Ev { uint64_t value; } Ev;
+EXPORT Ev *xm2v_event_new(Dev *d) { (void)d; return calloc(1, sizeof(Ev)); }
+EXPORT void xm2v_event_release(Ev *e) { free(e); }
+/* one queue, replayed in order on the host: events between command buffers are already satisfied */
+EXPORT bool xm2v_command_buffer_encode_signal_event(CB *c, Ev *e, uint64_t v) { (void)c; if (e) e->value = v; return true; }
+EXPORT bool xm2v_command_buffer_encode_signal_event_scheduled(CB *c, Ev *e, uint64_t v) { return xm2v_command_buffer_encode_signal_event(c, e, v); }
+EXPORT bool xm2v_command_buffer_encode_wait_event(CB *c, Ev *e, uint64_t v) { (void)c; (void)e; (void)v; return true; }
+EXPORT bool xm2v_command_buffer_encode_signal_shared_event(CB *c, struct SharedEv *e, uint64_t v) {
+	if (!c || !e) return false;
+	Sig *s = calloc(1, sizeof *s); s->ev = e; s->value = v; s->next = c->sigs; c->sigs = s; return true;
+}
+EXPORT bool xm2v_command_buffer_encode_signal_shared_event_scheduled(CB *c, struct SharedEv *e, uint64_t v) { return xm2v_command_buffer_encode_signal_shared_event(c, e, v); }
+EXPORT bool xm2v_command_buffer_encode_wait_shared_event(CB *c, struct SharedEv *e, uint64_t v) { (void)c; (void)e; (void)v; return true; }
+
+/* ---- shared events (CPU side; signaled when their command buffer completes) ---- */
+EXPORT struct SharedEv *xm2v_shared_event_new(Dev *d) {
+	(void)d; struct SharedEv *e = calloc(1, sizeof *e);
+	pthread_mutex_init(&e->m, NULL); pthread_cond_init(&e->cv, NULL); return e;
+}
+EXPORT struct SharedEv *xm2v_shared_event_new_with_handle(Dev *d, const void *h) { (void)h; return xm2v_shared_event_new(d); }
+EXPORT void xm2v_shared_event_release(struct SharedEv *e) { (void)e; /* signals in flight may still name it */ }
+EXPORT uint64_t xm2v_shared_event_signaled_value(const struct SharedEv *e) { return e ? e->value : 0; }
+EXPORT void xm2v_shared_event_set_signaled_value(const struct SharedEv *e, uint64_t v) {
+	if (!e) return;
+	struct SharedEv *m = (struct SharedEv *)e;
+	pthread_mutex_lock(&m->m); m->value = v; pthread_cond_broadcast(&m->cv); pthread_mutex_unlock(&m->m);
+}
+EXPORT bool xm2v_shared_event_wait_until(const struct SharedEv *e, uint64_t v, uint64_t timeout_ms) {
+	if (!e) return false;
+	for (uint64_t ms = 0; e->value < v; ms++) { if (timeout_ms && ms > timeout_ms) return false; reap(); usleep(1000); }
+	return true;
+}
+EXPORT bool xm2v_shared_event_notify(const struct SharedEv *e, uint64_t v, NotifyFn fn, void *ctx) {
+	if (!e) return false;
+	struct SharedEv *m = (struct SharedEv *)e;
+	pthread_mutex_lock(&m->m);
+	if (m->value >= v) { pthread_mutex_unlock(&m->m); fn(ctx, m->value); return true; }
+	m->fn = fn; m->ctx = ctx; m->notify_at = v;
+	pthread_mutex_unlock(&m->m);
+	return true;
+}
+EXPORT void *xm2v_shared_event_new_handle(const struct SharedEv *e) { (void)e; return calloc(1, 16); }
+EXPORT void xm2v_shared_event_handle_release(void *h) { free(h); }
+EXPORT void *xm2v_fence_new(Dev *d) { (void)d; return calloc(1, 8); }
+EXPORT void xm2v_fence_release(void *f) { free(f); }
+
+/* ---- encoders: commands appended to their command buffer ---- */
+typedef struct Enc { CB *cb; } Enc;
+static Enc *enc_new(CB *cb) { Enc *e = calloc(1, sizeof *e); e->cb = cb; return e; }
+#define E(e, op, ...) do { if (!(e)) return false; CMD(&(e)->cb->v, op, __VA_ARGS__); return true; } while (0)
+#define E0(e, op) do { if (!(e)) return false; size_t _at = cmd_begin(&(e)->cb->v, op); cmd_end(&(e)->cb->v, _at); return true; } while (0)
+static bool enc_bytes(Enc *e, uint32_t op, uint64_t stage, uint32_t index, const void *bytes, size_t len) {
+	if (!e) return false;
+	Vec *v = &e->cb->v; size_t at = cmd_begin(v, op); put(v, stage); put(v, index); putbytes(v, bytes, len); cmd_end(v, at);
+	return true;
+}
+
+/* compute */
+EXPORT Enc *xm2v_compute_encoder_new(CB *cb) { if (!cb) return NULL; Enc *e = enc_new(cb); size_t at = cmd_begin(&cb->v, M2W_COMPUTE_BEGIN); cmd_end(&cb->v, at); return e; }
+EXPORT bool xm2v_compute_encoder_set_pipeline(Enc *e, Obj *p) { E(e, M2W_SET_COMPUTE_PIPELINE, p ? p->id : 0); }
+EXPORT bool xm2v_compute_encoder_set_buffer(Enc *e, Buf *b, uint64_t o, uint32_t i) { E(e, M2W_SET_BUFFER, M2W_STAGE_KERNEL, i, b ? b->id : 0, o); }
+EXPORT bool xm2v_compute_encoder_set_bytes(Enc *e, const void *b, size_t n, uint32_t i) { return enc_bytes(e, M2W_SET_BYTES, M2W_STAGE_KERNEL, i, b, n); }
+EXPORT bool xm2v_compute_encoder_set_texture(Enc *e, Tex *t, uint32_t i) { E(e, M2W_SET_TEXTURE, M2W_STAGE_KERNEL, i, t ? t->id : 0); }
+EXPORT bool xm2v_compute_encoder_set_sampler(Enc *e, Obj *s, uint32_t i) { E(e, M2W_SET_SAMPLER, M2W_STAGE_KERNEL, i, s ? s->id : 0); }
+EXPORT bool xm2v_compute_encoder_set_threadgroup_memory_length(Enc *e, uint32_t n, uint32_t i) { E(e, M2W_SET_THREADGROUP_MEMORY, i, n); }
+EXPORT bool xm2v_compute_encoder_use_buffer(Enc *e, Buf *b, uint64_t u) { (void)e; (void)b; (void)u; return true; }
+EXPORT bool xm2v_compute_encoder_use_texture(Enc *e, Tex *t, uint64_t u) { (void)e; (void)t; (void)u; return true; }
+EXPORT bool xm2v_compute_encoder_dispatch_threadgroups(Enc *e, uint64_t gx, uint64_t gy, uint64_t gz, uint64_t tx, uint64_t ty, uint64_t tz) { E(e, M2W_DISPATCH_GROUPS, gx, gy, gz, tx, ty, tz); }
+EXPORT bool xm2v_compute_encoder_dispatch_threads(Enc *e, uint64_t gx, uint64_t gy, uint64_t gz, uint64_t tx, uint64_t ty, uint64_t tz) { E(e, M2W_DISPATCH_THREADS, gx, gy, gz, tx, ty, tz); }
+EXPORT bool xm2v_compute_encoder_update_fence(Enc *e, void *f) { (void)e; (void)f; return true; }
+EXPORT bool xm2v_compute_encoder_wait_fence(Enc *e, void *f) { (void)e; (void)f; return true; }
+EXPORT bool xm2v_compute_encoder_end(Enc *e) { if (!e) return false; size_t at = cmd_begin(&e->cb->v, M2W_COMPUTE_END); cmd_end(&e->cb->v, at); free(e); return true; }
+
+/* render */
+EXPORT Enc *xm2v_render_encoder_new(CB *cb, const PassDesc *d) {
+	if (!cb || !d) return NULL;
+	Enc *e = enc_new(cb);
+	Vec *v = &cb->v; size_t at = cmd_begin(v, M2W_RENDER_BEGIN);
+	put(v, d->color_attachment_count);
+	for (uint32_t i = 0; i < d->color_attachment_count; i++) {
+		const PassColor *c = &d->color_attachments[i];
+		put(v, c->texture ? c->texture->id : 0); put(v, c->level); put(v, c->slice); put(v, c->load_action); put(v, c->store_action);
+		putd(v, c->r); putd(v, c->g); putd(v, c->b); putd(v, c->a);
+	}
+	put(v, d->depth_texture ? d->depth_texture->id : 0); put(v, d->depth_load_action); put(v, d->depth_store_action); putd(v, d->clear_depth);
+	cmd_end(v, at);
+	return e;
+}
+EXPORT bool xm2v_render_encoder_set_pipeline(Enc *e, Obj *p) { E(e, M2W_SET_RENDER_PIPELINE, p ? p->id : 0); }
+EXPORT bool xm2v_render_encoder_set_depth_stencil(Enc *e, Obj *d) { E(e, M2W_SET_DEPTH_STENCIL, d ? d->id : 0); }
+EXPORT bool xm2v_render_encoder_set_viewport(Enc *e, double x, double y, double w, double h, double zn, double zf) {
+	if (!e) return false;
+	Vec *v = &e->cb->v; size_t at = cmd_begin(v, M2W_SET_VIEWPORT); putd(v, x); putd(v, y); putd(v, w); putd(v, h); putd(v, zn); putd(v, zf); cmd_end(v, at);
+	return true;
+}
+EXPORT bool xm2v_render_encoder_set_scissor(Enc *e, uint64_t x, uint64_t y, uint64_t w, uint64_t h) { E(e, M2W_SET_SCISSOR, x, y, w, h); }
+EXPORT bool xm2v_render_encoder_set_cull_mode(Enc *e, uint64_t m) { E(e, M2W_SET_CULL, m); }
+EXPORT bool xm2v_render_encoder_set_front_facing_winding(Enc *e, uint64_t w) { E(e, M2W_SET_WINDING, w); }
+EXPORT bool xm2v_render_encoder_set_stencil_reference_values(Enc *e, uint32_t f, uint32_t b) { (void)e; (void)f; (void)b; return true; }
+EXPORT bool xm2v_render_encoder_set_blend_color(Enc *e, float r, float g, float b, float a) {
+	if (!e) return false;
+	Vec *v = &e->cb->v; size_t at = cmd_begin(v, M2W_SET_BLEND_COLOR); putd(v, r); putd(v, g); putd(v, b); putd(v, a); cmd_end(v, at);
+	return true;
+}
+EXPORT bool xm2v_render_encoder_set_vertex_buffer(Enc *e, Buf *b, uint64_t o, uint32_t i) { E(e, M2W_SET_BUFFER, M2W_STAGE_VERTEX, i, b ? b->id : 0, o); }
+EXPORT bool xm2v_render_encoder_set_vertex_bytes(Enc *e, const void *b, size_t n, uint32_t i) { return enc_bytes(e, M2W_SET_BYTES, M2W_STAGE_VERTEX, i, b, n); }
+EXPORT bool xm2v_render_encoder_set_vertex_texture(Enc *e, Tex *t, uint32_t i) { E(e, M2W_SET_TEXTURE, M2W_STAGE_VERTEX, i, t ? t->id : 0); }
+EXPORT bool xm2v_render_encoder_set_vertex_sampler(Enc *e, Obj *s, uint32_t i) { E(e, M2W_SET_SAMPLER, M2W_STAGE_VERTEX, i, s ? s->id : 0); }
+EXPORT bool xm2v_render_encoder_set_vertex_sampler_lod(Enc *e, Obj *s, float a, float b, uint32_t i) { (void)a; (void)b; return xm2v_render_encoder_set_vertex_sampler(e, s, i); }
+EXPORT bool xm2v_render_encoder_set_fragment_buffer(Enc *e, Buf *b, uint64_t o, uint32_t i) { E(e, M2W_SET_BUFFER, M2W_STAGE_FRAGMENT, i, b ? b->id : 0, o); }
+EXPORT bool xm2v_render_encoder_set_fragment_bytes(Enc *e, const void *b, size_t n, uint32_t i) { return enc_bytes(e, M2W_SET_BYTES, M2W_STAGE_FRAGMENT, i, b, n); }
+EXPORT bool xm2v_render_encoder_set_fragment_texture(Enc *e, Tex *t, uint32_t i) { E(e, M2W_SET_TEXTURE, M2W_STAGE_FRAGMENT, i, t ? t->id : 0); }
+EXPORT bool xm2v_render_encoder_set_fragment_sampler(Enc *e, Obj *s, uint32_t i) { E(e, M2W_SET_SAMPLER, M2W_STAGE_FRAGMENT, i, s ? s->id : 0); }
+EXPORT bool xm2v_render_encoder_set_fragment_sampler_lod(Enc *e, Obj *s, float a, float b, uint32_t i) { (void)a; (void)b; return xm2v_render_encoder_set_fragment_sampler(e, s, i); }
+EXPORT bool xm2v_render_encoder_use_buffer(Enc *e, Buf *b, uint64_t u, uint64_t s) { (void)e; (void)b; (void)u; (void)s; return true; }
+EXPORT bool xm2v_render_encoder_use_texture(Enc *e, Tex *t, uint64_t u, uint64_t s) { (void)e; (void)t; (void)u; (void)s; return true; }
+EXPORT bool xm2v_render_encoder_draw_primitives(Enc *e, uint64_t prim, uint64_t vs, uint64_t vc, uint64_t ic, uint64_t bi) { E(e, M2W_DRAW, prim, vs, vc, ic, bi); }
+EXPORT bool xm2v_render_encoder_draw_indexed_primitives(Enc *e, uint64_t prim, uint64_t n, uint64_t it, Buf *ib, uint64_t io, uint64_t ic, int64_t bv, uint64_t bi) {
+	E(e, M2W_DRAW_INDEXED, prim, n, it, ib ? ib->id : 0, io, ic, (uint64_t)bv, bi);
+}
+EXPORT bool xm2v_render_encoder_update_fence(Enc *e, void *f, uint64_t s) { (void)e; (void)f; (void)s; return true; }
+EXPORT bool xm2v_render_encoder_wait_fence(Enc *e, void *f, uint64_t s) { (void)e; (void)f; (void)s; return true; }
+EXPORT bool xm2v_render_encoder_end(Enc *e) { if (!e) return false; size_t at = cmd_begin(&e->cb->v, M2W_RENDER_END); cmd_end(&e->cb->v, at); free(e); return true; }
+
+/* blit */
+EXPORT Enc *xm2v_blit_encoder_new(CB *cb) { return cb ? enc_new(cb) : NULL; }
+EXPORT bool xm2v_blit_encoder_copy_buffer_to_buffer(Enc *e, Buf *s, uint64_t so, Buf *d, uint64_t dO, uint64_t n) { E(e, M2W_BLIT_B2B, s ? s->id : 0, so, d ? d->id : 0, dO, n); }
+EXPORT bool xm2v_blit_encoder_copy_buffer_to_texture(Enc *e, Buf *s, uint64_t so, uint64_t bpr, uint64_t bpi, uint64_t w, uint64_t h, uint64_t d,
+    Tex *t, uint64_t sl, uint64_t lv, uint64_t x, uint64_t y, uint64_t z) { E(e, M2W_BLIT_B2T, s ? s->id : 0, so, bpr, bpi, w, h, d, t ? t->id : 0, sl, lv, x, y, z); }
+EXPORT bool xm2v_blit_encoder_copy_texture_to_buffer(Enc *e, Tex *t, uint64_t sl, uint64_t lv, uint64_t x, uint64_t y, uint64_t z,
+    uint64_t w, uint64_t h, uint64_t d, Buf *b, uint64_t o, uint64_t bpr, uint64_t bpi) { E(e, M2W_BLIT_T2B, t ? t->id : 0, sl, lv, x, y, z, w, h, d, b ? b->id : 0, o, bpr, bpi); }
+EXPORT bool xm2v_blit_encoder_copy_texture_to_texture(Enc *e, Tex *s, uint64_t ss, uint64_t sl, uint64_t sx, uint64_t sy, uint64_t sz,
+    uint64_t w, uint64_t h, uint64_t d, Tex *t, uint64_t ds, uint64_t dl, uint64_t dx, uint64_t dy, uint64_t dz) {
+	E(e, M2W_BLIT_T2T, s ? s->id : 0, ss, sl, sx, sy, sz, w, h, d, t ? t->id : 0, ds, dl, dx, dy, dz);
+}
+EXPORT bool xm2v_blit_encoder_fill_buffer(Enc *e, Buf *b, uint64_t o, uint64_t n, uint8_t v) { E(e, M2W_BLIT_FILL, b ? b->id : 0, o, n, v); }
+EXPORT bool xm2v_blit_encoder_generate_mipmaps(Enc *e, Tex *t) { E(e, M2W_GENERATE_MIPMAPS, t ? t->id : 0); }
+EXPORT bool xm2v_blit_encoder_synchronize_buffer(Enc *e, Buf *b) { (void)e; (void)b; return true; }
+EXPORT bool xm2v_blit_encoder_synchronize_texture(Enc *e, Tex *t) { (void)e; (void)t; return true; }
+EXPORT bool xm2v_blit_encoder_update_fence(Enc *e, void *f) { (void)e; (void)f; return true; }
+EXPORT bool xm2v_blit_encoder_wait_fence(Enc *e, void *f) { (void)e; (void)f; return true; }
+EXPORT bool xm2v_blit_encoder_end(Enc *e) { free(e); return true; }
