@@ -1072,3 +1072,38 @@ boot it with XNU_DRAM_MIB=2048.
 - Caveat: the work/bi-gfx kernel was linked from the work/xnu tree as it
   stood, including other forks' uncommitted kern_cs.c/kern_proc.c/
   machine_routines.c edits. WindowServer itself still needs FP16 kwemu.
+
+## WindowServer past the reclaim trap: first real UI on the display (ISA fork, 2026-11-29 ~18:00-18:35)
+- WindowServer's SIGTRAP in libmalloc (`_xzm_reclaim_force_sync`) was a MIG
+  shape mismatch, not vm_reclaim logic: `tests/darwin/probes/reclaimprobe.c` in
+  single-user (seconds) got 0xfffffed4 = MIG_TYPE_ERROR from
+  mach_vm_deferred_reclamation_buffer_flush. This Mac's libsystem_kernel
+  (macOS 26.6) has xnu-12377.121.6's interface: flush/resize reply with a second
+  out (next_deadline: 52-byte reply, ours was 44), the ring has
+  next_sample_deadline_abs at 0x40 (head/busy/tail at 0x58/0x60/0x68, entries at
+  0x80; read off the Mac's mach_vm_reclaim_try_enter), allocate returns a
+  deadline, trap 63 takes the deadline's address. patches/xnu/0039 backports
+  exactly that (layout + trap under __wasm__; .defs unconditional, MIG's cpp has
+  no __wasm__); MIG regenerated (tools/xnu-gen/gen_mig.py), boot-iter.sh now
+  compiles mach_vm_server.c with the port. Lesson: any MIG/trap the Mac's user
+  space calls may be newer than xnu-12377.1.9: diff against the newest
+  apple-oss-distributions/xnu tag (12377.121.6) first.
+- reclaimprobe: same output as the Mac (flush 0, 4194304 B reclaimed); `stress
+  300` (malloc/free 1 KiB-6 MiB with contents checked while the kernel reclaims
+  and malloc reuses) = 0 corrupted blocks, byte counts identical to the Mac's.
+- launchd's later heap corruption ("asking for start of chunk with invalid
+  kind", initproc exit panic) also happened with vm_reclaim_enabled=0 (a boot-arg
+  that works: allocate -> NOT_SUPPORTED), so not reclaim: the kernel fork's VM
+  pressure fix (wasm_pmap.c/wasm_disk.c, 0038) cures it; with their tree
+  launchd survived the whole run.
+- **macos-full-gpu.img clone + /System/Volumes/VM, multi-user, 2 GiB, kernel at
+  0039 + the kernel fork's tree: WindowServer composites real UI**: "display:
+  first frame", then a SecurityAgent dialog "Unapproved caller. SecurityAgent may
+  only be invoked by Apple software." with the wait cursor (work/gui-securityagent.png),
+  ~6 min after boot, WindowServer at 3:41 CPU (lavapipe), loginwindow up, no
+  crashes of either. Next stop: that dialog = SecurityAgent's code-signing check
+  of its caller (authd/authorizationhost, "anchor apple") fails: dynamic code
+  validity (csops status: CS_VALID/platform flags without AMFI) is the likely gap.
+- WindowServer's log on the console: plist trick on
+  com.apple.WindowServer.plist (EnvironmentVariables.OS_ACTIVITY_DT_MODE=1,
+  StandardErrorPath=/dev/console) in a single-user prep boot on the clone.

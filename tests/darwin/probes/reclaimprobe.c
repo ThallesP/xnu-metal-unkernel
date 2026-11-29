@@ -25,14 +25,44 @@ extern mach_vm_reclaim_error_t mach_vm_reclaim_ring_flush(mach_vm_reclaim_ring_t
 extern mach_vm_reclaim_error_t mach_vm_reclaim_try_enter(mach_vm_reclaim_ring_t, mach_vm_address_t, mach_vm_size_t,
     uint8_t, mach_vm_reclaim_id_t *, bool *);
 extern mach_vm_reclaim_error_t mach_vm_reclaim_update_kernel_accounting(mach_vm_reclaim_ring_t);
-extern kern_return_t mach_vm_deferred_reclamation_buffer_flush(task_t, mach_vm_reclaim_count_t, mach_vm_size_t *);
+/* macOS 26.4+ (xnu-12377.121.6): + next_deadline */
+extern kern_return_t mach_vm_deferred_reclamation_buffer_flush(task_t, mach_vm_reclaim_count_t, mach_vm_size_t *, uint64_t *);
+
+static uint64_t deadline;
+
+/* reclaimprobe stress N: live blocks keep their contents while freed ones go
+ * through the ring, the kernel reclaims them (flush) and malloc reuses them */
+static int stress(int n) {
+	enum { K = 96 };
+	unsigned char *p[K] = {0}; size_t sz[K] = {0}; unsigned seed = 1; int bad = 0;
+	for (int r = 0; r < n; r++) {
+		for (int i = 0; i < K; i++) {
+			seed = seed * 1103515245 + 12345;
+			if (p[i] && (seed >> 16) % 3 == 0) {
+				for (size_t o = 0; o < sz[i]; o += 4093) if (p[i][o] != (unsigned char)(i + sz[i])) { bad++; break; }
+				free(p[i]); p[i] = NULL;
+			} else if (!p[i]) {
+				sz[i] = ((seed >> 8) % 6000 + 1) << 10;   /* 1 KiB .. 6 MiB: small, large and huge chunks */
+				p[i] = malloc(sz[i]);
+				memset(p[i], (unsigned char)(i + sz[i]), sz[i]);
+			}
+		}
+		mach_vm_size_t bytes = 0;
+		kern_return_t kr = mach_vm_deferred_reclamation_buffer_flush(mach_task_self(), 64, &bytes, &deadline);
+		if (kr || r % 50 == 0) printf("reclaim: stress round %d flush kr 0x%x bytes %llu bad %d\n", r, kr, (unsigned long long)bytes, bad);
+	}
+	printf("reclaim: stress %d rounds, %d corrupted blocks\n", n, bad);
+	return bad != 0;
+}
+
 
 int main(int argc, char **argv) {
+	if (argc > 2 && !strcmp(argv[1], "stress")) return stress(atoi(argv[2]));
 	int n = argc > 1 ? atoi(argv[1]) : 64;
 	/* libmalloc (xzone) owns the task's one ring when it uses deferred reclaim:
 	 * first its path (large frees go into the ring, a full ring forces a flush) */
 	mach_vm_size_t bytes = 0;
-	kern_return_t kr = mach_vm_deferred_reclamation_buffer_flush(mach_task_self(), 1, &bytes);
+	kern_return_t kr = mach_vm_deferred_reclamation_buffer_flush(mach_task_self(), 1, &bytes, &deadline);
 	printf("reclaim: malloc's ring: raw flush kr 0x%x bytes %llu\n", kr, (unsigned long long)bytes);
 	for (int r = 0; r < n; r++) {
 		void *p[64];
@@ -40,7 +70,7 @@ int main(int argc, char **argv) {
 		for (int i = 0; i < 64; i++) free(p[i]);
 	}
 	printf("reclaim: malloc/free %d x 64 large blocks survived\n", n);
-	kr = mach_vm_deferred_reclamation_buffer_flush(mach_task_self(), 1, &bytes);
+	kr = mach_vm_deferred_reclamation_buffer_flush(mach_task_self(), 1, &bytes, &deadline);
 	printf("reclaim: malloc's ring: raw flush kr 0x%x bytes %llu\n", kr, (unsigned long long)bytes);
 	/* then a ring of our own (fails with a shortage if malloc has one) */
 	mach_vm_reclaim_ring_t ring = NULL;
@@ -66,7 +96,7 @@ int main(int argc, char **argv) {
 		}
 	}
 	printf("reclaim: entered %d\n", entered);
-	kr = mach_vm_deferred_reclamation_buffer_flush(mach_task_self(), entered / 2 ? entered / 2 : 1, &bytes);
+	kr = mach_vm_deferred_reclamation_buffer_flush(mach_task_self(), entered / 2 ? entered / 2 : 1, &bytes, &deadline);
 	printf("reclaim: raw flush kr 0x%x bytes %llu\n", kr, (unsigned long long)bytes);
 	e = mach_vm_reclaim_ring_flush(ring, entered ? entered : 1);
 	printf("reclaim: ring flush 0x%x\n", e);
