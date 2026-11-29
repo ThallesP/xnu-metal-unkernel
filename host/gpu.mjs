@@ -88,7 +88,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const stats = { batches: 0, readbackBatches: 0, commands: 0, draws: 0, dispatches: 0, compiles: 0, ms: 0, upBytes: 0, downBytes: 0, waitMs: 0 };
   let inflight = 0;   // batches queued or waiting on a readback
   const keepScanout = !!env.XNU_GPU_SCANOUT_READBACK;
-  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0;
+  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0;
   let ctx = null;
   if (canvas) {
     ctx = canvas.getContext('webgpu');
@@ -140,6 +140,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const texOf = (t) => (t.kind === 'view' ? t.parent : t);
     const useTexture = (t) => {
       const base = texOf(t);
+      if (base.memNewer) syncFromMemory(base);
       if (base.backing && !base.gpuNewer && !uploaded.has(base)) {
         uploaded.add(base);
         queue.writeTexture({ texture: base.gpu }, bytes(base.backing.h, base.backing.bpr * base.h), { bytesPerRow: base.backing.bpr, rowsPerImage: base.h },
@@ -225,8 +226,13 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           // read back into the surface after each command buffer); that memory is the texture's mirror, which the
           // display finds it by (present), and once it is on the display the copy is skipped
           if (!x && !y && !z && !level && !slice && w === t.w && hh === t.h && d === 1) {
-            t.mirror = { h: dst, bpr };
-            if (t.scanout && !keepScanout) { stats.scanoutSkips++; break; }
+            t.mirror = { h: dst, bpr }; t.readSinceLock = true;
+            if (t.scanout && !keepScanout) {
+              // memory goes stale from here: keep what it holds, so CPU writes can be told apart later (surfaceCpu)
+              if (!t.gpuNewer) { t.shadow = bytes(dst, bpr * t.h); t.gpuNewer = true; }
+              stats.scanoutSkips++;
+              break;
+            }
           }
           endPass();
           const row = align(w * t.bpp, 256);
@@ -671,6 +677,89 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     return samplerCache.get(k);
   }
 
+  // ---- CPU access to surfaces (IOSurface lock/unlock, XNUWasmIOSurface.cpp) ----
+  const surfaceTextures = (h, len) => {
+    const r = [];
+    for (const st of arenas.values()) for (const o of st.objects.values()) {
+      if (o.kind !== 'texture') continue;
+      const m = o.mirror?.h ?? o.backing?.h;
+      if (m !== undefined && m >= h && m < h + len) r.push(o);
+    }
+    return r;
+  };
+  // a texture whose memory the CPU wrote: the GPU's copy is replaced before its next use
+  function syncFromMemory(t) {
+    t.memNewer = false; t.gpuNewer = false;
+    const m = t.mirror ?? t.backing;
+    queue.writeTexture({ texture: t.gpu }, bytes(m.h, m.bpr * t.h), { bytesPerRow: m.bpr, rowsPerImage: t.h }, [t.w, t.h, 1]);
+    stats.cpuUploads++;
+  }
+  // the GPU's copy of t into a staging buffer, on the queue after the batches still waiting; then f(src, row)
+  function readTexture(t, f) {
+    surfacePending++; inflight++;
+    chain = chain.then(async () => {
+      const row = align(t.w * t.bpp, 256);
+      const sb = device.createBuffer({ size: row * t.h, usage: GU.COPY_DST | GU.MAP_READ });
+      const e = device.createCommandEncoder();
+      e.copyTextureToBuffer({ texture: t.gpu }, { buffer: sb, bytesPerRow: row, rowsPerImage: t.h }, [t.w, t.h, 1]);
+      queue.submit([e.finish()]);
+      await sb.mapAsync(MM.READ);
+      f(new Uint8Array(sb.getMappedRange()), row);
+      sb.unmap(); sb.destroy();
+      stats.downBytes += t.w * t.bpp * t.h;
+    }).catch((err) => log(`[gpu] surface read-back: ${err.message}`)).finally(() => { surfacePending--; inflight--; });
+  }
+  let surfacePending = 0;
+  // IOSurface lock/unlock (XNUWasmIOSurface.cpp): 0 read lock, 3 write lock, 1 write unlock, 2 still busy?
+  // XnuCpuMetal itself writes a surface under a write lock after each command buffer (a whole-texture getBytes,
+  // skipped once the display shows that texture) and uploads it again when the surface's seed changed; so a write
+  // lock does not read back (lazy), and a write unlock with no such getBytes in between compares the memory with
+  // what it held when it went stale (t.shadow): what changed is the CPU's, merged over the GPU's pixels.
+  function surfaceCpu(h, len, op) {
+    if (op === 2) return surfacePending > 0;
+    const ts = surfaceTextures(h, len);
+    if (op === 3) { for (const t of ts) t.readSinceLock = false; return surfacePending > 0; }
+    if (op === 0) {
+      for (const t of ts.filter((x) => x.gpuNewer && x.mirror)) {
+        readTexture(t, (src, row) => {
+          const mem = u8();
+          for (let r = 0; r < t.h; r++) mem.set(src.subarray(r * row, r * row + t.w * t.bpp), t.mirror.h + r * t.mirror.bpr);
+          t.gpuNewer = false; t.shadow = null; stats.cpuReadbacks++;
+        });
+      }
+      return surfacePending > 0;
+    }
+    if (op === 1) {
+      for (const t of ts) {
+        if (t.readSinceLock) continue;   // XnuCpuMetal's own copy back
+        if (!t.mirror) { t.memNewer = true; t.gpuNewer = false; continue; }   // memory-backed: uploaded before its next use
+        // memory was current: it is the newer copy now (uploaded at the texture's next use or display; XnuCpuMetal's
+        // own seed check would do it only at its next use in Metal)
+        if (!t.gpuNewer || !t.shadow) { t.memNewer = true; continue; }
+        const m = t.mirror, shadow = t.shadow;
+        readTexture(t, (src, row) => {
+          // per 32-bit texel: the CPU's where the memory changed since it went stale, else the GPU's
+          const mem = u8(), n = t.w * t.bpp;
+          const merged = new Uint8Array(m.bpr * t.h);
+          let changed = 0;
+          for (let r = 0; r < t.h; r++) {
+            const a = m.h + r * m.bpr, o = r * m.bpr;
+            for (let x = 0; x < n; x += 4) {
+              const cpu = mem[a + x] !== shadow[o + x] || mem[a + x + 1] !== shadow[o + x + 1] || mem[a + x + 2] !== shadow[o + x + 2] ||
+                mem[a + x + 3] !== shadow[o + x + 3];
+              if (cpu) { changed++; merged.set(mem.subarray(a + x, a + x + 4), o + x); } else merged.set(src.subarray(r * row + x, r * row + x + 4), o + x);
+            }
+          }
+          mem.set(merged, m.h);
+          queue.writeTexture({ texture: t.gpu }, merged, { bytesPerRow: m.bpr, rowsPerImage: t.h }, [t.w, t.h, 1]);
+          t.gpuNewer = false; t.shadow = null; stats.cpuMerges++;
+          if (trace) log(`[gpu] surface: ${changed} texels written by the CPU merged into the GPU's copy`);
+        });
+      }
+    }
+    return false;
+  }
+
   // the display's swap: the texture whose memory is the surface at host address h (the newest of them)
   function scanoutTexture(h, w, hh) {
     let best = null;
@@ -708,6 +797,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const t0 = performance.now();
     if (!t.scanout) { t.scanout = true; log(`[gpu] display: scanout from the GPU (texture ${w}x${hh} ${t.format})`); }
     const show = () => {
+      if (t.memNewer) syncFromMemory(t);   // the CPU drew into it after the GPU
       if (ctx) {
         if (canvas.width !== w || canvas.height !== hh) { canvas.width = w; canvas.height = hh; }
         const e = device.createCommandEncoder();
@@ -729,6 +819,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
 
   return {
     present,
+    surfaceCpu,
     // a displayed frame onPixels has not had yet: read it now; a Promise for it (null: none pending)
     flushPixels() {
       if (!pixelsTimer) return null;

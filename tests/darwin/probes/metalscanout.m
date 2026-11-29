@@ -10,8 +10,10 @@
  *     -o work/bin/metalscanout tests/darwin/probes/metalscanout.m
  *   metalscanout [FRAMES]    (default 30)
  * The last frame: background 0x204080 (RGB), a 0xff8000 rectangle over the
- * display's centre that moved right by one step per frame; it ends with
- * "metalscanout: expect" lines (x y RGB) for the host's picture.
+ * display's centre that moved right by one step per frame; then the CPU reads
+ * it under a lock (the GPU's pixels must be there) and draws a white square at
+ * 64..128 under a write lock, swapped again (the display must show it). It
+ * ends with "metalscanout: expect" lines (x y RGB) for the host's picture.
  */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -134,6 +136,44 @@ int main(int argc, char **argv) {
 		/* the last frame's rectangle: NDC x0 = -0.5 + 0.01 (frames - 1) .. x0 + 0.5, y -0.5 .. 0.5 */
 		float x0 = -0.5f + 0.01f * (frames - 1);
 		int px0 = (int)((x0 + 1) / 2 * W), px1 = (int)((x0 + 1.5f) / 2 * W);
+		/* the CPU after the GPU (as a CA software layer or a screenshot would): a read lock sees the last GPU
+		 * frame, a white square written under a write lock reaches the display at the next swap */
+		IOSurfaceRef last = surf[(frames - 1) & 1];
+		IOSurfaceLock(last, kIOSurfaceLockReadOnly, NULL);
+		uint32_t *p = IOSurfaceGetBaseAddress(last);
+		size_t bpr = IOSurfaceGetBytesPerRow(last) / 4;
+		printf("metalscanout: cpu read after the GPU: %08x (want ffff8000)\n", p[(H / 2) * bpr + (px0 + px1) / 2]);
+		IOSurfaceUnlock(last, kIOSurfaceLockReadOnly, NULL);
+		IOSurfaceLock(last, 0, NULL);
+		for (int y = 64; y < 128; y++) for (int x = 64; x < 128; x++) p[y * bpr + x] = 0xffffffff;
+		IOSurfaceUnlock(last, 0, NULL);
+		int token = 0;
+		CGRect all = {{0, 0}, {W, H}};
+		begin(fb, &token); setl(fb, 0, last, all, all, 0); end(fb);
+		printf("metalscanout: expect 96 96 ffffff\n");
+		/* one more GPU frame over it (load, not clear: the white square must have reached the GPU), then a CPU
+		 * write without a read lock first (the host merges the changed texels over the GPU's newer pixels) */
+		{
+			id<MTLCommandBuffer> cb = [q commandBuffer];
+			MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+			rp.colorAttachments[0].texture = tex[(frames - 1) & 1];
+			rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
+			rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+			id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
+			float rect[4] = { x0, -0.5f, x0 + 0.5f, 0.5f };
+			[re setRenderPipelineState:ps];
+			[re setVertexBytes:rect length:sizeof rect atIndex:0];
+			[re setFragmentBytes:color length:sizeof color atIndex:0];
+			[re drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+			[re endEncoding];
+			[cb commit];
+			[cb waitUntilCompleted];
+		}
+		IOSurfaceLock(last, 0, NULL);
+		for (int y = 576; y < 640 && y < H; y++) for (int x = 896; x < 960 && x < W; x++) p[y * bpr + x] = 0xff00ff00;
+		IOSurfaceUnlock(last, 0, NULL);
+		begin(fb, &token); setl(fb, 0, last, all, all, 0); end(fb);
+		printf("metalscanout: expect 928 608 00ff00\n");
 		printf("metalscanout: expect 40 40 204080\n");
 		printf("metalscanout: expect %d %d ff8000\n", (px0 + px1) / 2, H / 2);
 		printf("metalscanout: expect %d %d 204080\n", px1 + 20 < W ? px1 + 20 : W - 1, H / 2);

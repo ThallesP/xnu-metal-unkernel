@@ -41,7 +41,8 @@ for (const l of out.split(/\r?\n/)) if (/^(metalscanout|\[gpu\] display|xnu-wasm
 check('display from the host GPU', out.includes('from the host GPU)'));
 check('frame 0 in the surface memory', out.includes('frame 0 in memory: ff204080 ffff8000'));
 const want = [...out.matchAll(/metalscanout: expect (\d+) (\d+) ([0-9a-f]{6})/g)].map((m) => [+m[1], +m[2], m[3]]);
-check('probe done', out.includes('metalscanout: done') && want.length === 4);
+check('cpu read after the GPU', out.includes('cpu read after the GPU: ffff8000'));
+check('probe done', out.includes('metalscanout: done') && want.length === 6);
 if (fs.existsSync(png)) {
   const P = pixels(png);
   for (const [x, y, rgb] of want) check(`PNG (${x},${y})`, P.at(x, y) === rgb, `${P.at(x, y)} want ${rgb}`);

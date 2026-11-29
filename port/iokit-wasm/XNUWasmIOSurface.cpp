@@ -34,6 +34,17 @@
 
 extern "C" void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 
+/*
+ * CPU access to a surface the host GPU may hold newer (host/gpu.mjs: a texture
+ * the display shows from the GPU is not copied back after each draw). At a
+ * lock, op 0 (read-only) or 3 (read-write): 1 while the host makes the memory
+ * current (a read-back), op 2 asks whether it still is; op 1 at a write unlock:
+ * the CPU may have written (the host merges what changed into the GPU's copy).
+ * 0 without a host GPU.
+ */
+__attribute__((import_module("xnu_host"), import_name("surface_cpu")))
+extern "C" uint32_t xnu_host_surface_cpu(const void *base, uint64_t len, uint32_t op);
+
 static int gSurfaceTrace;   /* boot-arg wasm_iosurface_trace=1: log every call */
 #define STRACE(...) do { if (gSurfaceTrace) xnu_wasm_log(__VA_ARGS__); } while (0)
 
@@ -696,13 +707,19 @@ IOSurfaceRootUserClient::trapUseDec(void *id, void *, void *, void *, void *, vo
 
 /* lock/unlock (id, options, &seed): unlocking a surface locked for writing changes its seed */
 IOReturn
-IOSurfaceRootUserClient::trapLock(void *id, void *, void *seedp, void *, void *, void *)
+IOSurfaceRootUserClient::trapLock(void *id, void *options, void *seedp, void *, void *, void *)
 {
 	XNUWasmSurface *s = surface_lookup((uint32_t)(uintptr_t)id);
 	if (s == NULL) {
 		return kIOReturnNotFound;
 	}
 	uint32_t seed = *s->seedp();
+	const void *base = (const uint8_t *)s->buffer->getBytesNoCopy() + s->info.baseOffset;
+	if (xnu_host_surface_cpu(base, s->info.allocSize, ((uintptr_t)options & 1) ? 0 : 3)) {   /* kIOSurfaceLockReadOnly */
+		while (xnu_host_surface_cpu(base, s->info.allocSize, 2)) {
+			IOSleep(1);      /* the host reads the GPU's copy back (an async GPU read) */
+		}
+	}
 	s->release();
 	if (seedp) {
 		copyout(&seed, (user_addr_t)seedp, sizeof(seed));
@@ -719,6 +736,7 @@ IOSurfaceRootUserClient::trapUnlock(void *id, void *options, void *seedp, void *
 	}
 	if (!((uintptr_t)options & 1)) {   /* kIOSurfaceLockReadOnly */
 		(*s->seedp())++;
+		xnu_host_surface_cpu((const uint8_t *)s->buffer->getBytesNoCopy() + s->info.baseOffset, s->info.allocSize, 1);
 	}
 	uint32_t seed = *s->seedp();
 	s->release();

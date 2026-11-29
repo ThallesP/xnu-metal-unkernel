@@ -77,7 +77,8 @@ test('guest Metal on the page\'s WebGPU', async ({ baseURL }, testInfo) => {
     expect(x.output).toContain('metalscanout: done');
     expect(await page.evaluate(() => window.xnu.gpuFrames)).toBeGreaterThan(0);
     const want = [...x.output.matchAll(/metalscanout: expect (\d+) (\d+) ([0-9a-f]{6})/g)].map((m) => [+m[1], +m[2], m[3]]);
-    expect(want.length).toBe(4);
+    expect(x.output).toContain('metalscanout: cpu read after the GPU: ffff8000');
+    expect(want.length).toBe(6);
     const shot = await page.locator('#gpuscreen').screenshot({ path: testInfo.outputPath('gpuscreen.png') });
     const got = await page.evaluate(async ([b64, pts]) => {
       const bm = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' }));
