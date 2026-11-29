@@ -67,7 +67,9 @@ export function hfsVolume(raw, name, print) {
 // apart; a view of the kernel's memory, valid only during the call.
 // events(u8, max): GUI input for the guest (keyboard, pointer): fill u8 with up
 // to max 16-byte records (web/main.mjs documents them), return how many
-export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, events = null }) {
+// gpu: the host GPU for the guest's Metal (host/gpu.mjs createGpu): { submit(haddr, len, arena, seq) } (BigInts);
+// it replays asynchronously, so the boot loop yields to the event loop as with net
+export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, events = null, gpu = null }) {
   const log = (s) => print(s + '\n');
   let mem, ex;
   const dec = new TextDecoder();
@@ -154,6 +156,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     // GUI input (port/iokit-wasm/XNUWasmHID.cpp XNUWasmInput): up to max 16-byte
     // event records into guest memory at p; events(u8, max) -> count (web/main.mjs's format)
     input_events(p, max) { return events ? events(view(p, Number(max) * 16), Number(max)) : 0; },
+    // the host GPU (port/iokit-wasm/XNUWasmGPU.cpp, gpu/metal2webgpu): a batch of Metal commands in guest memory
+    gpu_present() { return gpu ? 1 : 0; },
+    gpu_submit(h, len, arena, seq) { gpu?.submit(h, len, arena, seq); },
     console_read() {
       const c = input ? input() : -1;
       if (c >= 0 && env.XNU_INTERACTIVE !== '0') interactive = true;
@@ -449,7 +454,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
 
 
   function boot() {
-    if (net && ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) {
+    if ((net || gpu) && ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) {
       return fiberLoopAsync().then((r) => { log(`xnu_wasm_start() [fibers] -> ${r}`); return done(r); },
         (e) => { log(`xnu_wasm_start() [fibers] -> ${e.message}`); log(String(e.stack).split('\n').slice(1, 14).join('\n')); return done(null); });
     }
