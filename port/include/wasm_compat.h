@@ -108,5 +108,11 @@ __XNU_WASM_HOST("unimplemented") extern void __xnu_wasm_unimplemented(const char
 #define __builtin_return_address(n) ((void *)0)
 #define __builtin_arm_mrc(...)    0u
 
+/* arm64e's discriminator blend (address in bits 47:0, 16-bit constant in
+ * 63:48), for the dyld pager's fixup code (vm_dyld_pager.c, patches/xnu
+ * 0018); the signatures themselves are off (arm_user_jop_disabled). */
+#define __builtin_ptrauth_blend_discriminator(p, d) \
+	((((uintptr_t)(p)) & 0x0000ffffffffffffULL) | ((uint64_t)(d) << 48))
+
 #endif /* !__ASSEMBLER__ */
 #endif /* XNU_WASM_COMPAT_H */

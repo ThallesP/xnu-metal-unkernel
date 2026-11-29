@@ -10,6 +10,7 @@
 #include <sys/proc.h>
 #include <sys/pthread_shims.h>
 #include <sys/systm.h>
+#include <kern/thread.h>
 
 static void
 wasm_pthread_init(void)
@@ -27,11 +28,20 @@ wasm_pth_proc_hashdelete(proc_t p __unused)
 {
 }
 
+/* libpthread kern_support.c _thread_selfid: the thread's unique 64-bit id */
+static int
+wasm_thread_selfid(proc_t p __unused, uint64_t *retval)
+{
+	*retval = thread_tid(current_thread());
+	return 0;
+}
+
 static const struct pthread_functions_s wasm_pthread_functions = {
 	.version = 1,
 	.pthread_init = wasm_pthread_init,
 	.pth_proc_hashinit = wasm_pth_proc_hashinit,
 	.pth_proc_hashdelete = wasm_pth_proc_hashdelete,
+	.thread_selfid = wasm_thread_selfid,
 };
 
 static pthread_callbacks_t wasm_pthread_callbacks;

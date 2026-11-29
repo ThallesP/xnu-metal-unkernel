@@ -186,8 +186,13 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 	/*
 	 * Local boot policy, which csr_bootstrap() assumes iBoot always provides
 	 * (it reads lp-sip1 through an entry only set when /chosen/asmb exists).
-	 * lp-sip0: the SIP configuration (0 = fully enabled); lp-sip1: allow an
-	 * unauthenticated (unsealed) root volume, which a user-supplied disk is.
+	 * lp-sip0: the SIP configuration, here 0x67 = what `csrutil disable`
+	 * writes (untrusted kexts, unrestricted FS, task_for_pid, DTrace, NVRAM):
+	 * a user-supplied system disk is an unsealed copy whose files lost SIP's
+	 * restricted flag (the shared cache must otherwise be SF_RESTRICTED,
+	 * vm_unix.c), and xnulinux's Metal stack needs CSR_ALLOW_UNRESTRICTED_FS
+	 * for /Library/GPUBundles. lp-sip1: allow an unauthenticated (unsealed)
+	 * root volume.
 	 */
 	if (rd_size) {
 		/* IOFindBSDRoot() turns /chosen/memory-map RAMDisk into /dev/md0 */
@@ -197,7 +202,7 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 		dt_end();
 	}
 	dt_begin("asmb");
-	dt_u64("lp-sip0", 0);
+	dt_u64("lp-sip0", 0x67);
 	dt_u32("lp-sip1", 1);
 	dt_end();
 	dt_end();

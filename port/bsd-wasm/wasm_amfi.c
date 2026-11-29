@@ -6,7 +6,8 @@
  * deny them all instead), except the ones that make the kernel treat a
  * process as something it is not (Arcade titles get killed without a
  * subscription check); string and object queries find nothing. Trust
- * caches and CoreEntitlements stay unset (kern_trustcache.c skips them).
+ * caches: an empty runtime (every query finds nothing; the shared region
+ * and exec still ask). CoreEntitlements stays unset.
  */
 #include <sys/param.h>
 #include <sys/proc.h>
@@ -80,6 +81,21 @@ wasm_adjust_without_monitor(void *os_entitlements __unused, struct cs_blob *blob
 	return KERN_SUCCESS;
 }
 
+/* libTrustCache over an empty runtime: nothing is in a trust cache */
+static TCReturn_t
+wasm_tc_query(const TrustCacheRuntime_t *rt __unused, TCQueryType_t type __unused,
+    const uint8_t cdhash[kTCEntryHashSize] __unused, TrustCacheQueryToken_t *token __unused)
+{
+	return (TCReturn_t){ .error = kTCReturnNotFound };
+}
+
+static TCReturn_t
+wasm_tc_check_uuid(const TrustCacheRuntime_t *rt __unused, const uint8_t uuid[kUUIDSize] __unused,
+    const TrustCache_t **tc __unused)
+{
+	return (TCReturn_t){ .error = kTCReturnNotFound };
+}
+
 static amfi_t wasm_amfi;
 
 void
@@ -94,5 +110,7 @@ xnu_wasm_amfi_register(void)
 	wasm_amfi.OSEntitlements.queryEntitlementStringWithProc = wasm_query_string_proc;
 	wasm_amfi.OSEntitlements.copyEntitlementAsOSObject = wasm_copy_object;
 	wasm_amfi.OSEntitlements.copyEntitlementAsOSObjectWithProc = wasm_copy_object_proc;
+	wasm_amfi.TrustCache.query = wasm_tc_query;
+	wasm_amfi.TrustCache.checkRuntimeForUUID = wasm_tc_check_uuid;
 	amfi_interface_register(&wasm_amfi);
 }

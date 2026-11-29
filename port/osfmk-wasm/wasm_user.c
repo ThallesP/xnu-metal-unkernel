@@ -80,6 +80,23 @@ KW(kw_clear_reservation) extern void kw_clear_reservation(struct kw_cpu *cpu);
 KW(kw_abi_version) extern uint32_t kw_abi_version(void);
 KW(kw_set_pac_keys) extern void kw_set_pac_keys(struct kw_cpu *cpu, const uint64_t keys[10]);
 KW(kw_set_tpidrro) extern void kw_set_tpidrro(struct kw_cpu *cpu, uint64_t v);
+KW(kw_isa_supported) extern uint64_t kw_isa_supported(void);
+KW(kw_set_isa) extern uint64_t kw_set_isa(struct kw_cpu *cpu, uint64_t isa);
+#define KW_ISA_PAUTH     (1ULL << 8)
+#define KW_ISA_PAUTH_NOP (1ULL << 9)
+
+/*
+ * Pointer authentication is off for user space, as on arm64 with the user
+ * JOP keys disabled: the kernel writes user pointers unsigned (shared cache
+ * slide, dyld pager fixups, thread state) and kwemu's PAC* leave pointers
+ * unsigned while AUT* strip and succeed (KW_ISA_PAUTH_NOP). arm64e code
+ * runs unchanged; it just is not protected, which an emulator does not need.
+ */
+boolean_t
+arm_user_jop_disabled(void)
+{
+	return TRUE;
+}
 
 /*
  * kwemu's own static data and stack live here: its module is linked with
@@ -115,6 +132,10 @@ kw_setup(void)
 	wasm_kw_cpu->irq_pending = NULL;
 	static const uint64_t zero_keys[10];    /* one key set for everyone, for now */
 	kw_set_pac_keys(wasm_kw_cpu, zero_keys);
+	if (!(kw_isa_supported() & KW_ISA_PAUTH_NOP)) {
+		panic("xnu-wasm: kwemu without KW_ISA_PAUTH_NOP (patches/kwemu/0003)");
+	}
+	kw_set_isa(wasm_kw_cpu, kw_isa_supported() | KW_ISA_PAUTH | KW_ISA_PAUTH_NOP);
 	wasm_kw_ready = true;
 	PE_parse_boot_argn("wasm_user_trace", &wasm_user_trace, sizeof(wasm_user_trace));
 	xnu_wasm_log("xnu-wasm: user mode on kwemu (ABI %u, cpu state %u MiB)\n", KW_ABI_VERSION, KW_CPU_SIZE >> 20);
@@ -125,6 +146,15 @@ void
 xnu_wasm_user_tlb_flush(uint64_t root, uint64_t start, uint64_t end)
 {
 	if (wasm_kw_ready && root == wasm_kw_pgd) {
+		kw_flush_tlb_range(wasm_kw_cpu, start, end);
+	}
+}
+
+/* a nested (shared region) pmap changed: its tables are in the running task's */
+void
+xnu_wasm_user_tlb_flush_current(uint64_t start, uint64_t end)
+{
+	if (wasm_kw_ready) {
 		kw_flush_tlb_range(wasm_kw_cpu, start, end);
 	}
 }

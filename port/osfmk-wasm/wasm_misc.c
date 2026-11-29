@@ -7,6 +7,7 @@
  * - skywalk's masked compares and the copy+checksum (NEON on arm64)
  * - the per-CPU copy windows and page fills of loose_ends/bcopy (no MMU:
  *   a "window" onto a physical page is the page's kernel address)
+ * - hw_lck_ticket_reserve_orig_allow_invalid (machine_routines_asm.s)
  */
 #include <kern/kern_types.h>
 #include <kern/misc_protos.h>
@@ -15,6 +16,8 @@
 #include <arm/pmap.h>
 #include <string.h>
 #include <stdint.h>
+#include <kern/ticket_lock.h>
+#include <machine/atomic.h>
 
 /* ---- libatomic entry points ---------------------------------------------- */
 
@@ -213,4 +216,26 @@ rorgn_contains(vm_offset_t addr, vm_size_t size, bool defval)
 		return true;
 	}
 	return defval;
+}
+
+/* ---- ticket locks ------------------------------------------------------------ */
+
+/*
+ * Take a ticket on a lock that may have been destroyed (its valid bit
+ * cleared) or freed meanwhile: returns the old lock word, or 0 when the lock
+ * is not valid. arm64 catches a fault on freed memory with a copyio
+ * recovery range; wasm memory never faults (zone memory stays mapped).
+ */
+hw_lck_ticket_t
+hw_lck_ticket_reserve_orig_allow_invalid(hw_lck_ticket_t *lck)
+{
+	uint32_t old = os_atomic_load(&lck->lck_value, relaxed);
+	for (;;) {
+		if (!(old & (1u << HW_LCK_TICKET_LOCK_VALID_BIT))) {
+			return (hw_lck_ticket_t){ .lck_value = 0 };
+		}
+		if (os_atomic_cmpxchgv(&lck->lck_value, old, old + HW_LCK_TICKET_LOCK_INC_WORD, &old, acquire)) {
+			return (hw_lck_ticket_t){ .lck_value = old };
+		}
+	}
 }

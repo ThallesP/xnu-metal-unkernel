@@ -1,0 +1,107 @@
+diff --git a/include/kw_emu.h b/include/kw_emu.h
+index 850d9ab..ce28b41 100644
+--- a/include/kw_emu.h
++++ b/include/kw_emu.h
+@@ -212,6 +212,12 @@ void kw_set_tpidrro(struct kw_cpu *cpu, uint64_t v);
+ 					   needs KW_ISA_SHA2: kw_set_isa drops it without */
+ #define KW_ISA_SHA3	(1ULL << 7)	/* EOR3, BCAX, RAX1, XAR (HWCAP_SHA3) */
+ #define KW_ISA_PAUTH	(1ULL << 8)	/* FEAT_PAuth EL0 forms (arm64e) */
++#define KW_ISA_PAUTH_NOP (1ULL << 9)	/* with KW_ISA_PAUTH: pointer authentication
++					   switched off, as with the user JOP keys
++					   disabled: PAC* leave pointers unsigned, AUT*
++					   (and the combined branches/loads) strip and
++					   always succeed. For a kernel that does not
++					   sign user pointers itself. Off by default. */
+ 
+ /* The KW_ISA_* features this kwemu build implements. */
+ uint64_t kw_isa_supported(void);
+diff --git a/src/a64/common.zig b/src/a64/common.zig
+index f726872..cde64a5 100644
+--- a/src/a64/common.zig
++++ b/src/a64/common.zig
+@@ -55,12 +55,12 @@ pub const St = struct {
+ // `has(s, .x)` (else `ill`), test it, then add it to `implemented`; the
+ // kernel then advertises it (AT_HWCAP) through kw_set_isa.
+ 
+-pub const Feature = enum(u6) { aes = 0, pmull = 1, sha1 = 2, sha2 = 3, crc32 = 4, lse = 5, sha512 = 6, sha3 = 7, pauth = 8 };
++pub const Feature = enum(u6) { aes = 0, pmull = 1, sha1 = 2, sha2 = 3, crc32 = 4, lse = 5, sha512 = 6, sha3 = 7, pauth = 8, pauth_nop = 9 };
+ pub inline fn featureBit(f: Feature) u64 {
+     return @as(u64, 1) << @intFromEnum(f);
+ }
+ /// The features this build implements (kw_isa_supported()).
+-pub const implemented: u64 = featureBit(.aes) | featureBit(.pmull) | featureBit(.sha1) | featureBit(.sha2) | featureBit(.crc32) | featureBit(.lse) | featureBit(.sha512) | featureBit(.sha3) | featureBit(.pauth);
++pub const implemented: u64 = featureBit(.aes) | featureBit(.pmull) | featureBit(.sha1) | featureBit(.sha2) | featureBit(.crc32) | featureBit(.lse) | featureBit(.sha512) | featureBit(.sha3) | featureBit(.pauth) | featureBit(.pauth_nop);
+ /// The features of `isa` that can be on together: SHA512 needs SHA2 (the
+ /// architecture has no SHA-512 without SHA-256, and ID_AA64ISAR0_EL1.SHA2
+ /// = 2 means both), so a set without SHA2 loses SHA512.
+diff --git a/src/a64/lse.zig b/src/a64/lse.zig
+index 19c0c77..658de8b 100644
+--- a/src/a64/lse.zig
++++ b/src/a64/lse.zig
+@@ -9,8 +9,9 @@
+ //! 1 Rs o0 11111 Rn Rt`).
+ //!
+ //! ILLEGAL: everything while `.lse` is off; the rest of the atomic memory
+-//! operation space (V = 1, FEAT_LSFE; o3 = 1 with opc != 000: LDAPR
+-//! (FEAT_LRCPC), ST64B/LD64B, the RCW forms); CAS and CASP with Rt2 (the
++//! operation space (V = 1, FEAT_LSFE; o3 = 1 with opc != 000 except
++//! LDAPR (FEAT_LRCPC, implemented here without a feature bit):
++//! ST64B/LD64B, the RCW forms); CAS and CASP with Rt2 (the
+ //! should-be-one field) != 11111, CASP with an odd Rs or Rt (UNDEFINED in
+ //! the Arm ARM).
+ //!
+@@ -59,6 +60,12 @@ pub const Op = enum(u4) { add = 0, clr = 1, eor = 2, set = 3, smax = 4, smin = 5
+ /// Atomic memory operations: size 111 V 00 A R 1 Rs o3 opc 00 Rn Rt
+ /// (ldst.zig routes bit 24 = 0, bit 21 = 1, bits 11..10 = 00 here).
+ pub fn atomicOp(s: c.St, inst: u32) c.Error!c.Exit {
++    // LDAPR, LDAPRH, LDAPRB (FEAT_LRCPC, ARMv8.3: every arm64e CPU has it):
++    // size 111000 1 0 1 11111 1 100 00 Rn Rt. A load-acquire with RCpc
++    // ordering, which neither one CPU nor seq_cst SMP accesses can tell
++    // from LDAR's RCsc: excl.zig's LDAR.
++    if (inst & 0x3fff_fc00 == 0x38bf_c000)
++        return excl.loadAcquire(s, @intCast(c.bits(inst, 31, 30)), c.rn(inst), c.rd(inst));
+     if (!c.has(s, .lse) or c.bit(inst, 26) or c.bit(inst, 25)) return c.ill(s, inst);
+     const opc = c.bits(inst, 14, 12);
+     const op: Op = if (!c.bit(inst, 15)) @enumFromInt(opc) else if (opc == 0) .swp else return c.ill(s, inst);
+diff --git a/src/a64/pauth.zig b/src/a64/pauth.zig
+index 280141d..789d619 100644
+--- a/src/a64/pauth.zig
++++ b/src/a64/pauth.zig
+@@ -54,9 +54,11 @@ pub fn auth(ptr: u64, mod: u64, key: [2]u64, b_key: bool) u64 {
+ }
+ 
+ inline fn pac(s: c.St, k: Key, p: u64, mod: u64) u64 {
++    if (c.has(s, .pauth_nop)) return strip(p); // KW_ISA_PAUTH_NOP: unsigned
+     return addPac(p, mod, keyOf(s, k));
+ }
+ inline fn aut(s: c.St, k: Key, p: u64, mod: u64) u64 {
++    if (c.has(s, .pauth_nop)) return strip(p); // KW_ISA_PAUTH_NOP: always succeeds
+     return auth(p, mod, keyOf(s, k), k == .ib or k == .db);
+ }
+ 
+diff --git a/src/a64/run.zig b/src/a64/run.zig
+index d4d26dc..ba79ca9 100644
+--- a/src/a64/run.zig
++++ b/src/a64/run.zig
+@@ -40,9 +40,9 @@ comptime {
+     // common.zig's register views rely on sp following x30.
+     std.debug.assert(@offsetOf(Regs, "sp") == 31 * 8);
+     // Optional features: common.Feature matches the KW_ISA_* bits.
+-    for (.{ "aes", "pmull", "sha1", "sha2", "crc32", "lse", "sha512", "sha3", "pauth" }, .{ kw_h.KW_ISA_AES, kw_h.KW_ISA_PMULL, kw_h.KW_ISA_SHA1, kw_h.KW_ISA_SHA2, kw_h.KW_ISA_CRC32, kw_h.KW_ISA_LSE, kw_h.KW_ISA_SHA512, kw_h.KW_ISA_SHA3, kw_h.KW_ISA_PAUTH }) |name, v|
++    for (.{ "aes", "pmull", "sha1", "sha2", "crc32", "lse", "sha512", "sha3", "pauth", "pauth_nop" }, .{ kw_h.KW_ISA_AES, kw_h.KW_ISA_PMULL, kw_h.KW_ISA_SHA1, kw_h.KW_ISA_SHA2, kw_h.KW_ISA_CRC32, kw_h.KW_ISA_LSE, kw_h.KW_ISA_SHA512, kw_h.KW_ISA_SHA3, kw_h.KW_ISA_PAUTH, kw_h.KW_ISA_PAUTH_NOP }) |name, v|
+         std.debug.assert(c.featureBit(@field(c.Feature, name)) == v);
+-    std.debug.assert(@typeInfo(c.Feature).@"enum".fields.len == 9);
++    std.debug.assert(@typeInfo(c.Feature).@"enum".fields.len == 10);
+ }
+ 
+ fn event(cpu: *Cpu, kind: core.Kind, access: u32, addr: u64, insn: u64) u32 {
+@@ -110,7 +110,8 @@ pub fn runRef(cpu: *Cpu, regs: *Regs) u32 {
+ 
+ pub fn cpuInit(cpu: *Cpu) void {
+     kwemu.cpuInit(cpu);
+-    cpu.priv.a64.isa = c.implemented;
++    // a mode, not a feature: off unless the host asks (kw_set_isa)
++    cpu.priv.a64.isa = c.implemented & ~c.featureBit(.pauth_nop);
+     tier.epochInit(cpu);
+ }
+ 

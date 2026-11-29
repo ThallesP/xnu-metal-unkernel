@@ -1,0 +1,90 @@
+// Make an HFS+ volume's files root:wheel, as the system files of a real Mac
+// are. Disk images made by scripts/make-disk.sh (no sudo) hold the user's
+// uid/gid on everything, and the kernel refuses some of them for that (the
+// shared cache must be owned by root: vm_shared_region.c). Walks the catalog
+// B-tree's leaf nodes and rewrites the BSD owner of every file and folder
+// record: the uid/gid of the root folder (whoever copied the files) become
+// 0/0, other owners are kept. Edits in place, outside the journal: the volume
+// must be cleanly unmounted (an image straight from hdiutil is).
+//
+// vol: { size, read(u8, pos), write(u8, pos) } (host/kernel.mjs hfsVolume()).
+// Returns { records, changed, uid, gid }.
+const be = (u8) => new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+
+export function hfsRootOwn(vol) {
+  const vh = new Uint8Array(512);
+  vol.read(vh, 1024);
+  const h = be(vh);
+  const sig = h.getUint16(0);
+  if (sig !== 0x482b && sig !== 0x4858) throw new Error('not an HFS+/HFSX volume');
+  const blockSize = h.getUint32(40);
+  // catalogFile fork data at 0x110: logicalSize, clumpSize, totalBlocks, extents[8]
+  const extents = [];
+  let covered = 0;
+  for (let i = 0; i < 8; i++) {
+    const start = h.getUint32(0x110 + 16 + i * 8), count = h.getUint32(0x110 + 20 + i * 8);
+    if (count) { extents.push({ start, count, fileBlock: covered }); covered += count; }
+  }
+  const catBlocks = h.getUint32(0x110 + 12);
+  if (covered < catBlocks) throw new Error('catalog uses the extents overflow file: not handled');
+  // byte offset on the volume of catalog file offset `off`
+  const catPos = (off) => {
+    const fb = Math.floor(off / blockSize);
+    const e = extents.find((x) => fb >= x.fileBlock && fb < x.fileBlock + x.count);
+    return (e.start + fb - e.fileBlock) * blockSize + (off % blockSize);
+  };
+  const readNode = (n, size) => {
+    const u8 = new Uint8Array(size);
+    // a node may cross an extent boundary: read block by block
+    for (let o = 0; o < size; o += Math.min(blockSize, size)) {
+      const chunk = u8.subarray(o, Math.min(size, o + blockSize));
+      vol.read(chunk, catPos(n * size + o));
+    }
+    return u8;
+  };
+  const writeNode = (n, size, u8) => {
+    for (let o = 0; o < size; o += Math.min(blockSize, size)) {
+      vol.write(u8.subarray(o, Math.min(size, o + blockSize)), catPos(n * size + o));
+    }
+  };
+  const head = new Uint8Array(512);
+  vol.read(head, catPos(0));
+  const nodeSize = be(head).getUint16(32);
+  const firstLeaf = be(head).getUint32(24);
+
+  // BSDInfo at offset 32 of a folder (type 1) or file (type 2) record
+  const records = [];
+  for (let n = firstLeaf; n; ) {
+    const node = readNode(n, nodeSize), d = be(node);
+    const next = d.getUint32(0), kind = d.getInt8(8), num = d.getUint16(10);
+    if (kind !== -1) throw new Error(`catalog node ${n} is not a leaf`);
+    for (let r = 0; r < num; r++) {
+      const off = d.getUint16(nodeSize - 2 * (r + 1));
+      const keyLen = d.getUint16(off);
+      const rec = off + 2 + keyLen;
+      const type = d.getInt16(rec);
+      if (type === 1 || type === 2) records.push({ n, at: rec + 32, parent: d.getUint32(off + 2), id: d.getUint32(rec + 8) });
+    }
+    n = next;
+  }
+  // the root folder (ID 2) decides whose files these are
+  const rootNode = records.find((x) => x.id === 2 && x.parent === 1);
+  if (!rootNode) throw new Error('no root folder record');
+  const rn = be(readNode(rootNode.n, nodeSize));
+  const uid = rn.getUint32(rootNode.at), gid = rn.getUint32(rootNode.at + 4);
+  let changed = 0;
+  const byNode = new Map();
+  for (const x of records) (byNode.get(x.n) ?? byNode.set(x.n, []).get(x.n)).push(x);
+  if (uid !== 0 || gid !== 0) {
+    for (const [n, xs] of byNode) {
+      const node = readNode(n, nodeSize), d = be(node);
+      let dirty = false;
+      for (const x of xs) {
+        if (uid !== 0 && d.getUint32(x.at) === uid) { d.setUint32(x.at, 0); dirty = true; changed++; }
+        if (gid !== 0 && d.getUint32(x.at + 4) === gid) { d.setUint32(x.at + 4, 0); dirty = true; }
+      }
+      if (dirty) writeNode(n, nodeSize, node);
+    }
+  }
+  return { records: records.length, changed, uid, gid };
+}

@@ -1,0 +1,26 @@
+From 4ceab1a72f6c45f2b0ac15e487fcac1aafd1601d Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Sat, 28 Nov 2026 22:36:47 -0500
+Subject: [PATCH] wasm: initialize the trust cache lock when there are no trust
+ caches
+
+---
+ bsd/kern/kern_trustcache.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/bsd/kern/kern_trustcache.c b/bsd/kern/kern_trustcache.c
+index 6b9fc44..5f6bf31 100644
+--- a/bsd/kern/kern_trustcache.c
++++ b/bsd/kern/kern_trustcache.c
+@@ -584,6 +584,8 @@ trust_cache_runtime_init(void)
+ 	 * signature policy is the port's (port/osfmk-wasm). */
+ 	if (img4if == NULL || amfi == NULL) {
+ 		printf("trust cache runtime: no image4/AMFI interface, no trust caches\n");
++		/* queries still take the lock (shared region mapping, exec) */
++		lck_rw_init(&trust_cache_rt_lock, &trust_cache_lck_grp, 0);
+ 		return;
+ 	}
+ #endif
+-- 
+2.56.1
+

@@ -19,9 +19,13 @@
  *    is mapped by the kernel and a process at once is the same bytes for
  *    both; when a home moves, the page's user PTEs are rewritten (pv list).
  *
+ *  - The shared region (dyld shared cache) is a nested pmap whose level-1
+ *    tables (1 GiB each) the tasks' level-2 entries point at (pmap_nest);
+ *    see "nesting" below.
+ *
  * Limits for now: a page cannot be mapped at two kernel VAs at once (panics),
- * pmap_nest() (the shared region) is not implemented, ref/mod bits are
- * conservative (mapped = referenced, writable mapping = modified).
+ * ref/mod bits are conservative (mapped = referenced, writable mapping =
+ * modified).
  */
 #include <kern/kern_types.h>
 #include <kern/ledger.h>
@@ -44,6 +48,7 @@
 #include <machine/cpu_capabilities.h>
 #include <kern/task.h>
 #include <string.h>
+#include <ptrauth.h>
 
 /* Variables arm/pmap/pmap.c defines (this file replaces it); without them
  * the stub linker's zero-filled defaults would stand in (nx_enabled = 0). */
@@ -437,9 +442,16 @@ sv_next_mapped(pmap_t pmap, vm_map_offset_t va)
 	return va;
 }
 
+extern void xnu_wasm_user_tlb_flush_current(uint64_t start, uint64_t end);
+
 static void
 user_flush(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e)
 {
+	if (pmap->type == PMAP_TYPE_NESTED) {
+		/* its tables are part of whichever task runs: flush the CPU's TLB */
+		xnu_wasm_user_tlb_flush_current(s, e);
+		return;
+	}
 	xnu_host_user_tlb_flush((uint64_t)pmap->ttep, s, e);
 }
 
@@ -626,7 +638,7 @@ pmap_create_options(ledger_t ledger, __unused vm_map_size_t size, unsigned int f
 		ledger_reference(ledger);
 	}
 	os_atomic_init(&p->ref_count, 1);
-	p->type = PMAP_TYPE_USER;
+	p->type = (flags & PMAP_CREATE_NESTED) ? PMAP_TYPE_NESTED : PMAP_TYPE_USER;
 	return p;
 }
 
@@ -660,6 +672,10 @@ pmap_destroy(pmap_t pmap)
 	}
 	if (os_atomic_dec(&pmap->ref_count, relaxed) > 0) {
 		return;
+	}
+	if (pmap->nested_pmap) {
+		/* drop the shared tables first: removing or freeing them is the subordinate's business */
+		pmap_unnest(pmap, pmap->nested_region_addr, pmap->nested_region_size);
 	}
 	pmap_remove(pmap, pmap->min, pmap->max);
 	PMAP_LOCK();
@@ -1210,18 +1226,145 @@ pmap_advise_pagezero_range(__unused pmap_t p, __unused uint64_t a)
 {
 }
 
+/*
+ * Nesting (the shared region). Sv48 level-2 entries span 1 GiB and macOS's
+ * shared region (SHARED_REGION_BASE_ARM64 0x180000000, 1 GiB-aligned) is
+ * whole GiBs, so pmap_nest points the task's level-2 entries at the nested
+ * pmap's level-1 tables: what vm_fault enters into the nested pmap (the
+ * submap's) shows up in every task at once. XNU unnests in twigs (32 MiB,
+ * pmap_shared_region_size_min) when part of the region becomes private:
+ * the task then gets its own level-1 table for that GiB, whose entries
+ * outside the unnested range still point at the nested pmap's leaf tables
+ * (all 512 preallocated, so none appears later that the copy would miss).
+ * An entry of the task is shared exactly when it equals the nested pmap's.
+ */
+#define SV_GIB (1ULL << 30)
+#define SV_LEAF_SPAN (1ULL << 21)
+
+/* the table that va's level-`level` entry is in, allocating the tables above */
+static uint64_t *
+sv_table(pmap_t pmap, vm_map_offset_t va, int level)
+{
+	uint64_t *t = (uint64_t *)pmap->tte;
+	for (int l = 3; l > level; l--) {
+		uint64_t *e = &t[(va >> (12 + 9 * l)) & 511];
+		if (!(*e & SV_V)) {
+			PMAP_UNLOCK();
+			uint64_t *n = pt_alloc();
+			PMAP_LOCK();
+			if (!(*e & SV_V)) {
+				*e = sv_make((uint64_t)(uintptr_t)n, SV_V);
+			} else {
+				*n = (uint64_t)(uintptr_t)wasm_pt_free;
+				wasm_pt_free = n;
+			}
+		}
+		t = sv_next(*e);
+	}
+	return t;
+}
+
+#define SV_IDX(va, level) (((va) >> (12 + 9 * (level))) & 511)
+
 kern_return_t
 pmap_nest(pmap_t grand, pmap_t subord, addr64_t vstart, uint64_t size)
 {
-	/* TODO: share page-table pages for the shared region (docs/machine-layer.md) */
-	xnu_wasm_log("xnu-wasm: pmap_nest(%p, %p, 0x%llx, 0x%llx) not implemented\n",
-	    grand, subord, (unsigned long long)vstart, (unsigned long long)size);
+	if ((vstart | size) & (SV_GIB - 1)) {
+		panic("xnu-wasm: pmap_nest(0x%llx, 0x%llx): not 1 GiB-aligned", (unsigned long long)vstart, (unsigned long long)size);
+	}
+	if (grand->nested_pmap && grand->nested_pmap != subord) {
+		panic("xnu-wasm: pmap_nest: %p already nests %p", grand, grand->nested_pmap);
+	}
+	PMAP_LOCK();
+	for (addr64_t va = vstart; va < vstart + size; va += SV_GIB) {
+		uint64_t *st = sv_table(subord, va, 2), *gt = sv_table(grand, va, 2);
+		uint64_t *se = &st[SV_IDX(va, 2)];
+		if (!(*se & SV_V)) {
+			PMAP_UNLOCK();
+			uint64_t *n = pt_alloc();
+			PMAP_LOCK();
+			if (!(*se & SV_V)) {
+				*se = sv_make((uint64_t)(uintptr_t)n, SV_V);
+			} else {
+				*n = (uint64_t)(uintptr_t)wasm_pt_free;
+				wasm_pt_free = n;
+			}
+		}
+		uint64_t *ge = &gt[SV_IDX(va, 2)];
+		if ((*ge & SV_V) && *ge != *se) {
+			panic("xnu-wasm: pmap_nest: task %p has its own mappings at 0x%llx", grand, (unsigned long long)va);
+		}
+		*ge = *se;
+	}
+	if (!grand->nested_pmap) {
+		grand->nested_pmap = subord;
+		grand->nested_region_addr = vstart;
+		grand->nested_region_size = size;
+	}
+	PMAP_UNLOCK();
+	user_flush(grand, vstart, vstart + size);
 	return KERN_SUCCESS;
 }
 
 kern_return_t
-pmap_unnest_options(__unused pmap_t grand, __unused addr64_t vaddr, __unused uint64_t size, __unused unsigned int option)
+pmap_unnest_options(pmap_t grand, addr64_t vaddr, uint64_t size, __unused unsigned int option)
 {
+	pmap_t subord = grand->nested_pmap;
+	if (subord == PMAP_NULL || size == 0) {
+		return KERN_SUCCESS;
+	}
+	addr64_t s = MAX(vaddr, grand->nested_region_addr);
+	addr64_t e = MIN(vaddr + size, grand->nested_region_addr + grand->nested_region_size);
+	PMAP_LOCK();
+	for (addr64_t gib = s & ~(SV_GIB - 1); gib < e; gib += SV_GIB) {
+		uint64_t *st = sv_table(subord, gib, 2), *gt = sv_table(grand, gib, 2);
+		uint64_t *se = &st[SV_IDX(gib, 2)], *ge = &gt[SV_IDX(gib, 2)];
+		addr64_t cs = MAX(s, gib), ce = MIN(e, gib + SV_GIB);
+		if (!(*se & SV_V) || !(*ge & SV_V)) {
+			continue;
+		}
+		if (cs == gib && ce == gib + SV_GIB) {
+			if (*ge == *se) {
+				*ge = 0;      /* the whole GiB was shared */
+				continue;
+			}
+		} else if (*ge == *se) {
+			/* split: a private level-1 table sharing the nested leaf tables */
+			uint64_t *sl1 = sv_next(*se);
+			for (unsigned i = 0; i < 512; i++) {
+				if (!(sl1[i] & SV_V)) {
+					PMAP_UNLOCK();
+					uint64_t *n = pt_alloc();
+					PMAP_LOCK();
+					if (!(sl1[i] & SV_V)) {
+						sl1[i] = sv_make((uint64_t)(uintptr_t)n, SV_V);
+					} else {
+						*n = (uint64_t)(uintptr_t)wasm_pt_free;
+						wasm_pt_free = n;
+					}
+				}
+			}
+			PMAP_UNLOCK();
+			uint64_t *gl1 = pt_alloc();
+			PMAP_LOCK();
+			memcpy(gl1, sl1, 4096);
+			*ge = sv_make((uint64_t)(uintptr_t)gl1, SV_V);
+		}
+		/* a private level-1 table: drop its entries that are the nested pmap's */
+		uint64_t *sl1 = sv_next(*se), *gl1 = sv_next(*ge);
+		for (addr64_t va = cs & ~(SV_LEAF_SPAN - 1); va < ce; va += SV_LEAF_SPAN) {
+			unsigned i = SV_IDX(va, 1);
+			if (gl1[i] == sl1[i]) {
+				gl1[i] = 0;
+			}
+		}
+	}
+	if (vaddr <= grand->nested_region_addr &&
+	    vaddr + size >= grand->nested_region_addr + grand->nested_region_size) {
+		grand->nested_pmap = PMAP_NULL;   /* fully unnested */
+	}
+	PMAP_UNLOCK();
+	user_flush(grand, s, e);
 	return KERN_SUCCESS;
 }
 
@@ -1237,9 +1380,24 @@ pmap_fork_nest(__unused pmap_t old_pmap, __unused pmap_t new_pmap)
 	return KERN_SUCCESS;
 }
 
-void
-pmap_set_nested(__unused pmap_t pmap)
+/* User pointer signing: off (wasm_user.c arm_user_jop_disabled), so the
+ * pointer stays as it is, which is what kwemu's AUT* accept (KW_ISA_PAUTH_NOP). */
+void *
+pmap_sign_user_ptr(void *value, __unused ptrauth_key key, __unused uint64_t discriminator, __unused uint64_t jop_key)
 {
+	return value;
+}
+
+void *
+pmap_auth_user_ptr(void *value, __unused ptrauth_key key, __unused uint64_t discriminator, __unused uint64_t jop_key)
+{
+	return value;
+}
+
+void
+pmap_set_nested(pmap_t pmap)
+{
+	pmap->type = PMAP_TYPE_NESTED;
 }
 
 void

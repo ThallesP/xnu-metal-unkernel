@@ -163,6 +163,13 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     if (e - at + add.length > 1024) throw new Error('XNU_BOOTARGS too long');
     u8b.set(add, e);
   }
+  // XNU_POKE=sym=value[,sym=value...]: set 32-bit kernel globals before boot
+  // (debug knobs without a boot-arg, e.g. shared_region_trace_level=4)
+  for (const kv of (env.XNU_POKE || '').split(',').filter(Boolean)) {
+    const [sym, val] = kv.split('=');
+    if (!(ex[sym] instanceof WebAssembly.Global)) throw new Error(`XNU_POKE: no exported global ${sym}`);
+    new DataView(mem.buffer).setInt32(Number(ex[sym].value), Number(val), true);
+  }
   log(`instantiated: ${Object.keys(ex).length} exports, memory ${(mem.buffer.byteLength / 2 ** 20).toFixed(1)} MiB`);
 
   const tryCall = (label, f) => {
