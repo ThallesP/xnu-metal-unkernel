@@ -66,6 +66,16 @@ metalscanout, 30 frames 1024x768: render + wait 2.80 -> 0.74-0.81 ms, swap
 readbacks gone. Tests: tests/gpu/scanout.test.mjs (Node, PNG pixels) and
 tests/browser/gpu.spec.mjs (the canvas's pixels from a screenshot).
 
+CPU access: IOSurface lock/unlock reach the host (`xnu_host.surface_cpu`): a read
+lock waits for a read-back of a GPU-newer texture, a write unlock merges the
+CPU's changes (a diff against the memory as it was when it went stale).
+
+Fences: IOSurfaceSharedEvent is in the kernel (XNUWasmIOSurface.cpp), Metal
+shared events of the plugin are tied to it (`newSharedEventWithMachPort:`,
+`eventPort`, added from m2w_guest.c), and IOMFB swaps wait on and signal their
+events. That is what WindowServer's CompositorMetal needs per frame; with it
+WindowServer composites and swaps frames on this path (agent-log).
+
 Pieces:
 - `gpu/metal2webgpu/guest/m2w_proto.h`: the wire protocol (commands as u64
   fields; object ids; host addresses; header with submit/done sequence numbers).

@@ -1107,3 +1107,34 @@ boot it with XNU_DRAM_MIB=2048.
 - WindowServer's log on the console: plist trick on
   com.apple.WindowServer.plist (EnvironmentVariables.OS_ACTIVITY_DT_MODE=1,
   StandardErrorPath=/dev/console) in a single-user prep boot on the clone.
+
+## WindowServer on the host GPU (GPU fork, 2026-11-29 ~18:15-18:40)
+- work/bi-gfx = GPU driver + FP16 kwemu (its kwemu.wasm is byte-identical to the
+  ISA fork's; relinked from work/unkernel after 0006).
+- IOSurface CPU access vs scanout textures (1e84182): XnuCpuMetal already
+  re-uploads a surface whose seed changed, and copies its texture back under a
+  write lock after each command buffer. The host makes read locks wait for a
+  read-back of a GPU-newer texture; write locks are lazy; a write unlock with no
+  plugin copy in between diffs memory against a shadow taken when it went stale
+  and merges the CPU's texels over the GPU's (metalscanout checks all three).
+- What stopped WindowServer, in order (124361a):
+  1. "Metal failed to load library": QuartzCore's default.metallib is 160 MB,
+     the arena 64 MiB: metallibs over 8 MiB now go in pieces (LIBRARY_DATA).
+  2. AirWgsl static_init on ogl_metal_uber: function constants were dropped;
+     now passed to AirWgsl's entry point.
+  3. CompositorMetal::SubmitSharedEvent: IOSurfaceSharedEventGetMachPort ->
+     [device newSharedEventWithMachPort:] -> encodeSignalEvent -> commit. Kernel
+     IOSurfaceSharedEvent (0x24/0x26, traps 6/7, listeners 0x27/0x28: ABI read
+     from IOSurface.framework); the plugin's device and shared events get
+     newSharedEventWithMachPort:/eventPort at runtime from m2w_guest.c; IOMFB
+     SwapEnd waits on/signals the swap's events (rec = fb object + 0x18).
+- Now: WindowServer composites and swaps ~30 frames, 2 of them shown straight
+  from the host GPU (work/ws-first-frame-hostgpu.png: cursor + beachball on
+  black), then aborts "Metal failed to build compute pipeline" (CA's variable
+  blur, get_compute_pipeline; no plugin log: likely the function lookup).
+  Shader refusals: function-constant predicate on a used fragment input
+  (fixed_frag_lph_cph, x115), [[point_coord]] (x24), MTLPixelFormat 1 (A8Unorm).
+  146 pipeline compiles took 47 s of host time: translations need a cache.
+- Debug trick: WindowServer's NSException text via its launchd plist
+  (EnvironmentVariables.OS_ACTIVITY_DT_MODE=1, StandardErrorPath=/dev/console)
+  on the staged image before the first boot.
