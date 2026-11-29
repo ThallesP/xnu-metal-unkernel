@@ -10,6 +10,11 @@
 //   --net: a network (en0, 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3) over
 //     this machine's sockets: unkernel's NetStack (tools/xnu-node/vendor-net.mjs
 //     generates it into work/vendor).
+//   --snapshot-save FILE: when --input runs out (at the prompt after its last
+//     line), save the machine to FILE (+ FILE.disk, a clone of --disk) and exit.
+//   --snapshot-load FILE: resume a saved machine instead of booting (FILE.disk
+//     is cloned onto --disk first; same xnu.wasm/kwemu.wasm; the first --input
+//     line goes out at once). tools/xnu-node/snapshot.mjs says what is kept.
 //   --input FILE: console input, one line at a time, each sent once a new
 //     prompt appeared in the output since the last line (XNU_PROMPT, a regex,
 //     default single-user bash's "root# " / "I have no name!# " or a line ending in "$ "
@@ -19,6 +24,7 @@
 // Without --boot it only calls a few self-contained kernel routines.
 import fs from 'node:fs';
 import { createKernel, hfsVolume } from '../../host/kernel.mjs';
+import { saveSnapshot, readSnapshotHeader, readSnapshotJit, snapshotWriter, restoreDisk, fileHash } from './snapshot.mjs';
 Error.stackTraceLimit = 64;
 
 const argv = process.argv;
@@ -41,6 +47,14 @@ function nodeDisk(file) {
 }
 
 const diskFile = opt('--disk'), rdFile = opt('--ramdisk');
+const snapSave = opt('--snapshot-save'), snapLoad = opt('--snapshot-load');
+let snapHeader = null, kernelHash = null, kwemuHash = null;
+if (snapLoad) {
+  if (!diskFile) { console.error('run.mjs: --snapshot-load needs --disk (the saved disk is cloned onto it)'); process.exit(2); }
+  snapHeader = readSnapshotHeader(snapLoad);
+  restoreDisk(snapLoad, diskFile);
+}
+let kRef = null, snapAsked = false;   // the kernel, for the snapshot request from input()
 
 // console input
 // at a line start, no escape sequence before it on that line: a readline redraw
@@ -55,7 +69,20 @@ if (opt('--input')) {
     if (!pending.length && tailDirty) { tailHasPrompt = prompt.test(tail); tailDirty = false; }
     if (!pending.length && tailHasPrompt) {
       tailHasPrompt = false;
-      if (!lines.length) { print(`\n[run.mjs] --input done at ${(performance.now() / 1000).toFixed(1)} s\n`); process.exit(0); }
+      if (!lines.length && snapAsked) return -1;
+      if (!lines.length) {
+        snapAsked = true;
+        print(`\n[run.mjs] --input done at ${(performance.now() / 1000).toFixed(1)} s\n`);
+        if (!snapSave) process.exit(0);
+        const promptTail = tail.slice(-4096);
+        kRef.requestSnapshot((state) => {
+          const r = saveSnapshot(snapSave, state, { diskFile, extra: { tail: promptTail, kernel: kernelHash, kwemu: kwemuHash } });
+          print(`[run.mjs] snapshot ${snapSave}: ${(r.raw / 2 ** 20).toFixed(0)} MiB of memory in ${r.runs} runs -> ${(r.packed / 2 ** 20).toFixed(0)} MiB, ${r.ms.toFixed(0)} ms\n`);
+          process.exit(0);
+        });
+        tail = '';   // no further lines: wait for the snapshot at the next fiber switch
+        return -1;
+      }
       pending = [...Buffer.from(lines.shift() + '\n')]; tail = '';
     }
     return pending.length ? pending.shift() : -1;
@@ -79,6 +106,8 @@ if (opt('--wisp')) {   // --wisp ws://...: the browser's path (a Wisp proxy, e.g
   net = new NetStack({ backend: wispBackend(opt('--wisp')), log: (m) => print(m + '\n') });
   process.on('exit', () => process.stdout.write(`[run.mjs] net: ${JSON.stringify(net.stats)}\n`));
 } else if (argv.includes('--net')) {
+const kernelBytes = fs.readFileSync(path), kwemuBytes = fs.existsSync(kwPath) ? fs.readFileSync(kwPath) : null;
+kernelHash = fileHash(kernelBytes); kwemuHash = kwemuBytes ? fileHash(kwemuBytes) : null;
   const vendor = new URL('../../work/vendor/', import.meta.url);
   const { NetStack } = await import(new URL('net.mjs', vendor));
   const { directBackend } = await import(new URL('net-node.mjs', vendor));
@@ -107,8 +136,8 @@ if (process.env.XNU_FB) {
 }
 const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
 const k = await createKernel({
-  kernel: fs.readFileSync(path),
-  kwemu: fs.existsSync(kwPath) ? fs.readFileSync(kwPath) : null,
+  kernel: kernelBytes,
+  kwemu: kwemuBytes,
   ramdisk: rdFile ? fs.readFileSync(rdFile) : null,
   disk: diskFile ? hfsVolume(nodeDisk(diskFile), diskFile, print) : null,
   env: process.env,
@@ -118,5 +147,18 @@ const k = await createKernel({
   sleep: ((w) => (ms) => Atomics.wait(w, 0, 0, ms))(new Int32Array(new SharedArrayBuffer(4))),   // idle in real time
   fb,
 });
-k.selfTest();
-if (argv.includes('--boot')) await k.boot();
+kRef = k;
+if (snapHeader) {
+  const { meta } = snapHeader;
+  if (meta.extra.kernel !== kernelHash || meta.extra.kwemu !== kwemuHash) {
+    console.error(`run.mjs: ${snapLoad} was saved with another xnu.wasm/kwemu.wasm`); process.exit(2);
+  }
+  const t0 = performance.now();
+  const jit = process.env.XNU_SNAPSHOT_JIT === '0' ? null : readSnapshotJit(snapLoad, snapHeader);   // XNU_SNAPSHOT_JIT=0: start the JIT cold
+  k.restore(meta, snapshotWriter(snapLoad, snapHeader), jit);
+  tail = meta.extra.tail ?? ''; tailDirty = true;
+  print(`[run.mjs] resumed ${snapLoad} (${(meta.runs.reduce((a, r) => a + r[1], 0) / 2 ** 20).toFixed(0)} MiB, ${jit ? jit.length : 0} JIT blocks) in ${(performance.now() - t0).toFixed(0)} ms\n`);
+} else {
+  k.selfTest();
+}
+if (argv.includes('--boot') || snapHeader) await k.boot();

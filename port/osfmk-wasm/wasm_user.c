@@ -202,6 +202,17 @@ xnu_wasm_user_set_root(uint64_t root)
 	}
 }
 
+/*
+ * The host's snapshot restore (tools/xnu-node/snapshot.mjs): kwemu's cpu, for
+ * kw_host_reset() (the JIT slots the saving host compiled are gone). NULL
+ * before user mode first ran.
+ */
+struct kw_cpu *
+xnu_wasm_kw_cpu_for_host(void)
+{
+	return wasm_kw_ready ? wasm_kw_cpu : NULL;
+}
+
 /* kern_exit.c's crash line: the user pc and lr of the current thread, the shared cache's slide */
 void
 xnu_wasm_user_pcs(uint64_t *pc, uint64_t *lr, uint64_t *slide)
