@@ -14,7 +14,7 @@ const ALIAS = {
 const DAIF_I = 1n << 7n, DAIF_F = 1n << 6n;
 const CTL_ENABLE = 1n, CTL_IMASK = 2n, CTL_ISTATUS = 4n;
 
-export function makeSysregs({ now24MHz, trace = false, log = console.log } = {}) {
+export function makeSysregs({ now24MHz, trace = false, log = console.log, realtime = () => false } = {}) {
   const regs = new Map(Object.entries({
     // Apple implementer (0x61), an M1-class part; XNU reads it to pick CPU
     // family quirks (osfmk/arm/cpuid.c)
@@ -56,6 +56,10 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log } = {})
           return deadline === null ? 0n : BigInt.asUintN(32, deadline - counter());
         case 'CNTV_CTL_EL0':
           return (regs.get(name) & ~CTL_ISTATUS) | (timerFiring() ? CTL_ISTATUS : 0n);
+        case 'ISR_EL1': {   // what is asserted, masked or not (WFI with interrupts masked waits on it)
+          const ctl = regs.get('CNTV_CTL_EL0');
+          return (irq ? DAIF_I : 0n) | (!(ctl & CTL_IMASK) && timerFiring() ? DAIF_F : 0n);
+        }
       }
       if (!regs.has(name)) {
         if (trace && !seen.has(name)) { seen.add(name); log(`[sysreg] read of unmodelled ${name} -> 0`); }
@@ -77,6 +81,7 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log } = {})
       regs.set(name, v);
     },
     setIrq(level) { irq = !!level; },
+    debug() { return `daif 0x${regs.get('DAIF').toString(16)} ctl 0x${regs.get('CNTV_CTL_EL0').toString(16)} deadline ${deadline === null ? 'none' : (deadline - counter()).toString() + ' ticks away'} irq ${irq}`; },
     // 0: nothing unmasked is asserted, 1: IRQ, 2: FIQ (timer)
     pending() {
       const daif = regs.get('DAIF');
@@ -87,10 +92,12 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log } = {})
     },
     // WFI with nothing to do: jump the clock to the timer (Node: virtual time).
     // Returns false when no wake-up source is armed at all.
+    // realtime(): the host wants real time now (network traffic): no skip
     idle() {
       if (irq || timerFiring()) return true;
       const ctl = regs.get('CNTV_CTL_EL0');
       if (deadline === null || !(ctl & CTL_ENABLE) || (ctl & CTL_IMASK)) return false;
+      if (realtime()) return true;
       skew += Number(deadline - counter());
       return true;
     },

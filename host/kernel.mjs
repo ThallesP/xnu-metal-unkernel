@@ -54,7 +54,12 @@ export function hfsVolume(raw, name, print) {
   throw new Error(`${name}: GPT without an HFS+ partition`);
 }
 
-export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null }) {
+// net: a network device (unkernel's NetStack, host/net.mjs): { mac: Uint8Array(6),
+// send(frame) (a frame from the guest), attach({ receiveFrame }) }. With it
+// the boot loop yields to the event loop (sockets deliver there), and idle
+// follows real time while there is network traffic (TCP timers must not race
+// ahead of real peers); boot() then returns a Promise.
+export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null }) {
   const log = (s) => print(s + '\n');
   let mem, ex;
   const dec = new TextDecoder();
@@ -71,9 +76,16 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   let sigs = null;
   let seed = Number(env.XNU_SEED ?? 1);
   const now24MHz = () => performance.now() * 24000;
-  const sysregs = makeSysregs({ now24MHz, trace: !!env.XNU_TRACE_SYSREG, log });
+  let lastNet = -1e9;
+  const netRx = [];
+  if (net) net.attach?.({ receiveFrame: (f) => {
+    netRx.push(f); lastNet = performance.now();
+    if (env.XNU_NET_TRACE) log(`[net] guest <- ${f.length} bytes: ${[...f.subarray(0, 42)].map((b) => b.toString(16).padStart(2, '0')).join('')}`);
+  } });
+  const realtime = () => net && performance.now() - lastNet < Number(env.XNU_NET_REALTIME_MS ?? 3000);
+  const sysregs = makeSysregs({ now24MHz, trace: !!env.XNU_TRACE_SYSREG, log, realtime });
   const calls = [];
-  const stats = { idleSpins: 0, switches: 0 };
+  const stats = { idleSpins: 0, switches: 0, wfes: 0 };
   const view = (p, n) => new Uint8Array(mem.buffer, Number(p), Number(n));
   const host = {
     unimplemented(namePtr) {
@@ -114,6 +126,21 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     },
     abstime() { return sysregs.counter(); },  // 24 MHz
     console_read() { return input ? input() : -1; },
+    // the host network (port/bsd-wasm/wasm_net.c)
+    net_mac(p) { if (!net) return 0; view(p, 6).set(net.mac ?? [0x52, 0x54, 0, 0x12, 0x34, 0x56]); return 1; },
+    net_send(p, len) {
+      lastNet = performance.now();
+      const f = view(p, len).slice();
+      if (env.XNU_NET_TRACE) log(`[net] guest -> ${f.length} bytes: ${[...f.subarray(0, 42)].map((b) => b.toString(16).padStart(2, '0')).join('')}`);
+      net.send(f);
+    },
+    net_recv(p, max) {
+      const f = netRx.shift();
+      if (!f) return 0n;
+      if (f.length > Number(max)) return 0n;
+      view(p, f.length).set(f);
+      return BigInt(f.length);
+    },
     fiber_switch(from, to) {
       if (ex.asyncify_get_state() === 2) { ex.asyncify_stop_rewind(); return; }   // resumed
       new DataView(mem.buffer).setBigUint64(Number(from) + 16, ex.__stack_pointer.value, true);
@@ -144,7 +171,14 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       log('  wasm backtrace: ' + frames.slice(0, 40).join(' < '));
     },
     // WFE/WFI: wait for an interrupt (skip the clock to the timer: virtual time)
-    wfe() { if (!sysregs.idle()) stats.idleSpins++; return sysregs.pending() ? 1 : 0; },
+    wfe() {
+      if (!sysregs.idle()) stats.idleSpins++;
+      if (env.XNU_DEBUG_WFE && ++stats.wfes % 5e6 === 0) {
+        log(`[wfe] ${stats.wfes} calls, pending ${sysregs.pending()}, ${sysregs.debug()}`);
+        if (stats.wfes === 2e7) log(String(new Error().stack).split('\n').slice(1, 30).join('\n'));
+      }
+      return sysregs.pending() ? 1 : 0;
+    },
   };
   let kw = null;
   const KW_FNS = ['kw_cpu_init', 'kw_run', 'kw_set_pgd', 'kw_flush_tlb_all', 'kw_flush_tlb_range',
@@ -245,7 +279,12 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   // then run `to`: rewind its saved stack, or start it fresh in
   // xnu_wasm_fiber_entry(). fiber_restart(to): abandon the current stack (throw
   // through it) and run `to`.
-  function fiberLoop() {
+  // a macrotask (sockets, WebSockets, messages run in between)
+  const macrotask = typeof setImmediate === 'function' ? () => new Promise((r) => setImmediate(r))
+    : (() => { const ch = new MessageChannel(); const q = []; ch.port1.onmessage = () => q.shift()?.(); return () => new Promise((r) => { q.push(r); ch.port2.postMessage(0); }); })();
+  async function fiberLoopAsync() { return fiberLoop(true); }
+  function fiberLoop(yielding = false) {
+    if (yielding) return fiberLoopYielding();
     let next = () => ex.xnu_wasm_start();
     const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();   // XNU_TIMEOUT=0: no limit
     for (;;) {
@@ -270,11 +309,46 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     }
   }
 
+  async function fiberLoopYielding() {
+    let next = () => ex.xnu_wasm_start();
+    const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();   // XNU_TIMEOUT=0: no limit
+    let lastYield = performance.now();
+    for (;;) {
+      if (performance.now() - lastYield > 8) { await macrotask(); lastYield = performance.now(); }
+      if (limit && performance.now() - t0 > limit) return `stopped after ${limit / 1000} s (XNU_TIMEOUT), ${stats.switches} switches`;
+      let to = null;
+      try {
+        next();
+        if (ex.asyncify_get_state() !== 1) return `kernel returned to the host after ${stats.switches} switches`;
+        ex.asyncify_stop_unwind();
+        to = fiberPending; fiberPending = null;
+      } catch (e) {
+        if (!(e instanceof FiberRestart)) throw e;
+        to = e.to;
+      }
+      stats.switches++;
+      const v = new DataView(mem.buffer);
+      ex.__stack_pointer.value = v.getBigUint64(Number(to) + 16, true);
+      const state = v.getUint32(Number(to) + 24, true);
+      if (env.XNU_TRACE_FIBERS) log(`[fiber] -> 0x${to.toString(16)} ${state === 1 ? 'rewind' : 'fresh'} sp 0x${ex.__stack_pointer.value.toString(16)}`);
+      if (state === 1) ex.asyncify_start_rewind(to);
+      next = () => ex.xnu_wasm_fiber_entry(to);
+    }
+  }
+
+
   function boot() {
+    if (net && ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) {
+      return fiberLoopAsync().then((r) => { log(`xnu_wasm_start() [fibers] -> ${r}`); return done(r); },
+        (e) => { log(`xnu_wasm_start() [fibers] -> ${e.message}`); log(String(e.stack).split('\n').slice(1, 14).join('\n')); return done(null); });
+    }
     let r;
     if (ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) r = tryCall('xnu_wasm_start() [fibers]', fiberLoop);
     else if (ex.xnu_wasm_start) r = tryCall('xnu_wasm_start()', () => ex.xnu_wasm_start());
     else if (ex.kernel_bootstrap) r = tryCall('kernel_bootstrap()', () => ex.kernel_bootstrap());
+    return done(r);
+  }
+  function done(r) {
     if (calls.length) log(`machine-layer stubs hit: ${[...new Set(calls)].join(', ')}`);
     if (stats.jitCompiles || stats.jitFailures) log(`[jit] ${stats.jitCompiles} blocks compiled (${(stats.jitBytes / 1024).toFixed(0)} KiB, ${stats.jitMs.toFixed(0)} ms), ${stats.jitFailures} failed`);
     return r;

@@ -7,6 +7,9 @@
 //   --disk FILE: the host disk (port/bsd-wasm/wasm_disk.c, root with rd=wd0); a
 //     GPT image (hdiutil UDRW/raw) exposes its first HFS+ partition.
 //     XNU_DISK_RO=1: read-only.
+//   --net: a network (en0, 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3) over
+//     this machine's sockets: unkernel's NetStack (tools/xnu-node/vendor-net.mjs
+//     generates it into work/vendor).
 //   --input FILE: console input, one line at a time, each sent once the
 //     console output ends with a prompt (XNU_PROMPT, a regex, default
 //     "[#$%>] $"); without it a TTY stdin is the console's keyboard (raw).
@@ -58,6 +61,14 @@ if (opt('--input')) {
     return one[0];
   };
 }
+let net = null;
+if (argv.includes('--net')) {
+  const vendor = new URL('../../work/vendor/', import.meta.url);
+  const { NetStack } = await import(new URL('net.mjs', vendor));
+  const { directBackend } = await import(new URL('net-node.mjs', vendor));
+  net = new NetStack({ backend: directBackend(), hostLoopback: true, log: (m) => print(m + '\n') });
+  process.on('exit', () => process.stdout.write(`[run.mjs] net: ${JSON.stringify(net.stats)}\n`));
+}
 const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
 const k = await createKernel({
   kernel: fs.readFileSync(path),
@@ -67,6 +78,7 @@ const k = await createKernel({
   env: process.env,
   print,
   input,
+  net,
 });
 k.selfTest();
-if (argv.includes('--boot')) k.boot();
+if (argv.includes('--boot')) await k.boot();

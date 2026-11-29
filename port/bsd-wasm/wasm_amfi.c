@@ -17,24 +17,28 @@
 #include <pexpert/pexpert.h>
 
 static int wasm_entitlements = 1;
+static int wasm_entitlements_trace;   /* boot-arg wasm_entitlements_trace=1: log every query */
 
 /* granted to nobody: they change what the kernel does to the process */
 static const char *const wasm_entitlements_never[] = {
 	"com.apple.developer.arcade-operations",
+	"com.apple.developer.on-demand-install-capable",   /* App Clip: NECP denies its sockets */
+	"com.apple.private.custom-x18-abi",                /* changes the x18 ABI */
 };
 
 static bool
 wasm_grant(const char *name)
 {
-	if (!wasm_entitlements || name == NULL) {
-		return false;
-	}
-	for (unsigned i = 0; i < sizeof(wasm_entitlements_never) / sizeof(wasm_entitlements_never[0]); i++) {
+	bool grant = wasm_entitlements && name != NULL;
+	for (unsigned i = 0; grant && i < sizeof(wasm_entitlements_never) / sizeof(wasm_entitlements_never[0]); i++) {
 		if (strcmp(name, wasm_entitlements_never[i]) == 0) {
-			return false;
+			grant = false;
 		}
 	}
-	return true;
+	if (wasm_entitlements_trace) {
+		printf("xnu-wasm: entitlement %s -> %s (pid %d)\n", name ? name : "(null)", grant ? "yes" : "no", proc_selfpid());
+	}
+	return grant;
 }
 
 static kern_return_t
@@ -102,6 +106,7 @@ void
 xnu_wasm_amfi_register(void)
 {
 	PE_parse_boot_argn("wasm_entitlements", &wasm_entitlements, sizeof(wasm_entitlements));
+	PE_parse_boot_argn("wasm_entitlements_trace", &wasm_entitlements_trace, sizeof(wasm_entitlements_trace));
 	wasm_amfi.OSEntitlements.version = OSENTITLEMENTS_INTERFACE_VERSION;
 	wasm_amfi.OSEntitlements.adjustContextWithoutMonitor = wasm_adjust_without_monitor;
 	wasm_amfi.OSEntitlements.queryEntitlementBoolean = wasm_query_boolean;

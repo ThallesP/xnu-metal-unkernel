@@ -1,0 +1,5 @@
+ifconfig en0 10.0.2.15 netmask 255.255.255.0 up
+route add default 10.0.2.2
+ifconfig en0
+ping -c 2 10.0.2.2
+curl -sS -m 20 -o /dev/null -w "HTTP %{http_code} from %{remote_ip}\n" http://1.1.1.1/
