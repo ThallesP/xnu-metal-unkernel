@@ -143,6 +143,11 @@ make_dslocal() {
 	echo "make-disk: local directory: $(ls "$d/users" | wc -l | tr -d ' ') system users, $(ls "$d/groups" | wc -l | tr -d ' ') groups"
 }
 make_dslocal
+# /etc/master.passwd is root-only on the host (cp skipped it): getpwuid(0)
+# failed ("uid=0" without a name; CFPreferences then finds no home). The
+# world-readable /etc/passwd has the same accounts; no password is copied.
+awk -F: '/^[^#]/ && NF >= 7 { printf "%s:*:%s:%s::0:0:%s:%s:%s\n", $1, $3, $4, $5, $6, $7 }' /etc/passwd > "$MNT/private/etc/master.passwd"
+chmod 600 "$MNT/private/etc/master.passwd"
 if [ "$PROFILE" = dev ] && [ -d /Library/Developer/CommandLineTools ]; then
 	echo "make-disk: Command Line Tools (clang, git, python3)"
 	copy /Library/Developer/CommandLineTools
