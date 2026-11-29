@@ -24,7 +24,12 @@ const argv = process.argv;
 const path = argv[2];
 const opt = (name) => { const i = argv.indexOf(name); return i > 0 ? argv[i + 1] : null; };
 let tail = '';   // the console's output since the last --input line (searched for a prompt)
-const print = (s) => { process.stdout.write(s); tail = (tail + s).slice(-4096); };
+let sawPrompt = false;   // latched when printed: daemons' logging can push it out of `tail` before input is polled
+let prompt = null;
+const print = (s) => {
+  process.stdout.write(s); tail = (tail + s).slice(-4096);
+  if (prompt && !sawPrompt && prompt.test(tail)) sawPrompt = true;
+};
 
 function nodeDisk(file) {
   const ro = !!process.env.XNU_DISK_RO;
@@ -41,14 +46,15 @@ const diskFile = opt('--disk'), rdFile = opt('--ramdisk');
 // console input
 // at a line start, no escape sequence before it on that line: a readline redraw
 // of a long command (ESC[A, prompt, text) is not a new prompt
-const prompt = new RegExp(process.env.XNU_PROMPT || '(?:^|\\n)[^\\n\\x1b]*(?:I have no name!# |[#$] $)');
+prompt = new RegExp(process.env.XNU_PROMPT || '(?:^|\\n)[^\\n\\x1b]*(?:I have no name!# |[#$] $)');
 let input = null;
 if (opt('--input')) {
   const lines = fs.readFileSync(opt('--input'), 'utf8').split('\n');
   if (lines.at(-1) === '') lines.pop();
   let pending = [];
   input = () => {
-    if (!pending.length && prompt.test(tail)) {
+    if (!pending.length && (sawPrompt || prompt.test(tail))) {
+      sawPrompt = false;
       if (!lines.length) { print(`\n[run.mjs] --input done at ${(performance.now() / 1000).toFixed(1)} s\n`); process.exit(0); }
       pending = [...Buffer.from(lines.shift() + '\n')]; tail = '';
     }

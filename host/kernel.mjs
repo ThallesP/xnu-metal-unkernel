@@ -252,6 +252,14 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   }
   // XNU_BOOTARGS: appended to the kernel's built-in boot-args
   // (port/osfmk-wasm/wasm_init.c xnu_wasm_boot_args), e.g. wasm_user_trace=1
+  // XNU_BOOTARGS_DROP=tok[,tok]: remove built-in ones (e.g. -v: launchd then keeps its log off the console)
+  if (env.XNU_BOOTARGS_DROP && ex.xnu_wasm_boot_args) {
+    const at = Number(ex.xnu_wasm_boot_args.value), u8b = new Uint8Array(mem.buffer);
+    let e = at; while (u8b[e]) e++;
+    const drop = new Set(env.XNU_BOOTARGS_DROP.split(','));
+    const kept = new TextDecoder().decode(u8b.subarray(at, e)).split(' ').filter((t) => t && !drop.has(t)).join(' ');
+    u8b.fill(0, at, e); u8b.set(new TextEncoder().encode(kept), at);
+  }
   if (env.XNU_BOOTARGS && ex.xnu_wasm_boot_args) {
     const at = Number(ex.xnu_wasm_boot_args.value), u8b = new Uint8Array(mem.buffer);
     let e = at; while (u8b[e]) e++;

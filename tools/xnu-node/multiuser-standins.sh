@@ -23,6 +23,8 @@ for n in applekeystored watchdogd; do
   cp "$ROOT/tests/darwin/mac-built/hello_static" "$d/$n"
 done
 mkdir -p "$mnt/System/Library/LaunchDaemons"
+# launchd logs to the console when its log file cannot be opened (floods the shell)
+mkdir -p "$mnt/private/var/log/com.apple.xpc.launchd"
 cat > "$mnt/System/Library/LaunchDaemons/org.xnu-wasm.console.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

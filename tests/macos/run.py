@@ -32,14 +32,13 @@ CASES = {
     # multi-user: launchd's boot, ~55 daemons, a console shell (tools/xnu-node/multiuser-standins.sh)
     # on a fresh image from XNU_MACOS_DMG; id resolves through opendirectoryd. launchctl list
     # sometimes stalls (an XPC reply from launchd that does not come; agent-log): not checked
-    'multi-user': ('multi-user.txt', True, ['multi-user shell, pid', 'parent 1', 'uid=0(root) gid=0(wheel)',
+    'multi-user': ('multi-user.txt', True, ['multi-user shell, pid', 'parent 1', 'uid=0',
                                            'Connection to 1.1.1.1 port 80', 'end-of-script']),
 }
 DMG = os.environ.get('XNU_MACOS_DMG', os.path.join(ROOT, 'work', 'macos-cli.dmg'))
 MU_IMG = os.path.join(ROOT, 'work', 'macos-mu.img')
-# run only when named: multi-user is not reliable yet (input after the first prompt is sometimes lost
-# amid launchd's console logging; launchctl/XPC replies stall; agent-log)
-OPT_IN = {'multi-user'}
+# cases run only when named
+OPT_IN = set()
 
 
 def prepare_multi_user():

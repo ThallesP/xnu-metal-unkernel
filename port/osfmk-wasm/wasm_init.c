@@ -114,7 +114,7 @@ uint64_t xnu_wasm_dram_size = 512ULL << 20;
 
 __attribute__((used, visibility("default")))
 /* vm_compression_limit: the compressor reserves 16x DRAM of kernel VA by default */
-char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v -noprogress debug=0x8 -enable_kprintf_spam serial=3 vm_compression_limit=16384 wasm_init_console=1";
+char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v -noprogress debug=0x8 -enable_kprintf_spam vm_compression_limit=16384 wasm_init_console=1";
 
 static uint64_t
 wasm_dram_setup(uint64_t *base_out)
@@ -221,7 +221,9 @@ xnu_wasm_start(void)
 	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
 	kprintf("kprintf initialized\n");
 
-	serialmode = 0;
+	/* the host console is a serial line: on without a "serial" boot-arg
+	 * (launchd mirrors its whole log to the console when it sees one) */
+	serialmode = SERIALMODE_OUTPUT | SERIALMODE_INPUT;
 	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
 		kprintf("Serial mode specified: %08X\n", serialmode);
 	}
