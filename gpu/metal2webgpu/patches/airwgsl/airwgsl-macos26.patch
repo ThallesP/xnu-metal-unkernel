@@ -1,0 +1,54 @@
+diff --git a/src/air/mod.rs b/src/air/mod.rs
+index e2832bf..cd130df 100644
+--- a/src/air/mod.rs
++++ b/src/air/mod.rs
+@@ -1094,14 +1094,15 @@ fn sdk_version(m: &Module, c: &mut Cursor<'_>) -> Result<(u32, u32), Refusal> {
+     use crate::ir::{ConstKind, Metadata, Type, Value};
+     if let Some(Operand::Other(id)) = c.peek()
+         && let Metadata::Value { ty, value: Value::Const(k) } = m.md(id)
+-        && let Type::Array { len: 2, elem } = m.types.get(*ty)
++        && let Type::Array { len: 2 | 3, elem } = m.types.get(*ty)
+         && m.types.get(*elem) == &Type::Int(32)
+         && let ConstKind::DataArray(v) = &m.constant(*k).kind
+     {
+         c.advance();
+         return Ok((v[0] as u32, v[1] as u32));
+     }
+-    Err(c.error("SDK Version", "[2 x i32]"))
++    // macOS 26 writes [3 x i32] (major, minor, patch); the pair is major, minor.
++    Err(c.error("SDK Version", "[2 x i32] or [3 x i32]"))
+ }
+ 
+ impl AirModule {
+diff --git a/src/tex/mod.rs b/src/tex/mod.rs
+index 6d997c3..15c63ad 100644
+--- a/src/tex/mod.rs
++++ b/src/tex/mod.rs
+@@ -347,11 +347,25 @@ fn sampler_state(m: &Module, v: Value) -> Option<u64> {
+                 _ => false,
+             })
+     });
+-    if !listed || !gv.constant || !matches!(m.types.get(gv.value_type), Type::Int(64)) {
++    if !listed || !gv.constant {
+         return None;
+     }
+     let init = gv.initializer?;
+-    const_int(m, init).map(|x| x as u64)
++    match m.types.get(gv.value_type) {
++        Type::Int(64) => const_int(m, init).map(|x| x as u64),
++        // macOS 26's front end stores a constant sampler as [2 x i64]: the sampler word, then a second word of
++        // newer state. Only the all-zero second word is known (it is what every system library here carries).
++        Type::Array { len: 2, elem } if m.types.get(*elem) == &Type::Int(64) => {
++            let Value::Const(c) = init else { return None };
++            match &m.constant(c).kind {
++                // Its first word has the iPadOS word's layout (address modes, filters, compare, LOD clamps as
++                // binary16 at 24 and 40) without the valid bit 63, which the iPadOS form sets.
++                ConstKind::DataArray(v) if v.len() == 2 && v[1] == 0 => Some(v[0] as u64 | 1u64 << 63),
++                _ => None,
++            }
++        }
++        _ => None,
++    }
+ }
+ 
+ // Arguments -----------------------------------------------------------------------------------------------------------

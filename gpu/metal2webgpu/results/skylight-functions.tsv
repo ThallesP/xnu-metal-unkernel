@@ -1,0 +1,31 @@
+SimpleMeshVertex	compiled	
+ShadowVerticalBlurRGBAFragment	refused	compiler:texture-fetch-filtering
+BlurCompositeVertex	compiled	
+SimpleTextureScaleToSDRFragment	refused	compiler:texture-fetch-filtering
+ShadowCompositeFragment	refused	compiler:texture-fetch-filtering
+ShadowVerticalBlurFragment	refused	compiler:texture-fetch-filtering
+AlphaTextureFragment	compiled	
+SimpleTextureTintFragment	refused	compiler:texture-fetch-filtering
+SimpleGrayscale	compiled	
+SimpleVertex	compiled	
+ColorFillYCbCr_ChromaOnly	compiled	
+SimpleTextureFragment	compiled	
+ColorFillYCbCr	compiled	
+InPlaceSover	compiled	
+ShadowHorizontalBlurFragment	refused	compiler:texture-fetch-filtering
+InPlaceColorOrClampEDR	compiled	
+SimpleColorVertex	compiled	
+RippleFragment	refused	compiler:texture-fetch-filtering
+BlurComposite	compiled	
+SimpleTextureEDRFragment	compiled	
+UberCompositeVertex	compiled	
+UberResampleLanczosFragmentBGRA	compiled	
+SimpleTextureFragmentUV	refused	compiler:texture-fetch-filtering
+SimpleVertexShadow	compiled	
+SimpleTextureLightingVertex	compiled	
+UberCompositeFragment	compiled	
+SimpleTextureLightingFragment	refused	compiler:texture-fetch-filtering
+GroupFadeTextureFragment	compiled	
+SimpleColorFragment	compiled	
+UberResampleLanczosFragmentYCbCr	compiled	
+InPlaceAlphaUnpremultiply	compiled	

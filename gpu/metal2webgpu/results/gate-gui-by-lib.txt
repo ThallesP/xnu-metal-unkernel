@@ -1,0 +1,3 @@
+CoreImage: 31/60 compiled; top refusals: {'compiler:unregistered-lowering': 18, 'compiler:texture-above-family': 7, 'compiler:texture-fetch-filtering': 4}
+QuartzCore: 135/180 compiled; top refusals: {'compiler:unregistered-lowering': 16, 'family:imageblock-tile': 16, 'refusal:address-modes-with-mips-or-anisotropy': 4, 'family:function-constants': 3}
+SkyLight: 22/31 compiled; top refusals: {'compiler:texture-fetch-filtering': 9}

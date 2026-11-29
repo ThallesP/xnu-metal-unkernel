@@ -1,0 +1,27 @@
+[package]
+name = "metal2webgpu"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Replays a recorded Metal-like command stream (WGSL shaders from an AIR translator) on wgpu: native Metal/Vulkan/D3D12, or WebGPU in the browser"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "m2w-replay"
+path = "src/main.rs"
+required-features = ["native"]
+
+[features]
+default = ["native"]
+# native backends (the m2w-replay CLI, Node hosts)
+native = ["wgpu/metal", "wgpu/vulkan", "dep:pollster"]
+# the browser's WebGPU (wasm32-unknown-unknown)
+web = ["wgpu/webgpu"]
+
+[dependencies]
+wgpu = { version = "29", default-features = false, features = ["wgsl"] }
+pollster = { version = "0.4", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

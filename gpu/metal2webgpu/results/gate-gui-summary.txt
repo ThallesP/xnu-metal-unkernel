@@ -1,0 +1,13 @@
+By status:
+  system     compiled        188
+  system     refused         83
+Refusals by tracked item:
+  system     compiler:unregistered-lowering                     34
+  system     family:imageblock-tile                             16
+  system     compiler:texture-fetch-filtering                   14
+  system     compiler:texture-above-family                      7
+  system     refusal:address-modes-with-mips-or-anisotropy      4
+  system     family:function-constants                          3
+  system     compiler:raster-order-group                        2
+  system     compiler:texture-dynamic-offset                    2
+  system     family:simdgroup-attributes                        1
