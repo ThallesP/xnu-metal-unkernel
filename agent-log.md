@@ -183,82 +183,179 @@ Findings worth knowing:
 Node 22 here lacks the JS API (`address: "i64"`). Browsers: Chrome's
 memory64 limit is 16 GiB (unverified here). Test in Node >= 24 / Chrome.
 
-### 6. The machine layer and boot in Node: IN PROGRESS (2026-11-28 evening)
-How to run it (after scripts/setup.sh + scripts/xnu-prepare.sh):
-- Objects: `. tools/env.sh; python3 tools/xnu-triage/tri3.py --jobs 2
-  --only-wasm --obj --extra-flags=-O1 OUT <sources>` with **system clang 18**
-  (`XNU_CC=clang`, set by tools/env.sh). LLVM 19+ emits a 64-bit function
-  table for wasm64 and Node 22 can't load it (newer Node was not installable
-  here); `tools/xnu-link/table32.py` rewrites the linked module's table
-  section anyway. The source list used is the MI objects list from the
-  triage (`/tmp/objsrc2.txt` in the session: every MI C/C++ file + generated
-  MIG/syscall sources); ~5 min on 2 cores. Copy an earlier OUT/stubs (header
-  stubs/forwards) into a new OUT first; tri3 re-points forwards at XNU_SRC.
-- Then `bash tools/xnu-node/boot-iter.sh CFG OBJDIR OUT` (~3 s): compiles
-  `port/osfmk-wasm/*.c` + `port/reuse.txt`, links with generated trap stubs
-  (tools/xnu-link/stub_link.sh: one complete wasm64 module), runs
-  `tools/xnu-node/run.mjs --boot`, which calls `xnu_wasm_start()` and prints
-  the first unimplemented stub, panic (with wasm backtrace) or trap.
-- **Reuse first**: `port/reuse.txt` compiles ~32 Apple arm/arm64/pexpert C
-  files as-is (cpu.c, machine_routines*.c, sleh.c, status.c, copyio.c,
-  bsd_arm64.c, pe_*.c, hwtrace.c, lowmem_vectors.c ...). Their hardware
-  accesses are modelled by the host: system registers
-  (tools/xnu-node/sysregs.mjs), TLB ops (`xnu_host.tlbi`), console,
-  entropy. patches/xnu 0006-0008 make them build (MRS/MSR -> host, tlb.h,
-  serial console, fatal traps), tools/xnu-port/asm_sysreg.py rewrites simple
-  mrs/msr asm.
-- `port/osfmk-wasm/`: wasm_init.c (= arm_init, step for step), wasm_dt.c
-  (generated device tree: /chosen with dram-base/size, random-seed, asmb;
-  /cpus/cpu0), wasm_vm_init.c (= arm_vm_init: globals only), wasm_pmap.c
-  (see docs/machine-layer.md "Memory": phys == linear address, kernel pmap
-  without MMU where a page *moves* to the kernel VA it is mapped at and back,
-  user pmaps in kwemu's Sv48 format, pv lists, commpages), wasm_trap.c
-  (asserts/panics print with a wasm backtrace), wasm_rtclock.c,
-  wasm_builtins.c (__multi3 & co), wasm_string.c, wasm_static_if.c.
-- Kernel addresses are low on wasm (patches/xnu: VM_MIN_KERNEL_ADDRESS 16K,
-  VM_MAX 4G; smr_hash/zalloc top-bit assumptions off).
-- Boot progress: arm_init complete (device tree, topology, bootstrap
-  thread, TUNABLES/TIMEOUTS/LOCKS, timer_call_init, cpu_init,
-  processor_bootstrap, VM globals + pmap bootstrap, serial, **XNU's own
-  kprintf prints**, console, PE_init_platform, idle/timebase, early_random)
-  -> machine_startup -> kernel_bootstrap -> vm_mem_bootstrap:
-  vm_page_bootstrap, zone_bootstrap, vm_object_bootstrap ran; vm_map_init
-  hit a miscompile that turned out to be a missing XNU flag (below).
-- Lessons: XNU needs `-ftrivial-auto-var-init=zero` (CFLAGS_GEN):
-  zone_create_ext reads an out-parameter only written under KASAN; LLVM
-  deletes the stores of the uninitialized value (now in tri3). A wasm
-  indirect call traps on any type mismatch: STARTUP entries now record the
-  callee's shape (patches/xnu 0006); `printf` was declared `void` in
-  pexpert/protos.h. `csr_bootstrap` assumes iBoot always provides
-  /chosen/asmb (uninitialized DTEntry otherwise).
+### 6. The machine layer and boot in Node: DONE to first user program (2026-11-28)
+**Milestone (2026-11-28 ~17:30 PT):** XNU compiled to wasm64 boots in Node,
+mounts a RAM-disk root, execs an Apple-linked arm64e Mach-O
+(tests/darwin/mac-built/hello_static) as init, runs it on kwemu, and its
+`write(1, "hi\n", 3)` syscall prints `hi` through XNU's console.
+
+How to run (after scripts/setup.sh + scripts/xnu-prepare.sh and one full
+object build into OBJDIR, see below):
+
+    . tools/env.sh
+    XNU_RAMDISK=tests/darwin/mac-built/hello_static XNU_TIMEOUT=60 \
+      bash tools/xnu-node/boot-iter.sh /tmp/e2e/xnugen/cfg /tmp/t18h/obj /tmp/bi
+
+~1 min per iteration: incremental port compile (tri3 --incremental, .d
+files), stub link, binaryen (--fpcast-emu, --asyncify, unoptimized), kwemu
+link, Node run. Without XNU_RAMDISK it boots to "Waiting on ... IOMedia".
+
+Full object build (needed after changing a header many files use, or a
+global define): `tri3.py --jobs N --only-wasm --obj --extra-flags=-O1 OUT
+$(cat objsrc)` (~1 h on 2 cores; much faster on the Mac). XNU tree files
+changed since the last full build are rebuilt by boot-iter from
+`port/rebuild.txt` (later objects win in select_objs.py).
+
+What the port is (port/, every file explains itself at the top):
+- osfmk-wasm/wasm_init.c: arm_init plus the bootloader's job (DRAM, RAM disk
+  at the start of DRAM, device tree, boot-args). Before machine_startup it
+  registers stand-ins for closed kexts: corecrypto (wasm_crypto.c: MD5,
+  SHA-1/384/512, AES-ECB/CBC, ccrng, crypto_digest/hmac/random; XNU's own
+  osfmk/corecrypto has SHA-256/HMAC/DRBG), the kprng (wasm_prng.c, host
+  entropy), pthread (bsd-wasm/wasm_pthread.c, interim: per-process hooks
+  only), AMFI (bsd-wasm/wasm_amfi.c: OSEntitlements, grant-all except
+  Arcade).
+- wasm_cswitch.c: kernel threads are fibers. Switch_context unwinds the wasm
+  stack into the fiber's save area (Asyncify; host xnu_host.fiber_switch);
+  continuations and thread_exception_return restart a fiber on a fresh stack
+  (the host throws through the old one: xnu_host.fiber_restart). Fiber
+  modes: thread_continue, continuation, user loop.
+- wasm_intr.c + raw/wasm_sysreg.c: interrupts. The host models the IRQ line
+  and the virtual timer as FIQ (tools/xnu-node/sysregs.mjs). MSR/MRS/WFE
+  are C functions in raw/ (built without XNU headers). When the host says an
+  unmasked interrupt is pending after a write (DAIFClr, timer reload) or a
+  WFI, they run sleh_irq/sleh_fiq and the return path's preemption check,
+  with PAN set. Idle: cpu_idle returns to Idle_context; Node skips its
+  clock to the next timer deadline.
+- wasm_user.c: user mode. thread_bootstrap_return and
+  arm64_thread_exception_return restart the fiber in xnu_wasm_user_loop:
+  user ASTs -> thread state to kw_regs -> kw_run (kwemu module) -> event as
+  ESR -> sleh_synchronous. kwemu's static data and stack sit in the kernel's
+  xnu_wasm_emu_area (its module is linked with --global-base read from the
+  kernel's exports, tools/xnu-link/export_addr.py) and it imports the
+  kernel's memory; kw_cpu (9 MiB) is kernel BSS. One PAC key set (zeros) for
+  everyone for now.
+- wasm_copyio.c: copyio primitives over the user page tables, vm_fault retry.
+- wasm_pmap.c: user pmaps in kwemu's Sv48 format. pmap_switch(_user) must set
+  thread->map (missing that broke exec's vm_map_switch). pmap_nest is still a
+  no-op (shared region: Next steps).
+- wasm_macho.c: a synthesized kernel Mach-O header (OSKext's kernel kext,
+  UUID). commpage_text.gen.c: the arm64 comm page text, assembled from XNU's
+  commpage_asm.s by tools/xnu-port/commpage_text.py.
+- iokit-wasm/XNUWasmPlatform.cpp: built-in IOKit platform expert
+  (IODTPlatformExpert, matched through KernelConfigTables), the interrupt
+  controller behind XNU's PassthruInterruptController (IPIs as "AIC IPIs" to
+  self, device IRQ sources) and a PMGR, so XNU's AppleARMSMP.cpp runs
+  unmodified. NVRAM: an empty CHRP image as /chosen proxy data.
+- bsd-wasm/wasm_console.c: boot-arg wasm_init_console=1 gives init
+  /dev/console as fds 0-2 (for test programs run as init).
+- binaryen --fpcast-emu (boot-iter.sh): XNU calls many functions through
+  pointers of another type (VOPFUNC, thread_continue_t, int-returning
+  strategy routines); wasm traps on that, so every address-taken function
+  gets a uniform-signature thunk. It replaced per-site fixes; the per-site
+  helpers (xnu_wasm_call_*, tools/xnu-node/wasmsig.mjs) remain and accept the
+  thunk type (code 99).
+- Static constructors: __wasm_call_ctors from OSRuntimeInitializeCPP, in XNU
+  link order (select_objs.py); the last kernel constructor is
+  wasm_lastctor.c.
+- Debug knobs: boot-args wasm_user_trace=1|2 (user events / every return to
+  user), wasm_entitlements=0; wasm_copyio_debug (C); env XNU_STACK=1 (JS
+  stacks for stubs), XNU_TRACE_FIBERS, XNU_TRACE_SYSREG, XNU_TIMEOUT.
+
+Lessons (each cost time):
+- XNU needs -ftrivial-auto-var-init=zero.
+- printf from an interrupts-disabled context panics (console lock): use
+  kprintf there.
+- mockfs has bit-rotted: kalloc_type of a pointer typedef, a 4K-unit memdev
+  base shifted by PAGE_SHIFT (patched in 0013).
+- With every entitlement granted the kernel treats processes as Arcade
+  titles and kills them (arcade_ast): keep a never-grant list.
+- tri3 does not define XNU_PLATFORM_MacOSX, so MACH_VM_MAX_ADDRESS is the
+  iOS 0xFC0000000. Define it at the next full rebuild.
+- The first copyout of a process's strings goes to another task's map
+  (exec builds a new task): vm_map_switch must work.
 
 ## Next steps (in order)
 
-0. (current) Continue boot-iter: vm_map_init -> kmem_init ->
-   STARTUP_SUB_KMEM/ZALLOC -> the rest of kernel_bootstrap (sched_init,
-   ipc, ...) -> first thread (`load_context`: needs the context-switch
-   design, JSPI, `pcb.c` replacement). Keep reusing arm64 C where it builds.
-1. Fix the 5 signature mismatches (XNU patch); provide compiler-rt builtins
-   (__multi3, __ashlti3, __lshrti3...), corecrypto (reuse xnulinux's
-   xnu-patches/corecrypto) and libfirehose buffer stand-ins.
-2. Start `osfmk/wasm` per docs/machine-layer.md: the cheap, mechanical
-   pieces first (loose_ends, caches, cpuid, counters, locks, rtclock, PE
-   console), re-running tools/xnu-link/link.sh after each to watch the
-   undefined count fall.
-3. The hard parts of the machine layer, driven by results/2026-11-28-link-report.md
-   (the ~517 arm64-layer symbols), starting from `tests/unit/mocks` (fibers ->
-   JSPI stack switching) and the VMAPPLE board: machine_routines, thread
-   state = kw_regs (+ PAC keys, tpidrro), pmap writing kwemu Sv48 tables for
-   user space (kernel = flat wasm memory), rtclock (24 MHz like xnulinux),
-   one CPU, __xnu_wasm_current_thread / __xnu_wasm_trap / __xnu_wasm_rsr64
-   host hooks (port/include/wasm_compat.h).
-4. Wire XNU's trap path to the kwemu harness model: kw_run -> SYSCALL
-   (x16 < 0 Mach trap, > 0 BSD), FAULT -> vm_fault, commpage.
-5. Darwin drivers as kexts over JS host devices (block/OPFS, framebuffer,
-   input, net), like xnulinux's kexts and unkernel's kw* drivers.
-6. Milestone: XNU in Node boots to launchd and runs one arm64e binary.
-   Real macOS binaries (dyld shared cache, launchd) come from the owner's Mac.
-7. kwemu JIT tier test with PAuth (Node >= 24) and PAC fast path.
+1. More static guests (tests/darwin/mac-built: trap_static, mem_static;
+   file_static needs a real file system). Run them as init with
+   XNU_RAMDISK; compare with the *_dyn.out twins (format, not port numbers).
+2. Root file system: build the HFS kext (apple-oss-distributions/hfs,
+   hfs-715.120.4) into the kernel, plus a block device over the host (OPFS in
+   the browser, a file in Node): a bdevsw/cdevsw driver like memdev whose
+   strategy routine calls the host, or an IOBlockStorageDevice if
+   IOStorageFamily (open source) is built in. Then the owner's xnuroot image
+   (case-sensitive HFS+) mounts as root. Kexts (HFS, pthread) compile against
+   exported Kernel.framework headers; the SDK ships them without
+   PrivateHeaders (docs/mac-prep/kernel-framework.txt), so generate them from
+   the tree as XNU's installhdrs does (unifdef with the KPI defines).
+3. Shared region: pmap_nest (share the subordinate pmap's Sv48 tables for the
+   shared cache range, 1 GiB-aligned at 0x180000000); the kernel-side arm64e
+   auth rebase of the shared cache (slide info v5 with PAC signing: a
+   software PAC equal to kwemu's SipHash pauth, keyed per shared region);
+   then dyld (it lives in the cache; /usr/lib/dyld maps it,
+   docs/mac-prep/dyld-loadcmds.txt).
+4. The real pthread kext (libpthread kern/: threads, workqueues, psynch).
+5. Code-signing policy: mark Apple binaries platform (CS_PLATFORM_BINARY,
+   trust-cache-like), CS_VALID for ad-hoc signatures; no enforcement.
+6. Per-process PAC keys (from the thread's jop/rop pid at switch).
+7. Browser host: JSPI instead of Asyncify (WebAssembly.Suspending), OPFS
+   disk, xterm console, the user-supplied disk image flow.
+8. Performance: kwemu JIT tier (host jit imports), Asyncify -O1, fewer
+   copies around kw_run (keep kw_regs as the thread's state).
+
+## Toward "any Mac program" (owner's question, 2026-11-28)
+What arbitrary macOS user space needs, roughly in dependency order:
+- Kernel: the shared region (dyld shared cache) with arm64e auth rebases;
+  the pthread kext; a file system: HFS+ (convert the user's disk, as
+  xnuroot does) or a read-only APFS kext, since system volumes are APFS;
+  code signing as "everything valid, Apple binaries = platform"; no sandbox
+  (Sandbox.kext is closed: its MAC hooks stay unregistered); AMFI as above;
+  launchd's needs (Mach ports and XPC run in XNU itself).
+- Devices (IOKit drivers over host JS): block storage, console/tty, a
+  framebuffer + HID for anything graphical, a virtual NIC to the browser's
+  fetch/WebSocket, RTC, entropy. WindowServer and the GPU are the hard
+  wall: Metal has no open implementation, and WindowServer (closed)
+  expects GPU drivers. CLI tools, daemons and anything headless are
+  realistic; AppKit apps need a separate, large effort (a software
+  framebuffer path for WindowServer, or a different display server).
+- CPU: kwemu covers ARMv8.x + PAuth + the crypto extensions; an illegal
+  instruction is a test-suite bug (below). hw.optional.* sysctls must match
+  what kwemu implements, so programs do not pick unsupported code paths.
+- SMP: one CPU now. kwemu supports several CPUs with wasm threads + shared
+  memory and XNU is SMP-ready; the fiber model becomes one worker per CPU.
+
+## Testing, fuzzing and architecture (owner's request; plan, not done yet)
+- Layered tests, each runnable in Node CI and on the Mac:
+  1. kwemu alone: unkernel's A64 suite and lockstep against the reference
+     interpreter; add differential runs against real hardware on the Mac
+     (the same static program, register dumps compared after every syscall).
+  2. Machine-layer self-tests behind a boot-arg after kernel_bootstrap
+     (crypto KATs exist; add pmap enter/remove/protect/nest invariants
+     checked by walking the Sv48 tables, copyio at 4K/16K boundaries,
+     fiber switch/restart stress with many threads, interrupt delivery at
+     every unmask point).
+  3. XNU's own tests: osfmk/tests (XNUPOST, CONFIG_XNUPOST is on) and
+     bsd/tests in-kernel; xnu/tests (darwintests, user space) once dyld and
+     libSystem run.
+  4. Syscall conformance: a generated static test per BSD syscall and Mach
+     trap (tests/darwin/mac-built style), run natively on the Mac (dynamic
+     twin) and under xnu-wasm; diff the transcripts (normalize pids, ports,
+     addresses).
+- Fuzzing: (a) syscall fuzzing inside a static guest, syzkaller-style,
+  generated from bsd/kern/syscalls.master and the MIG definitions, with the
+  kernel built with asserts and zone poisoning (crashes are panics with wasm
+  backtraces); (b) kwemu instruction fuzzing against the reference tier
+  (exists) and against the Mac; (c) file-system image fuzzing for HFS
+  (mutated images on the RAM disk). Deterministic boots (seeded host PRNG,
+  virtual clock in Node) make every crash replayable from a seed.
+- Architecture checks: every port file names the XNU/arm64 piece it
+  replaces; reuse-first (port/reuse.txt) keeps Apple's code in charge;
+  patches/xnu stay small and under #if __XNU_WASM__; host imports are a
+  short documented list (stub_link.sh prints them) shared by the Node and
+  browser hosts. A CI check that the counts of trap stubs, silent defaults
+  and host imports only go down, and that every stub-defaults entry
+  carries a reason.
 
 ## Environment notes
 
@@ -274,3 +371,7 @@ How to run it (after scripts/setup.sh + scripts/xnu-prepare.sh):
   triage, wasm patches 0001-0004, real wasm64 objects for all MI C and C++,
   trial link (953 objects, 738 undefined), Darwin Mach-O loader,
   docs/machine-layer.md, end-to-end pipeline verified from scratch.
+- 2026-11-28 evening (same session): fibers + Asyncify, IOKit platform,
+  interrupts/timer/idle, corecrypto/kprng/AMFI/pthread stand-ins, copyio,
+  RAM disk + mockfs root, kwemu as a second module, binaryen fpcast-emu;
+  the first arm64e Mach-O runs as init and prints "hi" (patches 0010-0013).
