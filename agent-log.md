@@ -838,3 +838,24 @@ IOHIDSystem/IOSurface/IOMFB (plan rows 3-7); (3) Metal: Metal.framework calls
 `initWithAcceleratorPort:` on the plugin's MetalPluginClassName; spike a stub
 plugin (plan 4B) plus an IOAccelerator registry node; (4) IOHIDFamily pinned in
 setup.sh for real input; (5) web/worker.mjs: forward fb frames to a canvas.
+
+## Handoff update (2026-11-29 ~12:45): TODO.md is the full blocker list
+- Found: launchd keeps the ports of services whose daemon never checks in, so callers
+  wait forever. networksetup -> logd -> com.apple.iohideventsystem (WindowServer's;
+  the cli image now carries WindowServer's binary, it fails without a display). Fix in
+  progress: drop plists with missing programs + GUI-only daemons on the cli image
+  (work/mu28.txt tests it from single-user). Method that found it: user trace
+  (`wasm_user_trace=1 wasm_user_trace_name=X`) gives "receiver pid N, its name 0x..";
+  save `launchctl dumpstate` to /var/root, `sync`, mount the throwaway clone on the host
+  (bash for loops; zsh does not split words) and grep the name: the endpoint is the
+  service.
+- configd logs under launchd only with `-d -v` in its ProgramArguments (and
+  StandardErrorPath); even then InterfaceNamer/IPMonitor are quiet.
+- GUI agent (commits 48e1752, c527004): IOSurfaceRoot, IOMobileFramebuffer display,
+  IOHIDSystem stand-in, /arm-io/gpu node, xnu_host.fb_present, XNU_FB=file.ppm in
+  run.mjs; a guest probe's frame reached the host (work/gui-fb.png). WindowServer stops
+  at its temp dir: mbr_uid_to_uuid fails for non-root uids (TODO Blocker 2).
+- Live site is behind main; redeploy steps in TODO.md.
+- Iteration speed: each boot is 2-6 minutes; image clones (`cp -c`) are instant and the
+  kernel rebuild is ~10 s, so the boot is the cost: a post-boot snapshot would be the
+  biggest speedup (TODO "Faster iteration").
