@@ -591,3 +591,14 @@ Work autonomously: try small versions, test, bug-bash; don't wait.
   Lessons: kwemu PAC must keep the top byte for D keys (TBI); arm64
   division never traps (tools/xnu-link/arm64_div.mjs); JS `p += u()` reads
   p before u() advances it.
+- 2026-11-29 ~02:30 (same session): **the browser runs the macOS shell**
+  (tests/browser/macos.spec.mjs: 3.4 GB image -> OPFS -> single-user bash,
+  prompt in 24-28 s, commands typed through the SharedArrayBuffer keyboard
+  ring) and **macOS has a network** (en0 -> unkernel's MIT NetStack over host
+  sockets, `run.mjs --net`; tests/macos/net-basics.txt: ping 10.0.2.2,
+  curl http://1.1.1.1/ -> HTTP 301). Not yet: DNS (getaddrinfo needs
+  mDNSResponder, single-user runs none), HTTPS (no RTC: the date is 1970),
+  the browser's network (Wisp backend; needs a Wisp server), DHCP in the guest.
+  kwemu's JIT tier is on. Lessons: ISR_EL1 must be modelled (WFI with
+  interrupts masked); grant-all entitlements bite again (App Clip ->
+  NECP denies sockets); mbuf_allocpacket may chain (ask for one buffer).
