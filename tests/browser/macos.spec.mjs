@@ -2,9 +2,12 @@
 // (work/macos-cli.dmg; skipped without it) dropped into the page, inflated
 // into OPFS, booted single-user; then commands typed into Apple's bash.
 //   XNU_MACOS_DMG=path to use another image.
+// The network test goes out through the dev server's Wisp proxy (?net=1,
+// web/wisp-server.mjs): DNS by dig through the host stack, curl over HTTPS
+// from GitHub, and the downloaded program runs.
 import { test, expect, chromium } from '@playwright/test';
-import os from 'node:os';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,48 +15,63 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const DMG = process.env.XNU_MACOS_DMG || path.join(ROOT, 'work/macos-cli.dmg');
 const PROMPT = 'I have no name!# ';
 
-// A persistent profile: the default (incognito-like) context's storage quota
-// is far below a disk image's size; a user's normal profile has room.
-test('macOS single-user shell', async ({ baseURL }, testInfo) => {
-  test.skip(!fs.existsSync(DMG), `no ${DMG} (scripts/make-disk.sh)`);
-  test.setTimeout(20 * 60_000);
+// Boot the image in a persistent profile (the default, incognito-like
+// context's storage quota is far below a disk image's size), run `cmds`,
+// return the transcript.
+async function macos(baseURL, testInfo, query, cmds) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'xnu-profile-'));
   const ctx = await chromium.launchPersistentContext(profile, { baseURL });
   const page = ctx.pages()[0] || await ctx.newPage();
-  test.info().annotations.push({ type: 'profile', description: profile });
-  const statuses = [];
-  page.on('console', (m) => statuses.push(`[page ${m.type()}] ${m.text()}`));
-  await page.goto('./?XNU_BOOTARGS=-s');
-  expect(await page.evaluate(() => self.crossOriginIsolated)).toBe(true);
+  const lines = [];
+  page.on('console', (m) => lines.push(`[page ${m.type()}] ${m.text()}`));
   const t0 = Date.now();
-  await page.setInputFiles('#file', DMG);
-  const prompts = () => page.evaluate((p) => window.xnu.output.split(p).length - 1, PROMPT);
-  const waitPrompt = async (n, ms) => page.waitForFunction(([p, n]) => window.xnu.output.split(p).length - 1 >= n || window.xnu.state !== 'running',
-    [PROMPT, n], { timeout: ms, polling: 200 });
   const dump = async (why) => {
-    const x = await page.evaluate(() => ({ output: window.xnu.output, state: window.xnu.state, error: window.xnu.error, status: document.getElementById('status').textContent }));
-    fs.writeFileSync(testInfo.outputPath('macos-shell.log'), `[${why}] state ${x.state} status ${x.status}\n${x.error || ''}\n${x.output}\n${statuses.join('\n')}`);
+    const x = await page.evaluate(() => ({ output: window.xnu.output, error: window.xnu.error, status: document.getElementById('status').textContent }));
+    fs.writeFileSync(testInfo.outputPath('macos.log'), `[${why}] ${x.status}\n${x.error || ''}\n${x.output}\n${lines.join('\n')}`);
     return x;
   };
-  const ticker = setInterval(async () => {
-    try { const x = await page.evaluate(() => [document.getElementById('status').textContent, window.xnu.output.length, window.xnu.output.slice(-120)]); console.log(`[${((Date.now() - t0) / 1000).toFixed(0)} s] ${x[0]} | ${x[1]} bytes | ${JSON.stringify(x[2])}`); } catch {}
-  }, 30_000);
-  try { await waitPrompt(1, 15 * 60_000); } catch (e) { clearInterval(ticker); await dump('no prompt'); throw e; }
-  clearInterval(ticker);
-  const tPrompt = Date.now();
-  const cmds = ['uname -a', 'sw_vers', 'ls /usr/bin | wc -l', 'echo $((6*7))'];
-  for (const c of cmds) {
-    const n = await prompts();
-    await page.evaluate((c) => window.xnu.type(c + '\n'), c);
-    await waitPrompt(n + 1, 120_000);
+  try {
+    await page.goto('./' + query);
+    expect(await page.evaluate(() => self.crossOriginIsolated)).toBe(true);
+    await page.setInputFiles('#file', DMG);
+    const prompts = () => page.evaluate((p) => window.xnu.output.split(p).length - 1, PROMPT);
+    const waitPrompt = (n, ms) => page.waitForFunction(([p, n]) => window.xnu.output.split(p).length - 1 >= n || window.xnu.state !== 'running',
+      [PROMPT, n], { timeout: ms, polling: 200 });
+    await waitPrompt(1, 15 * 60_000);
+    const tPrompt = Date.now();
+    for (const c of cmds) {
+      const n = await prompts();
+      await page.evaluate((c) => window.xnu.type(c + '\n'), c);
+      await waitPrompt(n + 1, 180_000);
+    }
+    const x = await dump('done');
+    console.log(`${testInfo.title}: prompt after ${((tPrompt - t0) / 1000).toFixed(0)} s (import + boot), commands ${((Date.now() - tPrompt) / 1000).toFixed(1)} s`);
+    return x;
+  } catch (e) {
+    await dump('failed').catch(() => {});
+    throw e;
+  } finally {
+    await ctx.close();
+    fs.rmSync(profile, { recursive: true, force: true });
   }
-  const x = await page.evaluate(() => ({ output: window.xnu.output, error: window.xnu.error, status: document.getElementById('status').textContent }));
-  fs.writeFileSync(testInfo.outputPath('macos-shell.log'), x.output + '\n' + statuses.join('\n'));
-  console.log(`macOS shell: prompt after ${((tPrompt - t0) / 1000).toFixed(0)} s (import + boot), commands ${((Date.now() - tPrompt) / 1000).toFixed(1)} s; ${x.status}`);
+}
+
+test.beforeEach(() => {
+  test.skip(!fs.existsSync(DMG), `no ${DMG} (scripts/make-disk.sh)`);
+  test.setTimeout(20 * 60_000);
+});
+
+test('macOS single-user shell', async ({ baseURL }, testInfo) => {
+  const x = await macos(baseURL, testInfo, '?XNU_BOOTARGS=-s', ['uname -a', 'sw_vers', 'ls /usr/bin | wc -l', 'echo $((6*7))']);
   expect(x.error).toBeNull();
   expect(x.output).toContain('Darwin localhost 25.0.0');
   expect(x.output).toMatch(/ProductName:\s+macOS/);
   expect(x.output).toMatch(/\n42\r*\n/);
-  await ctx.close();
-  fs.rmSync(profile, { recursive: true, force: true });
+});
+
+test('macOS network: download an app over HTTPS and run it', async ({ baseURL }, testInfo) => {
+  const script = fs.readFileSync(path.join(ROOT, 'tests/macos/net-download.txt'), 'utf8').split('\n').filter(Boolean);
+  const x = await macos(baseURL, testInfo, '?XNU_BOOTARGS=-s&net=1', script);
+  expect(x.error).toBeNull();
+  expect(x.output).toContain('{"kernel":"xnu-wasm","answer":42}');
 });

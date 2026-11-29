@@ -64,7 +64,13 @@ if (opt('--input')) {
   };
 }
 let net = null;
-if (argv.includes('--net')) {
+if (opt('--wisp')) {   // --wisp ws://...: the browser's path (a Wisp proxy, e.g. web/serve.mjs's /wisp/)
+  const vendor = new URL('../../work/vendor/', import.meta.url);
+  const { NetStack } = await import(new URL('net.mjs', vendor));
+  const { wispBackend } = await import(new URL('net-wisp.mjs', vendor));
+  net = new NetStack({ backend: wispBackend(opt('--wisp')), log: (m) => print(m + '\n') });
+  process.on('exit', () => process.stdout.write(`[run.mjs] net: ${JSON.stringify(net.stats)}\n`));
+} else if (argv.includes('--net')) {
   const vendor = new URL('../../work/vendor/', import.meta.url);
   const { NetStack } = await import(new URL('net.mjs', vendor));
   const { directBackend } = await import(new URL('net-node.mjs', vendor));

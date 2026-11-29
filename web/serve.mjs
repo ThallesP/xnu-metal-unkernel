@@ -3,12 +3,15 @@
 //   node web/serve.mjs [--port 8080] [--build DIR]
 // Routes: / -> web/, /host/ -> host/, /build/ -> DIR (boot-iter.sh's output:
 // xnu.wasm, kwemu.wasm; default $XNU_BUILD or work/bi), /guests/ ->
-// tests/darwin/mac-built (our own test programs, built on the Mac).
+// tests/darwin/mac-built (our own test programs, built on the Mac), /vendor/ ->
+// work/vendor (unkernel's network stack, tools/xnu-node/vendor-net.mjs);
+// ws://.../wisp/: a Wisp server (web/wisp-server.mjs) for the page's network.
 // Only our code and the user's own files: no Apple binaries are served.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { upgradeWebSocket, wispSession } from './wisp-server.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
@@ -18,12 +21,13 @@ const routes = [
   ['/host/', path.join(ROOT, 'host')],
   ['/build/', build],
   ['/guests/', path.join(ROOT, 'tests', 'darwin', 'mac-built')],
+  ['/vendor/', path.join(ROOT, 'work', 'vendor')],
   ['/', path.join(ROOT, 'web')],
 ];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript', '.js': 'text/javascript',
   '.wasm': 'application/wasm', '.json': 'application/json', '.css': 'text/css' };
 
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   const [prefix, dir] = routes.find(([p]) => url.startsWith(p));
   let file = path.join(dir, url.slice(prefix.length) || 'index.html');
@@ -42,4 +46,9 @@ http.createServer((req, res) => {
       fs.createReadStream(file).pipe(res);
     });
   });
-}).listen(port, () => console.log(`xnu-wasm: http://localhost:${port}/ (build ${build})`));
+});
+server.on('upgrade', (req, socket) => {
+  if (new URL(req.url, 'http://x').pathname !== '/wisp/') { socket.destroy(); return; }
+  upgradeWebSocket(req, socket, (ws) => wispSession(ws, (m) => console.log(m)));
+});
+server.listen(port, () => console.log(`xnu-wasm: http://localhost:${port}/ (build ${build})`));

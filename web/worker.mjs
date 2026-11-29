@@ -6,7 +6,8 @@
 //
 // Messages in:  { type: 'boot', kernelUrl, kwemuUrl, ramdisk?: ArrayBuffer,
 //                 diskFile?: File, diskName?: string (already in OPFS), env,
-//                 input?: SharedArrayBuffer (keyboard ring, web/main.mjs) }
+//                 input?: SharedArrayBuffer (keyboard ring, web/main.mjs),
+//                 wisp?: URL (a network: unkernel's NetStack over a Wisp proxy) }
 // Messages out: { type: 'out', text } (console), { type: 'status', text },
 //               { type: 'done', result, stats } or { type: 'error', message }
 import { createKernel, hfsVolume } from '../host/kernel.mjs';
@@ -97,16 +98,23 @@ self.onmessage = async ({ data: m }) => {
     const tFetch = performance.now();
     if (m.diskFile || m.diskName) raw = await opfsDisk(m.diskFile, m.diskName || 'disk.img', !!m.env.XNU_DISK_RO);
     const tDisk = performance.now();
+    let net = null;
+    if (m.wisp) {
+      const { NetStack } = await import('/vendor/net.mjs');
+      const { wispBackend } = await import('/vendor/net-wisp.mjs');
+      net = new NetStack({ backend: wispBackend(m.wisp), log: (t) => print(t + '\n') });
+      post({ type: 'status', text: `network: Wisp ${m.wisp}` });
+    }
     const k = await createKernel({
       kernel, kwemu,
       ramdisk: m.ramdisk ? new Uint8Array(m.ramdisk) : null,
       disk: raw ? hfsVolume(raw, m.diskFile?.name || m.diskName || 'disk.img', print) : null,
-      env: m.env, print, input: ringInput(m.input),
+      env: m.env, print, input: ringInput(m.input), net,
     });
     const tInst = performance.now();
     post({ type: 'status', text: 'booting' });
     k.selfTest();
-    const result = k.boot();
+    const result = await k.boot();
     flush();
     const tEnd = performance.now();
     post({

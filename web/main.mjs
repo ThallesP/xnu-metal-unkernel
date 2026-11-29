@@ -3,7 +3,8 @@
 // disk image (copied into OPFS by the Worker, root on wd0).
 // Query: ?kernel=URL&kwemu=URL (default build/xnu.wasm, build/kwemu.wasm),
 // ?guest=NAME (boot guests/NAME without picking a file), ?disk=opfs (boot the
-// image already in OPFS), and any XNU_* knob (XNU_TIMEOUT, XNU_BOOTARGS, ...).
+// image already in OPFS), ?net=1 (a network through the dev server's Wisp
+// proxy; ?wisp=wss://... names another), and any XNU_* knob (XNU_TIMEOUT, XNU_BOOTARGS, ...).
 // window.xnu: { state, output, result, stats, error, type(text) } for tests
 // (tests/browser). Keyboard: click the console and type (a SharedArrayBuffer
 // ring to the Worker; needs cross-origin isolation, web/serve.mjs).
@@ -66,7 +67,7 @@ function boot(msg) {
     type: 'boot',
     kernelUrl: new URL(q.get('kernel') || 'build/xnu.wasm', location.href).href,
     kwemuUrl: new URL(q.get('kwemu') || 'build/kwemu.wasm', location.href).href,
-    env, input: ring, ...msg,
+    env, input: ring, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
   });
 }
 
