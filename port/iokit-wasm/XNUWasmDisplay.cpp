@@ -34,6 +34,7 @@
 #include <kern/clock.h>
 #include <pexpert/pexpert.h>
 
+extern "C" void xnu_wasm_accelerator_publish(IOService *parent);
 extern "C" void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 extern "C" bool xnu_wasm_surface_pixels(uint32_t id, const void **base, uint32_t *width, uint32_t *height,
     uint32_t *bytesPerRow, uint32_t *pixelFormat);
@@ -704,4 +705,6 @@ xnu_wasm_display_publish(IOService *parent)
 		panic("xnu-wasm: cannot create the display");
 	}
 	xnu_wasm_log("xnu-wasm: display %ux%u (AppleParavirtDisplay)\n", gWidth, gHeight);
+	/* the Metal device's IOAccelerator sits on the GPU node (XNUWasmAccelerator.cpp) */
+	xnu_wasm_accelerator_publish(gpu);
 }

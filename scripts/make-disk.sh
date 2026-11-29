@@ -227,6 +227,29 @@ if [ "$PROFILE" = full ]; then
 	copy /System/Library/Fonts
 fi
 
+# ---- Metal device (tools/xnu-gpu): a built XnuCpuMetal.bundle, if any ----
+# XNU_WASM_GPU_BUNDLE, else the repo's build output. The kernel's IOAccelerator
+# names it; WindowServer needs a Metal device. Relabeled arm64e (kwemu runs PAC
+# as NOPs) and ad-hoc signed here.
+GPU_BUNDLE=${XNU_WASM_GPU_BUNDLE:-$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/work/xnulinux/gpu/xnu-cpu-metal/dist/XnuCpuMetal.bundle}
+if [ -d "$GPU_BUNDLE/Contents/MacOS" ]; then
+	echo "make-disk: Metal device bundle (XnuCpuMetal)"
+	mkdir -p "$MNT/Library/GPUBundles"
+	rm -rf "$MNT/Library/GPUBundles/XnuCpuMetal.bundle"
+	cp -R "$GPU_BUNDLE" "$MNT/Library/GPUBundles/"
+	GB="$MNT/Library/GPUBundles/XnuCpuMetal.bundle"
+	python3 - "$GB/Contents/MacOS/XnuCpuMetal" "$GB"/Contents/Frameworks/*.dylib <<'PY'
+import struct, sys
+for p in sys.argv[1:]:
+    with open(p, 'r+b') as f:
+        magic, cpu, sub = struct.unpack('<III', f.read(12))
+        if magic == 0xfeedfacf and cpu == 0x0100000c:
+            f.seek(8); f.write(struct.pack('<I', 0x80000002))
+PY
+	for f in "$GB"/Contents/Frameworks/*.dylib "$GB/Contents/MacOS/XnuCpuMetal" "$GB"; do codesign -s - --force "$f" 2>/dev/null || true; done
+fi
+# ---- end Metal device ----
+
 sw_vers > "$MNT/.xnu-wasm-source"
 du -sh "$MNT" | sed 's/^/make-disk: contents /'
 [ -s "$WORK/copy-errors.txt" ] && echo "make-disk: $(wc -l < "$WORK/copy-errors.txt" | tr -d ' ') files not readable as you (skipped; see below)" && head -5 "$WORK/copy-errors.txt"
