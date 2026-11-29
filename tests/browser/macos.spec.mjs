@@ -45,6 +45,11 @@ async function macos(baseURL, testInfo, query, cmds) {
       await waitPrompt(n + 1, 180_000);
     }
     const x = await dump('done');
+    if (await page.locator('#term').isVisible()) {   // xterm.js (web/package.json installed): a picture of the terminal
+      const shot = testInfo.outputPath('terminal.png');
+      await page.locator('#term').screenshot({ path: shot });
+      await testInfo.attach('terminal', { path: shot, contentType: 'image/png' });
+    }
     console.log(`${testInfo.title}: prompt after ${((tPrompt - t0) / 1000).toFixed(0)} s (import + boot), commands ${((Date.now() - tPrompt) / 1000).toFixed(1)} s`);
     return x;
   } catch (e) {
@@ -71,7 +76,8 @@ test('macOS single-user shell', async ({ baseURL }, testInfo) => {
 
 test('macOS network: download an app over HTTPS and run it', async ({ baseURL }, testInfo) => {
   const script = fs.readFileSync(path.join(ROOT, 'tests/macos/net-download.txt'), 'utf8').split('\n').filter(Boolean);
-  const x = await macos(baseURL, testInfo, '?XNU_BOOTARGS=-s&net=1', script);
+  // the last command again with jq's colours (the transcript check uses -M)
+  const x = await macos(baseURL, testInfo, '?XNU_BOOTARGS=-s&net=1', [...script, "echo '{\"os\":\"macOS\",\"in\":\"a browser tab\"}' | /tmp/jq ."]);
   expect(x.error).toBeNull();
   expect(x.output).toContain('{"kernel":"xnu-wasm","answer":42}');
 });

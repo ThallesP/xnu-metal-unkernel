@@ -31,6 +31,18 @@ function send(bytes) {
 xnu.type = (text) => send(new TextEncoder().encode(text));
 const KEYS = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b', ArrowUp: '\x1b[A', ArrowDown: '\x1b[B',
   ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D', Home: '\x1b[H', End: '\x1b[F', Delete: '\x1b[3~' };
+// xterm.js when installed (web/package.json: npm install): ANSI colours,
+// full-screen programs; else the plain <pre> with its own key mapping.
+let term = null;
+if (self.Terminal) {
+  term = new self.Terminal({ convertEol: false, scrollback: 10000, fontSize: 13, cursorBlink: true,
+    fontFamily: 'ui-monospace, Menlo, monospace', theme: { background: '#000000' } });
+  const el = document.getElementById('term');
+  el.hidden = false; con.hidden = true;
+  term.open(el);
+  term.onData((d) => xnu.type(d));
+  xnu.term = term;
+}
 con.tabIndex = 0;
 con.addEventListener('keydown', (e) => {
   if (e.metaKey) return;   // Cmd-C/V stay the browser's
@@ -43,11 +55,12 @@ con.addEventListener('paste', (e) => { xnu.type(e.clipboardData.getData('text'))
 
 function boot(msg) {
   worker?.terminate();
-  con.textContent = ''; xnu.output = ''; xnu.state = 'running'; xnu.result = xnu.stats = xnu.error = null;
+  con.textContent = ''; term?.reset(); xnu.output = ''; xnu.state = 'running'; xnu.result = xnu.stats = xnu.error = null;
   worker = new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
   worker.onmessage = ({ data: m }) => {
     if (m.type === 'out') {
       xnu.output += m.text;
+      if (term) { term.write(m.text); return; }
       const stick = con.scrollTop + con.clientHeight >= con.scrollHeight - 4;
       con.append(m.text);
       if (stick) con.scrollTop = con.scrollHeight;
@@ -60,7 +73,8 @@ function boot(msg) {
     } else if (m.type === 'error') {
       Object.assign(xnu, { state: 'error', error: m.message });
       status.textContent = 'error: ' + m.message.split('\n')[0];
-      con.append('\n' + m.message + '\n');
+      if (term) term.write('\r\n' + m.message.replace(/\n/g, '\r\n') + '\r\n');
+      else con.append('\n' + m.message + '\n');
     }
   };
   worker.postMessage({

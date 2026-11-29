@@ -1,0 +1,6 @@
+{
+  "name": "xnu-wasm-web",
+  "private": true,
+  "description": "The browser host's page dependencies (served by serve.mjs from node_modules)",
+  "dependencies": { "@xterm/xterm": "5.5.0" }
+}
