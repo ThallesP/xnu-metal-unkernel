@@ -1,6 +1,6 @@
 mount -uw /
 for n in applekeystored watchdogd; do [ -e /usr/libexec/$n.apple ] || mv /usr/libexec/$n /usr/libexec/$n.apple; cp /usr/bin/true /usr/libexec/$n; done
-mkdir -p /private/var/log/com.apple.xpc.launchd
+mkdir -p /private/var/log/com.apple.xpc.launchd /private/var/folders
 cat > /System/Library/LaunchDaemons/org.xnu-wasm.console.plist <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

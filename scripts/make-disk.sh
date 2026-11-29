@@ -57,7 +57,7 @@ copy() {  # copy SRC [DST]: a file or a tree, symlinks kept, errors on single fi
 	fi
 }
 
-mkdir -p "$MNT"/{dev,tmp,private/var/tmp,private/var/db,private/var/log/com.apple.xpc.launchd,Library,System/Library/dyld,Users,Volumes,cores}
+mkdir -p "$MNT"/{dev,tmp,private/var/tmp,private/var/db,private/var/log/com.apple.xpc.launchd,private/var/folders,Library,System/Library/dyld,Users,Volumes,cores}
 ln -s private/etc "$MNT/etc"; ln -s private/var "$MNT/var"
 chmod 1777 "$MNT/tmp" "$MNT/private/var/tmp"
 
@@ -81,6 +81,17 @@ for d in /System/Library/*/; do
 	kb=$(du -sk "$d" 2>/dev/null | cut -f1 || true)
 	if [ "${kb:-0}" -lt 4096 ] && [ ! -e "$MNT$d" ]; then copy "$d"; fi
 done
+# framework bundles without their code (that is in the dyld shared cache):
+# Info.plists and data daemons look up through their bundle (configuration
+# files, sandbox profiles, certificates; no localizations), and the bundles'
+# symlinks (Versions/Current, Resources) so the layout resolves. ~100 MiB.
+# (kernelmanagerd: "Could not find KernelManagement.framework for
+# configuration file"; the full profile copies the frameworks whole.)
+if [ "$PROFILE" != full ]; then
+	echo "make-disk: framework bundles (data files only)"
+	( cd / && find System/Library/Frameworks System/Library/PrivateFrameworks \( -type l -o -type f -size -512k \( -name '*.plist' -o -name '*.strings' -o -name '*.json' -o -name '*.sb' -o -name '*.xml' -o -name '*.conf' -o -name '*.cer' -o -name '*.der' -o -name '*.pem' \) \) ! -path '*.lproj/*' 2>/dev/null \
+		| tar -c --no-mac-metadata -f - -T - 2>/dev/null | tar -x --no-mac-metadata -f - -C "$MNT" 2>>"$WORK/copy-errors.txt" ) || true
+fi
 # The local directory (users and groups) opendirectoryd serves: dslocal itself
 # is root-only, so rebuild its system part from what dscl shows any user:
 # root, daemon, nobody and the _ service accounts, their groups; no passwords,
