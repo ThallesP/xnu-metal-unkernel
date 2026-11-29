@@ -1,0 +1,13 @@
+# Postgres 19 (zonky embedded-postgres-binaries, darwin arm64: self-contained, no psql) downloaded
+# over HTTPS, initdb as _postgres, the server on 127.0.0.1, queries through a tiny perl wire client.
+mount -uw /
+mkdir -p /var/run /tmp; echo "nameserver 10.0.2.3" > /etc/resolv.conf; ifconfig lo0 127.0.0.1 up; ifconfig en0 10.0.2.15 netmask 255.255.255.0 up; route add default 10.0.2.2
+echo "$(dig +short repo1.maven.org A | grep -E '^[0-9.]+$' | head -1) repo1.maven.org" >> /etc/hosts; tail -1 /etc/hosts
+cd /var/tmp && time env CURL_SSL_BACKEND=openssl curl -fsSL -m 600 -o pg.jar https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-darwin-arm64v8/19.0.0/embedded-postgres-binaries-darwin-arm64v8-19.0.0.jar && ls -la pg.jar
+cd /var/tmp && unzip -q -o pg.jar postgres-darwin-arm_64.txz && mkdir -p pg && time tar xJf postgres-darwin-arm_64.txz -C pg && ls pg/bin && df -h / | tail -1
+mkdir -p /var/tmp/pgdata && chown 216:216 /var/tmp/pgdata && cd /var/tmp && time perl -e '($(, $)) = (216, "216 216"); ($<, $>) = (216, 216); exec @ARGV' /var/tmp/pg/bin/initdb -D /var/tmp/pgdata -U postgres -A trust 2>&1 | tail -6
+cd /var/tmp && perl -e '($(, $)) = (216, "216 216"); ($<, $>) = (216, 216); exec @ARGV' /var/tmp/pg/bin/pg_ctl -D /var/tmp/pgdata -l /var/tmp/pg.log -w -t 120 start; tail -5 /var/tmp/pg.log
+echo 'use IO::Socket::INET; my $s = IO::Socket::INET->new(PeerAddr => "127.0.0.1", PeerPort => 5432) or die "connect: $!"; my $p = pack("N", 196608) . "user\0postgres\0database\0postgres\0\0"; print $s pack("N", length($p) + 4) . $p; my $q = shift // "select 1"; my $sent = 0; my $buf = ""; while (1) { my $h; read($s, $h, 5) == 5 or die "eof"; my ($t, $len) = unpack("a N", $h); my $body = ""; read($s, $body, $len - 4) if $len > 4; if ($t eq "R") { my $code = unpack("N", $body); die "auth $code" if $code } elsif ($t eq "Z") { last if $sent; print $s "Q" . pack("N", length($q) + 5) . $q . "\0"; $sent = 1 } elsif ($t eq "D") { my $n = unpack("n", $body); my $o = 2; my @c; for (1 .. $n) { my $l = unpack("N", substr($body, $o, 4)); $o += 4; push @c, substr($body, $o, $l); $o += $l } print "row: @c\n" } elsif ($t eq "E") { $body =~ s/\0/ /g; print "error: $body\n" } }' > /var/tmp/pgc.pl
+time perl /var/tmp/pgc.pl "select 1 + 1 as two, version()"
+time perl /var/tmp/pgc.pl "create table t (a int); insert into t select generate_series(1, 100000); select count(*), sum(a) from t"
+time perl /var/tmp/pgc.pl "select count(*) from pg_class"

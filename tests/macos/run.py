@@ -34,11 +34,16 @@ CASES = {
     # sometimes stalls (an XPC reply from launchd that does not come; agent-log): not checked
     'multi-user': ('multi-user.txt', True, ['multi-user shell, pid', 'parent 1', 'uid=0',
                                            'Connection to 1.1.1.1 port 80', 'end-of-script']),
+    # Postgres 19 downloaded (74 MB), initdb, the server, SQL over TCP on 127.0.0.1 (a clone: ~400 MB written)
+    'postgres': ('postgres.txt', True, ['Success. You can now start', 'server started',
+                                        'row: 2 PostgreSQL 19', 'row: 100000 5000050000', 'row: ']),
 }
+# cases that run on a throwaway clone (cp -c) of the image: they write a lot
+CLONE = {'postgres'}
 DMG = os.environ.get('XNU_MACOS_DMG', os.path.join(ROOT, 'work', 'macos-cli.dmg'))
 MU_IMG = os.path.join(ROOT, 'work', 'macos-mu.img')
 # cases run only when named
-OPT_IN = set()
+OPT_IN = {'postgres'}
 
 
 def prepare_multi_user():
@@ -63,13 +68,24 @@ def run(build, name):
         img = MU_IMG
     if not os.path.exists(img):
         return name, ['SKIP: no ' + img], 0, ''
+    clone = None
+    if name in CLONE:
+        clone = os.path.join(ROOT, 'work', f'macos-{name}.img')
+        if os.path.exists(clone):
+            os.remove(clone)
+        subprocess.run(['cp', '-c', img, clone], check=True)
+        img = clone
     cmd = ['node', os.path.join(ROOT, 'tools', 'xnu-node', 'run.mjs'), os.path.join(build, 'xnu.wasm'), '--boot',
            '--disk', img, '--input', os.path.join(HERE, script)] + (['--net'] if net else [])
     env = dict(os.environ, XNU_BOOTARGS=('' if mu else '-s ') + os.environ.get('XNU_BOOTARGS', ''),
                XNU_TIMEOUT=os.environ.get('XNU_TIMEOUT', '600' if mu else '300'))
     if mu:
         env['XNU_PROMPT'] = 'xnu-wasm# '
-    p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=900)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=900)
+    finally:
+        if clone:
+            os.remove(clone)
     out = (p.stdout + p.stderr).replace('\r', '')
     at, problems = 0, []
     for w in want:
