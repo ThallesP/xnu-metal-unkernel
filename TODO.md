@@ -24,12 +24,11 @@ History and how-tos: agent-log.md (read its last sections first).
 
 ## 1. Desktop on screen (critical path)
 - [x] WindowServer past user/temp dir, work intervals (privilege grant), HID shmem.
-- [ ] WindowServer: from IOMFB/IOSurface setup to first composited frame (now idles after
-      HID dispatch init; read its full `log stream` incl. Df/Db).
-- [ ] loginwindow: started per session (logind?); autologin as root or a user.
-- [ ] Full image with the Metal bundle (make-disk full now installs it when built).
-- [ ] Kernel panic under memory pressure: "pn mapped at two kernel addresses" (wasm_pmap.c
-      612, vm_compressor_put -> kernel_memory_populate). 1 GiB RAM: also try 2-4 GiB.
+- [x] WindowServer through WSInitialize: privileges, IOHIDSystem on IOResources +
+      HIDParameters + getService; it composites with CompositorMetal on XnuCpuMetal.
+- [ ] kwemu FEAT_FP16 (and whatever else the ISA coverage scan finds): fork in progress.
+- [ ] First frame on the display; loginwindow (runs) -> autologin user xnu (staged).
+- [x] Memory-pressure panic fixed; XNU_DRAM_MIB=2048; 8 GiB on branch wasm-16g-va.
 - [ ] Dock, Finder, menu bar, Terminal.app; then the frames in the page (canvas works).
 
 ## 2. Input
@@ -37,7 +36,8 @@ History and how-tos: agent-log.md (read its last sections first).
       host events from the page (web/keymap.mjs), hidd/WindowServer consume them.
 
 ## 3. Performance (make it usable)
-- [ ] Guest clock runs ~10x fast (mach_absolute_time vs wall): timebase/RTC.
+- [x] Guest clock (user CNTVCT from the host counter; user timebase via trap).
+- [ ] Reconsider the commpage timebase now that CNTVCT is right (trap cost).
 - [ ] GPU: replace in-guest lavapipe (LLVM JIT under kwemu) with host rendering: a
       recording Metal plugin -> ring in guest memory -> wgpu replay (docs/metal2webgpu.md,
       docs/metal-device.md); Node: Venus/virglrenderer on MoltenVK as an interim.
@@ -46,7 +46,7 @@ History and how-tos: agent-log.md (read its last sections first).
 - [ ] SMP: one CPU now (kwemu supports several; one Worker per CPU).
 
 ## 4. Networking in multi-user
-- [ ] DHCP/DNS: en0 configured by configd, scutil --dns, curl by name (fork in progress).
+- [x] DHCP/DNS/HTTPS by name in multi-user (tests/macos net-multi-user).
 
 ## 5. Apps ("any Mac program")
 - [ ] Terminal.app, Ghostty (Metal), Chrome (GPU process, sandbox).
@@ -55,8 +55,9 @@ History and how-tos: agent-log.md (read its last sections first).
 - [ ] JIT for guest programs (MAP_JIT / pthread_jit_write_protect_np): tests/darwin/probes/jitprobe.c.
 
 ## 6. Quiet multi-user boot
-- [ ] Crash-loopers: UserEventAgent, nehelper (EXC_GUARD), mds/distnoted brk, amfid,
-      syspolicyd (CloudKit), kmutil/warmd (fork in progress).
+- [x] UserEventAgent, nehelper, syspolicyd (CS_SIGNED), kmutil/warmd (device tree), amfid.
+- [ ] cloudd (quarantine), mds (Spotlight dir: image rebuild), cryptexd (Preboot),
+      swap file (/private/var/vm missing), launchd malloc trap under memory pressure.
 
 ## 7. Ship
 - [ ] Rebuild cli/full .dmg with all make-disk fixes; redeploy the site

@@ -954,3 +954,41 @@ Crash causes still open (cli image, multi-user):
 - Oddity: a shell `for ...; sleep 15` loop polling a log while qemu ran in the
   background stalled with the whole guest idle (3 % host CPU); qemu in the foreground
   with a `(sleep N; kill) &` guard was fine. Not chased.
+
+## Parallel session: WindowServer composites (2026-11-29, ~14:30-16:20)
+Forks (each with its own work/bi-<name> build dir, clones only, commits by
+pathspec) landed in parallel; main agent integrates and numbers XNU patches.
+- Snapshot: run.mjs --snapshot-save/--snapshot-load (resume ~1 s; tied to the
+  kernel build that made it; disk restored by cp -c). JIT bug fixed (033ad7c).
+- Metal: XnuCpuMetal (xnulinux, metal2vulkan + lavapipe) relabeled arm64e
+  (kwemu PAC = NOP), chained fixups; IOAccelerator in XNUWasmAccelerator.cpp;
+  MTLCreateSystemDefaultDevice works (tests/darwin/probes/metalprobe.m);
+  tools/xnu-gpu/stage.sh puts it on an image; make-disk installs it if built.
+- Host fast path prototype: gpu/metal2webgpu (AirWgsl AGPL: owner's call).
+- Networking multi-user: user timers never fired (CNTVCT = instruction count):
+  patch 0035 (mach_absolute_time trap) + patches/kwemu/0004 (host counter).
+- Kernel core: pmap_protect(NONE) removes mappings (alias panic); LZ4 in C
+  (patch 0034); XNU_DRAM_MIB up to 2048 (8 GiB: branch wasm-16g-va, needs a
+  full object rebuild).
+- Crash-loopers: CS_SIGNED via a signature hook (entitlement queries work),
+  device-tree /product + /chosen (libimage4), framework PlugIns/XPC services.
+- Display in the page (fb.spec), input page -> kernel -> tools/guest/xnu-inputd
+  (CGEventPost; IOHIDFamily's struct layouts are not public for macOS 26).
+- Containers: Postgres native (tests/macos postgres); QEMU TCG boots Alpine
+  (~60x slower than host); docs/hypervisor-plan.md (hv_trap -5, 3-5 weeks).
+WindowServer, in order of what stopped it (main agent):
+1. work_interval_create EPERM (_windowserver): AMFI policy mpo_priv_grant.
+2. Deadlock in WSInitialize: createSessionWithOwner -> CGSMouseStateCreate ->
+   NXClickTime -> IOHIDGetParameter on NXOpenEventStatus's handle: it opens
+   "IOService:/IOResources/IOHIDSystem" (ours was on the platform node),
+   needs IOConnectGetService (IOUserClient::getService default NULL) and reads
+   HIDParameters; else it asks the HID event system WindowServer creates
+   only afterwards (its own com.apple.iohideventsystem, still held by launchd).
+3. Now: CompositorMetal -> CA::OGL renderer on XnuCpuMetal; kwemu lacks
+   FEAT_FP16 (FMOV Hd,#imm in CA::OGL::prepare_layer_image): ISA fork.
+Tools: sysctl kern.wasm_ustack=PID (all threads' user stacks; `sample` takes
+minutes to symbolicate), work/bin/cache-sym, `log stream` works in multi-user
+(not `log show`), plist trick OS_ACTIVITY_DT_MODE + StandardErrorPath.
+Images: work/macos-full-gpu.img = full + Metal bundle + desktop dirs
+(HIDPlugins, CoreImage, ...) + desktop user xnu (autologin) + xnu-inputd;
+boot it with XNU_DRAM_MIB=2048.
