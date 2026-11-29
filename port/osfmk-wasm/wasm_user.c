@@ -82,6 +82,8 @@ KW(kw_clear_reservation) extern void kw_clear_reservation(struct kw_cpu *cpu);
 KW(kw_abi_version) extern uint32_t kw_abi_version(void);
 KW(kw_set_pac_keys) extern void kw_set_pac_keys(struct kw_cpu *cpu, const uint64_t keys[10]);
 KW(kw_set_tpidrro) extern void kw_set_tpidrro(struct kw_cpu *cpu, uint64_t v);
+KW(kw_set_counter) extern void kw_set_counter(struct kw_cpu *cpu, uint64_t v);   /* patches/kwemu/0004 */
+extern uint64_t ml_get_hwclock(void);
 KW(kw_isa_supported) extern uint64_t kw_isa_supported(void);
 KW(kw_set_isa) extern uint64_t kw_set_isa(struct kw_cpu *cpu, uint64_t isa);
 #define KW_ISA_PAUTH     (1ULL << 8)
@@ -122,6 +124,30 @@ static int wasm_user_trace_pid = -1;
 static char wasm_user_trace_name[128];
 static thread_t wasm_trace_syscall_thread;   /* traced syscall in flight (one CPU) */
 static long long wasm_trace_syscall_nr;
+static user_addr_t wasm_trace_rcv_addr;   /* wasm_user_trace=4: a traced mach_msg2's receive buffer */
+
+/* wasm_user_trace=4: the printable strings of a user buffer (XPC dictionaries keep keys and string values in plain text) */
+static void
+wasm_trace_strings(const char *what, user_addr_t addr, uint32_t size)
+{
+	static char body[2048];
+	size = size > sizeof(body) ? sizeof(body) : size;
+	if (size == 0 || copyin(addr, body, size) != 0) {
+		return;
+	}
+	kprintf("[user]   %s %u bytes; strings:", what, size);
+	for (uint32_t i = 0; i < size;) {
+		uint32_t j = i;
+		while (j < size && body[j] >= 0x20 && body[j] < 0x7f) {
+			j++;
+		}
+		if (j - i >= 4) {
+			kprintf(" \"%.*s\"", (int)(j - i), &body[i]);
+		}
+		i = j + 1;
+	}
+	kprintf("\n");
+}
 
 static bool
 wasm_user_traced(void)
@@ -347,11 +373,23 @@ xnu_wasm_user_loop(void)
 			 * thread_exception_return, not back here */
 			arm_saved_state64_t *ss = saved_state64(th->machine.upcb);
 			kprintf("[user]   -> %s 0x%llx\n", wasm_trace_syscall_nr >= 0 && (ss->cpsr & PSR64_C) ? "error" : "x0", ss->x[0]);
+			if (wasm_trace_syscall_nr == -47 && wasm_trace_rcv_addr != 0 && ss->x[0] == 0) {
+				mach_msg_header_t h;
+				if (copyin(wasm_trace_rcv_addr, &h, sizeof(h)) == 0) {
+					kprintf("[user]   received id 0x%x from port 0x%x\n", h.msgh_id, h.msgh_remote_port);
+					wasm_trace_strings("received", wasm_trace_rcv_addr, h.msgh_size);
+				}
+			}
+			wasm_trace_rcv_addr = 0;
 			wasm_trace_syscall_thread = NULL;
 		}
 
 		xnu_wasm_user_set_root((uint64_t)th->map->pmap->ttep);
 		kw_set_tpidrro(wasm_kw_cpu, th->machine.cthread_self);
+		/* MRS CNTVCT_EL0 in user mode (mach_absolute_time): the host's counter
+		 * as of this run, not kwemu's retired-instruction count (user time ran
+		 * at the CPU's speed: 2 s busy read 4.7 s, a 2 s sleep read 0) */
+		kw_set_counter(wasm_kw_cpu, ml_get_hwclock());
 		kw_clear_reservation(wasm_kw_cpu);
 		state_to_kw(th, &wasm_kw_regs);
 		wasm_kw_cpu->budget = USER_BUDGET;
@@ -386,34 +424,22 @@ xnu_wasm_user_loop(void)
 				kprintf("[user]   mach_msg2 send to 0x%x (receiver pid %d %s, its name 0x%x) id 0x%x options 0x%llx\n",
 				    (unsigned)wasm_kw_regs.x[3], rpid, who, rname, (unsigned)(wasm_kw_regs.x[4] >> 32), wasm_kw_regs.x[1]);
 				if (wasm_user_trace >= 4) {
-					/* =4: the printable strings in the message (XPC dictionaries carry keys and string values in plain text) */
-					static char body[2048];
+					/* =4: the strings in the message sent, and (on the way back) in the one received */
 					uint32_t size = (uint32_t)(wasm_kw_regs.x[2] >> 32);
-					user_addr_t data = (user_addr_t)wasm_kw_regs.x[0];
+					user_addr_t data = (user_addr_t)wasm_kw_regs.x[0], rcv = data;
 					if (wasm_kw_regs.x[1] & MACH64_MSG_VECTOR) {
 						mach_msg_vector_t v;   /* x0 points at a vector: the message is at msgv_data */
 						if (copyin(data, &v, sizeof(v)) != 0) {
 							size = 0;
+							rcv = 0;
 						} else {
 							data = (user_addr_t)v.msgv_data;   /* x2's size field is the vector count here */
 							size = v.msgv_send_size;
+							rcv = v.msgv_rcv_addr ? (user_addr_t)v.msgv_rcv_addr : data;
 						}
 					}
-					size = size > sizeof(body) ? sizeof(body) : size;
-					if (size > 0 && copyin(data, body, size) == 0) {
-						kprintf("[user]   %u bytes; strings:", size);
-						for (uint32_t i = 0; i < size;) {
-							uint32_t j = i;
-							while (j < size && body[j] >= 0x20 && body[j] < 0x7f) {
-								j++;
-							}
-							if (j - i >= 4) {
-								kprintf(" \"%.*s\"", (int)(j - i), &body[i]);
-							}
-							i = j + 1;
-						}
-						kprintf("\n");
-					}
+					wasm_trace_strings("sent", data, size);
+					wasm_trace_rcv_addr = (wasm_kw_regs.x[1] & MACH_RCV_MSG) ? rcv : 0;
 				}
 			}
 			if (wasm_user_trace >= 3) {   /* =3: also lr, fp, sp (user backtraces) */

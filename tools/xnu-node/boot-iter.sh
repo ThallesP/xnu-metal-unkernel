@@ -50,7 +50,7 @@ KWEMU_O=${KWEMU_O:-$W/unkernel/zig-out/lib/kwemu-jit.o}
 EMU=$(python3 "$ROOT/tools/xnu-link/export_addr.py" "$OUT/xnu-noasync.wasm" xnu_wasm_emu_area)
 zig wasm-ld -mwasm64 --no-entry --import-memory --global-base="$EMU" -z stack-size=262144 --stack-first --export-table \
   $(for f in kw_cpu_init kw_run kw_set_pgd kw_flush_tlb_all kw_flush_tlb_range kw_clear_reservation \
-      kw_abi_version kw_set_pac_keys kw_set_tpidrro kw_set_isa kw_isa_supported kw_host_reset; do echo "--export=$f"; done) \
+      kw_abi_version kw_set_pac_keys kw_set_tpidrro kw_set_counter kw_set_isa kw_isa_supported kw_host_reset; do echo "--export=$f"; done) \
   "$KWEMU_O" -o "$OUT/kwemu64.wasm"
 case "$KWEMU_O" in
   *-jit.o) cp "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" ;;

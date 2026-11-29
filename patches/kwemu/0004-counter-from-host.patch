@@ -1,0 +1,59 @@
+kwemu: CNTVCT_EL0 can read a host-set counter (kw_set_counter)
+
+The kernel sets the host clock before each kw_run, so user-space
+mach_absolute_time tracks wall time instead of retired instructions.
+
+--- a/src/a64/state.zig
++++ b/src/a64/state.zig
+@@ -66,4 +66,7 @@
+     pac_keys: [5][2]u64 = @splat(.{ 0, 0 }),
+     /// TPIDRRO_EL0 (Darwin user space thread pointer); kw_set_tpidrro.
+     tpidrro: u64 = 0,
++    /// CNTVCT_EL0 as the host's clock (kw_set_counter, before each run);
++    /// 0: the instructions retired (the default).
++    counter: u64 = 0,
+ };
+--- a/src/a64/branch.zig
++++ b/src/a64/branch.zig
+@@ -149,8 +149,11 @@
+ /// Complete an MRS CNTVCT_EL0 (Hart.trap == .counter, Hart.trap_val = Rt):
+ /// `now` is the number of instructions this CPU retired before it
+ /// (kw_cpu.icount plus the current run's). The caller counts it as retired.
++/// With a counter set by the host (kw_set_counter) it reads that instead:
++/// wall-clock time for mach_absolute_time, resynced every run.
+ pub fn finishCounter(s: c.St, now: u64) void {
+-    c.setX(s, @intCast(s.h.trap_val), now);
++    const host = s.priv().counter;
++    c.setX(s, @intCast(s.h.trap_val), if (host != 0) host else now);
+     s.r.pc +%= 4;
+ }
+ 
+--- a/src/a64/run.zig
++++ b/src/a64/run.zig
+@@ -138,6 +138,7 @@
+     @export(&kw_host_reset, .{ .name = "kw_host_reset" });
+     @export(&kw_set_pac_keys, .{ .name = "kw_set_pac_keys" });
+     @export(&kw_set_tpidrro, .{ .name = "kw_set_tpidrro" });
++    @export(&kw_set_counter, .{ .name = "kw_set_counter" });
+     // Not part of the ABI: the reference loop for differential tests (the
+     // harness's --lockstep and --ref), where the last interrupt or budget
+     // stop was seen (the kernel's profiler), and the counters of a -Dkwemu-stats
+@@ -207,3 +208,6 @@
+ fn kw_set_tpidrro(cpu: *Cpu, v: u64) callconv(.c) void {
+     cpu.priv.a64.tpidrro = v;
+ }
++fn kw_set_counter(cpu: *Cpu, v: u64) callconv(.c) void {
++    cpu.priv.a64.counter = v;
++}
+--- a/include/kw_emu.h
++++ b/include/kw_emu.h
+@@ -193,6 +193,9 @@
+ /* FEAT_PAuth keys IA, IB, DA, DB, GA as (lo, hi) pairs; TPIDRRO_EL0. */
+ void kw_set_pac_keys(struct kw_cpu *cpu, const uint64_t keys[10]);
+ void kw_set_tpidrro(struct kw_cpu *cpu, uint64_t v);
++/* What MRS CNTVCT_EL0 returns until the next call (the host's counter, set
++ * before each kw_run); 0: instructions retired. */
++void kw_set_counter(struct kw_cpu *cpu, uint64_t v);
+ 
+ /*
+  * Optional ISA features beyond ARMv8.0-A with FP and AdvSIMD, one bit each

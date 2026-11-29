@@ -801,12 +801,13 @@ void
 pmap_protect_options(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, vm_prot_t prot,
     __unused unsigned int options, __unused void *arg)
 {
-	if (pmap == kernel_pmap) {
-		return;   /* no kernel protection without an MMU */
-	}
 	if ((prot & (VM_PROT_READ | VM_PROT_EXECUTE)) == 0) {
+		/* as arm's pmap: no access = removal, the kernel's mappings too */
 		pmap_remove(pmap, s, e);
 		return;
+	}
+	if (pmap == kernel_pmap) {
+		return;   /* no kernel protection without an MMU */
 	}
 	PMAP_LOCK();
 	for (vm_map_offset_t va = trunc_page(s); va < e; va += 4096) {
@@ -1115,9 +1116,35 @@ pmap_sync_page_attributes_phys(__unused ppnum_t pn)
 {
 }
 
+/*
+ * A page going back to the free list (vm_page_free_prepare_object): arm's
+ * pmap panics if it is still mapped. Here a kernel mapping left behind would
+ * make the page's next kernel_enter() at another address a "two kernel
+ * addresses" panic: drop it (once logged, with a backtrace, to find the path).
+ */
+__attribute__((import_module("xnu_host"), import_name("backtrace")))
+extern void xnu_host_backtrace(void);
 void
-pmap_recycle_page(__unused ppnum_t pn)
+pmap_recycle_page(ppnum_t pn)
 {
+	struct wasm_pgmeta *m = pgmeta(pn);
+	if (m == NULL || m->kva == 0) {
+		return;
+	}
+	static int reported;
+	if (reported++ < 3) {
+		xnu_wasm_log("xnu-wasm: pmap: pn 0x%x freed while mapped at kernel 0x%lx\n", pn, m->kva);
+		xnu_host_backtrace();
+	}
+	PMAP_LOCK();
+	vm_offset_t va = m->kva;
+	if (wasm_kmap[(va - wasm_kva_base) >> PAGE_SHIFT] == pn) {
+		kernel_unmap_page(va);
+	} else {
+		m->home = 0;
+		m->kva = 0;
+	}
+	PMAP_UNLOCK();
 }
 
 bool

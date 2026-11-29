@@ -42,3 +42,4 @@ osfmk/ipc/ipc_entry.c
 osfmk/ipc/ipc_space.c
 osfmk/kern/kalloc.c
 osfmk/vm/vm_compressor_algorithms.c
+osfmk/vm/lz4.c
