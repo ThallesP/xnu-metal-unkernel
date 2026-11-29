@@ -388,6 +388,28 @@ What arbitrary macOS user space needs, roughly in dependency order:
   Guest side: an ABI-compatible Metal device (xnulinux's XnuCpuMetalDevice /
   Darling's Indium as models) that encodes commands into shared memory
   instead of executing them; a kext rings the host.
+  PRIOR ART (found 2026-11-28, evaluate before building our own):
+  BrowserPorts/WebMetal (AGPL-3.0, read-only mirror of browserports.dev):
+  Metal on WebGPU with exactly this design: a guest Metal driver plugin
+  (presents itself as AGXMetalA10.bundle, A10X capabilities) encodes calls
+  into a wire protocol (control/stream/event channels); a Rust host executor
+  validates against Metal's rules and replays on one WebGPU device (browser
+  Worker via wasm32, or Dawn/wgpu-native). Shaders: BrowserPorts/AirWgsl
+  (AGPL-3.0, Rust, no deps, wasm32-ready): its own bitcode reader, AIR
+  metadata decoder, passes, interpreter, WGSL writer (no SPIR-V, no naga);
+  refuses anything it cannot translate exactly. Building it needs an
+  intrinsic table extracted from Apple's Metal compiler (a Mac), plus
+  optional Metal reference outputs. Both serve unixnu-gex (BrowserPorts,
+  AGPL-3.0): a Darwin personality on Puter's gex, which translates arm64 to
+  wasm and reimplements the kernel in Rust (not real XNU); iPadOS 17.7.11
+  userland, boots launchd's early tasks, the browser host runs static
+  programs only. Plan on the Mac: make AirWgsl's intrinsic table, run it over
+  metal2vulkan's fixtures next to the naga path, then decide (license is the
+  owner's call: AGPL host side).
+  naga trunk (wgpu bfa9aff1) vs 30.0.2 on the same SPIR-V: the 233
+  expression failures are gone, and 260 now fail on push constants
+  ("immediate data" types) instead; still 0/787 end to end. Tint's SPIR-V
+  reader already handles PointSize (drops stores of 1.0) and gl_PerVertex.
   Name: metal2webgpu (guest Metal front + AIR->WGSL + wgpu replay), worth a
   standalone repo: testable on the Mac against real Metal (same program,
   compare rendered pixels). CPU rendering without a GPU: keep the same bridge
