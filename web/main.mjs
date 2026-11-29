@@ -5,7 +5,8 @@
 // ?guest=NAME (boot guests/NAME without picking a file), ?disk=opfs (boot the
 // image already in OPFS), ?net=1 (a network through the dev server's Wisp
 // proxy; ?wisp=wss://... names another), and any XNU_* knob (XNU_TIMEOUT, XNU_BOOTARGS, ...).
-// window.xnu: { state, output, result, stats, error, type(text) } for tests
+// The guest's display (worker 'fb' frames, RGBA) is drawn on #screen.
+// window.xnu: { state, output, result, stats, error, type(text), frames, screenStats() } for tests
 // (tests/browser). Keyboard: click the console and type (a SharedArrayBuffer
 // ring to the Worker; needs cross-origin isolation, web/serve.mjs).
 const q = new URLSearchParams(location.search);
@@ -28,7 +29,24 @@ function prepNext() {
 }
 const con = document.getElementById('console');
 const status = document.getElementById('status');
-const xnu = window.xnu = { state: 'idle', output: '', result: null, stats: null, error: null };
+const xnu = window.xnu = { state: 'idle', output: '', result: null, stats: null, error: null, frames: 0 };
+const screen = document.getElementById('screen');
+const screenCtx = screen.getContext('2d', { alpha: false });
+function drawFrame(m) {
+  if (screen.width !== m.width || screen.height !== m.height) { screen.width = m.width; screen.height = m.height; }
+  screenCtx.putImageData(new ImageData(new Uint8ClampedArray(m.rgba), m.width, m.height), 0, 0);
+  screen.hidden = false;
+  xnu.frames++;
+}
+// tests: how much of the screen is not black, and how many distinct colours (sampled)
+xnu.screenStats = () => {
+  if (!screen.width) return { width: 0, height: 0, lit: 0, colors: 0 };
+  const d = screenCtx.getImageData(0, 0, screen.width, screen.height).data;
+  let lit = 0, n = 0;
+  const colors = new Set();
+  for (let i = 0; i < d.length; i += 4 * 97) { n++; if (d[i] | d[i + 1] | d[i + 2]) lit++; colors.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]); }
+  return { width: screen.width, height: screen.height, lit: lit / n, colors: colors.size };
+};
 let worker = null;
 
 // keyboard ring: Int32 [0] write index, [1] read index, then the bytes
@@ -73,7 +91,7 @@ con.addEventListener('paste', (e) => { xnu.type(e.clipboardData.getData('text'))
 function boot(msg) {
   worker?.terminate();
   prepPending = false;
-  con.textContent = ''; term?.reset(); xnu.output = ''; xnu.state = 'running'; xnu.result = xnu.stats = xnu.error = null;
+  con.textContent = ''; term?.reset(); xnu.output = ''; xnu.state = 'running'; xnu.result = xnu.stats = xnu.error = null; xnu.frames = 0;
   worker = new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
   worker.onmessage = ({ data: m }) => {
     if (m.type === 'out') {
@@ -90,6 +108,8 @@ function boot(msg) {
       const stick = con.scrollTop + con.clientHeight >= con.scrollHeight - 4;
       con.append(m.text);
       if (stick) con.scrollTop = con.scrollHeight;
+    } else if (m.type === 'fb') {
+      drawFrame(m);
     } else if (m.type === 'mode') {   // the worker's choice (web/worker.mjs)
       prepPending = m.prep;
       xnu.mode = m.mode;

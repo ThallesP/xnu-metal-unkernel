@@ -20,6 +20,9 @@
   #drop { border: 1px dashed var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   #drop.over { border-color: var(--accent); }
   #status { color: var(--muted); font-variant-numeric: tabular-nums; }
+  #screen { display: block; width: 100%; height: auto; border-radius: 8px; background: #000; margin-bottom: 16px; image-rendering: auto; outline: none; }
+  #screen:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+  #screen[hidden] { display: none; }
   #term { height: 70vh; border-radius: 8px; overflow: hidden; background: #000; padding: 6px; }
   #term[hidden], pre#console[hidden] { display: none; }
   .foot { margin-top: 16px; font-size: 13px; }
@@ -37,6 +40,7 @@
     <button id="clear" type="button" title="Delete the disk image this site keeps in your browser storage">Clear stored disk</button>
     <span id="status">Pick or drop a static Mach-O program or an HFS+ disk image.</span>
   </div>
+  <canvas id="screen" hidden tabindex="0" aria-label="The guest's display"></canvas>
   <div id="term" hidden></div>
   <pre id="console" aria-live="polite"></pre>
   <p class="foot">Open source: XNU, HFS+ and libpthread (APSL-2.0), libdispatch's firehose buffer (Apache-2.0), the kwemu CPU emulator (GPL-2.0-or-later, its own module), unkernel's network stack and xterm.js (MIT). <a href="THIRD_PARTY_NOTICES.md">Licenses and sources</a>. No Apple software is served: the disk image is made from your own Mac.</p>

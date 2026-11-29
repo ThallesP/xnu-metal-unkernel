@@ -9,6 +9,7 @@
 //                 input?: SharedArrayBuffer (keyboard ring, web/main.mjs),
 //                 wisp?: URL (a network: unkernel's NetStack over a Wisp proxy) }
 // Messages out: { type: 'out', text } (console), { type: 'status', text },
+//               { type: 'fb', width, height, rgba: ArrayBuffer } (the display),
 //               { type: 'done', result, stats } or { type: 'error', message }
 import { createKernel, hfsVolume } from '../host/kernel.mjs';
 import { udifExpand } from '../host/udif.mjs';
@@ -75,6 +76,34 @@ async function opfsDisk(file, name, ro) {
   return dev;
 }
 
+// The display (XNUWasmDisplay.cpp's scanout, BGRA with stride): frames go to
+// the page as RGBA (transferred, not copied again), at most ~30 a second. A
+// frame that comes too soon is kept and sent with the next one or when the
+// kernel goes idle (fbFlush), so the last frame always arrives.
+const FB_MS = 33;
+let fbLast = 0, fbPending = null, fbMemory = null;   // fbMemory: the kernel's WebAssembly.Memory
+// at = the scanout's offset in linear memory (a view would detach when memory grows)
+function fbSend(at, w, h, stride) {
+  const out = new Uint32Array(w * h);
+  const src = new Uint32Array(fbMemory.buffer, at, (stride >> 2) * h);
+  const sw = stride >> 2;
+  for (let y = 0; y < h; y++) {
+    const so = y * sw, d = y * w;
+    for (let x = 0; x < w; x++) {
+      const v = src[so + x];   // B G R A in memory -> R G B A, opaque (the scanout's X8 is not alpha)
+      out[d + x] = 0xff000000 | ((v & 0xff) << 16) | (v & 0xff00) | ((v >>> 16) & 0xff);
+    }
+  }
+  fbLast = performance.now(); fbPending = null;
+  self.postMessage({ type: 'fb', width: w, height: h, rgba: out.buffer }, [out.buffer]);
+}
+function fbPresent(px, w, h, stride) {
+  if (!fbMemory) return;
+  if (performance.now() - fbLast >= FB_MS) fbSend(px.byteOffset, w, h, stride);
+  else fbPending = [px.byteOffset, w, h, stride];
+}
+const fbFlush = () => { if (fbPending) fbSend(...fbPending); };
+
 // Keyboard ring (web/main.mjs): Int32 [0] write index, [1] read index, bytes
 // from offset 8; the page writes, the kernel (blocked here) polls.
 function ringInput(sab) {
@@ -82,7 +111,7 @@ function ringInput(sab) {
   const idx = new Int32Array(sab, 0, 2), bytes = new Uint8Array(sab, 8), cap = bytes.length;
   return () => {
     const r = Atomics.load(idx, 1);
-    if (r === Atomics.load(idx, 0)) { flush(); return -1; }   // waiting for input: show what is pending (a prompt has no newline)
+    if (r === Atomics.load(idx, 0)) { flush(); fbFlush(); return -1; }   // waiting for input: show what is pending (a prompt has no newline, a frame came too soon)
     const c = bytes[r % cap];
     Atomics.store(idx, 1, r + 1);
     return c;
@@ -121,13 +150,15 @@ self.onmessage = async ({ data: m }) => {
       disk: raw ? hfsVolume(raw, m.diskFile?.name || m.diskName || 'disk.img', print) : null,
       env: m.env, print, input: ringInput(m.input), net,
       // idle: wait for a key (main.mjs notifies on index 0) or the timer
-      sleep: m.input ? ((idx) => (ms) => Atomics.wait(idx, 0, Atomics.load(idx, 0), ms))(new Int32Array(m.input, 0, 2)) : null,
+      sleep: m.input ? ((idx) => (ms) => { fbFlush(); Atomics.wait(idx, 0, Atomics.load(idx, 0), ms); })(new Int32Array(m.input, 0, 2)) : null,
+      fb: fbPresent,
     });
+    fbMemory = k.memory;
     const tInst = performance.now();
     post({ type: 'status', text: 'booting' });
     k.selfTest();
     const result = await k.boot();
-    flush();
+    flush(); fbFlush();
     const tEnd = performance.now();
     post({
       type: 'done', result,
