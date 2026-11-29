@@ -1,0 +1,25 @@
+mount -uw /
+mkdir -p /var/run /tmp
+ls -la / | head -5
+ps aux | head -5
+uptime
+id
+whoami
+sysctl hw.ncpu hw.memsize hw.model machdep.cpu.brand_string
+echo hello | sed s/hello/sed-works/
+printf 'b\na\nc\n' | sort | tr '\n' ' '; echo
+echo "3 4" | awk '{print "awk:", $1*$2}'
+find /usr/bin -name "z*" | head -3
+seq 1 5 | paste -sd+ - | bc
+cd /tmp && echo data > a.txt && tar czf a.tgz a.txt && tar tzf a.tgz && gzip -l a.tgz | tail -1
+echo hi | openssl dgst -sha256
+echo hi | shasum -a 256
+sqlite3 :memory: "create table t(x); insert into t values(1),(2),(3); select sum(x) from t;"
+perl -e 'print "perl ", $], "\n"'
+python3 --version
+echo 'puts 6*7' | ruby 2>&1 | head -2
+vm_stat | head -3
+df -h /
+plutil -p /System/Library/CoreServices/SystemVersion.plist | head -3
+defaults read /System/Library/CoreServices/SystemVersion ProductVersion
+zsh -c 'echo zsh $ZSH_VERSION'

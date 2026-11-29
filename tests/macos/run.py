@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""macOS user-space regression: boot this Mac's macOS (a make-disk.sh image,
+expanded and made root:wheel, see agent-log) single-user under xnu-wasm,
+type a script into Apple's bash, check the transcript.
+
+    python3 tests/macos/run.py [BUILD_DIR] [case ...]
+
+BUILD_DIR: boot-iter.sh's output (default work/bi). The disk image:
+XNU_MACOS_IMG (default work/macos-cli.img; every case is skipped without it).
+Cases needing the network (--net) reach the internet through this machine.
+"""
+import os, subprocess, sys, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.abspath(__file__))
+IMG = os.environ.get('XNU_MACOS_IMG', os.path.join(ROOT, 'work', 'macos-cli.img'))
+
+# case -> (script, needs the network, expected substrings, in order)
+CASES = {
+    'shell-basics': ('shell-basics.txt', False, ['hello from bash 3.2.57', 'Darwin localhost 25.0.0', 'ProductName:\t\tmacOS', '\n42']),
+    'tools': ('tools.txt', False, ['USER   PID', 'uid=0 gid=0(wheel)', 'sed-works', 'a b c', 'awk: 12', '\n15',
+                                   '98ea6e4f216f2fb4b69fff9b3a44842c38686ca685f3f55dc48c5d3fb1107be4',
+                                   '\n6', 'perl 5.0', 'Mach Virtual Memory Statistics', '/dev/wd0', 'zsh 5.9']),
+    'net-basics': ('net-basics.txt', True, ['inet 10.0.2.15', '64 bytes from 10.0.2.2', 'HTTP 301 from 1.1.1.1']),
+    'net-download': ('net-download.txt', True, ['jq', '{"kernel":"xnu-wasm","answer":42}']),
+}
+
+
+def run(build, name):
+    script, net, want = CASES[name]
+    t = time.time()
+    cmd = ['node', os.path.join(ROOT, 'tools', 'xnu-node', 'run.mjs'), os.path.join(build, 'xnu.wasm'), '--boot',
+           '--disk', IMG, '--input', os.path.join(HERE, script)] + (['--net'] if net else [])
+    env = dict(os.environ, XNU_BOOTARGS='-s ' + os.environ.get('XNU_BOOTARGS', ''), XNU_TIMEOUT=os.environ.get('XNU_TIMEOUT', '300'))
+    p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=900)
+    out = (p.stdout + p.stderr).replace('\r', '')
+    at, problems = 0, []
+    for w in want:
+        i = out.find(w, at)
+        if i < 0:
+            problems.append(f'missing {w!r}')
+            break
+        at = i + len(w)
+    if '--input done' not in out:
+        problems.append('the script did not finish')
+    for bad in ('panic(', 'illegal instruction'):
+        if bad in out:
+            problems.append(next(l for l in out.splitlines() if bad in l)[:200])
+    return name, problems, time.time() - t, out
+
+
+def main():
+    args = sys.argv[1:]
+    build = args.pop(0) if args and os.path.isdir(args[0]) else os.path.join(ROOT, 'work', 'bi')
+    names = args or list(CASES)
+    if not os.path.exists(IMG):
+        print(f'SKIP all: no {IMG} (scripts/make-disk.sh, agent-log)')
+        return
+    logdir = os.path.join(build, 'macos-logs')
+    os.makedirs(logdir, exist_ok=True)
+    fails = 0
+    for name in names:   # one at a time: each boots the same disk image read-write
+        name, problems, dt, out = run(build, name)
+        open(os.path.join(logdir, name + '.log'), 'w').write(out)
+        fails += bool(problems)
+        print(f"{'FAIL' if problems else 'PASS'} {name} ({dt:.0f}s)" + ''.join(f'\n    {p}' for p in problems))
+    print(f'{len(names) - fails}/{len(names)} passed; logs in {logdir}')
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == '__main__':
+    main()
