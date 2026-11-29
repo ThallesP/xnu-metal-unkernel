@@ -206,7 +206,7 @@ wasm_priv_grant(kauth_cred_t cred __unused, int priv)
  * client entitlements ... Code=85", then an uncaught CKException). The DER
  * entitlements csops returns are the binary's own, from its signature.
  */
-static int
+static int __unused
 wasm_vnode_check_signature(struct vnode *vp __unused, struct label *label __unused, cpu_type_t cpu_type __unused,
     struct cs_blob *cs_blob __unused, unsigned int *cs_flags, unsigned int *signer_type __unused, int flags __unused,
     unsigned int platform __unused, char **fatal_failure_desc __unused, size_t *fatal_failure_desc_len __unused)
@@ -218,7 +218,13 @@ wasm_vnode_check_signature(struct vnode *vp __unused, struct label *label __unus
 static struct mac_policy_ops wasm_amfi_ops = {
 	.mpo_policy_syscall = wasm_amfi_syscall,
 	.mpo_priv_grant = wasm_priv_grant,
-	.mpo_vnode_check_signature = wasm_vnode_check_signature,
+	/*
+	 * Disabled: with every process CS_SIGNED, launchd's heap was corrupted
+	 * ~150-180 s into a multi-user boot (libmalloc free-list check, initproc
+	 * exit panic); bisected to this hook. Kept for the fix that brings back
+	 * csops entitlements without it.
+	 */
+	/* .mpo_vnode_check_signature = wasm_vnode_check_signature, */
 };
 static struct mac_policy_conf wasm_amfi_conf = {
 	.mpc_name = "AMFI",
