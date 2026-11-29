@@ -52,6 +52,7 @@ xnu.screenStats = () => {
   return { width: screen.width, height: screen.height, lit: lit / n, colors: colors.size };
 };
 let worker = null;
+let gpuScreen = null;   // ?gpu=1: #gpuscreen (boot())
 
 // keyboard ring: Int32 [0] write index, [1] read index, then the bytes
 const RING = 1 << 16;
@@ -159,6 +160,15 @@ function boot(msg) {
   prepPending = false;
   con.textContent = ''; term?.reset(); xnu.output = ''; xnu.state = 'running'; xnu.result = xnu.stats = xnu.error = null; xnu.frames = 0;
   worker = new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
+  // ?gpu=1: a canvas the Worker's WebGPU presents the guest's GPU-rendered frames on (one per Worker: a transfer is final)
+  gpuScreen?.remove(); gpuScreen = null; xnu.gpuFrames = 0;
+  let gpuCanvas = null;
+  if (q.get('gpu') === '1' && HTMLCanvasElement.prototype.transferControlToOffscreen) {
+    gpuScreen = document.createElement('canvas'); gpuScreen.id = 'gpuscreen'; gpuScreen.hidden = true;
+    gpuScreen.width = 1024; gpuScreen.height = 768;
+    screen.after(gpuScreen);
+    gpuCanvas = gpuScreen.transferControlToOffscreen();
+  }
   worker.onmessage = ({ data: m }) => {
     if (m.type === 'out') {
       xnu.output += m.text;
@@ -179,6 +189,10 @@ function boot(msg) {
     } else if (m.type === 'mode') {   // the worker's choice (web/worker.mjs)
       prepPending = m.prep;
       xnu.mode = m.mode;
+    } else if (m.type === 'gpuFrame') {   // a frame on #gpuscreen (the Worker's WebGPU canvas)
+      if (gpuScreen) { gpuScreen.hidden = false; screen.hidden = false; }
+      if (!screen.width || screen.width !== m.width) { screen.width = m.width; screen.height = m.height; }   // #screen sizes the display
+      xnu.gpuFrames++;
     } else if (m.type === 'gpuStats') {
       for (const f of gpuWaiters.splice(0)) f(m.stats);
     } else if (m.type === 'status') {
@@ -198,8 +212,8 @@ function boot(msg) {
     type: 'boot',
     kernelUrl: new URL(q.get('kernel') || 'build/xnu.wasm', location.href).href,
     kwemuUrl: new URL(q.get('kwemu') || 'build/kwemu.wasm', location.href).href,
-    env, mode, input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm' } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
-  });
+    env, mode, input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
+  }, gpuCanvas ? [gpuCanvas] : []);
 }
 
 async function bootFile(file) {

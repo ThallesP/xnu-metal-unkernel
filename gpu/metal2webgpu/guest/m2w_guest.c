@@ -384,6 +384,13 @@ EXPORT bool xm2v_texture_replace_region(const Tex *t, uint64_t x, uint64_t y, ui
     uint64_t lvl, uint64_t slice, const void *bytes, uint64_t bpr, uint64_t bpi) {
 	if (!t) return false;
 	uint64_t n = region_bytes(bpr, bpi, h, d);
+	/* memory the host can read in place (an IOSurface: wired, contiguous): no staging copy */
+	uint64_t direct = n >= 65536 ? translate(bytes, n) : 0;
+	if (direct) {
+		Vec v = {0}; CMD(&v, M2W_TEXTURE_WRITE, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, direct);
+		bool ok = roundtrip(&v); free(v.p);
+		return ok;
+	}
 	uint8_t *st = arena_alloc(n, 256); if (!st) return false;
 	copy_region(st, bytes, bpr, bpi, w, h, d ? d : 1, texel_bytes(t->d.pixel_format));
 	Vec v = {0}; CMD(&v, M2W_TEXTURE_WRITE, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, h_of(st));
@@ -394,6 +401,14 @@ EXPORT bool xm2v_texture_get_bytes(const Tex *t, void *out, uint64_t bpr, uint64
     uint64_t w, uint64_t h, uint64_t d, uint64_t lvl, uint64_t slice) {
 	if (!t) return false;
 	uint64_t n = region_bytes(bpr, bpi, h, d);
+	/* straight into memory the host can write in place (an IOSurface XnuCpuMetal syncs after each command
+	 * buffer): no staging copy, and the host knows the texture's mirror (the display presents it from the GPU) */
+	uint64_t direct = n >= 65536 ? translate(out, n) : 0;
+	if (direct) {
+		Vec v = {0}; CMD(&v, M2W_TEXTURE_READ, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, direct);
+		bool ok = roundtrip(&v); free(v.p);
+		return ok;
+	}
 	uint8_t *st = arena_alloc(n, 256); if (!st) return false;
 	Vec v = {0}; CMD(&v, M2W_TEXTURE_READ, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, h_of(st));
 	bool ok = roundtrip(&v); free(v.p);

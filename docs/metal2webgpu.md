@@ -44,6 +44,28 @@ on average on the host (decode, encode, submit; including the pipeline
 compile and three 1-pixel readbacks, 0.27 ms of it waiting on the GPU);
 `window.xnu.gpuStats()` gives the counters.
 
+### The display from the GPU (scanout)
+
+What WindowServer does for each frame (tests/darwin/probes/metalscanout.m):
+Metal renders into an IOSurface-backed texture (two surfaces, alternating),
+then an IOMobileFramebuffer swap puts the surface on the display. XnuCpuMetal
+keeps an IOSurface texture as a GPU texture and copies it back into the
+surface after each command buffer (a whole-texture getBytes); the host backend
+now reads and writes such host-contiguous memory in place (no arena staging),
+so the host learns which surface mirrors which texture. On a swap the display
+(XNUWasmDisplay.cpp) asks the host first (`xnu_host.fb_present_surface`):
+host/gpu.mjs finds the texture and shows it itself, copying it into the page's
+WebGPU canvas (an OffscreenCanvas in the Worker, `#gpuscreen` over `#screen`)
+or reading it back for Node's `XNU_FB=*.png`; the kernel's scanout copy and
+fb_present are skipped. From then on that texture's copy back into guest
+memory is skipped too (`XNU_GPU_SCANOUT_READBACK=1` keeps it, for guests that
+read their surfaces with the CPU; CPU-drawn surfaces still take the copy path).
+
+metalscanout, 30 frames 1024x768: render + wait 2.80 -> 0.74-0.81 ms, swap
+0.38 -> 0.06-0.10 ms per frame (Node and Chrome alike); 28 of 30 3-MB
+readbacks gone. Tests: tests/gpu/scanout.test.mjs (Node, PNG pixels) and
+tests/browser/gpu.spec.mjs (the canvas's pixels from a screenshot).
+
 Pieces:
 - `gpu/metal2webgpu/guest/m2w_proto.h`: the wire protocol (commands as u64
   fields; object ids; host addresses; header with submit/done sequence numbers).

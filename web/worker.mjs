@@ -10,9 +10,11 @@
 //                 input?: SharedArrayBuffer (keyboard ring, web/main.mjs),
 //                 events?: SharedArrayBuffer (GUI input records, web/main.mjs),
 //                 wisp?: URL (a network: unkernel's NetStack over a Wisp proxy),
-//                 gpu?: { airwgslUrl } (the host GPU for the guest's Metal: host/gpu.mjs on navigator.gpu) }
+//                 gpu?: { airwgslUrl, canvas?: OffscreenCanvas } (the host GPU for the guest's Metal: host/gpu.mjs on
+//                   navigator.gpu; frames it renders for the display are presented on canvas) }
 // Messages out: { type: 'out', text } (console), { type: 'status', text },
 //               { type: 'fb', width, height, rgba: ArrayBuffer } (the display),
+//               { type: 'gpuFrame', width, height, n } (the display shows a GPU frame on the gpu canvas),
 //               { type: 'done', result, stats } or { type: 'error', message },
 //               { type: 'gpuStats', stats } (the answer to a { type: 'gpuStats' } message; the boot loop yields every ~8 ms)
 import { createKernel, hfsVolume } from '../host/kernel.mjs';
@@ -207,7 +209,11 @@ self.onmessage = async ({ data: m }) => {
     if (m.gpu && self.navigator?.gpu) {
       const { createGpu } = await import('../host/gpu.mjs');
       const aw = await fetchBytes(m.gpu.airwgslUrl).catch(() => null);
-      gpu = await createGpu({ gpu: navigator.gpu, memory: () => gpuMem.buffer, airwgsl: aw, log: (t) => print(t + '\n'), env: m.env });
+      let shown = 0, shownAt = 0;
+      gpu = await createGpu({ gpu: navigator.gpu, memory: () => gpuMem.buffer, airwgsl: aw, log: (t) => print(t + '\n'), env: m.env,
+        canvas: m.gpu.canvas ?? null,
+        // the page counts frames (a message at most every 100 ms: the canvas itself needs none)
+        onPresent: (w, h) => { shown++; const t = performance.now(); if (shown === 1 || t - shownAt > 100) { shownAt = t; post({ type: 'gpuFrame', width: w, height: h, n: shown }); } } });
       gpuStats = gpu.stats;
       post({ type: 'status', text: `host GPU: WebGPU${aw ? '' : ' (no shader translator)'}` });
     }

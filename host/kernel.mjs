@@ -153,6 +153,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     utc_ns() { return env.XNU_UTC_NS ? BigInt(env.XNU_UTC_NS) : BigInt(Date.now()) * 1000000n; },
     // the display (port/iokit-wasm/XNUWasmDisplay.cpp): a new frame in the scanout
     fb_present(p, w, h, stride) { if (fb) fb(view(p, h * stride), w, h, stride); },
+    // a swap's surface (host address, size, bytes per row, pixel format): 1 when the host GPU shows it from its own
+    // texture (the guest's Metal rendered it: host/gpu.mjs present), 0 for the scanout copy and fb_present above
+    fb_present_surface(p, w, h, bpr, fmt) { return gpu?.present?.(Number(p), w, h, bpr, fmt) ? 1 : 0; },
     // GUI input (port/iokit-wasm/XNUWasmHID.cpp XNUWasmInput): up to max 16-byte
     // event records into guest memory at p; events(u8, max) -> count (web/main.mjs's format)
     input_events(p, max) { return events ? events(view(p, Number(max) * 16), Number(max)) : 0; },

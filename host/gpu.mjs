@@ -8,6 +8,12 @@
 //   const g = await createGpu({ gpu, memory: () => mem.buffer, airwgsl: wasmBytes, log });
 //   createKernel({ ..., gpu: g })     // XNUWasmGPU's doorbell calls g.submit(haddr, len, arena, seq)
 //
+// The display: a swap of an IOSurface the guest's Metal rendered (a texture backed by that memory) is shown from
+// the texture itself (g.present, host/kernel.mjs fb_present_surface): on `canvas` (an OffscreenCanvas, WebGPU
+// context) and/or to `onPixels(bgra, w, h)` (read back, at most every `pixelsMs`; Node's PNG). Such scanout
+// textures then stay on the GPU: no copy back to guest memory after a draw, no upload from it before one
+// (env XNU_GPU_SCANOUT_READBACK=1 keeps both, for guests that read their surfaces with the CPU).
+//
 // Guest memory is this wasm memory: commands and buffers are read in place,
 // readbacks written straight back, and done_seq in the arena's header tells
 // the guest a batch is complete. Batches run in order, one at a time.
@@ -45,7 +51,8 @@ const COMPARE = ['never', 'less', 'equal', 'less-equal', 'greater', 'not-equal',
 const CULL = ['none', 'front', 'back'];
 const align = (n, a) => Math.ceil(n / a) * a;
 
-export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, env = {}, onFrame = null }) {
+export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, env = {}, onFrame = null, canvas = null, onPresent = null,
+  onPixels = null, pixelsMs = 1000 }) {
   const adapter = await gpu.requestAdapter();
   if (!adapter) throw new Error('no WebGPU adapter');
   const want = ['shader-f16', 'float32-filterable', 'bgra8unorm-storage', 'depth32float-stencil8'];
@@ -80,6 +87,14 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   let chain = Promise.resolve();
   const stats = { batches: 0, readbackBatches: 0, commands: 0, draws: 0, dispatches: 0, compiles: 0, ms: 0, upBytes: 0, downBytes: 0, waitMs: 0 };
   let inflight = 0;   // batches queued or waiting on a readback
+  const keepScanout = !!env.XNU_GPU_SCANOUT_READBACK;
+  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0;
+  let ctx = null;
+  if (canvas) {
+    ctx = canvas.getContext('webgpu');
+    ctx.configure({ device, format: 'bgra8unorm', usage: globalThis.GPUTextureUsage.RENDER_ATTACHMENT | globalThis.GPUTextureUsage.COPY_DST,
+      alphaMode: 'opaque' });
+  }
 
   const u8 = () => new Uint8Array(memory());
   // guest bytes as their own small buffer: WebGPU bindings (Dawn's under Node) take offsets into a
@@ -125,7 +140,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const texOf = (t) => (t.kind === 'view' ? t.parent : t);
     const useTexture = (t) => {
       const base = texOf(t);
-      if (base.backing && !uploaded.has(base)) {
+      if (base.backing && !base.gpuNewer && !uploaded.has(base)) {
         uploaded.add(base);
         queue.writeTexture({ texture: base.gpu }, bytes(base.backing.h, base.backing.bpr * base.h), { bytesPerRow: base.backing.bpr, rowsPerImage: base.h },
           [base.w, base.h, 1]);
@@ -206,6 +221,13 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         case OP.TEXTURE_READ: {
           const t = useTexture(obj(gi(), 'texture')), x = gi(), y = gi(), z = gi(), w = gi(), hh = gi(), d = gi(), level = gi(),
             slice = gi(), bpr = gi(), bpi = gi(), dst = gi();
+          // the whole texture into guest memory: XnuCpuMetal keeps an IOSurface texture this way (a GPU texture,
+          // read back into the surface after each command buffer); that memory is the texture's mirror, which the
+          // display finds it by (present), and once it is on the display the copy is skipped
+          if (!x && !y && !z && !level && !slice && w === t.w && hh === t.h && d === 1) {
+            t.mirror = { h: dst, bpr };
+            if (t.scanout && !keepScanout) { stats.scanoutSkips++; break; }
+          }
           endPass();
           const row = align(w * t.bpp, 256);
           const sb = device.createBuffer({ size: row * hh * d, usage: GU.COPY_DST | GU.MAP_READ });
@@ -462,6 +484,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       readbacks++; post.push(async () => { await sb.mapAsync(MM.READ); u8().set(new Uint8Array(sb.getMappedRange(), 0, b.size), b.h); stats.downBytes += b.size; sb.unmap(); sb.destroy(); });
     }
     for (const t of backedWritten) {
+      if (t.scanout && !keepScanout) { t.gpuNewer = true; continue; }   // the display shows it from the GPU
       const row = align(t.w * t.bpp, 256);
       const sb = device.createBuffer({ size: row * t.h, usage: GU.COPY_DST | GU.MAP_READ });
       E().copyTextureToBuffer({ texture: t.gpu }, { buffer: sb, bytesPerRow: row, rowsPerImage: t.h }, [t.w, t.h, 1]);
@@ -648,7 +671,70 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     return samplerCache.get(k);
   }
 
+  // the display's swap: the texture whose memory is the surface at host address h (the newest of them)
+  function scanoutTexture(h, w, hh) {
+    let best = null;
+    for (const st of arenas.values()) for (const o of st.objects.values()) {
+      if (o.kind === 'texture' && (o.backing?.h === h || o.mirror?.h === h) && o.w === w && o.h === hh && (o.format === 'bgra8unorm' || o.format === 'bgra8unorm-srgb')) best = o;
+    }
+    return best;
+  }
+  let pixelsLast = -1e9, pixelsTimer = null, latest = null;
+  function readPixels() {
+    pixelsTimer = null; pixelsLast = performance.now();
+    const t = latest; if (!t || !onPixels) return;
+    const row = align(t.w * 4, 256);
+    const sb = device.createBuffer({ size: row * t.h, usage: GU.COPY_DST | GU.MAP_READ });
+    const e = device.createCommandEncoder();
+    e.copyTextureToBuffer({ texture: t.gpu }, { buffer: sb, bytesPerRow: row, rowsPerImage: t.h }, [t.w, t.h, 1]);
+    queue.submit([e.finish()]);
+    inflight++;
+    chain = chain.then(async () => {
+      await sb.mapAsync(MM.READ);
+      const src = new Uint8Array(sb.getMappedRange()), out = new Uint8Array(t.w * 4 * t.h);
+      for (let r = 0; r < t.h; r++) out.set(src.subarray(r * row, r * row + t.w * 4), r * t.w * 4);
+      sb.unmap(); sb.destroy();
+      onPixels(out, t.w, t.h);
+    }).catch((err) => log(`[gpu] scanout readback: ${err.message}`)).finally(() => inflight--);
+  }
+  function present(h, w, hh, bpr, fmt) {
+    const t = scanoutTexture(h, w, hh);
+    if (trace && !t) {
+      const m = [];
+      for (const st of arenas.values()) for (const o of st.objects.values()) if (o.kind === 'texture') m.push(`${o.w}x${o.h} ${o.format} backing 0x${(o.backing?.h ?? 0).toString(16)} mirror 0x${(o.mirror?.h ?? 0).toString(16)}`);
+      log(`[gpu] display: surface at 0x${h.toString(16)} ${w}x${hh} (format ${fmt.toString(16)}) has no texture; textures: ${m.join(', ')}`);
+    }
+    if (!t || (!ctx && !onPixels)) return false;
+    const t0 = performance.now();
+    if (!t.scanout) { t.scanout = true; log(`[gpu] display: scanout from the GPU (texture ${w}x${hh} ${t.format})`); }
+    const show = () => {
+      if (ctx) {
+        if (canvas.width !== w || canvas.height !== hh) { canvas.width = w; canvas.height = hh; }
+        const e = device.createCommandEncoder();
+        e.copyTextureToTexture({ texture: t.gpu }, { texture: ctx.getCurrentTexture() }, [w, hh, 1]);
+        queue.submit([e.finish()]);
+      }
+      latest = t;
+      if (onPixels && !pixelsTimer) {
+        const wait = Math.max(0, pixelsMs - (performance.now() - pixelsLast));
+        if (wait === 0) readPixels(); else pixelsTimer = setTimeout(readPixels, wait);
+      }
+      stats.presents++;
+      onPresent?.(w, hh);
+    };
+    if (inflight) chain = chain.then(show); else show();   // after the batches that drew it
+    stats.presentMs += performance.now() - t0;
+    return true;
+  }
+
   return {
+    present,
+    // a displayed frame onPixels has not had yet: read it now; a Promise for it (null: none pending)
+    flushPixels() {
+      if (!pixelsTimer) return null;
+      clearTimeout(pixelsTimer); readPixels();
+      return chain;
+    },
     submit(h, len, arena, seq) {
       const a = Number(arena);
       if (!arenas.has(a)) arenas.set(a, { objects: new Map() });

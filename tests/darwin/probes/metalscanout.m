@@ -1,0 +1,144 @@
+/*
+ * What WindowServer does for every frame, minus the compositing: render with
+ * Metal into an IOSurface-backed texture (two surfaces, alternating, as CA's
+ * IOMFB backend rotates its framebuffers) and swap the surface onto the
+ * display through IOMobileFramebuffer.framework (port/iokit-wasm
+ * XNUWasmDisplay.cpp). With the host GPU (gpu/metal2webgpu) the display shows
+ * the texture straight from the host GPU (host/gpu.mjs present): a page canvas
+ * or Node's XNU_FB=*.png.
+ *   cc -arch arm64e -fobjc-arc -framework Foundation -framework Metal -framework IOSurface -framework IOKit \
+ *     -o work/bin/metalscanout tests/darwin/probes/metalscanout.m
+ *   metalscanout [FRAMES]    (default 30)
+ * The last frame: background 0x204080 (RGB), a 0xff8000 rectangle over the
+ * display's centre that moved right by one step per frame; it ends with
+ * "metalscanout: expect" lines (x y RGB) for the host's picture.
+ */
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <IOSurface/IOSurface.h>
+#include <CoreGraphics/CGGeometry.h>
+#include <IOKit/IOKitLib.h>
+#include <dlfcn.h>
+#include <mach/mach_time.h>
+
+static double now_ms(void) {
+	static mach_timebase_info_data_t tb;
+	if (!tb.denom) mach_timebase_info(&tb);
+	return (double)mach_absolute_time() * tb.numer / tb.denom / 1e6;
+}
+
+static NSString *const kSrc = @
+	"#include <metal_stdlib>\n"
+	"using namespace metal;\n"
+	"struct V { float4 p [[position]]; };\n"
+	"vertex V vs(uint vid [[vertex_id]], constant float4 &r [[buffer(0)]]) {\n"
+	"  V o; o.p = float4((vid & 1) ? r.z : r.x, (vid & 2) ? r.w : r.y, 0, 1); return o; }\n"
+	"fragment float4 fs(V in [[stage_in]], constant float4 &c [[buffer(0)]]) { return c; }\n";
+
+typedef int (*fn_open)(io_service_t, task_port_t, uint32_t, void **);
+typedef int (*fn_begin)(void *, int *);
+typedef int (*fn_setlayer)(void *, int, IOSurfaceRef, CGRect, CGRect, int);
+typedef int (*fn_end)(void *);
+typedef int (*fn_size)(void *, CGSize *);
+
+static IOSurfaceRef make_surface(int w, int h) {
+	NSDictionary *d = @{ (id)kIOSurfaceWidth: @(w), (id)kIOSurfaceHeight: @(h), (id)kIOSurfaceBytesPerElement: @4,
+		(id)kIOSurfacePixelFormat: @((uint32_t)'BGRA'), (id)kIOSurfaceIsGlobal: @YES };
+	return IOSurfaceCreate((__bridge CFDictionaryRef)d);
+}
+
+int main(int argc, char **argv) {
+	@autoreleasepool {
+		setvbuf(stdout, NULL, _IONBF, 0);
+		int frames = argc > 1 ? atoi(argv[1]) : 30;
+		void *lib = dlopen("/System/Library/PrivateFrameworks/IOMobileFramebuffer.framework/IOMobileFramebuffer", RTLD_NOW);
+		if (!lib) { printf("metalscanout: %s\n", dlerror()); return 1; }
+		fn_open op = (fn_open)dlsym(lib, "IOMobileFramebufferOpen");
+		fn_begin begin = (fn_begin)dlsym(lib, "IOMobileFramebufferSwapBegin");
+		fn_setlayer setl = (fn_setlayer)dlsym(lib, "IOMobileFramebufferSwapSetLayer");
+		fn_end end = (fn_end)dlsym(lib, "IOMobileFramebufferSwapEnd");
+		fn_size size = (fn_size)dlsym(lib, "IOMobileFramebufferGetDisplaySize");
+		io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOMobileFramebuffer"));
+		void *fb = NULL;
+		int r = op(svc, mach_task_self(), 0, &fb);
+		CGSize sz = {0, 0};
+		if (!fb || size(fb, &sz)) { printf("metalscanout: no display (open %x)\n", r); return 1; }
+		int W = (int)sz.width, H = (int)sz.height;
+		printf("metalscanout: display %dx%d\n", W, H);
+
+		double t0 = now_ms();
+		id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+		if (!dev) { printf("metalscanout: no Metal device\n"); return 1; }
+		id<MTLCommandQueue> q = [dev newCommandQueue];
+		NSError *e = nil;
+		id<MTLLibrary> ml = [dev newLibraryWithSource:kSrc options:nil error:&e];
+		if (!ml) { printf("metalscanout: compile: %s\n", e.description.UTF8String); return 1; }
+		MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
+		pd.vertexFunction = [ml newFunctionWithName:@"vs"];
+		pd.fragmentFunction = [ml newFunctionWithName:@"fs"];
+		pd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+		id<MTLRenderPipelineState> ps = [dev newRenderPipelineStateWithDescriptor:pd error:&e];
+		if (!ps) { printf("metalscanout: pipeline: %s\n", e.description.UTF8String); return 1; }
+		printf("metalscanout: device %s, pipeline %.1f ms\n", dev.name.UTF8String, now_ms() - t0);
+
+		IOSurfaceRef surf[2];
+		id<MTLTexture> tex[2];
+		MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:W height:H mipmapped:NO];
+		td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+		td.storageMode = MTLStorageModeShared;
+		for (int i = 0; i < 2; i++) {
+			surf[i] = make_surface(W, H);
+			tex[i] = surf[i] ? [dev newTextureWithDescriptor:td iosurface:surf[i] plane:0] : nil;
+			if (!tex[i]) { printf("metalscanout: surface/texture %d failed\n", i); return 1; }
+		}
+		printf("metalscanout: surfaces %u %u (%zu bytes per row)\n", IOSurfaceGetID(surf[0]), IOSurfaceGetID(surf[1]), IOSurfaceGetBytesPerRow(surf[0]));
+
+		float clear[4] = { 0x20 / 255.0f, 0x40 / 255.0f, 0x80 / 255.0f, 1 }, color[4] = { 1, 0x80 / 255.0f, 0, 1 };
+		double sumR = 0, sumS = 0, first = 0;
+		for (int f = 0; f < frames; f++) {
+			int i = f & 1;
+			double ta = now_ms();
+			id<MTLCommandBuffer> cb = [q commandBuffer];
+			MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+			rp.colorAttachments[0].texture = tex[i];
+			rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+			rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+			rp.colorAttachments[0].clearColor = MTLClearColorMake(clear[0], clear[1], clear[2], 1);
+			id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
+			float x0 = -0.5f + 0.01f * f, rect[4] = { x0, -0.5f, x0 + 0.5f, 0.5f };
+			[re setRenderPipelineState:ps];
+			[re setVertexBytes:rect length:sizeof rect atIndex:0];
+			[re setFragmentBytes:color length:sizeof color atIndex:0];
+			[re drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+			[re endEncoding];
+			[cb commit];
+			[cb waitUntilCompleted];
+			if (cb.status != MTLCommandBufferStatusCompleted) { printf("metalscanout: frame %d: status %ld\n", f, (long)cb.status); return 1; }
+			if (f == 0) {   /* the first frame is also in the surface's memory (later ones stay on the host GPU) */
+				IOSurfaceLock(surf[0], kIOSurfaceLockReadOnly, NULL);
+				uint32_t *p = IOSurfaceGetBaseAddress(surf[0]);
+				size_t bpr = IOSurfaceGetBytesPerRow(surf[0]) / 4;
+				printf("metalscanout: frame 0 in memory: %08x %08x (want ff204080 ffff8000)\n", p[10 * bpr + 10], p[(H / 2) * bpr + W / 2 - W / 8]);
+				IOSurfaceUnlock(surf[0], kIOSurfaceLockReadOnly, NULL);
+			}
+			double tb = now_ms();
+			int token = 0;
+			CGRect all = {{0, 0}, {W, H}};
+			int rb = begin(fb, &token), rl = setl(fb, 0, surf[i], all, all, 0), rs = end(fb);
+			if (rb || rl || rs) { printf("metalscanout: swap %d: begin %x layer %x end %x\n", f, rb, rl, rs); return 1; }
+			double tc = now_ms();
+			if (f == 0) first = tc - ta; else { sumR += tb - ta; sumS += tc - tb; }
+		}
+		printf("metalscanout: %d frames %dx%d: first %.1f ms, then render %.2f ms + swap %.2f ms per frame\n", frames, W, H, first,
+		    frames > 1 ? sumR / (frames - 1) : 0, frames > 1 ? sumS / (frames - 1) : 0);
+		/* the last frame's rectangle: NDC x0 = -0.5 + 0.01 (frames - 1) .. x0 + 0.5, y -0.5 .. 0.5 */
+		float x0 = -0.5f + 0.01f * (frames - 1);
+		int px0 = (int)((x0 + 1) / 2 * W), px1 = (int)((x0 + 1.5f) / 2 * W);
+		printf("metalscanout: expect 40 40 204080\n");
+		printf("metalscanout: expect %d %d ff8000\n", (px0 + px1) / 2, H / 2);
+		printf("metalscanout: expect %d %d 204080\n", px1 + 20 < W ? px1 + 20 : W - 1, H / 2);
+		printf("metalscanout: expect %d %d 204080\n", (px0 + px1) / 2, H / 8);
+		printf("metalscanout: done\n");
+	}
+	return 0;
+}

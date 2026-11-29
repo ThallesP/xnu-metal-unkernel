@@ -1053,3 +1053,22 @@ boot it with XNU_DRAM_MIB=2048.
   deferred-reclaim ring (vm_reclaim.c, mach_vm_deferred_reclamation_buffer_*)
   needs to work here (or libmalloc told not to use it). Frames below it are in
   the XnuCpuMetal bundle (lavapipe) freeing memory.
+
+## Frames on screen from the host GPU (GPU fork, 2026-11-29 ~17:45-18:15)
+- tests/darwin/probes/metalscanout.m does WindowServer's frame loop without
+  the compositing: Metal into IOSurface textures, IOMobileFramebuffer swaps.
+- The display asks the host before copying a swap's surface
+  (xnu_host.fb_present_surface, XNUWasmDisplay.cpp; kernel rebuilt in
+  work/bi-gfx): host/gpu.mjs presents the texture behind it on the page's
+  WebGPU canvas (#gpuscreen, OffscreenCanvas in the Worker) or as Node's
+  XNU_FB=*.png (run.mjs writes PNG now; the last frame is flushed at exit).
+- Found on the way: XnuCpuMetal syncs IOSurface textures with whole-texture
+  getBytes/replaceRegion, which the host backend bounced through its arena;
+  now in place when the memory is host-contiguous (m2w_guest.c), which also
+  tells the host the surface <-> texture mapping. After the first present
+  those readbacks are skipped: render 2.8 -> 0.8 ms, swap 0.38 -> 0.1 ms.
+- Tests: tests/gpu/scanout.test.mjs (Node) 7/7, tests/browser/gpu.spec.mjs
+  (canvas pixels) passes; boot/fb/input specs 7/7, replay 4/4.
+- Caveat: the work/bi-gfx kernel was linked from the work/xnu tree as it
+  stood, including other forks' uncommitted kern_cs.c/kern_proc.c/
+  machine_routines.c edits. WindowServer itself still needs FP16 kwemu.

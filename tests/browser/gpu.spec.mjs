@@ -5,9 +5,10 @@
 // The image is used in place (?direct=1: no OPFS copy), single-user,
 // read-only; metalprobe (fill, clear, compute: each checked by the probe
 // against its expected value) and metalbench (a textured quad, 30 frames,
-// pixels compared with the Mac's own Metal) run from /usr/local/bin.
+// pixels compared with the Mac's own Metal) and metalscanout (frames rendered into IOSurfaces, swapped onto the
+// display, shown on the page from the GPU texture: the canvas's pixels checked) run from /usr/local/bin.
 //   XNU_GPU_IMG: an image staged by gpu/metal2webgpu/tools/stage-host-backend.sh
-//     IMG work/bin/metalprobe work/bin/metalbench (default work/gfx.img; skipped without it)
+//     IMG work/bin/metalprobe work/bin/metalbench work/bin/metalscanout (default work/gfx.img; skipped without it)
 //   XNU_BUILD (playwright.config.mjs): a kernel with XNUWasmGPU (port/iokit-wasm)
 import { test, expect, chromium } from '@playwright/test';
 import fs from 'node:fs';
@@ -45,7 +46,7 @@ test('guest Metal on the page\'s WebGPU', async ({ baseURL }, testInfo) => {
     await wait(1, 5 * 60_000);
     const tPrompt = Date.now();
     const st = [];
-    for (const c of ['/usr/local/bin/metalprobe', '/usr/local/bin/metalbench']) {
+    for (const c of ['/usr/local/bin/metalprobe', '/usr/local/bin/metalbench', '/usr/local/bin/metalscanout 30']) {
       const n = await prompts();
       await page.evaluate((c) => window.xnu.type(c + '\n'), c);
       await wait(n + 1, 4 * 60_000);
@@ -59,7 +60,7 @@ test('guest Metal on the page\'s WebGPU', async ({ baseURL }, testInfo) => {
     const x = await page.evaluate(() => ({ output: window.xnu.output, error: window.xnu.error, state: window.xnu.state }));
     fs.writeFileSync(testInfo.outputPath('gpu.log'), `${x.output}\n${x.error || ''}\n${lines.join('\n')}`);
     console.log(`prompt after ${((tPrompt - t0) / 1000).toFixed(1)} s, probes ${((Date.now() - tPrompt) / 1000).toFixed(1)} s`);
-    for (const l of x.output.split(/\r?\n/)) if (/^(metalprobe|metalbench|\[gpu\])/.test(l)) console.log(l);
+    for (const l of x.output.split(/\r?\n/)) if (/^(metalprobe|metalbench|metalscanout|\[gpu\])/.test(l)) console.log(l);
     expect(x.error).toBeNull();
     expect(x.output).toContain('[gpu] host GPU:');
     expect(x.output).toContain('device xnu-wasm host GPU (WebGPU)');
@@ -69,6 +70,25 @@ test('guest Metal on the page\'s WebGPU', async ({ baseURL }, testInfo) => {
     expect(x.output).toContain('metalprobe: done');
     // the same pixels as the Mac's own Metal (and the Node/Dawn run)
     expect(x.output).toContain('metalbench: pixels 0xff000000 0xff428075 0xff81e912');
+    // metalscanout: frames rendered into IOSurfaces and swapped onto the display, shown by the Worker's WebGPU
+    // on #gpuscreen straight from the texture; the picture as the page shows it (a screenshot, decoded in the page)
+    expect(x.output).toContain('from the host GPU)');
+    expect(x.output).toContain('metalscanout: frame 0 in memory: ff204080 ffff8000');
+    expect(x.output).toContain('metalscanout: done');
+    expect(await page.evaluate(() => window.xnu.gpuFrames)).toBeGreaterThan(0);
+    const want = [...x.output.matchAll(/metalscanout: expect (\d+) (\d+) ([0-9a-f]{6})/g)].map((m) => [+m[1], +m[2], m[3]]);
+    expect(want.length).toBe(4);
+    const shot = await page.locator('#gpuscreen').screenshot({ path: testInfo.outputPath('gpuscreen.png') });
+    const got = await page.evaluate(async ([b64, pts]) => {
+      const bm = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' }));
+      const c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0);
+      return pts.map(([px, py]) => {
+        const d = g.getImageData(Math.round(px * bm.width / 1024), Math.round(py * bm.height / 768), 1, 1).data;
+        return [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('');
+      });
+    }, [shot.toString('base64'), want]);
+    console.log(`canvas: ${want.map((w, i) => `(${w[0]},${w[1]}) ${got[i]} want ${w[2]}`).join(', ')}`);
+    expect(got).toEqual(want.map((w) => w[2]));
     expect(x.output).not.toContain('[gpu] op ');
     expect(x.output).not.toContain('[gpu] WebGPU error');
     expect(x.output).not.toContain('[gpu] batch failed');

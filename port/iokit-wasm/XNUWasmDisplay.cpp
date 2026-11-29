@@ -42,6 +42,15 @@ extern "C" bool xnu_wasm_surface_pixels(uint32_t id, const void **base, uint32_t
 /* the host shows w x h pixels, 4 bytes each (B, G, R, A in memory), rows `stride` bytes apart */
 __attribute__((import_module("xnu_host"), import_name("fb_present")))
 extern "C" void xnu_host_fb_present(const void *pixels, uint32_t width, uint32_t height, uint32_t stride);
+/*
+ * a swap's surface by its memory: the host GPU (host/gpu.mjs) shows it straight
+ * from the texture the guest's Metal rendered into it, with no copy through
+ * guest memory, and answers 1; 0: the host has no such texture (CPU-drawn
+ * surfaces), the scanout copy below then shows it
+ */
+__attribute__((import_module("xnu_host"), import_name("fb_present_surface")))
+extern "C" uint32_t xnu_host_fb_present_surface(const void *pixels, uint32_t width, uint32_t height, uint32_t bytesPerRow,
+    uint32_t pixelFormat);
 
 static int gFBTrace;    /* boot-arg wasm_fb_trace=1: log the user client's calls */
 #define FTRACE(...) do { if (gFBTrace) xnu_wasm_log(__VA_ARGS__); } while (0)
@@ -381,6 +390,12 @@ AppleParavirtDisplay::present(uint32_t surfaceID)
 	uint32_t w, h, bpr, fmt;
 	if (!xnu_wasm_surface_pixels(surfaceID, &base, &w, &h, &bpr, &fmt)) {
 		FTRACE("IOMFB: swap of unknown surface %u\n", surfaceID);
+		return;
+	}
+	if (xnu_host_fb_present_surface(base, w, h, bpr, fmt)) {
+		if (presents++ == 0) {
+			xnu_wasm_log("xnu-wasm: display: first frame (surface %u, %ux%u, format %08x, from the host GPU)\n", surfaceID, w, h, fmt);
+		}
 		return;
 	}
 	uint32_t cw = w < gWidth ? w : gWidth, ch = h < gHeight ? h : gHeight;

@@ -23,6 +23,7 @@
 //     console's keyboard (raw).
 // Without --boot it only calls a few self-contained kernel routines.
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import { createKernel, hfsVolume } from '../../host/kernel.mjs';
 import { saveSnapshot, readSnapshotHeader, readSnapshotJit, snapshotWriter, restoreDisk, fileHash } from './snapshot.mjs';
 Error.stackTraceLimit = 64;
@@ -73,6 +74,8 @@ if (opt('--input')) {
       if (!lines.length) {
         snapAsked = true;
         print(`\n[run.mjs] --input done at ${(performance.now() / 1000).toFixed(1)} s\n`);
+        // the host GPU's last frame on the display is read back for XNU_FB first (an async GPU read)
+        if (!snapSave && gpu?.flushPixels?.()) { gpu.flushPixels().then(() => process.exit(0)); tail = ''; return -1; }
         if (!snapSave) process.exit(0);
         const promptTail = tail.slice(-4096);
         kRef.requestSnapshot((state) => {
@@ -112,9 +115,10 @@ if (opt('--wisp')) {   // --wisp ws://...: the browser's path (a Wisp proxy, e.g
   net = new NetStack({ backend: directBackend(), hostLoopback: true, log: (m) => print(m + '\n') });
   process.on('exit', () => process.stdout.write(`[run.mjs] net: ${JSON.stringify(net.stats)}\n`));
 }
-// XNU_FB=FILE.ppm: the display's frames (port/iokit-wasm/XNUWasmDisplay.cpp) as a
-// PPM, at most every XNU_FB_MS (default 1000) ms, and the last one at exit
-let fb = null;
+// XNU_FB=FILE.ppm or FILE.png: the display's frames (port/iokit-wasm/XNUWasmDisplay.cpp; with XNU_GPU also
+// those the host GPU shows itself, read back from its texture) at most every XNU_FB_MS (default 1000) ms,
+// and the last one at exit
+let fb = null, fbGpuPixels = null;
 if (process.env.XNU_FB) {
   const file = process.env.XNU_FB, every = Number(process.env.XNU_FB_MS ?? 1000);
   let last = -1e9, frames = 0, pending = null;
@@ -123,8 +127,20 @@ if (process.env.XNU_FB) {
     for (let y = 0; y < h; y++) for (let x = 0, i = y * stride, o = y * w * 3; x < w; x++, i += 4, o += 3) {
       rgb[o] = px[i + 2]; rgb[o + 1] = px[i + 1]; rgb[o + 2] = px[i];
     }
-    fs.writeFileSync(file, Buffer.concat([Buffer.from(`P6\n${w} ${h}\n255\n`), rgb]));
+    if (!/\.png$/i.test(file)) { fs.writeFileSync(file, Buffer.concat([Buffer.from(`P6\n${w} ${h}\n255\n`), rgb])); return; }
+    // PNG: 8-bit RGB, filter 0 rows, zlib (node:zlib's deflate and crc32)
+    const raw = Buffer.alloc((w * 3 + 1) * h);
+    for (let y = 0; y < h; y++) rgb.copy(raw, y * (w * 3 + 1) + 1, y * w * 3, (y + 1) * w * 3);
+    const chunk = (type, data) => {
+      const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+      const td = Buffer.concat([Buffer.from(type), data]), crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(td) >>> 0);
+      return Buffer.concat([len, td, crc]);
+    };
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+    fs.writeFileSync(file, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr),
+      chunk('IDAT', zlib.deflateSync(raw, { level: 3 })), chunk('IEND', Buffer.alloc(0))]));
   };
+  fbGpuPixels = (bgra, w, h) => { frames++; write({ px: bgra, w, h, stride: w * 4 }); last = performance.now(); pending = null; };
   fb = (px, w, h, stride) => {
     frames++;
     pending = { px: px.slice(), w, h, stride };
@@ -167,7 +183,7 @@ if (process.env.XNU_GPU) {
   const awPath = process.env.XNU_AIRWGSL ?? new URL('../../work/m2w/target-js/wasm32-unknown-unknown/release/airwgsl_js.wasm', import.meta.url).pathname;
   const { createGpu } = await import('../../host/gpu.mjs');
   gpu = await createGpu({ gpu: create([]), memory: () => kMem.buffer, airwgsl: fs.existsSync(awPath) ? fs.readFileSync(awPath) : null,
-    log: (m) => print(m + '\n'), env: process.env });
+    log: (m) => print(m + '\n'), env: process.env, onPixels: fbGpuPixels, pixelsMs: Number(process.env.XNU_FB_MS ?? 1000) });
   process.on('exit', () => process.stdout.write(`[run.mjs] gpu: ${JSON.stringify(gpu.stats)}\n`));
 }
 const k = await createKernel({
