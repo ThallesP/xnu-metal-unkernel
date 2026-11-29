@@ -27,6 +27,7 @@ function send(bytes) {
     ringBytes[w % RING] = b;
     Atomics.store(ringIdx, 0, w + 1);
   }
+  Atomics.notify(ringIdx, 0);   // wake an idle kernel (worker.mjs sleep)
 }
 xnu.type = (text) => send(new TextEncoder().encode(text));
 const KEYS = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b', ArrowUp: '\x1b[A', ArrowDown: '\x1b[B',

@@ -110,6 +110,8 @@ self.onmessage = async ({ data: m }) => {
       ramdisk: m.ramdisk ? new Uint8Array(m.ramdisk) : null,
       disk: raw ? hfsVolume(raw, m.diskFile?.name || m.diskName || 'disk.img', print) : null,
       env: m.env, print, input: ringInput(m.input), net,
+      // idle: wait for a key (main.mjs notifies on index 0) or the timer
+      sleep: m.input ? ((idx) => (ms) => Atomics.wait(idx, 0, Atomics.load(idx, 0), ms))(new Int32Array(m.input, 0, 2)) : null,
     });
     const tInst = performance.now();
     post({ type: 'status', text: 'booting' });

@@ -14,7 +14,7 @@ const ALIAS = {
 const DAIF_I = 1n << 7n, DAIF_F = 1n << 6n;
 const CTL_ENABLE = 1n, CTL_IMASK = 2n, CTL_ISTATUS = 4n;
 
-export function makeSysregs({ now24MHz, trace = false, log = console.log, realtime = () => false } = {}) {
+export function makeSysregs({ now24MHz, trace = false, log = console.log, realtime = () => false, sleep = null } = {}) {
   const regs = new Map(Object.entries({
     // Apple implementer (0x61), an M1-class part; XNU reads it to pick CPU
     // family quirks (osfmk/arm/cpuid.c)
@@ -97,7 +97,11 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
       if (irq || timerFiring()) return true;
       const ctl = regs.get('CNTV_CTL_EL0');
       if (deadline === null || !(ctl & CTL_ENABLE) || (ctl & CTL_IMASK)) return false;
-      if (realtime()) return true;
+      if (realtime()) {
+        // real time: wait for the timer (or a wake-up, e.g. a key) instead of spinning
+        if (sleep) sleep(Math.min(20, Number(deadline - counter()) / 24000));
+        return true;
+      }
       skew += Number(deadline - counter());
       return true;
     },

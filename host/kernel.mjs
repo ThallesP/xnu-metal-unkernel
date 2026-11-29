@@ -59,7 +59,10 @@ export function hfsVolume(raw, name, print) {
 // the boot loop yields to the event loop (sockets deliver there), and idle
 // follows real time while there is network traffic (TCP timers must not race
 // ahead of real peers); boot() then returns a Promise.
-export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null }) {
+// sleep(ms): block up to ms (Atomics.wait), returning early on a wake-up (a
+// key); once the console has had input the session is interactive and idle
+// sleeps in real time instead of skipping the virtual clock (no busy loop).
+export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null }) {
   const log = (s) => print(s + '\n');
   let mem, ex;
   const dec = new TextDecoder();
@@ -82,8 +85,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     netRx.push(f); lastNet = performance.now();
     if (env.XNU_NET_TRACE) log(`[net] guest <- ${f.length} bytes: ${[...f.subarray(0, 42)].map((b) => b.toString(16).padStart(2, '0')).join('')}`);
   } });
-  const realtime = () => net && performance.now() - lastNet < Number(env.XNU_NET_REALTIME_MS ?? 3000);
-  const sysregs = makeSysregs({ now24MHz, trace: !!env.XNU_TRACE_SYSREG, log, realtime });
+  let interactive = false;
+  const realtime = () => interactive || (net && performance.now() - lastNet < Number(env.XNU_NET_REALTIME_MS ?? 3000));
+  const sysregs = makeSysregs({ now24MHz, trace: !!env.XNU_TRACE_SYSREG, log, realtime, sleep });
   const calls = [];
   const stats = { idleSpins: 0, switches: 0, wfes: 0 };
   const view = (p, n) => new Uint8Array(mem.buffer, Number(p), Number(n));
@@ -127,7 +131,11 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     abstime() { return sysregs.counter(); },  // 24 MHz
     // the real-time clock (port/iokit-wasm XNUWasmPlatform::getUTCTimeOfDay); XNU_UTC_NS pins it (reproducible boots)
     utc_ns() { return env.XNU_UTC_NS ? BigInt(env.XNU_UTC_NS) : BigInt(Date.now()) * 1000000n; },
-    console_read() { return input ? input() : -1; },
+    console_read() {
+      const c = input ? input() : -1;
+      if (c >= 0 && env.XNU_INTERACTIVE !== '0') interactive = true;
+      return c;
+    },
     // the host network (port/bsd-wasm/wasm_net.c)
     net_mac(p) { if (!net) return 0; view(p, 6).set(net.mac ?? [0x52, 0x54, 0, 0x12, 0x34, 0x56]); return 1; },
     net_send(p, len) {

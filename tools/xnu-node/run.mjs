@@ -87,6 +87,7 @@ const k = await createKernel({
   print,
   input,
   net,
+  sleep: ((w) => (ms) => Atomics.wait(w, 0, 0, ms))(new Int32Array(new SharedArrayBuffer(4))),   // idle in real time
 });
 k.selfTest();
 if (argv.includes('--boot')) await k.boot();
