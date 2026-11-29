@@ -75,6 +75,10 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Playwright
         working-directory: tests/browser
+        env:
+          # each kernel grows wasm memory to 8 GiB (the kernel VA lives in linear
+          # memory); a Windows runner cannot commit two of those at once
+          JOBS: '1'
         run: |
           npm ci
           npx playwright install --with-deps chromium
