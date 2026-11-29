@@ -243,6 +243,15 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 		uint64_t ranges[3] = { 0, 0x200000000ULL, 0x10000000ULL };   /* child, parent (soc base), size */
 		dt_prop("ranges", ranges, sizeof(ranges));
 	}
+	/* the display (port/iokit-wasm/XNUWasmDisplay.cpp): IOMobileFramebuffer.framework
+	 * counts a paravirtual GPU child here, then waits for its AppleParavirtGPU's displays */
+	dt_begin("gpu");
+	{
+		static const char gpu_compat[] = "paravirtualizedgraphics,gpu";
+		dt_prop("compatible", gpu_compat, sizeof(gpu_compat));
+	}
+	dt_str("device_type", "paravirtualizedgraphics");
+	dt_end();
 	dt_end();
 
 	dt_end();   /* device-tree */

@@ -80,12 +80,17 @@ copy() {  # copy SRC [DST]: a file or a tree, symlinks kept, errors on single fi
 	fi
 }
 
-mkdir -p "$MNT"/{dev,tmp,private/var/tmp,private/var/db,private/var/log/com.apple.xpc.launchd,private/var/folders,Library,System/Library/dyld,Users,Volumes,cores}
+mkdir -p "$MNT"/{dev,tmp,private/var/tmp,private/var/empty,private/var/db,private/var/log/com.apple.xpc.launchd,private/var/folders,Library,System/Library/dyld,Users,Volumes,cores}
 ln -s private/etc "$MNT/etc"; ln -s private/var "$MNT/var"
 chmod 1777 "$MNT/tmp" "$MNT/private/var/tmp"
 
 echo "make-disk: dyld shared cache (arm64e)"
 for f in "$CACHE"/dyld_shared_cache_arm64e*; do cp "$f" "$MNT/System/Library/dyld/"; done
+# the OS cryptex's files outside the shared cache (~9 MB: e.g.
+# /usr/lib/libLaunchServicesSupport.dylib, which loginwindow links): dyld looks
+# for them under /System/Cryptexes/OS
+( cd "${CACHE%/System/Library/dyld}" && find usr System -path System/Library/dyld -prune -o \( -type f -o -type l \) -print 2>/dev/null \
+	| tar -c --no-mac-metadata -f - -T - 2>/dev/null | { mkdir -p "$MNT/System/Cryptexes/OS"; tar -x --no-mac-metadata -f - -C "$MNT/System/Cryptexes/OS"; } 2>>"$WORK/copy-errors.txt" ) || true
 echo "make-disk: dyld, launchd, command-line tools, /usr"
 for p in /sbin /bin /usr/bin /usr/sbin /usr/lib /usr/libexec /usr/share /usr/standalone /private/etc /private/var/db/timezone; do
 	copy "$p"

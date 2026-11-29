@@ -62,7 +62,10 @@ export function hfsVolume(raw, name, print) {
 // sleep(ms): block up to ms (Atomics.wait), returning early on a wake-up (a
 // key); once the console has had input the session is interactive and idle
 // sleeps in real time instead of skipping the virtual clock (no busy loop).
-export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null }) {
+// fb(pixels, width, height, stride): the display's scanout changed
+// (port/iokit-wasm/XNUWasmDisplay.cpp): B, G, R, A bytes, rows stride bytes
+// apart; a view of the kernel's memory, valid only during the call.
+export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null }) {
   const log = (s) => print(s + '\n');
   let mem, ex;
   const dec = new TextDecoder();
@@ -142,6 +145,8 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     abstime() { return sysregs.counter(); },  // 24 MHz
     // the real-time clock (port/iokit-wasm XNUWasmPlatform::getUTCTimeOfDay); XNU_UTC_NS pins it (reproducible boots)
     utc_ns() { return env.XNU_UTC_NS ? BigInt(env.XNU_UTC_NS) : BigInt(Date.now()) * 1000000n; },
+    // the display (port/iokit-wasm/XNUWasmDisplay.cpp): a new frame in the scanout
+    fb_present(p, w, h, stride) { if (fb) fb(view(p, h * stride), w, h, stride); },
     console_read() {
       const c = input ? input() : -1;
       if (c >= 0 && env.XNU_INTERACTIVE !== '0') interactive = true;

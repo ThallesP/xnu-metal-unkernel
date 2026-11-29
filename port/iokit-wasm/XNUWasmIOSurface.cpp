@@ -1,0 +1,756 @@
+/*
+ * IOSurfaceRoot: shared pixel buffers between processes (WindowServer,
+ * CoreAnimation, every app's backing stores) and the display. On a Mac it is
+ * the closed IOSurface kext; this is a reimplementation of the user-client
+ * surface IOSurface.framework (macOS 26.6) talks to, from its own code
+ * (docs/gui-plan.md section 4):
+ *
+ *   IOServiceNameMatching("IOSurfaceRoot"), IOServiceOpen(type 0), then
+ *   IOConnectCallMethod / IOConnectTrapN on the IOSurfaceRootUserClient.
+ *
+ * A surface is wired kernel memory (an IOBufferMemoryDescriptor) mapped into
+ * every task that creates or looks it up, plus one page of shared state
+ * (the seed at +0xc that IOSurfaceGetSeed reads, the "allows pixel size
+ * casting" byte at +0x2c). Create and lookup answer with the framework's
+ * 0xc68-byte "lock result", which it copies to its client object at +0x70;
+ * the offsets below are those of the IOSurfaceClientGet* accessors.
+ *
+ * Not here yet: shared events (Metal/IOMFB fences: answered, never fire),
+ * purgeability, tiling/compression, surface notifications, memory pools.
+ *
+ * The display (XNUWasmDisplay.cpp) finds a swap's pixels with
+ * xnu_wasm_surface_pixels().
+ */
+#include <IOKit/IOService.h>
+#include <IOKit/IOUserClient.h>
+#include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IOLib.h>
+#include <IOKit/IOKitKeys.h>
+#include <libkern/c++/OSUnserialize.h>
+#include <libkern/c++/OSSerialize.h>
+#include <libkern/c++/OSSharedPtr.h>
+#include <libkern/libkern.h>
+#include <pexpert/pexpert.h>
+
+extern "C" void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
+
+static int gSurfaceTrace;   /* boot-arg wasm_iosurface_trace=1: log every call */
+#define STRACE(...) do { if (gSurfaceTrace) xnu_wasm_log(__VA_ARGS__); } while (0)
+
+/* ---- the lock result (IOSurface.framework _ioSurfaceClientCreateWithLockResult) ---- */
+static constexpr size_t kLockResultSize = 0xc68;
+static constexpr size_t kMaxPlanes = 20;
+struct LockResultPlane {         /* 0x98 bytes, at +0x88 + 0x98 * i */
+	uint64_t width;              /* +0x00 */
+	uint64_t height;             /* +0x08 */
+	uint64_t _r10;
+	uint64_t offset;             /* +0x18 */
+	uint64_t bytesPerRow;        /* +0x20 */
+	uint64_t size;               /* +0x28 [?] */
+	uint16_t bytesPerElement;    /* +0x30 */
+	uint8_t elementWidth;        /* +0x32 */
+	uint8_t elementHeight;       /* +0x33 */
+	uint8_t _r34[0x6c - 0x34];
+	uint8_t compressed;          /* +0x6c: 1 = no linear base address (must be 0) */
+	uint8_t _r6d[0x98 - 0x6d];
+};
+static_assert(sizeof(LockResultPlane) == 0x98, "plane");
+struct LockResult {
+	uint64_t address;            /* +0x00 user address of the mapping */
+	uint64_t shared;             /* +0x08 user address of the shared-state page */
+	uint64_t _r10;
+	uint32_t id;                 /* +0x18 */
+	uint32_t _r1c;
+	uint64_t allocSize;          /* +0x20 */
+	uint64_t width;              /* +0x28 */
+	uint64_t height;             /* +0x30 */
+	uint64_t bytesPerRow;        /* +0x38 */
+	uint64_t baseOffset;         /* +0x40 */
+	uint32_t pixelFormat;        /* +0x48 */
+	uint32_t _r4c;
+	uint64_t _r50;
+	uint32_t planeCount;         /* +0x58 */
+	uint32_t _r5c;
+	uint16_t bytesPerElement;    /* +0x60 */
+	uint8_t elementWidth;        /* +0x62 */
+	uint8_t elementHeight;       /* +0x63 */
+	uint32_t _r64;
+	uint32_t seed;               /* +0x68 (client +0xd8: lock/unlock store the seed there) */
+	uint8_t _r6c[0x88 - 0x6c];
+	LockResultPlane planes[kMaxPlanes];
+};
+static_assert(sizeof(LockResult) == kLockResultSize, "lock result");
+
+/* ---- a surface ---- */
+class XNUWasmSurface : public OSObject
+{
+	OSDeclareDefaultStructors(XNUWasmSurface);
+public:
+	uint32_t id;
+	IOBufferMemoryDescriptor *buffer;
+	IOBufferMemoryDescriptor *sharedPage;
+	OSDictionary *values;
+	uint8_t bulk[0xa0];
+	LockResult info;             /* address/shared left 0: per task */
+	int32_t useCount;
+	bool init() APPLE_KEXT_OVERRIDE { return OSObject::init(); }
+	uint32_t *seedp() { return (uint32_t *)((uint8_t *)sharedPage->getBytesNoCopy() + 0xc); }
+	void free() APPLE_KEXT_OVERRIDE;
+};
+OSDefineMetaClassAndStructors(XNUWasmSurface, OSObject);
+
+void
+XNUWasmSurface::free()
+{
+	OSSafeReleaseNULL(buffer);
+	OSSafeReleaseNULL(sharedPage);
+	OSSafeReleaseNULL(values);
+	OSObject::free();
+}
+
+static IOLock *gSurfaceLock;
+static XNUWasmSurface **gSurfaces;    /* by id; id 0 unused */
+static uint32_t gSurfaceCap, gSurfaceNext = 1, gSurfaceCount;
+
+static XNUWasmSurface *
+surface_lookup(uint32_t id)            /* retained, or NULL */
+{
+	XNUWasmSurface *s = NULL;
+	IOLockLock(gSurfaceLock);
+	if (id < gSurfaceCap && gSurfaces[id]) {
+		s = gSurfaces[id];
+		s->retain();
+	}
+	IOLockUnlock(gSurfaceLock);
+	return s;
+}
+
+static uint32_t
+surface_insert(XNUWasmSurface *s)
+{
+	IOLockLock(gSurfaceLock);
+	if (gSurfaceNext >= gSurfaceCap) {
+		uint32_t ncap = gSurfaceCap ? gSurfaceCap * 2 : 1024;
+		XNUWasmSurface **n = IONew(XNUWasmSurface *, ncap);
+		bzero(n, sizeof(*n) * ncap);
+		if (gSurfaces) {
+			bcopy(gSurfaces, n, sizeof(*n) * gSurfaceCap);
+			IODelete(gSurfaces, XNUWasmSurface *, gSurfaceCap);
+		}
+		gSurfaces = n;
+		gSurfaceCap = ncap;
+	}
+	uint32_t id = gSurfaceNext++;
+	gSurfaces[id] = s;           /* the table's reference */
+	gSurfaceCount++;
+	IOLockUnlock(gSurfaceLock);
+	return id;
+}
+
+static void
+surface_remove(XNUWasmSurface *s)
+{
+	IOLockLock(gSurfaceLock);
+	if (s->id < gSurfaceCap && gSurfaces[s->id] == s) {
+		gSurfaces[s->id] = NULL;
+		gSurfaceCount--;
+		IOLockUnlock(gSurfaceLock);
+		s->release();
+		return;
+	}
+	IOLockUnlock(gSurfaceLock);
+}
+
+/* the display's view of a surface (XNUWasmDisplay.cpp) */
+extern "C" bool
+xnu_wasm_surface_pixels(uint32_t id, const void **base, uint32_t *width, uint32_t *height,
+    uint32_t *bytesPerRow, uint32_t *pixelFormat)
+{
+	XNUWasmSurface *s = surface_lookup(id);
+	if (s == NULL) {
+		return false;
+	}
+	*base = (const uint8_t *)s->buffer->getBytesNoCopy() + s->info.baseOffset;
+	*width = (uint32_t)s->info.width;
+	*height = (uint32_t)s->info.height;
+	*bytesPerRow = (uint32_t)s->info.bytesPerRow;
+	*pixelFormat = s->info.pixelFormat;
+	s->release();                /* the table keeps it; the display copies at once */
+	return true;
+}
+
+static uint64_t
+num(OSDictionary *d, const char *key, uint64_t dflt)
+{
+	OSNumber *n = d ? OSDynamicCast(OSNumber, d->getObject(key)) : NULL;
+	return n ? n->unsigned64BitValue() : dflt;
+}
+
+static uint64_t
+align_up(uint64_t v, uint64_t a)
+{
+	return (v + a - 1) & ~(a - 1);
+}
+
+static XNUWasmSurface *
+surface_create(OSDictionary *props)
+{
+	XNUWasmSurface *s = OSTypeAlloc(XNUWasmSurface);
+	if (s == NULL || !s->init()) {
+		OSSafeReleaseNULL(s);
+		return NULL;
+	}
+	LockResult *r = &s->info;
+	bzero(r, sizeof(*r));
+	r->width = num(props, "IOSurfaceWidth", 0);
+	r->height = num(props, "IOSurfaceHeight", 0);
+	r->bytesPerElement = (uint16_t)num(props, "IOSurfaceBytesPerElement", 1);
+	r->elementWidth = (uint8_t)num(props, "IOSurfaceElementWidth", 1);
+	r->elementHeight = (uint8_t)num(props, "IOSurfaceElementHeight", 1);
+	r->pixelFormat = (uint32_t)num(props, "IOSurfacePixelFormat", 0);
+	r->baseOffset = num(props, "IOSurfaceOffset", 0);
+	if (!r->elementWidth) {
+		r->elementWidth = 1;
+	}
+	if (!r->elementHeight) {
+		r->elementHeight = 1;
+	}
+	uint64_t rowElems = (r->width + r->elementWidth - 1) / r->elementWidth;
+	r->bytesPerRow = num(props, "IOSurfaceBytesPerRow", align_up(rowElems * r->bytesPerElement, 64));
+	uint64_t rows = (r->height + r->elementHeight - 1) / r->elementHeight;
+	uint64_t size = r->baseOffset + r->bytesPerRow * rows;
+
+	OSArray *planes = props ? OSDynamicCast(OSArray, props->getObject("IOSurfacePlaneInfo")) : NULL;
+	if (planes && planes->getCount()) {
+		uint32_t n = planes->getCount() < kMaxPlanes ? planes->getCount() : (uint32_t)kMaxPlanes;
+		uint64_t off = 0;
+		for (uint32_t i = 0; i < n; i++) {
+			OSDictionary *p = OSDynamicCast(OSDictionary, planes->getObject(i));
+			LockResultPlane *lp = &r->planes[i];
+			lp->width = num(p, "IOSurfacePlaneWidth", r->width);
+			lp->height = num(p, "IOSurfacePlaneHeight", r->height);
+			lp->bytesPerElement = (uint16_t)num(p, "IOSurfacePlaneBytesPerElement", 1);
+			lp->elementWidth = (uint8_t)num(p, "IOSurfacePlaneElementWidth", 1);
+			lp->elementHeight = (uint8_t)num(p, "IOSurfacePlaneElementHeight", 1);
+			if (!lp->elementWidth) {
+				lp->elementWidth = 1;
+			}
+			if (!lp->elementHeight) {
+				lp->elementHeight = 1;
+			}
+			uint64_t pe = (lp->width + lp->elementWidth - 1) / lp->elementWidth;
+			lp->bytesPerRow = num(p, "IOSurfacePlaneBytesPerRow", align_up(pe * lp->bytesPerElement, 64));
+			uint64_t prow = (lp->height + lp->elementHeight - 1) / lp->elementHeight;
+			lp->offset = num(p, "IOSurfacePlaneOffset", align_up(off, 64));
+			lp->size = num(p, "IOSurfacePlaneSize", lp->bytesPerRow * prow);
+			if (lp->offset + lp->size > off) {
+				off = lp->offset + lp->size;
+			}
+		}
+		r->planeCount = n;
+		if (off > size) {
+			size = off;
+		}
+	}
+	size = num(props, "IOSurfaceAllocSize", size);
+	if (size == 0) {
+		size = 1;
+	}
+	r->allocSize = round_page(size);
+
+	s->buffer = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
+	    kIODirectionInOut | kIOMemoryKernelUserShared, r->allocSize, page_size);
+	s->sharedPage = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
+	    kIODirectionInOut | kIOMemoryKernelUserShared, page_size, page_size);
+	if (s->buffer == NULL || s->sharedPage == NULL) {
+		xnu_wasm_log("xnu-wasm: IOSurface: no memory for %llu bytes\n", r->allocSize);
+		s->release();
+		return NULL;
+	}
+	bzero(s->buffer->getBytesNoCopy(), r->allocSize);
+	bzero(s->sharedPage->getBytesNoCopy(), page_size);
+	*s->seedp() = 1;
+	s->values = OSDictionary::withCapacity(4);
+	s->id = surface_insert(s);
+	r->id = s->id;
+	return s;
+}
+
+/* ---- the root and its user client ---- */
+class IOSurfaceRoot : public IOService
+{
+	OSDeclareDefaultStructors(IOSurfaceRoot);
+public:
+	IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type, IOUserClient **handler) APPLE_KEXT_OVERRIDE;
+};
+OSDefineMetaClassAndStructors(IOSurfaceRoot, IOService);
+
+/* what a client holds of a surface: its mappings in the client's task and a count of references */
+struct SurfaceRef {
+	XNUWasmSurface *surface;
+	IOMemoryMap *map, *sharedMap;
+	uint32_t refs;
+};
+
+class IOSurfaceRootUserClient : public IOUserClient
+{
+	OSDeclareDefaultStructors(IOSurfaceRootUserClient);
+public:
+	task_t task;
+	SurfaceRef *refs;
+	uint32_t nrefs, caprefs;
+
+	bool initWithTask(task_t owningTask, void *securityID, UInt32 type) APPLE_KEXT_OVERRIDE;
+	IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
+	void free() APPLE_KEXT_OVERRIDE;
+	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+	    IOExternalMethodDispatch *dispatch, OSObject *target, void *reference) APPLE_KEXT_OVERRIDE;
+	IOExternalTrap *getTargetAndTrapForIndex(IOService **targetP, UInt32 index) APPLE_KEXT_OVERRIDE;
+
+	SurfaceRef *find(uint32_t id);
+	IOReturn attachSurface(XNUWasmSurface *s, LockResult *out);
+	IOReturn releaseSurface(uint32_t id);
+
+	/* traps (IOConnectTrapN): one uniform signature */
+	IOReturn trapUseInc(void *, void *, void *, void *, void *, void *);
+	IOReturn trapUseDec(void *, void *, void *, void *, void *, void *);
+	IOReturn trapLock(void *, void *, void *, void *, void *, void *);
+	IOReturn trapUnlock(void *, void *, void *, void *, void *, void *);
+	IOReturn trapRelease(void *, void *, void *, void *, void *, void *);
+	IOReturn trapSuccess(void *, void *, void *, void *, void *, void *);
+};
+OSDefineMetaClassAndStructors(IOSurfaceRootUserClient, IOUserClient);
+
+IOReturn
+IOSurfaceRoot::newUserClient(task_t owningTask, void *securityID, UInt32 type, IOUserClient **handler)
+{
+	IOSurfaceRootUserClient *uc = OSTypeAlloc(IOSurfaceRootUserClient);
+	if (uc == NULL || !uc->initWithTask(owningTask, securityID, type) || !uc->attach(this) || !uc->start(this)) {
+		if (uc) {
+			uc->detach(this);
+			uc->release();
+		}
+		return kIOReturnNoMemory;
+	}
+	*handler = uc;
+	return kIOReturnSuccess;
+}
+
+bool
+IOSurfaceRootUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
+{
+	if (!IOUserClient::initWithTask(owningTask, securityID, type)) {
+		return false;
+	}
+	task = owningTask;
+	refs = NULL;
+	nrefs = caprefs = 0;
+	setProperty(kIOUserClientEntitlementsKey, kOSBooleanFalse);
+	return true;
+}
+
+SurfaceRef *
+IOSurfaceRootUserClient::find(uint32_t id)
+{
+	for (uint32_t i = 0; i < nrefs; i++) {
+		if (refs[i].surface->id == id) {
+			return &refs[i];
+		}
+	}
+	return NULL;
+}
+
+/* map s into this client's task (once) and fill the lock result */
+IOReturn
+IOSurfaceRootUserClient::attachSurface(XNUWasmSurface *s, LockResult *out)
+{
+	SurfaceRef *r = find(s->id);
+	if (r == NULL) {
+		if (nrefs == caprefs) {
+			uint32_t ncap = caprefs ? caprefs * 2 : 64;
+			SurfaceRef *n = IONew(SurfaceRef, ncap);
+			if (n == NULL) {
+				return kIOReturnNoMemory;
+			}
+			if (refs) {
+				bcopy(refs, n, sizeof(*n) * nrefs);
+				IODelete(refs, SurfaceRef, caprefs);
+			}
+			refs = n;
+			caprefs = ncap;
+		}
+		IOMemoryMap *m = s->buffer->createMappingInTask(task, 0, kIOMapAnywhere);
+		IOMemoryMap *sm = s->sharedPage->createMappingInTask(task, 0, kIOMapAnywhere | kIOMapReadOnly);
+		if (m == NULL || sm == NULL) {
+			xnu_wasm_log("xnu-wasm: IOSurface: cannot map surface %u (%llu bytes) into the task\n", s->id, s->info.allocSize);
+			OSSafeReleaseNULL(m);
+			OSSafeReleaseNULL(sm);
+			return kIOReturnNoMemory;
+		}
+		s->retain();
+		r = &refs[nrefs++];
+		r->surface = s;
+		r->map = m;
+		r->sharedMap = sm;
+		r->refs = 0;
+	}
+	r->refs++;
+	*out = s->info;
+	out->address = r->map->getAddress();
+	out->shared = r->sharedMap->getAddress();
+	out->seed = *s->seedp();
+	return kIOReturnSuccess;
+}
+
+IOReturn
+IOSurfaceRootUserClient::releaseSurface(uint32_t id)
+{
+	SurfaceRef *r = find(id);
+	if (r == NULL) {
+		return kIOReturnNotFound;
+	}
+	if (--r->refs) {
+		return kIOReturnSuccess;
+	}
+	XNUWasmSurface *s = r->surface;
+	OSSafeReleaseNULL(r->map);
+	OSSafeReleaseNULL(r->sharedMap);
+	*r = refs[--nrefs];
+	/* the last client reference anywhere: the surface goes (the table holds one, each client one) */
+	if (s->getRetainCount() == 2) {
+		surface_remove(s);
+	}
+	s->release();
+	return kIOReturnSuccess;
+}
+
+IOReturn
+IOSurfaceRootUserClient::clientClose(void)
+{
+	while (nrefs) {
+		refs[0].refs = 1;
+		releaseSurface(refs[0].surface->id);
+	}
+	terminate();
+	return kIOReturnSuccess;
+}
+
+void
+IOSurfaceRootUserClient::free()
+{
+	if (refs) {
+		IODelete(refs, SurfaceRef, caprefs);
+	}
+	IOUserClient::free();
+}
+
+/* the struct input, inband or by descriptor (large property lists) */
+static OSData *
+struct_in(IOExternalMethodArguments *a)
+{
+	if (a->structureInputDescriptor) {
+		IOMemoryDescriptor *md = a->structureInputDescriptor;
+		IOByteCount len = md->getLength();
+		void *buf = IOMalloc(len);
+		if (buf == NULL) {
+			return NULL;
+		}
+		md->prepare();
+		md->readBytes(0, buf, len);
+		md->complete();
+		OSData *d = OSData::withBytes(buf, (unsigned)len);
+		IOFree(buf, len);
+		return d;
+	}
+	return OSData::withBytes(a->structureInput, a->structureInputSize);
+}
+
+static OSObject *
+unserialize(const void *p, size_t len)
+{
+	if (len == 0) {
+		return NULL;
+	}
+	OSString *err = NULL;
+	OSObject *o = OSUnserializeBinary((const char *)p, len, &err);
+	if (o == NULL) {
+		o = OSUnserializeXML((const char *)p, len, &err);
+	}
+	if (o == NULL) {
+		xnu_wasm_log("xnu-wasm: IOSurface: cannot read properties (%s)\n", err ? err->getCStringNoCopy() : "?");
+	}
+	OSSafeReleaseNULL(err);
+	return o;
+}
+
+static IOReturn
+out_lock_result(IOExternalMethodArguments *a, const LockResult *r)
+{
+	size_t n = 0x88 + (r->planeCount ? r->planeCount : 1) * sizeof(LockResultPlane);
+	if (a->structureOutputDescriptor) {
+		a->structureOutputDescriptor->writeBytes(0, r, n);
+		a->structureOutputDescriptorSize = (uint32_t)n;
+		return kIOReturnSuccess;
+	}
+	if (a->structureOutputSize < n) {
+		n = a->structureOutputSize;
+	}
+	bcopy(r, a->structureOutput, n);
+	a->structureOutputSize = (uint32_t)n;
+	return kIOReturnSuccess;
+}
+
+IOReturn
+IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *a,
+    IOExternalMethodDispatch *, OSObject *, void *)
+{
+	const uint64_t *in = a->scalarInput;
+	uint32_t nin = a->scalarInputCount;
+	STRACE("IOSurface: sel 0x%x scalars %u struct %u%s\n", selector, nin, a->structureInputSize,
+	    a->structureInputDescriptor ? " (descriptor)" : "");
+	switch (selector) {
+	case 0x0: {                  /* create: parent id; serialized properties -> lock result */
+		OSData *d = struct_in(a);
+		OSObject *o = d ? unserialize(d->getBytesNoCopy(), d->getLength()) : NULL;
+		OSSafeReleaseNULL(d);
+		OSDictionary *props = OSDynamicCast(OSDictionary, o);
+		XNUWasmSurface *s = surface_create(props);
+		if (s && props) {
+			/* a creator's own keys come back from IOSurfaceCopyValue [?] */
+			if (OSObject *name = props->getObject("CreationProperties")) {
+				s->values->setObject("CreationProperties", name);
+			}
+		}
+		OSSafeReleaseNULL(o);
+		if (s == NULL) {
+			return kIOReturnNoMemory;
+		}
+		LockResult r;
+		IOReturn ret = attachSurface(s, &r);
+		/* the alloc reference is the table's; the client took its own */
+		STRACE("IOSurface: create %u: %llux%llu bpe %u bpr %llu fmt %08x size %llu planes %u -> %x\n", r.id,
+		    s->info.width, s->info.height, s->info.bytesPerElement, s->info.bytesPerRow, s->info.pixelFormat,
+		    s->info.allocSize, s->info.planeCount, ret);
+		return ret ? ret : out_lock_result(a, &r);
+	}
+	case 0x4:                    /* lookup by id */
+	case 0x22: {                 /* lookup from a Mach port */
+		XNUWasmSurface *s = NULL;
+		if (nin < 1) {
+			return kIOReturnBadArgument;
+		}
+		if (selector == 0x4) {
+			s = surface_lookup((uint32_t)in[0]);
+		} else {
+			OSObject *o = NULL;
+			if (copyObjectForPortNameInTask(task, (mach_port_name_t)in[0], &o) == kIOReturnSuccess) {
+				s = OSDynamicCast(XNUWasmSurface, o);
+				if (s == NULL) {
+					OSSafeReleaseNULL(o);
+				}
+			}
+		}
+		if (s == NULL) {
+			return kIOReturnNotFound;
+		}
+		LockResult r;
+		IOReturn ret = attachSurface(s, &r);
+		s->release();
+		return ret ? ret : out_lock_result(a, &r);
+	}
+	case 0x23: {                 /* a Mach port for a surface: id, options -> port name */
+		XNUWasmSurface *s = nin ? surface_lookup((uint32_t)in[0]) : NULL;
+		if (s == NULL) {
+			return kIOReturnNotFound;
+		}
+		mach_port_name_t name = 0;
+		IOReturn ret = copyPortNameForObjectInTask(task, s, &name);
+		s->release();
+		if (ret == kIOReturnSuccess && a->scalarOutputCount >= 1) {
+			a->scalarOutput[0] = name;
+			a->scalarOutputCount = 1;
+		}
+		return ret;
+	}
+	case 0x9: {                  /* set value: {u32 id, ...} then a serialized array of one dictionary at +0xc */
+		OSData *d = struct_in(a);
+		if (d == NULL || d->getLength() < 0xc) {
+			OSSafeReleaseNULL(d);
+			return kIOReturnBadArgument;
+		}
+		const uint8_t *p = (const uint8_t *)d->getBytesNoCopy();
+		XNUWasmSurface *s = surface_lookup(*(const uint32_t *)p);
+		OSObject *o = unserialize(p + 0xc, d->getLength() - 0xc);
+		OSArray *arr = OSDynamicCast(OSArray, o);
+		OSDictionary *dict = arr ? OSDynamicCast(OSDictionary, arr->getObject(0)) : OSDynamicCast(OSDictionary, o);
+		if (s && dict) {
+			s->values->merge(dict);
+		}
+		OSSafeReleaseNULL(o);
+		OSSafeReleaseNULL(d);
+		if (s == NULL) {
+			return kIOReturnNotFound;
+		}
+		s->release();
+		return kIOReturnSuccess;
+	}
+	case 0x1b: {                 /* set bulk attachments: 0xa0 bytes, id first [?] */
+		if (a->structureInputSize >= 4) {
+			XNUWasmSurface *s = surface_lookup(*(const uint32_t *)a->structureInput);
+			if (s) {
+				bcopy(a->structureInput, s->bulk, min(a->structureInputSize, sizeof(s->bulk)));
+				s->release();
+			}
+		}
+		return kIOReturnSuccess;
+	}
+	case 0x1a: {                 /* get bulk attachments */
+		XNUWasmSurface *s = nin ? surface_lookup((uint32_t)in[0]) : NULL;
+		if (s && a->structureOutput) {
+			bcopy(s->bulk, a->structureOutput, min(a->structureOutputSize, sizeof(s->bulk)));
+		}
+		OSSafeReleaseNULL(s);
+		return kIOReturnSuccess;
+	}
+	case 0xa:                    /* refresh the client's value cache: not kept here */
+		return kIOReturnUnsupported;
+	case 0xd: {                  /* connect: the root's limits, 0x28 bytes the framework keeps
+		                      * (_ioSurfaceConnectInternal; IOSurfaceClientAlignProperty,
+		                      * IOSurfaceClientGetPropertyMaximum read it) */
+		struct {
+			uint32_t alignMaskA, alignMaskB;   /* alignment - 1 */
+			uint64_t maxA, maxB, maxC;         /* property maxima */
+			uint8_t indexedTimestamps, _r21;
+			uint16_t version;                  /* must be 1 */
+			uint32_t _r24;
+		} info = { 63, 63, 65536, 65536, 1ULL << 32, 0, 0, 1, 0 };
+		static_assert(sizeof(info) == 0x28, "root info");
+		if (a->structureOutput && a->structureOutputSize >= sizeof(info)) {
+			bcopy(&info, a->structureOutput, sizeof(info));
+			a->structureOutputSize = sizeof(info);
+		}
+		return kIOReturnSuccess;
+	}
+	default:
+		/* connect (0xd, 0x2c, 0x2b), remove value (0xb), ownership, timestamps, purgeable,
+		 * shared events...: accepted; scalar outputs zero */
+		for (uint32_t i = 0; i < a->scalarOutputCount; i++) {
+			a->scalarOutput[i] = 0;
+		}
+		if (selector != 0x2b && selector != 0x2c) {
+			xnu_wasm_log("xnu-wasm: IOSurface: selector 0x%x (%u scalars, struct %u -> %u) answered with success\n",
+			    selector, nin, a->structureInputSize, a->structureOutputSize);
+		}
+		return kIOReturnSuccess;
+	}
+}
+
+static IOExternalTrap gSurfaceTraps[] = {
+	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapUseInc },     /* 0 */
+	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapUseDec },     /* 1 */
+	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapLock },       /* 2 */
+	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapUnlock },     /* 3 */
+	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapRelease },    /* 4 */
+	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapRelease },    /* 5 */
+};
+
+IOExternalTrap *
+IOSurfaceRootUserClient::getTargetAndTrapForIndex(IOService **targetP, UInt32 index)
+{
+	static IOExternalTrap success = { NULL, (IOTrap) & IOSurfaceRootUserClient::trapSuccess };
+	*targetP = this;
+	STRACE("IOSurface: trap %u\n", index);
+	if (index < sizeof(gSurfaceTraps) / sizeof(gSurfaceTraps[0])) {
+		return &gSurfaceTraps[index];
+	}
+	return &success;             /* events, transactions: accepted */
+}
+
+IOReturn
+IOSurfaceRootUserClient::trapUseInc(void *id, void *, void *, void *, void *, void *)
+{
+	XNUWasmSurface *s = surface_lookup((uint32_t)(uintptr_t)id);
+	if (s == NULL) {
+		return kIOReturnNotFound;
+	}
+	s->useCount++;
+	s->release();
+	return kIOReturnSuccess;
+}
+
+IOReturn
+IOSurfaceRootUserClient::trapUseDec(void *id, void *, void *, void *, void *, void *)
+{
+	XNUWasmSurface *s = surface_lookup((uint32_t)(uintptr_t)id);
+	if (s == NULL) {
+		return kIOReturnNotFound;
+	}
+	if (s->useCount > 0) {
+		s->useCount--;
+	}
+	s->release();
+	return kIOReturnSuccess;
+}
+
+/* lock/unlock (id, options, &seed): unlocking a surface locked for writing changes its seed */
+IOReturn
+IOSurfaceRootUserClient::trapLock(void *id, void *, void *seedp, void *, void *, void *)
+{
+	XNUWasmSurface *s = surface_lookup((uint32_t)(uintptr_t)id);
+	if (s == NULL) {
+		return kIOReturnNotFound;
+	}
+	uint32_t seed = *s->seedp();
+	s->release();
+	if (seedp) {
+		copyout(&seed, (user_addr_t)seedp, sizeof(seed));
+	}
+	return kIOReturnSuccess;
+}
+
+IOReturn
+IOSurfaceRootUserClient::trapUnlock(void *id, void *options, void *seedp, void *, void *, void *)
+{
+	XNUWasmSurface *s = surface_lookup((uint32_t)(uintptr_t)id);
+	if (s == NULL) {
+		return kIOReturnNotFound;
+	}
+	if (!((uintptr_t)options & 1)) {   /* kIOSurfaceLockReadOnly */
+		(*s->seedp())++;
+	}
+	uint32_t seed = *s->seedp();
+	s->release();
+	if (seedp) {
+		copyout(&seed, (user_addr_t)seedp, sizeof(seed));
+	}
+	return kIOReturnSuccess;
+}
+
+IOReturn
+IOSurfaceRootUserClient::trapRelease(void *id, void *, void *, void *, void *, void *)
+{
+	return releaseSurface((uint32_t)(uintptr_t)id);
+}
+
+IOReturn
+IOSurfaceRootUserClient::trapSuccess(void *, void *, void *, void *, void *, void *)
+{
+	return kIOReturnSuccess;
+}
+
+/* XNUWasmPlatform::start -> here */
+extern "C" void
+xnu_wasm_iosurface_publish(IOService *parent)
+{
+	uint32_t trace = 0;
+	if (PE_parse_boot_argn("wasm_iosurface_trace", &trace, sizeof(trace))) {
+		gSurfaceTrace = (int)trace;
+	}
+	gSurfaceLock = IOLockAlloc();
+	IOSurfaceRoot *root = OSTypeAlloc(IOSurfaceRoot);
+	if (root == NULL || !root->init() || !root->attach(parent)) {
+		panic("xnu-wasm: cannot create IOSurfaceRoot");
+	}
+	root->setProperty("IOUserClientClass", "IOSurfaceRootUserClient");
+	root->registerService();
+}

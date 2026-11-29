@@ -84,6 +84,26 @@ if (opt('--wisp')) {   // --wisp ws://...: the browser's path (a Wisp proxy, e.g
   net = new NetStack({ backend: directBackend(), hostLoopback: true, log: (m) => print(m + '\n') });
   process.on('exit', () => process.stdout.write(`[run.mjs] net: ${JSON.stringify(net.stats)}\n`));
 }
+// XNU_FB=FILE.ppm: the display's frames (port/iokit-wasm/XNUWasmDisplay.cpp) as a
+// PPM, at most every XNU_FB_MS (default 1000) ms, and the last one at exit
+let fb = null;
+if (process.env.XNU_FB) {
+  const file = process.env.XNU_FB, every = Number(process.env.XNU_FB_MS ?? 1000);
+  let last = -1e9, frames = 0, pending = null;
+  const write = ({ px, w, h, stride }) => {
+    const rgb = Buffer.alloc(w * h * 3);
+    for (let y = 0; y < h; y++) for (let x = 0, i = y * stride, o = y * w * 3; x < w; x++, i += 4, o += 3) {
+      rgb[o] = px[i + 2]; rgb[o + 1] = px[i + 1]; rgb[o + 2] = px[i];
+    }
+    fs.writeFileSync(file, Buffer.concat([Buffer.from(`P6\n${w} ${h}\n255\n`), rgb]));
+  };
+  fb = (px, w, h, stride) => {
+    frames++;
+    pending = { px: px.slice(), w, h, stride };
+    if (performance.now() - last >= every) { write(pending); pending = null; last = performance.now(); }
+  };
+  process.on('exit', () => { if (pending) write(pending); process.stdout.write(`[run.mjs] display: ${frames} frames -> ${file}\n`); });
+}
 const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
 const k = await createKernel({
   kernel: fs.readFileSync(path),
@@ -95,6 +115,7 @@ const k = await createKernel({
   input,
   net,
   sleep: ((w) => (ms) => Atomics.wait(w, 0, 0, ms))(new Int32Array(new SharedArrayBuffer(4))),   // idle in real time
+  fb,
 });
 k.selfTest();
 if (argv.includes('--boot')) await k.boot();

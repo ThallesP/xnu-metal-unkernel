@@ -13,7 +13,9 @@ const be = (u8) => new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
 
 // find: a file name to look for (e.g. a marker make-disk.sh leaves); the
 // result's `found` says whether a catalog record of that name exists.
-export function hfsRootOwn(vol, find = null) {
+// from: { uid, gid } to convert instead of the root folder's (files added to
+// an image whose root is already root's).
+export function hfsRootOwn(vol, find = null, from = null) {
   const vh = new Uint8Array(512);
   vol.read(vh, 1024);
   const h = be(vh);
@@ -82,7 +84,7 @@ export function hfsRootOwn(vol, find = null) {
   const rootNode = records.find((x) => x.id === 2 && x.parent === 1);
   if (!rootNode) throw new Error('no root folder record');
   const rn = be(readNode(rootNode.n, nodeSize));
-  const uid = rn.getUint32(rootNode.at), gid = rn.getUint32(rootNode.at + 4);
+  const uid = from ? from.uid : rn.getUint32(rootNode.at), gid = from ? from.gid : rn.getUint32(rootNode.at + 4);
   let changed = 0;
   const byNode = new Map();
   for (const x of records) (byNode.get(x.n) ?? byNode.set(x.n, []).get(x.n)).push(x);
