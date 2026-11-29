@@ -365,6 +365,18 @@ What arbitrary macOS user space needs, roughly in dependency order:
   not Venus (no Vulkan in browsers) but a Metal-plugin-level bridge that
   replays command buffers on WebGPU. GPL pieces stay outside the APSL
   kernel module, like kwemu.
+  Host side, proposed (owner pointed at gfx-rs/wgpu, 2026-11-28): wgpu (Rust,
+  MIT/Apache) as the replay engine. Built to wasm it runs on the browser's
+  WebGPU (WebGL2 best-effort); in Node it runs natively on Vulkan/Metal/D3D12,
+  so one host renderer serves both, and on a Mac host it sits on real Metal.
+  Shaders: AIR -> SPIR-V (metal2vulkan, which emits Shader/Logical SPIR-V) ->
+  naga spv-in -> WGSL (browser) or MSL (Mac host). naga has no AIR or MSL
+  front-end. Limits to design around: WebGPU/WGSL has no raw pointers or
+  physical storage buffers and limited bindless (argument buffers), no
+  geometry/tessellation; check WindowServer/CoreAnimation's shaders first.
+  Guest side: an ABI-compatible Metal device (xnulinux's XnuCpuMetalDevice /
+  Darling's Indium as models) that encodes commands into shared memory
+  instead of executing them; a kext rings the host.
 - CPU: kwemu covers ARMv8.x + PAuth + the crypto extensions; an illegal
   instruction is a test-suite bug (below). hw.optional.* sysctls must match
   what kwemu implements, so programs do not pick unsupported code paths.
