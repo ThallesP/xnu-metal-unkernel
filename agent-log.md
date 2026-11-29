@@ -571,3 +571,10 @@ What arbitrary macOS user space needs, roughly in dependency order:
   malloc reads). Symbolicate cache pcs: unslid = pc - slide (0x9374000 in
   these boots), then `dyld_info -arch arm64e -disassemble
   /usr/lib/system/<lib>.dylib` on the host (same macOS build).
+
+## Owner's goals after task 7 (2026-11-29)
+Parity with unkernel's functionality, for macOS: run Terminal; the web from
+inside (networking works); keyboard input piped in; download and use an app
+like Ghostty; run Google Chrome inside; ideally Postgres in Docker, connect,
+query (Docker on macOS needs a Linux VM via Hypervisor.framework: last).
+Work autonomously: try small versions, test, bug-bash; don't wait.
