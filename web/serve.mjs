@@ -22,15 +22,16 @@ const routes = [
   ['/build/', build],
   ['/guests/', path.join(ROOT, 'tests', 'darwin', 'mac-built')],
   ['/vendor/', path.join(ROOT, 'work', 'vendor')],
+  ['/THIRD_PARTY_NOTICES.md', path.join(ROOT, 'THIRD_PARTY_NOTICES.md')],
   ['/', path.join(ROOT, 'web')],
 ];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript', '.js': 'text/javascript',
-  '.wasm': 'application/wasm', '.json': 'application/json', '.css': 'text/css' };
+  '.wasm': 'application/wasm', '.json': 'application/json', '.css': 'text/css', '.md': 'text/plain; charset=utf-8' };
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   const [prefix, dir] = routes.find(([p]) => url.startsWith(p));
-  let file = path.join(dir, url.slice(prefix.length) || 'index.html');
+  let file = dir.endsWith('.md') ? dir : path.join(dir, url.slice(prefix.length) || 'index.html');
   if (!file.startsWith(dir)) { res.writeHead(403).end(); return; }
   fs.stat(file, (err, st) => {
     if (!err && st.isDirectory()) { file = path.join(file, 'index.html'); }

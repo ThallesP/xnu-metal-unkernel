@@ -34,6 +34,29 @@ CACHE=/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld
 [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || { echo "make-disk: needs an Apple silicon Mac" >&2; exit 1; }
 ls "$CACHE"/dyld_shared_cache_arm64e >/dev/null || { echo "make-disk: no shared cache at $CACHE" >&2; exit 1; }
 
+# Everything is asked here, before any work (curl | bash: stdin is this
+# script, so answers come from the terminal). XNU_WASM_YES=1, a profile
+# argument or no terminal: no questions, the defaults.
+if [ -z "${1:-}" ] && [ -z "${XNU_WASM_YES:-}" ] && { : </dev/tty; } 2>/dev/null; then
+	echo "xnu-wasm: build a disk image of this Mac's macOS to boot in the browser."
+	echo "  1) standard: the command line, network tools, launchd and system daemons"
+	if [ -d /Library/Developer/CommandLineTools ]; then
+		echo "  2) developer: standard + the Command Line Tools (clang, git, python3)"
+	fi
+	printf "Which? [1] "; read -r answer </dev/tty || answer=
+	case "$answer" in 2) PROFILE=dev ;; *) PROFILE=cli ;; esac
+fi
+need_gb=$([ "$PROFILE" = dev ] && echo 30 || echo 20)
+free_gb=$(df -g "${TMPDIR:-/tmp}" | awk 'NR==2 {print $4}')
+if [ "${free_gb:-0}" -lt "$need_gb" ]; then
+	echo "make-disk: needs about $need_gb GB free while it works (has ${free_gb} GB)" >&2; exit 1
+fi
+if [ -z "${XNU_WASM_YES:-}" ] && { : </dev/tty; } 2>/dev/null; then
+	echo "It will write \"$OUT\" (profile $PROFILE; ~3-5 GB; a few minutes; no password needed)."
+	printf "Go ahead? [Y/n] "; read -r answer </dev/tty || answer=
+	case "$answer" in [nN]*) echo "Nothing done."; exit 0 ;; esac
+fi
+
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/xnu-wasm-disk.XXXXXX")
 IMG=$WORK/root.sparseimage
 cleanup() { [ -n "${MNT:-}" ] && hdiutil detach -quiet "$MNT" 2>/dev/null; rm -rf "$WORK"; }
@@ -148,6 +171,32 @@ make_dslocal
 # world-readable /etc/passwd has the same accounts; no password is copied.
 awk -F: '/^[^#]/ && NF >= 7 { printf "%s:*:%s:%s::0:0:%s:%s:%s\n", $1, $3, $4, $5, $6, $7 }' /etc/passwd > "$MNT/private/etc/master.passwd"
 chmod 600 "$MNT/private/etc/master.passwd"
+# Multi-user boot on this kernel (see web/multiuser-prep.sh, which does the
+# same to older images from single-user): stand-ins for daemons that need
+# hardware a browser tab does not have, a root shell on the console, and
+# configd's InterfaceNamer not waiting minutes for a network driver family.
+echo "make-disk: multi-user setup"
+for n in applekeystored watchdogd; do   # Secure Enclave keybags; the hardware watchdog
+	[ -e "$MNT/usr/libexec/$n" ] && mv "$MNT/usr/libexec/$n" "$MNT/usr/libexec/$n.apple"
+	cp /usr/bin/true "$MNT/usr/libexec/$n"
+done
+cat > "$MNT/System/Library/LaunchDaemons/org.xnu-wasm.console.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>Label</key><string>org.xnu-wasm.console</string>
+<key>ProgramArguments</key><array><string>/usr/bin/perl</string><string>-e</string>
+<string>use POSIX qw(setsid); setsid(); open(my $t, "+&lt;", "/dev/console") or die "console: $!"; ioctl($t, 0x20007461, 0); open(STDIN, "&lt;&amp;", $t); open(STDOUT, "&gt;&amp;", $t); open(STDERR, "&gt;&amp;", $t); exec "/bin/bash", "-i";</string></array>
+<key>EnvironmentVariables</key><dict><key>PS1</key><string>xnu-wasm# </string><key>HOME</key><string>/var/root</string><key>TERM</key><string>xterm-256color</string></dict>
+<key>KeepAlive</key><true/>
+</dict>
+</plist>
+PLIST
+for k in WaitStackTimeout:1 WaitQuietTimeout:5; do
+	plutil -replace "${k%%:*}" -float "${k##*:}" "$MNT/System/Library/SystemConfiguration/InterfaceNamer.bundle/Contents/Info.plist" 2>/dev/null || true
+done
+
 if [ "$PROFILE" = dev ] && [ -d /Library/Developer/CommandLineTools ]; then
 	echo "make-disk: Command Line Tools (clang, git, python3)"
 	copy /Library/Developer/CommandLineTools
@@ -166,7 +215,7 @@ du -sh "$MNT" | sed 's/^/make-disk: contents /'
 hdiutil detach -quiet "$MNT"; MNT=
 echo "make-disk: compressing"
 rm -f "$OUT"
-hdiutil convert -quiet "$IMG" -format UDZO -o "$OUT"
+hdiutil convert -quiet "$IMG" -format UDZO -imagekey zlib-level=1 -o "$OUT"
 echo "make-disk: wrote $OUT ($(du -h "$OUT" | cut -f1))"
 echo "Open https://$SITE (or the local page) and drop that file in."
 [ -n "${XNU_WASM_OUT:-}" ] || open -R "$OUT" 2>/dev/null || true

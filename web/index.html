@@ -22,6 +22,8 @@
   #status { color: var(--muted); font-variant-numeric: tabular-nums; }
   #term { height: 70vh; border-radius: 8px; overflow: hidden; background: #000; padding: 6px; }
   #term[hidden], pre#console[hidden] { display: none; }
+  .foot { margin-top: 16px; font-size: 13px; }
+  .foot a { color: var(--accent); }
   pre#console { background: var(--term-bg); color: var(--term-fg); padding: 12px; border-radius: 8px; height: 60vh; overflow: auto;
     font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; margin: 0; }
 </style>
@@ -36,6 +38,7 @@
   </div>
   <div id="term" hidden></div>
   <pre id="console" aria-live="polite"></pre>
+  <p class="foot">Open source: XNU, HFS+ and libpthread (APSL-2.0), libdispatch's firehose buffer (Apache-2.0), the kwemu CPU emulator (GPL-2.0-or-later, its own module), unkernel's network stack and xterm.js (MIT). <a href="THIRD_PARTY_NOTICES.md">Licenses and sources</a>. No Apple software is served: the disk image is made from your own Mac.</p>
 </main>
 <script type="module" src="main.mjs"></script>
 </body>
