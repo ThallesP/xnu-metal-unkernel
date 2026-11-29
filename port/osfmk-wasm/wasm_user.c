@@ -376,7 +376,8 @@ xnu_wasm_user_loop(void)
 			if (wasm_trace_syscall_nr == -47 && wasm_trace_rcv_addr != 0 && ss->x[0] == 0) {
 				mach_msg_header_t h;
 				if (copyin(wasm_trace_rcv_addr, &h, sizeof(h)) == 0) {
-					kprintf("[user]   received id 0x%x from port 0x%x\n", h.msgh_id, h.msgh_remote_port);
+					kprintf("[user]   received at 0x%llx: bits 0x%x size %u remote 0x%x local 0x%x id 0x%x\n", (unsigned long long)wasm_trace_rcv_addr,
+					    h.msgh_bits, h.msgh_size, h.msgh_remote_port, h.msgh_local_port, h.msgh_id);
 					wasm_trace_strings("received", wasm_trace_rcv_addr, h.msgh_size);
 				}
 			}
