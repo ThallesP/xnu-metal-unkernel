@@ -96,6 +96,8 @@ mkdir -p "$OUT"/{host,build,vendor,xterm/lib,xterm/css,licenses,source}
 cp web/index.html web/main.mjs web/worker.mjs web/keymap.mjs web/multiuser-prep.sh "$OUT/"
 # the guest's GUI input daemon (our code; make-disk.sh fetches it when it cannot build it)
 mkdir -p "$OUT/guest" && xcrun clang -arch arm64e -O2 -o "$OUT/guest/xnu-inputd" tools/guest/xnu-inputd.c -framework IOKit -framework CoreGraphics -framework CoreFoundation
+# opendirectoryd's NULL-lock interposer (HFS+ root: no SecureToken context; local logins crashed it)
+xcrun clang -arch arm64e -dynamiclib -O2 -o "$OUT/guest/od-nullsafe-lock.dylib" tools/guest/od-nullsafe-lock.c
 # the full profile's desktop user (make-disk.sh fetches it when run from curl | bash)
 mkdir -p "$OUT/tools/xnu-gui" && cp tools/xnu-gui/desktop-user.sh "$OUT/tools/xnu-gui/"
 cp host/*.mjs "$OUT/host/"

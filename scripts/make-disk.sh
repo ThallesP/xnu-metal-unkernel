@@ -346,6 +346,28 @@ PLIST
 fi
 # ---- end GUI input ----
 
+# ---- opendirectoryd on HFS+ (tools/guest/od-nullsafe-lock.c): its SecureToken
+# context needs an APFS volume, so it is NULL here, and PlistFile locked it
+# after every successful password check: opendirectoryd crashed on each local
+# login (dscl -authonly, loginwindow). The interposer makes NULL locks no-ops.
+OD_SHIM_SRC=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/tools/guest/od-nullsafe-lock.c
+OD_PLIST="$MNT/System/Library/LaunchDaemons/com.apple.opendirectoryd.plist"
+if [ -f "$OD_PLIST" ]; then
+	mkdir -p "$MNT/usr/local/lib"
+	if [ -f "$OD_SHIM_SRC" ] && xcrun -f clang >/dev/null 2>&1; then
+		xcrun clang -arch arm64e -dynamiclib -O2 -o "$MNT/usr/local/lib/od-nullsafe-lock.dylib" "$OD_SHIM_SRC" || true
+	else
+		curl -fsSL -o "$MNT/usr/local/lib/od-nullsafe-lock.dylib" "https://$SITE/guest/od-nullsafe-lock.dylib" 2>/dev/null || true
+	fi
+	if [ -f "$MNT/usr/local/lib/od-nullsafe-lock.dylib" ]; then
+		codesign -s - --force "$MNT/usr/local/lib/od-nullsafe-lock.dylib" 2>/dev/null || true
+		echo "make-disk: opendirectoryd NULL-lock interposer"
+		plutil -extract EnvironmentVariables raw "$OD_PLIST" >/dev/null 2>&1 || plutil -insert EnvironmentVariables -dictionary "$OD_PLIST"
+		plutil -replace EnvironmentVariables.DYLD_INSERT_LIBRARIES -string /usr/local/lib/od-nullsafe-lock.dylib "$OD_PLIST"
+	fi
+fi
+# ---- end opendirectoryd ----
+
 # ---- desktop user (tools/xnu-gui/desktop-user.sh): full profile only ----
 # a local admin "xnu" (password xnu) that loginwindow logs in by itself, no
 # Setup Assistant; the image's own system accounts stay as make_dslocal made them
