@@ -237,6 +237,12 @@ IONetworkStack::newUserClient(task_t owningTask, void *securityID, UInt32 type, 
 	return kIOReturnSuccess;
 }
 
+/* the GUI's services (WindowServer, CoreAnimation) */
+extern "C" void xnu_wasm_iosurface_publish(IOService *parent);
+extern "C" void xnu_wasm_display_publish(IOService *parent);
+extern "C" void xnu_wasm_hid_publish(IOService *parent);
+extern "C" void xnu_wasm_ethernet_publish(IOService *parent);
+
 template <class T>
 static T *
 make_child(IOService *parent)
@@ -257,6 +263,10 @@ XNUWasmPlatform::start(IOService *provider)
 	}
 	make_child<XNUWasmPMGR>(this);
 	make_child<IONetworkStack>(this);
+	xnu_wasm_ethernet_publish(this);     /* XNUWasmEthernet.cpp: en0 for configd */
+	xnu_wasm_iosurface_publish(this);     /* XNUWasmIOSurface.cpp */
+	xnu_wasm_display_publish(this);       /* XNUWasmDisplay.cpp */
+	xnu_wasm_hid_publish(this);           /* XNUWasmHID.cpp */
 	gWasmInterrupts = make_child<XNUWasmInterrupts>(this);
 	XNUWasmInterrupts::name = OSSymbol::withCStringNoCopy("XNUWasmInterrupts");
 	registerInterruptController((OSSymbol *)XNUWasmInterrupts::name, gWasmInterrupts);

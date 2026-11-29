@@ -34,6 +34,7 @@
   <p>XNU compiled to WebAssembly; user programs run on an emulated arm64e CPU. Files stay on this machine: disk images are copied into this site's private browser storage (OPFS), never uploaded.</p>
   <div id="drop">
     <input type="file" id="file" aria-label="A static Mach-O program (RAM disk) or a disk image">
+    <button id="clear" type="button" title="Delete the disk image this site keeps in your browser storage">Clear stored disk</button>
     <span id="status">Pick or drop a static Mach-O program or an HFS+ disk image.</span>
   </div>
   <div id="term" hidden></div>

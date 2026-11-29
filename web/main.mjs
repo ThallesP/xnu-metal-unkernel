@@ -117,11 +117,29 @@ function boot(msg) {
 async function bootFile(file) {
   const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
   const macho = head[0] === 0xcf && head[1] === 0xfa && head[2] === 0xed && head[3] === 0xfe;
+  // a raw (uncompressed) image is copied byte for byte into browser storage:
+  // make-disk.sh's .dmg is ~4 GB; refuse raw images over 8 GB unless ?raw=1
+  if (!macho && !/\.dmg$/i.test(file.name) && file.size > 8 * 2 ** 30 && !q.has('raw')) {
+    status.textContent = `${file.name} is a raw ${(file.size / 2 ** 30).toFixed(0)} GB image: drop the .dmg that make-disk.sh made instead (it is compressed; ?raw=1 to force).`;
+    return;
+  }
   status.textContent = `${file.name}: ${macho ? 'Mach-O, booting it as init from a RAM disk' : 'disk image'}`;
   if (macho) boot({ ramdisk: await file.arrayBuffer() });
   else boot({ diskFile: file });
 }
 
+// delete whatever this site keeps in OPFS (the imported disk)
+document.getElementById('clear').addEventListener('click', async () => {
+  worker?.terminate(); worker = null; xnu.state = 'idle';
+  try {
+    const dir = await navigator.storage.getDirectory();
+    const names = [];
+    for await (const [name] of dir.entries()) names.push(name);
+    for (const name of names) await dir.removeEntry(name, { recursive: true });
+    const est = await navigator.storage.estimate?.();
+    status.textContent = `cleared ${names.length} stored file(s)` + (est ? `; this site now uses ${(est.usage / 2 ** 20).toFixed(0)} MiB` : '');
+  } catch (e) { status.textContent = 'could not clear storage: ' + e.message; }
+});
 document.getElementById('file').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) bootFile(f); });
 const drop = document.getElementById('drop');
 for (const t of ['dragenter', 'dragover']) drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); });
