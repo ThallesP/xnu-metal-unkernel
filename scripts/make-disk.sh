@@ -200,6 +200,26 @@ for d in "$MNT"/System/Library/Frameworks/*.framework/* "$MNT"/System/Library/Pr
 		cp -R "$d/" "$f/Versions/Current/$n/" && rm -rf "$d" && ln -s "Versions/Current/$n" "$d"
 	fi
 done
+# --- crash-loopers block: jobs whose program is not on this disk. launchd
+# keeps their Mach ports and event subscriptions, so callers wait forever
+# and event providers get ESRCH when they fire (UserEventAgent's alarm plug-in
+# aborted, "error on event stream: 3 - No such process", 12 times a boot:
+# maild/mobiletimerd/homeenergyd agents subscribe to com.apple.alarm). Moved
+# aside, not deleted: <dir>-missing. (LaunchDaemons: the networking block below.)
+for dir in LaunchAgents; do
+	mkdir -p "$MNT/System/Library/$dir-missing"
+	for f in "$MNT/System/Library/$dir"/*.plist; do
+		p=$(plutil -extract Program raw "$f" 2>/dev/null || plutil -extract ProgramArguments.0 raw "$f" 2>/dev/null || true)
+		if [ -n "$p" ] && [ ! -e "$MNT$p" ] && [ ! -L "$MNT$p" ]; then mv "$f" "$MNT/System/Library/$dir-missing/"; fi
+	done
+	echo "make-disk: $(ls "$MNT/System/Library/$dir-missing" | wc -l | tr -d ' ') $dir with missing programs set aside"
+done
+# syspolicyd's databases (ExecPolicy, SystemPolicy, KextPolicy...): it creates
+# them, not the directory ("unable to open database file", then a CloudKit
+# exception and SIGABRT); the readable configuration files come along.
+mkdir -p "$MNT/private/var/db/SystemPolicyConfiguration"
+cp /private/var/db/SystemPolicyConfiguration/*.plist "$MNT/private/var/db/SystemPolicyConfiguration/" 2>/dev/null || true
+# --- end crash-loopers block
 # world-readable /etc/passwd has the same accounts; no password is copied.
 awk -F: '/^[^#]/ && NF >= 7 { printf "%s:*:%s:%s::0:0:%s:%s:%s\n", $1, $3, $4, $5, $6, $7 }' /etc/passwd > "$MNT/private/etc/master.passwd"
 chmod 600 "$MNT/private/etc/master.passwd"

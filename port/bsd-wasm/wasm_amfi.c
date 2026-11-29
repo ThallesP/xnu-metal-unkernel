@@ -17,6 +17,7 @@
 #include <pexpert/pexpert.h>
 #include <kern/startup.h>
 #include <security/mac_policy.h>
+#include <sys/codesign.h>
 
 static int wasm_entitlements = 1;
 static int wasm_entitlements_trace;   /* boot-arg wasm_entitlements_trace=1: log every query */
@@ -196,7 +197,29 @@ wasm_priv_grant(kauth_cred_t cred __unused, int priv)
 	return wasm_entitlements ? 0 : EPERM;
 }
 
-static struct mac_policy_ops wasm_amfi_ops = { .mpo_policy_syscall = wasm_amfi_syscall, .mpo_priv_grant = wasm_priv_grant };
+/*
+ * Code signatures: AMFI marks a validated blob CS_SIGNED (with its signer
+ * type) in this hook. Without it no process is CS_SIGNED, csproc_get_blob()
+ * finds nothing and csops(CS_OPS_ENTITLEMENTS_BLOB / DER_ENTITLEMENTS_BLOB /
+ * CDHASH / VALIDATION_CATEGORY) fail with EBADEXEC: Security's SecTask could
+ * not read any process's entitlements (syspolicyd: CloudKit "Couldn't fetch
+ * client entitlements ... Code=85", then an uncaught CKException). The DER
+ * entitlements csops returns are the binary's own, from its signature.
+ */
+static int
+wasm_vnode_check_signature(struct vnode *vp __unused, struct label *label __unused, cpu_type_t cpu_type __unused,
+    struct cs_blob *cs_blob __unused, unsigned int *cs_flags, unsigned int *signer_type __unused, int flags __unused,
+    unsigned int platform __unused, char **fatal_failure_desc __unused, size_t *fatal_failure_desc_len __unused)
+{
+	*cs_flags |= CS_SIGNED;
+	return 0;
+}
+
+static struct mac_policy_ops wasm_amfi_ops = {
+	.mpo_policy_syscall = wasm_amfi_syscall,
+	.mpo_priv_grant = wasm_priv_grant,
+	.mpo_vnode_check_signature = wasm_vnode_check_signature,
+};
 static struct mac_policy_conf wasm_amfi_conf = {
 	.mpc_name = "AMFI",
 	.mpc_fullname = "xnu-wasm interim AMFI (developer-VM policy)",

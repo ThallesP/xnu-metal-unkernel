@@ -22,4 +22,7 @@ plutil -replace WaitQuietTimeout -float 5 /System/Library/SystemConfiguration/In
 [ -s /etc/master.passwd ] || { awk -F: '/^[^#]/ && NF >= 7 { printf "%s:*:%s:%s::0:0:%s:%s:%s\n", $1, $3, $4, $5, $6, $7 }' /etc/passwd > /etc/master.passwd; chmod 600 /etc/master.passwd; }
 # bundles whose top-level symlinks became directories (older make-disk): dlopen of FSEvents failed (cfprefsd crashed)
 for d in /System/Library/Frameworks/*.framework/* /System/Library/PrivateFrameworks/*.framework/* /System/Library/Frameworks/*.framework/Versions/A/Frameworks/*.framework/*; do n=${d##*/}; f=${d%/*}; if [ -d "$d" ] && [ ! -L "$d" ] && [ "$n" != Versions ] && [ -d "$f/Versions/Current/$n" ]; then cp -R "$d/" "$f/Versions/Current/$n/" && rm -rf "$d" && ln -s "Versions/Current/$n" "$d" && true; fi; done
+# LaunchAgents whose program is not on the disk (older make-disk): launchd holds their event subscriptions (UserEventAgent aborted on ESRCH)
+for dir in LaunchAgents; do mkdir -p /System/Library/$dir-missing; for f in /System/Library/$dir/*.plist; do p=$(plutil -extract Program raw "$f" 2>/dev/null || plutil -extract ProgramArguments.0 raw "$f" 2>/dev/null); if [ -n "$p" ] && [ ! -e "$p" ]; then mv "$f" /System/Library/$dir-missing/; fi; done; done
+mkdir -p /private/var/db/SystemPolicyConfiguration
 echo multi-user prep done
