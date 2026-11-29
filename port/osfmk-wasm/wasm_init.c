@@ -29,6 +29,8 @@ extern void *xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t 
 /* the host's RAM disk (a root image: with mockfs, the Mach-O run as /sbin/launchd) */
 __attribute__((import_module("xnu_host"), import_name("ramdisk_size")))
 extern uint64_t xnu_host_ramdisk_size(void);
+__attribute__((import_module("xnu_host"), import_name("disk_size")))
+extern uint64_t xnu_host_disk_size(void);
 __attribute__((import_module("xnu_host"), import_name("ramdisk_read")))
 extern void xnu_host_ramdisk_read(void *dst, uint64_t off, uint64_t len);
 extern void kernel_startup_bootstrap(void);
@@ -165,7 +167,9 @@ xnu_wasm_start(void)
 	args->deviceTreeP = xnu_wasm_dt_build(dram_base, dram_size, rd_base, rd_size, &dt_len);
 	args->deviceTreeLength = dt_len;
 	strlcpy(args->CommandLine, xnu_wasm_boot_args, sizeof(args->CommandLine));
-	if (rd_size) {
+	if (xnu_host_disk_size()) {      /* root on the host disk (port/bsd-wasm/wasm_disk.c) */
+		strlcat(args->CommandLine, " rd=wd0", sizeof(args->CommandLine));
+	} else if (rd_size) {
 		strlcat(args->CommandLine, " rd=md0", sizeof(args->CommandLine));
 		xnu_wasm_log("xnu-wasm: RAM disk %llu KiB at 0x%llx\n", rd_size >> 10, rd_base);
 	}

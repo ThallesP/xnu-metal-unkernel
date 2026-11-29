@@ -150,6 +150,13 @@ def cmd(f, t):
         lang = [x if x != '-std=gnu2x' else '-std=gnu++2b' for x in common] + ['-fsized-deallocation', '-fno-exceptions', '-fno-rtti',
                                                                             '-fno-c++-static-destructors']
         lang += ['-fapple-kext'] if t == 'arm64' else ['-fno-use-cxa-atexit']
+    if comp == 'kext':  # a kext (HFS, pthread) built into the kernel: KPI view of the headers, as Kernel.framework's PrivateHeaders give
+        # no meta_features.h (XNU's config options are not a kext's), C17 (K&R definitions in HFS)
+        kd = [x for x in defines if x != '-DXNU_KERNEL_PRIVATE' and not x.startswith('-DCONFIG_')] + os.environ.get('XNU_KEXT_FLAGS', '').split()
+        kl = [x if x != '-std=gnu2x' else '-std=gnu17' for x in lang]
+        i = kl.index('meta_features.h'); del kl[i - 1:i + 1]
+        kd = ['-include', os.path.join(HERE, '..', '..', 'port', 'include', 'kext_aliases.gen.h')] + kd  # the kext linker's KPI aliases
+        return CC + mode + ['-include', TOOLCHAIN_COMPAT] + kl + T[t] + kd + per + ['-I' + os.path.join(GEN, 'options', 'bsd')] + mig_inc(comp) + inc + [path]
     return CC + mode + ['-include', TOOLCHAIN_COMPAT] + lang + T[t] + defines + comp_flags.get(comp, []) + per + ['-I' + os.path.join(GEN, 'options', comp)] + mig_inc(comp) + inc + ['-I' + os.path.join(X, comp)] + ([f'-I{X}/osfmk/libsa'] if comp == 'osfmk' else []) + [path]
 
 

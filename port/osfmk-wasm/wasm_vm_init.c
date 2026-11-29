@@ -20,6 +20,11 @@ extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 extern void wasm_pmap_bootstrap(vm_offset_t first_free, vm_offset_t dram_end);
 
 /* Physical memory (DRAM) and its identity "aperture". */
+/* The page shift that code built against the KPI headers (kexts: HFS)
+ * sees as PAGE_SHIFT (mach/arm/vm_param.h); arm64's arm_vm_init.c defines it
+ * and arm_init.c sets it. Left 0 (the stub linker's zero-filled default), a
+ * kext's PAGE_SIZE is 1. */
+SECURITY_READ_ONLY_LATE(int) PAGE_SHIFT_CONST;
 SECURITY_READ_ONLY_LATE(vm_offset_t)  gVirtBase;
 SECURITY_READ_ONLY_LATE(vm_offset_t)  gPhysBase;
 SECURITY_READ_ONLY_LATE(vm_offset_t)  gPhysSize;
@@ -82,6 +87,7 @@ wasm_vm_init(uint64_t memory_limit, boot_args *args)
 	physmap_end = gPhysBase + mem_size;
 	static_memory_end = args->topOfKernelData;
 
+	PAGE_SHIFT_CONST = PAGE_MAX_SHIFT;      /* as arm_init.c without -use_hwpagesize */
 	vm_set_page_size();
 
 	xnu_wasm_log("xnu-wasm: vm: image [0x%lx, 0x%lx), DRAM [0x%llx, 0x%llx), %u-byte pages\n",

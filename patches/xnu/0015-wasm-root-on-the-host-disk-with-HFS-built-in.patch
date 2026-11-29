@@ -1,0 +1,99 @@
+From ee40b9697f37c8b7742e9aee927ff65ddc2be7c3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 18:07:26 -0800
+Subject: [PATCH] wasm: root on the host disk with HFS built in
+
+- IOFindBSDRoot: rd=wd0 roots on the host disk (port/bsd-wasm/wasm_disk.c)
+- KernelConfigTables: the built-in HFS kext's IOKit personality
+- mockfs_mountroot: refuse devices that are not memory devices, so roots on
+  other devices reach HFS (mockfs comes first in the mountroot order)
+- bsd_init: no sealed-root check (the root is the user's disk image)
+---
+ bsd/kern/bsd_init.c               |  5 +++++
+ bsd/miscfs/mockfs/mockfs_vfsops.c |  8 ++++++++
+ iokit/KernelConfigTables.cpp      |  7 +++++++
+ iokit/bsddev/IOKitBSDInit.cpp     | 15 +++++++++++++++
+ 4 files changed, 35 insertions(+)
+
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index c23e7fd..e946488 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -943,6 +943,11 @@ bsd_init(void)
+ 		/* Non MacOS */
+ 		require_rootauth = TRUE;
+ #endif // XNU_TARGET_OS_OSX && defined(__arm64__)
++#if defined(__XNU_WASM__)
++		/* no sealed system volume: the root is the user's own disk image (HFS),
++		 * which nothing signs; xnu-wasm does not enforce boot integrity */
++		require_rootauth = FALSE;
++#endif
+ 
+ 		if (require_rootauth) {
+ 			/* enforce sealedness */
+diff --git a/bsd/miscfs/mockfs/mockfs_vfsops.c b/bsd/miscfs/mockfs/mockfs_vfsops.c
+index 2a0f8c2..22877ee 100644
+--- a/bsd/miscfs/mockfs/mockfs_vfsops.c
++++ b/bsd/miscfs/mockfs/mockfs_vfsops.c
+@@ -76,6 +76,14 @@ mockfs_mountroot(mount_t mp, vnode_t rvp, __unused vfs_context_t ctx)
+ 	 *   from causing EBADMACHO panics further along the boot path.
+ 	 */
+ 
++#if defined(__XNU_WASM__)
++	/* mockfs is for a Mach-O on a RAM disk (rd=mdN); leave other roots (the
++	 * host disk, HFS) to the file systems after it in the mountroot order */
++	bzero(&memdev_info, sizeof(memdev_info));
++	if (VNOP_IOCTL(rvp, DKIOCGETMEMDEVINFO, (caddr_t)&memdev_info, 0, NULL) || !memdev_info.mi_mdev) {
++		return ENOTSUP;
++	}
++#endif
+ 	/*
+ 	 * There are no M_MOCKFS* definitions at the moment, just use M_TEMP.
+ 	 */
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index 2aa5a74..904d6b5 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -42,6 +42,13 @@ const char * gIOKernelConfigTables =
+     "     'IONameMatch'     = \"xnu-wasm\";"
+     "     'IOProbeScore'    = 1000:32;"
+     "   },"
++    /* HFS (apple-oss-distributions/hfs core/), built in: its kext personality (macosx-Info.plist) */
++    "   {"
++    "     'IOClass'         = \"com_apple_filesystems_hfs\";"
++    "     'IOMatchCategory' = \"com_apple_filesystems_hfs\";"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOResourceMatch' = IOBSD;"
++    "   },"
+ #endif
+     "   {"
+     "     'IOClass'         = IOPanicPlatform;"
+diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
+index a77da13..865c9d8 100644
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -790,6 +790,21 @@ IOFindBSDRoot( char * rootName, unsigned int rootNameSize,
+ 		}
+ 	}
+ 
++#if defined(__XNU_WASM__)
++	/* rd=wd0: the host disk (port/bsd-wasm/wasm_disk.c), a BSD device without IOMedia */
++	if (!strcmp(rdBootVar, "wd0")) {
++		extern dev_t xnu_wasm_disk_init(void);
++		OSSafeReleaseNULL(matching);
++		*root = xnu_wasm_disk_init();
++		if (*root >= 0) {
++			strlcpy(rootName, "wd0", rootNameSize);
++			IOLog("BSD root: %s, major %d, minor %d\n", rootName, major(*root), minor(*root));
++			*oflags = 0;
++			goto iofrootx;
++		}
++	}
++#endif
++
+ //
+ //	Now check if we are trying to root on a memory device
+ //
+-- 
+2.43.0
+

@@ -14,7 +14,7 @@ Expected transcripts are the dynamic twins' output on the real Mac
 (*_dyn.out); numbers are normalized (0x... and decimal port names differ
 between machines: compare the format, not the values).
 """
-import concurrent.futures as cf, os, re, subprocess, sys, time
+import concurrent.futures as cf, os, re, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MB = os.path.join(ROOT, 'tests', 'darwin', 'mac-built')
@@ -28,6 +28,21 @@ GUESTS = {
     # file_static needs a real file system (/test/hello.c): HFS, Next steps
 }
 EXIT_OK = re.compile(r'initproc failed to start .*exit status 0 \)')
+
+# Boots from a host disk (port/bsd-wasm/wasm_disk.c, rd=wd0): name -> (make the
+# image, expected lines, regex for a good end). An empty HFS+ volume proves the
+# disk driver and the HFS kext mount the root; init is missing, so exec fails.
+def empty_hfs(path):
+    open(path, 'wb').truncate(64 << 20)
+    for tool in (['mkfs.hfsplus', '-s', '-v', 'testroot'], ['newfs_hfs', '-s', '-v', 'testroot']):
+        if shutil.which(tool[0]):
+            subprocess.run(tool + [path], check=True, capture_output=True)
+            return True
+    return False
+DISKS = {
+    'hfs_empty_root': (empty_hfs, ['hfs: mounted testroot on device b(1, 0)'],
+                       re.compile(r'exec of /sbin/launchd failed, errno 2')),
+}
 
 
 def norm(line):
@@ -44,13 +59,21 @@ def expected(guest):
 def run(build, guest, timeout):
     env = dict(os.environ, XNU_TIMEOUT=str(timeout))
     t = time.time()
+    if guest in DISKS:
+        make, want, end = DISKS[guest]
+        img = os.path.join(build, guest + '.img')
+        if not make(img):
+            return guest, ['SKIP: no mkfs.hfsplus / newfs_hfs'], 0, ''
+        boot = ['--disk', img]
+        want = [norm(l) for l in want]
+    else:
+        boot = ['--ramdisk', os.path.join(MB, guest)]
+        want, end = expected(guest), EXIT_OK
     p = subprocess.run(['node', '--experimental-wasm-memory64', RUN,
-                        os.path.join(build, 'xnu.wasm'), '--boot',
-                        '--ramdisk', os.path.join(MB, guest)],
+                        os.path.join(build, 'xnu.wasm'), '--boot'] + boot,
                        capture_output=True, text=True, env=env, timeout=timeout + 120)
     out = p.stdout + p.stderr
     got = [norm(l) for l in out.splitlines()]
-    want = expected(guest)
     i = 0
     for l in got:
         if i < len(want) and l == want[i]:
@@ -58,16 +81,16 @@ def run(build, guest, timeout):
     problems = []
     if i < len(want):
         problems.append(f'missing expected line {i + 1}: {want[i]!r}')
-    if not EXIT_OK.search(out):
+    if not end.search(out):
         m = re.search(r'panic\(.*', out)
-        problems.append('init did not exit 0' + (f': {m.group(0)[:200]}' if m else ''))
+        problems.append('wrong ending' + (f': {m.group(0)[:200]}' if m else ''))
     return guest, problems, time.time() - t, out
 
 
 def main():
     args = sys.argv[1:]
     build = args.pop(0) if args and os.path.isdir(args[0]) else '/tmp/bi'
-    guests = args or list(GUESTS)
+    guests = args or list(GUESTS) + list(DISKS)
     timeout = int(os.environ.get('XNU_TIMEOUT', '90'))
     jobs = int(os.environ.get('JOBS', '2'))
     logdir = os.path.join(build, 'guest-logs')
@@ -76,6 +99,9 @@ def main():
     with cf.ThreadPoolExecutor(jobs) as pool:
         for guest, problems, dt, out in pool.map(lambda g: run(build, g, timeout), guests):
             open(os.path.join(logdir, guest + '.log'), 'w').write(out)
+            if problems and problems[0].startswith('SKIP'):
+                print(f'SKIP {guest}: {problems[0][6:]}')
+                continue
             status = 'PASS' if not problems else 'FAIL'
             fails += bool(problems)
             print(f'{status} {guest} ({dt:.0f}s)' + ''.join(f'\n    {p}' for p in problems))

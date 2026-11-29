@@ -15,6 +15,36 @@ const boot = process.argv.includes('--boot');
 // --ramdisk FILE: the root device (with mockfs, a Mach-O run as /sbin/launchd)
 const rdi = process.argv.indexOf('--ramdisk');
 const ramdisk = rdi > 0 ? fs.readFileSync(process.argv[rdi + 1]) : null;
+// --disk FILE: the host disk (port/bsd-wasm/wasm_disk.c, root with rd=wd0).
+// A GPT disk image (hdiutil UDRW/raw) exposes its first HFS+ partition;
+// otherwise the whole file is the volume. XNU_DISK_RO=1: read-only.
+const dki = process.argv.indexOf('--disk');
+const disk = dki > 0 ? openDisk(process.argv[dki + 1]) : null;
+function openDisk(file) {
+  const ro = !!process.env.XNU_DISK_RO;
+  const fd = fs.openSync(file, ro ? 'r' : 'r+');
+  let base = 0, size = fs.fstatSync(fd).size;
+  const hdr = Buffer.alloc(512);
+  fs.readSync(fd, hdr, 0, 512, 512);
+  if (hdr.toString('latin1', 0, 8) === 'EFI PART') {
+    const entLba = Number(hdr.readBigUInt64LE(72)), n = hdr.readUInt32LE(80), esz = hdr.readUInt32LE(84);
+    const ents = Buffer.alloc(n * esz);
+    fs.readSync(fd, ents, 0, ents.length, entLba * 512);
+    const HFS = Buffer.from('005346480000aa11aa1100306543ecac', 'hex');  // 48465300-0000-11AA-AA11-00306543ECAC
+    let found = false;
+    for (let i = 0; i < n && !found; i++) {
+      const e = ents.subarray(i * esz, (i + 1) * esz);
+      if (!e.subarray(0, 16).equals(HFS)) continue;
+      const first = Number(e.readBigUInt64LE(32)), last = Number(e.readBigUInt64LE(40));
+      base = first * 512; size = (last - first + 1) * 512; found = true;
+    }
+    if (!found) throw new Error(`${file}: GPT without an HFS+ partition`);
+    console.log(`disk: ${file}: GPT, HFS+ partition at ${base}, ${size >> 20} MiB`);
+  } else {
+    console.log(`disk: ${file}: ${size >> 20} MiB`);
+  }
+  return { fd, base, size, ro };
+}
 const bytes = fs.readFileSync(path);
 let mem;
 const dec = new TextDecoder();
@@ -50,6 +80,18 @@ const host = {
   ramdisk_size() { return BigInt(ramdisk ? ramdisk.length : 0); },
   ramdisk_read(dst, off, len) {
     new Uint8Array(mem.buffer, Number(dst), Number(len)).set(ramdisk.subarray(Number(off), Number(off) + Number(len)));
+  },
+  disk_size() { return BigInt(disk ? disk.size : 0); },
+  disk_readonly() { return disk && disk.ro ? 1 : 0; },
+  disk_read(dst, off, len) {
+    if (!disk || off + len > BigInt(disk.size)) return 1;
+    const b = new Uint8Array(mem.buffer, Number(dst), Number(len));
+    return fs.readSync(disk.fd, b, 0, b.length, disk.base + Number(off)) === b.length ? 0 : 1;
+  },
+  disk_write(src, off, len) {
+    if (!disk || disk.ro || off + len > BigInt(disk.size)) return 1;
+    const b = new Uint8Array(mem.buffer, Number(src), Number(len));
+    return fs.writeSync(disk.fd, b, 0, b.length, disk.base + Number(off)) === b.length ? 0 : 1;
   },
   irq_set(level) { sysregs.setIrq(level); return sysregs.pending() ? 1 : 0; },
   console_write(buf, len) {

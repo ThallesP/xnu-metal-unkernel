@@ -7,6 +7,7 @@ W=${W:-$ROOT/work}
 UNKERNEL_REV=c4a2fb0fa97190beef4cc0d6d470744658f125ec   # pithings/unkernel, 2026-11-28
 XNU_REV=f6217f891ac0bb64f3d375211650a4c1ff8ca1ea        # apple-oss-distributions/xnu, xnu-12377.1.9
 XNULINUX_REV=b180a6a425fb8b67f1a064deadeda5df897bc74c   # AFK-surf/xnulinux
+HFS_REV=124b970fd5390f1c2cd6f985478616a04f6eeb1f       # apple-oss-distributions/hfs, hfs-715.120.4 (built into the kernel)
 mkdir -p "$W"
 
 fetch() { # url dir rev
@@ -16,6 +17,7 @@ fetch() { # url dir rev
 fetch https://github.com/pithings/unkernel "$W/unkernel" $UNKERNEL_REV
 fetch https://github.com/apple-oss-distributions/xnu "$W/xnu" $XNU_REV
 fetch https://github.com/AFK-surf/xnulinux "$W/xnulinux" $XNULINUX_REV
+fetch https://github.com/apple-oss-distributions/hfs "$W/hfs" $HFS_REV
 
 # zig 0.16 (ziglang.org is often unreachable from sandboxes; PyPI has it)
 if ! command -v zig >/dev/null || [ "$(zig version)" != 0.16.0 ]; then

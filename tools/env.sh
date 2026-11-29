@@ -11,3 +11,6 @@ export XNU_CC=${XNU_CC:-clang}
 export XNU_CC_INCLUDE=${XNU_CC_INCLUDE:-$(clang -print-resource-dir)/include}
 # binaryen's wasm-opt (Asyncify for context switches where JSPI is missing)
 export WASM_OPT=${WASM_OPT:-$(command -v wasm-opt || ls "$W"/node_modules/.bin/wasm-opt /tmp/bn/node_modules/.bin/wasm-opt 2>/dev/null | head -1)}
+# HFS (apple-oss-distributions/hfs core/), built into the kernel as a "kext" component (tri3.py)
+export HFS_SRC=${HFS_SRC:-$(ls -d "$ROOT/work/hfs" /tmp/hfs-src 2>/dev/null | head -1)}
+export XNU_KEXT_FLAGS=${XNU_KEXT_FLAGS:-"-include $HFS_SRC/core/kext-config.h -I$HFS_SRC/core -I$ROOT/port/include/external -DIOMallocDataShareable=IOMallocDataSharable -DIOFreeDataShareable=IOFreeDataSharable"}

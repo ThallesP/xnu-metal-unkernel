@@ -247,6 +247,17 @@ What the port is (port/, every file explains itself at the top):
   controller behind XNU's PassthruInterruptController (IPIs as "AIC IPIs" to
   self, device IRQ sources) and a PMGR, so XNU's AppleARMSMP.cpp runs
   unmodified. NVRAM: an empty CHRP image as /chosen proxy data.
+- bsd-wasm/wasm_disk.c: the host disk as BSD devices wd0/rwd0 (synchronous
+  host I/O; Node: run.mjs --disk FILE, a GPT image exposes its first HFS+
+  partition). With a disk, boot-args get rd=wd0 (IOFindBSDRoot patch).
+- HFS is built into the kernel (apple-oss-distributions/hfs core/, pinned in
+  setup.sh): tri3.py's "kext" component compiles it the way a kext sees the
+  headers (no XNU_KERNEL_PRIVATE, no CONFIG_*, no meta_features.h, C17) plus
+  port/include/kext_aliases.gen.h (the kext linker's KPI aliases from
+  config/*.exports, e.g. sysctlbyname -> kernel_sysctlbyname); its IOKit
+  personality is in KernelConfigTables; bsd-wasm/wasm_kmod.c gives built-in
+  kexts the kernel's identity (OSKextGetCurrentLoadTag...). An empty HFS+
+  volume mounts as root (tests/guests: hfs_empty_root).
 - bsd-wasm/wasm_console.c: boot-arg wasm_init_console=1 gives init
   /dev/console as fds 0-2 (for test programs run as init).
 - binaryen --fpcast-emu (boot-iter.sh): XNU calls many functions through
@@ -272,6 +283,14 @@ Lessons (each cost time):
   titles and kills them (arcade_ast): keep a never-grant list.
 - tri3 does not define XNU_PLATFORM_MacOSX, so MACH_VM_MAX_ADDRESS is the
   iOS 0xFC0000000. Define it at the next full rebuild.
+- The stub linker's data stubs (weak, zero-filled) hide missing variables:
+  PAGE_SHIFT_CONST (set by arm_init.c, which the port replaces) was 0, so
+  HFS's PAGE_SIZE was 1. tools/xnu-link: `grep "char .*\[4096\]"
+  link/stubs.c` lists them (60 now); audit them (nx_enabled,
+  allow_data_exec, allow_stack_exec, page_shift_user32,
+  arm_hardware_page_size... matter for exec on macOS).
+- Extern declarations must match their definitions exactly (wasm checks
+  call types): stub_link reports "signature mismatches", keep it at 0.
 - The first copyout of a process's strings goes to another task's map
   (exec builds a new task): vm_map_switch must work.
 
@@ -280,15 +299,16 @@ Lessons (each cost time):
 1. More static guests (tests/darwin/mac-built: trap_static, mem_static;
    file_static needs a real file system). Run them as init with
    XNU_RAMDISK; compare with the *_dyn.out twins (format, not port numbers).
-2. Root file system: build the HFS kext (apple-oss-distributions/hfs,
-   hfs-715.120.4) into the kernel, plus a block device over the host (OPFS in
-   the browser, a file in Node): a bdevsw/cdevsw driver like memdev whose
-   strategy routine calls the host, or an IOBlockStorageDevice if
-   IOStorageFamily (open source) is built in. Then the owner's xnuroot image
-   (case-sensitive HFS+) mounts as root. Kexts (HFS, pthread) compile against
-   exported Kernel.framework headers; the SDK ships them without
-   PrivateHeaders (docs/mac-prep/kernel-framework.txt), so generate them from
-   the tree as XNU's installhdrs does (unifdef with the KPI defines).
+2. Root file system on the Mac: HFS + the host disk work (an empty volume
+   mounts as root; exec then fails with ENOENT). Next: a populated image.
+   On the Mac: `hdiutil create -size 256m -fs "Case-sensitive HFS+"
+   -volname xnuroot -srcfolder ROOTDIR -format UDRW root.dmg` with
+   ROOTDIR/sbin/launchd = a static guest and ROOTDIR/dev, /test/hello.c
+   (file_static's input); then `run.mjs --disk root.dmg` (GPT is handled).
+   The owner's 12 GB xnuroot.sparseimage: `hdiutil convert -format UDRW`
+   first (sparse images are not flat). Linux cannot populate HFS+ (no
+   hfsplus module here; hfsprogs only formats). Write support is on; set
+   XNU_DISK_RO=1 for a read-only disk.
 3. Shared region: pmap_nest (share the subordinate pmap's Sv48 tables for the
    shared cache range, 1 GiB-aligned at 0x180000000); the kernel-side arm64e
    auth rebase of the shared cache (slide info v5 with PAC signing: a
@@ -303,6 +323,17 @@ Lessons (each cost time):
    disk, xterm console, the user-supplied disk image flow.
 8. Performance: kwemu JIT tier (host jit imports), Asyncify -O1, fewer
    copies around kw_run (keep kw_regs as the thread's state).
+
+## On the Mac (owner's laptop session): plan
+1. `scripts/setup.sh && scripts/xnu-prepare.sh` (both use GNU-isms in a few
+   places: `nproc` -> `sysctl -n hw.ncpu`, `sed -i` -> `sed -i ''`,
+   `readlink -f` (macOS 13+ has it); fix as they fail).
+2. Full object rebuild with -DXNU_PLATFORM_MacOSX (add it to tri3.py's
+   defines; MACH_VM_MAX_ADDRESS becomes 0x7FFFFE000000) on 10 cores.
+3. A populated HFS+ root (above) with the static guests, then file_static.
+4. hello_dyn: dyld from the shared cache, which needs pmap_nest and the
+   arm64e auth rebases (Next steps 3); start with the slide info parser
+   against the real cache file (docs/mac-prep/shared-cache.txt).
 
 ## Toward "any Mac program" (owner's question, 2026-11-28)
 What arbitrary macOS user space needs, roughly in dependency order:
@@ -375,3 +406,6 @@ What arbitrary macOS user space needs, roughly in dependency order:
   interrupts/timer/idle, corecrypto/kprng/AMFI/pthread stand-ins, copyio,
   RAM disk + mockfs root, kwemu as a second module, binaryen fpcast-emu;
   the first arm64e Mach-O runs as init and prints "hi" (patches 0010-0013).
+- 2026-11-28 ~18:25: all three static guests pass (tests/guests/run.py, 3 s
+  each; 0 link signature mismatches, patch 0014); the host disk + HFS built
+  in mount an HFS+ root (patch 0015, hfs_empty_root test).

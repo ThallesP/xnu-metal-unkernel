@@ -25,3 +25,5 @@ osfmk/vm/vm_compressor_backing_store.c
 bsd/vfs/vfs_cluster.c
 osfmk/vm/vm_map.c
 iokit/Kernel/IOUserServer.cpp
+iokit/bsddev/IOKitBSDInit.cpp
+bsd/kern/bsd_init.c
