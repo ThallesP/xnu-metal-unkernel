@@ -1,0 +1,59 @@
+// The real thing in the browser: a make-disk.sh image of this Mac's macOS
+// (work/macos-cli.dmg; skipped without it) dropped into the page, inflated
+// into OPFS, booted single-user; then commands typed into Apple's bash.
+//   XNU_MACOS_DMG=path to use another image.
+import { test, expect, chromium } from '@playwright/test';
+import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const DMG = process.env.XNU_MACOS_DMG || path.join(ROOT, 'work/macos-cli.dmg');
+const PROMPT = 'I have no name!# ';
+
+// A persistent profile: the default (incognito-like) context's storage quota
+// is far below a disk image's size; a user's normal profile has room.
+test('macOS single-user shell', async ({ baseURL }, testInfo) => {
+  test.skip(!fs.existsSync(DMG), `no ${DMG} (scripts/make-disk.sh)`);
+  test.setTimeout(20 * 60_000);
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'xnu-profile-'));
+  const ctx = await chromium.launchPersistentContext(profile, { baseURL });
+  const page = ctx.pages()[0] || await ctx.newPage();
+  test.info().annotations.push({ type: 'profile', description: profile });
+  const statuses = [];
+  page.on('console', (m) => statuses.push(`[page ${m.type()}] ${m.text()}`));
+  await page.goto('./?XNU_BOOTARGS=-s');
+  expect(await page.evaluate(() => self.crossOriginIsolated)).toBe(true);
+  const t0 = Date.now();
+  await page.setInputFiles('#file', DMG);
+  const prompts = () => page.evaluate((p) => window.xnu.output.split(p).length - 1, PROMPT);
+  const waitPrompt = async (n, ms) => page.waitForFunction(([p, n]) => window.xnu.output.split(p).length - 1 >= n || window.xnu.state !== 'running',
+    [PROMPT, n], { timeout: ms, polling: 200 });
+  const dump = async (why) => {
+    const x = await page.evaluate(() => ({ output: window.xnu.output, state: window.xnu.state, error: window.xnu.error, status: document.getElementById('status').textContent }));
+    fs.writeFileSync(testInfo.outputPath('macos-shell.log'), `[${why}] state ${x.state} status ${x.status}\n${x.error || ''}\n${x.output}\n${statuses.join('\n')}`);
+    return x;
+  };
+  const ticker = setInterval(async () => {
+    try { const x = await page.evaluate(() => [document.getElementById('status').textContent, window.xnu.output.length, window.xnu.output.slice(-120)]); console.log(`[${((Date.now() - t0) / 1000).toFixed(0)} s] ${x[0]} | ${x[1]} bytes | ${JSON.stringify(x[2])}`); } catch {}
+  }, 30_000);
+  try { await waitPrompt(1, 15 * 60_000); } catch (e) { clearInterval(ticker); await dump('no prompt'); throw e; }
+  clearInterval(ticker);
+  const tPrompt = Date.now();
+  const cmds = ['uname -a', 'sw_vers', 'ls /usr/bin | wc -l', 'echo $((6*7))'];
+  for (const c of cmds) {
+    const n = await prompts();
+    await page.evaluate((c) => window.xnu.type(c + '\n'), c);
+    await waitPrompt(n + 1, 120_000);
+  }
+  const x = await page.evaluate(() => ({ output: window.xnu.output, error: window.xnu.error, status: document.getElementById('status').textContent }));
+  fs.writeFileSync(testInfo.outputPath('macos-shell.log'), x.output + '\n' + statuses.join('\n'));
+  console.log(`macOS shell: prompt after ${((tPrompt - t0) / 1000).toFixed(0)} s (import + boot), commands ${((Date.now() - tPrompt) / 1000).toFixed(1)} s; ${x.status}`);
+  expect(x.error).toBeNull();
+  expect(x.output).toContain('Darwin localhost 25.0.0');
+  expect(x.output).toMatch(/ProductName:\s+macOS/);
+  expect(x.output).toMatch(/\n42\r*\n/);
+  await ctx.close();
+  fs.rmSync(profile, { recursive: true, force: true });
+});

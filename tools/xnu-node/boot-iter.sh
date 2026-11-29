@@ -43,12 +43,18 @@ t2=$(date +%s); "$WASM_OPT" --enable-memory64 --enable-bulk-memory --enable-sign
   ${ASYNCIFY_OPT:-} -g "$OUT/xnu-noasync.wasm" -o "$OUT/xnu.wasm"
 # kwemu (pithings/unkernel, GPL): its own module over the kernel's memory, its
 # data and stack at the kernel's xnu_wasm_emu_area (port/osfmk-wasm/wasm_user.c)
-KWEMU_O=${KWEMU_O:-$W/unkernel/zig-out/lib/kwemu.o}
+# kwemu's JIT tier (kwemu-jit.o: hot blocks compiled to wasm modules the host
+# instantiates into kwemu's table, host/kernel.mjs kw_host_jit_*); its modules
+# import a table64, so this module keeps its 64-bit table (no table32.py).
+KWEMU_O=${KWEMU_O:-$W/unkernel/zig-out/lib/kwemu-jit.o}
 EMU=$(python3 "$ROOT/tools/xnu-link/export_addr.py" "$OUT/xnu-noasync.wasm" xnu_wasm_emu_area)
-zig wasm-ld -mwasm64 --no-entry --import-memory --global-base="$EMU" -z stack-size=262144 --stack-first \
+zig wasm-ld -mwasm64 --no-entry --import-memory --global-base="$EMU" -z stack-size=262144 --stack-first --export-table \
   $(for f in kw_cpu_init kw_run kw_set_pgd kw_flush_tlb_all kw_flush_tlb_range kw_clear_reservation \
       kw_abi_version kw_set_pac_keys kw_set_tpidrro kw_set_isa kw_isa_supported kw_host_reset; do echo "--export=$f"; done) \
   "$KWEMU_O" -o "$OUT/kwemu64.wasm"
-python3 "$ROOT/tools/xnu-link/table32.py" "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" > /dev/null
+case "$KWEMU_O" in
+  *-jit.o) cp "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" ;;
+  *) python3 "$ROOT/tools/xnu-link/table32.py" "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" > /dev/null ;;
+esac
 t3=$(date +%s); echo "[iter] compile $((t1-t0))s link $((t2-t1))s asyncify $((t3-t2))s"
 node "$ROOT/tools/xnu-node/run.mjs" "$OUT/xnu.wasm" --boot ${XNU_RAMDISK:+--ramdisk "$XNU_RAMDISK"} ${XNU_DISK:+--disk "$XNU_DISK"}

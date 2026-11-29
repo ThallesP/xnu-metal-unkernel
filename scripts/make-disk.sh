@@ -25,6 +25,8 @@
 set -euo pipefail
 SITE=${XNU_WASM_SITE:-xnu-wasm}
 PROFILE=${1:-cli}                # cli: no frameworks' resources (smaller); full: with them
+# XNU_WASM_SIZE: the volume size (default 16g; cli uses ~7.5 GB). The site
+# expands the image to a disk of that size in browser storage.
 OUT=${XNU_WASM_OUT:-$HOME/Desktop/Upload me to $SITE.dmg}
 CACHE=/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld
 
@@ -37,7 +39,7 @@ cleanup() { [ -n "${MNT:-}" ] && hdiutil detach -quiet "$MNT" 2>/dev/null; rm -r
 trap cleanup EXIT
 
 echo "make-disk: $(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion)), profile $PROFILE"
-hdiutil create -quiet -size 40g -type SPARSE -fs "Case-sensitive Journaled HFS+" -volname xnuroot "$WORK/root"
+hdiutil create -quiet -size "${XNU_WASM_SIZE:-16g}" -type SPARSE -fs "Case-sensitive Journaled HFS+" -volname xnuroot "$WORK/root"
 MNT=$(hdiutil attach -nobrowse -noverify -noautoopen "$IMG" | awk -F'\t' '/Apple_HFS/ {print $NF}')
 echo "make-disk: building in $MNT"
 

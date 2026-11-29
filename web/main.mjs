@@ -4,13 +4,41 @@
 // Query: ?kernel=URL&kwemu=URL (default build/xnu.wasm, build/kwemu.wasm),
 // ?guest=NAME (boot guests/NAME without picking a file), ?disk=opfs (boot the
 // image already in OPFS), and any XNU_* knob (XNU_TIMEOUT, XNU_BOOTARGS, ...).
-// window.xnu: { state, output, result, stats, error } for tests (tests/browser).
+// window.xnu: { state, output, result, stats, error, type(text) } for tests
+// (tests/browser). Keyboard: click the console and type (a SharedArrayBuffer
+// ring to the Worker; needs cross-origin isolation, web/serve.mjs).
 const q = new URLSearchParams(location.search);
-const env = Object.fromEntries([...q].filter(([k]) => k.startsWith('XNU_')));
+const env = { XNU_TIMEOUT: '0', ...Object.fromEntries([...q].filter(([k]) => k.startsWith('XNU_'))) };   // interactive: no time limit
 const con = document.getElementById('console');
 const status = document.getElementById('status');
 const xnu = window.xnu = { state: 'idle', output: '', result: null, stats: null, error: null };
 let worker = null;
+
+// keyboard ring: Int32 [0] write index, [1] read index, then the bytes
+const RING = 1 << 16;
+const ring = self.crossOriginIsolated ? new SharedArrayBuffer(8 + RING) : null;
+const ringIdx = ring && new Int32Array(ring, 0, 2), ringBytes = ring && new Uint8Array(ring, 8);
+function send(bytes) {
+  if (!ring) return;
+  for (const b of bytes) {
+    const w = Atomics.load(ringIdx, 0);
+    if (w - Atomics.load(ringIdx, 1) >= RING) return;   // full: drop
+    ringBytes[w % RING] = b;
+    Atomics.store(ringIdx, 0, w + 1);
+  }
+}
+xnu.type = (text) => send(new TextEncoder().encode(text));
+const KEYS = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b', ArrowUp: '\x1b[A', ArrowDown: '\x1b[B',
+  ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D', Home: '\x1b[H', End: '\x1b[F', Delete: '\x1b[3~' };
+con.tabIndex = 0;
+con.addEventListener('keydown', (e) => {
+  if (e.metaKey) return;   // Cmd-C/V stay the browser's
+  let t = KEYS[e.key];
+  if (!t && e.ctrlKey && e.key.length === 1) t = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) & 0x1f);
+  if (!t && e.key.length === 1) t = e.key;
+  if (t) { e.preventDefault(); xnu.type(t); }
+});
+con.addEventListener('paste', (e) => { xnu.type(e.clipboardData.getData('text')); e.preventDefault(); });
 
 function boot(msg) {
   worker?.terminate();
@@ -38,7 +66,7 @@ function boot(msg) {
     type: 'boot',
     kernelUrl: new URL(q.get('kernel') || 'build/xnu.wasm', location.href).href,
     kwemuUrl: new URL(q.get('kwemu') || 'build/kwemu.wasm', location.href).href,
-    env, ...msg,
+    env, input: ring, ...msg,
   });
 }
 

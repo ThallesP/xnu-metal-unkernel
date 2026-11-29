@@ -5,7 +5,8 @@
 // never has to fit in memory.
 //
 // Messages in:  { type: 'boot', kernelUrl, kwemuUrl, ramdisk?: ArrayBuffer,
-//                 diskFile?: File, diskName?: string (already in OPFS), env }
+//                 diskFile?: File, diskName?: string (already in OPFS), env,
+//                 input?: SharedArrayBuffer (keyboard ring, web/main.mjs) }
 // Messages out: { type: 'out', text } (console), { type: 'status', text },
 //               { type: 'done', result, stats } or { type: 'error', message }
 import { createKernel, hfsVolume } from '../host/kernel.mjs';
@@ -72,6 +73,20 @@ async function opfsDisk(file, name, ro) {
   return dev;
 }
 
+// Keyboard ring (web/main.mjs): Int32 [0] write index, [1] read index, bytes
+// from offset 8; the page writes, the kernel (blocked here) polls.
+function ringInput(sab) {
+  if (!sab) return null;
+  const idx = new Int32Array(sab, 0, 2), bytes = new Uint8Array(sab, 8), cap = bytes.length;
+  return () => {
+    const r = Atomics.load(idx, 1);
+    if (r === Atomics.load(idx, 0)) { flush(); return -1; }   // waiting for input: show what is pending (a prompt has no newline)
+    const c = bytes[r % cap];
+    Atomics.store(idx, 1, r + 1);
+    return c;
+  };
+}
+
 self.onmessage = async ({ data: m }) => {
   if (m.type !== 'boot') return;
   let raw = null;
@@ -86,7 +101,7 @@ self.onmessage = async ({ data: m }) => {
       kernel, kwemu,
       ramdisk: m.ramdisk ? new Uint8Array(m.ramdisk) : null,
       disk: raw ? hfsVolume(raw, m.diskFile?.name || m.diskName || 'disk.img', print) : null,
-      env: m.env, print,
+      env: m.env, print, input: ringInput(m.input),
     });
     const tInst = performance.now();
     post({ type: 'status', text: 'booting' });

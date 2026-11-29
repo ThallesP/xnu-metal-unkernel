@@ -64,6 +64,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     while (u8[e]) e++;
     return dec.decode(u8.subarray(Number(p), e));
   };
+  // system register names arrive as pointers to string literals: decode once
+  const names = new Map();
+  const regName = (p) => { let n = names.get(p); if (n === undefined) { n = cstr(p); names.set(p, n); } return n; };
   let fiberPending = null;
   let sigs = null;
   let seed = Number(env.XNU_SEED ?? 1);
@@ -81,10 +84,10 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     trap(code, fatal) {
       throw new Error(`XNU trap 0x${code.toString(16)}${fatal ? ' (fatal)' : ''}`);
     },
-    rsr64(regPtr) { return sysregs.read(cstr(regPtr)); },
+    rsr64(regPtr) { return sysregs.read(regName(regPtr)); },
     // returns 1 when the write leaves an unmasked interrupt pending: the
     // caller (port/raw/wasm_sysreg.c) then takes it (wasm_intr.c)
-    wsr64(regPtr, v) { sysregs.write(cstr(regPtr), v); return sysregs.pending() ? 1 : 0; },
+    wsr64(regPtr, v) { sysregs.write(regName(regPtr), v); return sysregs.pending() ? 1 : 0; },
     intr_pending() { return sysregs.pending(); },
     ramdisk_size() { return BigInt(ramdisk ? ramdisk.length : 0); },
     ramdisk_read(dst, off, len) {
@@ -152,9 +155,42 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   }]));
   ({ exports: ex } = (await WebAssembly.instantiate(kernel, { xnu_host: host, kwemu: kwImports })).instance);
   mem = ex.memory;
+  // kwemu's JIT tier (unkernel include/kw_emu.h, "Optional JIT tier"): it hands
+  // us a wasm module for a hot block; we instantiate it over the kernel's memory
+  // and kwemu's table and put its f into the slot kwemu chose (keeping what was
+  // there for kw_host_jit_free). XNU_JIT=0 turns it off.
+  const jitSaved = new Map();
+  let kwTable = null;
+  const jitIdx = (slot) => (typeof kwTable.length === 'bigint' ? BigInt(slot) : Number(slot));
+  stats.jitCompiles = 0; stats.jitBytes = 0; stats.jitFailures = 0; stats.jitMs = 0;
+  const jitImports = {
+    kw_host_jit_caps: () => (env.XNU_JIT === '0' || !kwTable ? 0 : 1 | 16 | (env.XNU_JIT_SIMD === '0' ? 0 : 32)),
+    kw_host_jit_compile(ptr, len, slot, flags) {
+      const t0 = performance.now();
+      try {
+        const bytes = new Uint8Array(mem.buffer, Number(ptr), Number(len)).slice();
+        const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { memory: mem, table: kwTable } });
+        const i = jitIdx(slot);
+        if (!jitSaved.has(slot)) jitSaved.set(slot, kwTable.get(i));
+        kwTable.set(i, inst.exports.f);
+        if (flags & 1) inst.exports.f(0n, 0n, 0n, 0n);   // returns 0 at once: makes V8 compile it now
+        stats.jitCompiles++; stats.jitBytes += Number(len);
+        return 0;
+      } catch (e) {
+        if (stats.jitFailures++ < 5) log(`[jit] compile failed (slot ${slot}, ${Number(len)} bytes): ${e.message}`);
+        return -1;
+      } finally { stats.jitMs += performance.now() - t0; }
+    },
+    kw_host_jit_free(slot) {
+      if (!jitSaved.has(slot)) return;
+      kwTable.set(jitIdx(slot), jitSaved.get(slot));
+      jitSaved.delete(slot);
+    },
+  };
   if (kwemu) {
-    kw = (await WebAssembly.instantiate(kwemu, { env: { memory: mem } })).instance;
-    log(`kwemu: ABI ${kw.exports.kw_abi_version()}`);
+    kw = (await WebAssembly.instantiate(kwemu, { env: { memory: mem }, unkernel: jitImports })).instance;
+    kwTable = kw.exports.__indirect_function_table ?? null;
+    log(`kwemu: ABI ${kw.exports.kw_abi_version()}${kwTable && env.XNU_JIT !== '0' ? ', JIT tier on' : ''}`);
   }
   // XNU_BOOTARGS: appended to the kernel's built-in boot-args
   // (port/osfmk-wasm/wasm_init.c xnu_wasm_boot_args), e.g. wasm_user_trace=1
@@ -211,9 +247,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   // through it) and run `to`.
   function fiberLoop() {
     let next = () => ex.xnu_wasm_start();
-    const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();
+    const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();   // XNU_TIMEOUT=0: no limit
     for (;;) {
-      if (performance.now() - t0 > limit) return `stopped after ${limit / 1000} s (XNU_TIMEOUT), ${stats.switches} switches`;
+      if (limit && performance.now() - t0 > limit) return `stopped after ${limit / 1000} s (XNU_TIMEOUT), ${stats.switches} switches`;
       let to = null;
       try {
         next();
@@ -240,6 +276,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     else if (ex.xnu_wasm_start) r = tryCall('xnu_wasm_start()', () => ex.xnu_wasm_start());
     else if (ex.kernel_bootstrap) r = tryCall('kernel_bootstrap()', () => ex.kernel_bootstrap());
     if (calls.length) log(`machine-layer stubs hit: ${[...new Set(calls)].join(', ')}`);
+    if (stats.jitCompiles || stats.jitFailures) log(`[jit] ${stats.jitCompiles} blocks compiled (${(stats.jitBytes / 1024).toFixed(0)} KiB, ${stats.jitMs.toFixed(0)} ms), ${stats.jitFailures} failed`);
     return r;
   }
 
