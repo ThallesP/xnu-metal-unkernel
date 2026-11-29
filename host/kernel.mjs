@@ -125,6 +125,8 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       print(t);
     },
     abstime() { return sysregs.counter(); },  // 24 MHz
+    // the real-time clock (port/iokit-wasm XNUWasmPlatform::getUTCTimeOfDay); XNU_UTC_NS pins it (reproducible boots)
+    utc_ns() { return env.XNU_UTC_NS ? BigInt(env.XNU_UTC_NS) : BigInt(Date.now()) * 1000000n; },
     console_read() { return input ? input() : -1; },
     // the host network (port/bsd-wasm/wasm_net.c)
     net_mac(p) { if (!net) return 0; view(p, 6).set(net.mac ?? [0x52, 0x54, 0, 0x12, 0x34, 0x56]); return 1; },

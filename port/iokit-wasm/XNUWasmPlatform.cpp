@@ -183,6 +183,11 @@ public:
 	bool getMachineName(char *name, int maxLength) APPLE_KEXT_OVERRIDE;
 	bool getModelName(char *name, int maxLength) APPLE_KEXT_OVERRIDE;
 	int haltRestart(unsigned int type) APPLE_KEXT_OVERRIDE;
+	/* the real-time clock: the host's time of day */
+	void getUTCTimeOfDay(clock_sec_t *secs, clock_nsec_t *nsecs) APPLE_KEXT_OVERRIDE;
+	void setUTCTimeOfDay(clock_sec_t secs, clock_nsec_t nsecs) APPLE_KEXT_OVERRIDE;
+	long getGMTTimeOfDay(void) APPLE_KEXT_OVERRIDE;
+	void setGMTTimeOfDay(long secs) APPLE_KEXT_OVERRIDE;
 	/* device-tree nodes to drop / not to publish as top-level nubs */
 	const char *deleteList(void) APPLE_KEXT_OVERRIDE { return "('packages')"; }
 	const char *excludeList(void) APPLE_KEXT_OVERRIDE { return "('chosen', 'memory', 'options', 'aliases', 'cpus')"; }
@@ -257,6 +262,39 @@ XNUWasmPlatform::getModelName(char *name, int maxLength)
 {
 	strlcpy(name, "xnu-wasm", maxLength);
 	return true;
+}
+
+__attribute__((import_module("xnu_host"), import_name("utc_ns")))
+extern "C" uint64_t xnu_host_utc_ns(void);   /* nanoseconds since 1970 */
+static int64_t gWasmUTCOffsetNs;              /* settimeofday: kept as an offset from the host */
+
+void
+XNUWasmPlatform::getUTCTimeOfDay(clock_sec_t *secs, clock_nsec_t *nsecs)
+{
+	uint64_t ns = xnu_host_utc_ns() + gWasmUTCOffsetNs;
+	*secs = (clock_sec_t)(ns / NSEC_PER_SEC);
+	*nsecs = (clock_nsec_t)(ns % NSEC_PER_SEC);
+}
+
+void
+XNUWasmPlatform::setUTCTimeOfDay(clock_sec_t secs, clock_nsec_t nsecs)
+{
+	gWasmUTCOffsetNs = (int64_t)((uint64_t)secs * NSEC_PER_SEC + nsecs) - (int64_t)xnu_host_utc_ns();
+}
+
+long
+XNUWasmPlatform::getGMTTimeOfDay(void)
+{
+	clock_sec_t secs;
+	clock_nsec_t nsecs;
+	getUTCTimeOfDay(&secs, &nsecs);
+	return (long)secs;
+}
+
+void
+XNUWasmPlatform::setGMTTimeOfDay(long secs)
+{
+	setUTCTimeOfDay((clock_sec_t)secs, 0);
 }
 
 int

@@ -10,9 +10,11 @@
 //   --net: a network (en0, 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3) over
 //     this machine's sockets: unkernel's NetStack (tools/xnu-node/vendor-net.mjs
 //     generates it into work/vendor).
-//   --input FILE: console input, one line at a time, each sent once the
-//     console output ends with a prompt (XNU_PROMPT, a regex, default
-//     "[#$%>] $"); without it a TTY stdin is the console's keyboard (raw).
+//   --input FILE: console input, one line at a time, each sent once a new
+//     prompt appeared in the output since the last line (XNU_PROMPT, a regex,
+//     default single-user bash's "I have no name!# " or a line ending in "$ "
+//     or "# "; daemons may log right after it); without it a TTY stdin is the
+//     console's keyboard (raw).
 // Without --boot it only calls a few self-contained kernel routines.
 import fs from 'node:fs';
 import { createKernel, hfsVolume } from '../../host/kernel.mjs';
@@ -21,8 +23,8 @@ Error.stackTraceLimit = 64;
 const argv = process.argv;
 const path = argv[2];
 const opt = (name) => { const i = argv.indexOf(name); return i > 0 ? argv[i + 1] : null; };
-let tail = '';   // the console's last output (--input waits for a prompt)
-const print = (s) => { process.stdout.write(s); tail = (tail + s).slice(-200); };
+let tail = '';   // the console's output since the last --input line (searched for a prompt)
+const print = (s) => { process.stdout.write(s); tail = (tail + s).slice(-4096); };
 
 function nodeDisk(file) {
   const ro = !!process.env.XNU_DISK_RO;
@@ -37,7 +39,7 @@ function nodeDisk(file) {
 const diskFile = opt('--disk'), rdFile = opt('--ramdisk');
 
 // console input
-const prompt = new RegExp(process.env.XNU_PROMPT || '[#$%>] $');
+const prompt = new RegExp(process.env.XNU_PROMPT || 'I have no name!# |[#$] $');
 let input = null;
 if (opt('--input')) {
   const lines = fs.readFileSync(opt('--input'), 'utf8').split('\n');

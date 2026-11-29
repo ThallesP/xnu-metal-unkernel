@@ -1,0 +1,8 @@
+mount -uw /
+mkdir -p /var/run /tmp
+ifconfig en0 10.0.2.15 netmask 255.255.255.0 up
+route add default 10.0.2.2
+echo "nameserver 10.0.2.3" > /etc/resolv.conf
+for h in github.com objects.githubusercontent.com release-assets.githubusercontent.com; do echo "$(dig +short $h A | grep -E '^[0-9.]+$' | head -1) $h" >> /etc/hosts; done
+cd /tmp && CURL_SSL_BACKEND=openssl curl -sSL -m 120 -o jq https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-macos-arm64 && ls -la jq
+chmod +x /tmp/jq && echo '{"os":"macOS","kernel":"xnu-wasm","answer":42}' | /tmp/jq -M -c '{kernel, answer}'
