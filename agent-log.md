@@ -502,3 +502,28 @@ What arbitrary macOS user space needs, roughly in dependency order:
 - 2026-11-28 ~18:25: all three static guests pass (tests/guests/run.py, 3 s
   each; 0 link signature mismatches, patch 0014); the host disk + HFS built
   in mount an HFS+ root (patch 0015, hfs_empty_root test).
+- 2026-11-28 night (Claude, on the owner's Mac, M5/10 cores): tasks 1-3 of
+  STARTING_ON_MAC.md.
+  - setup.sh ran unchanged on macOS; the kwemu JIT tier (wasm64+jit,
+    Node 24) passes all A64 guests including pactest (spike 2's open item).
+  - xnu-prepare.sh ran unchanged. tri3.py's header forwarder picked
+    libsyscall's mach/string.h for <string.h> (APFS directory order differs
+    from ext4): user-space copies excluded, arm/ and machine/ copies last.
+  - Full pipeline (syntax both sides + 963 wasm64 objects + trial link) with
+    -DXNU_PLATFORM_MacOSX: **54 s** on 10 cores (`scripts/xnu-triage-all.sh`,
+    objects in work/triage/objects/obj). 980/985 arm64-clean as before.
+  - The 47-bit user VA made pmap_destroy's pmap_remove(min, max) walk
+    2^33 pages: boot took 60 s. sv_next_mapped() skips absent page-table
+    subtrees: boot 0.6 s. tests/guests/run.py 4/4 (hdiutil makes the HFS
+    image on macOS; Node 24 needs no memory64 flag).
+  - Paths: everything lives in the repo's work/ (setup.sh's default;
+    env.sh now defaults W and XNU_SRC there and adds work/bin for zig).
+    Boot build: `bash tools/xnu-node/boot-iter.sh work/xnugen/cfg
+    work/triage/objects/obj work/bi` (absolute paths).
+  - Browser host: host/kernel.mjs is the one host (Node CLI run.mjs and
+    web/worker.mjs). web/serve.mjs serves web/, host/, build/ (work/bi),
+    guests/ with COOP/COEP. tests/browser (Playwright 1.65.1, Chrome
+    Headless Shell 159): the cases of tests/guests/cases.json through the
+    page's file input; **4/4 pass, boot ~0.45-0.5 s each, fetch+instantiate
+    ~80 ms, wasm memory 8192 MiB declared/reserved (22.7 MiB at
+    instantiation)**. Disk case: 64 MiB image into OPFS in 60 ms.
