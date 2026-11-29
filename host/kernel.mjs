@@ -14,6 +14,8 @@
 // A GPT image exposes its first HFS+ partition (hfsVolume below).
 // env: the XNU_* knobs (Node: process.env; browser: the page's query string).
 // print(text): console output, also the host's own messages.
+// input(): the console's next input byte, or -1 (polled by XNU's serial
+// driver, pexpert/arm/pe_serial.c wasm_serial_*).
 import { makeSysregs } from './sysregs.mjs';
 import { funcSigs, SIG_CODES } from './wasmsig.mjs';
 
@@ -52,7 +54,7 @@ export function hfsVolume(raw, name, print) {
   throw new Error(`${name}: GPT without an HFS+ partition`);
 }
 
-export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print }) {
+export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null }) {
   const log = (s) => print(s + '\n');
   let mem, ex;
   const dec = new TextDecoder();
@@ -108,7 +110,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       print(t);
     },
     abstime() { return sysregs.counter(); },  // 24 MHz
-    console_read() { return -1; },
+    console_read() { return input ? input() : -1; },
     fiber_switch(from, to) {
       if (ex.asyncify_get_state() === 2) { ex.asyncify_stop_rewind(); return; }   // resumed
       new DataView(mem.buffer).setBigUint64(Number(from) + 16, ex.__stack_pointer.value, true);

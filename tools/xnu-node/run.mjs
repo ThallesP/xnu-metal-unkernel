@@ -7,6 +7,9 @@
 //   --disk FILE: the host disk (port/bsd-wasm/wasm_disk.c, root with rd=wd0); a
 //     GPT image (hdiutil UDRW/raw) exposes its first HFS+ partition.
 //     XNU_DISK_RO=1: read-only.
+//   --input FILE: console input, one line at a time, each sent once the
+//     console output ends with a prompt (XNU_PROMPT, a regex, default
+//     "[#$%>] $"); without it a TTY stdin is the console's keyboard (raw).
 // Without --boot it only calls a few self-contained kernel routines.
 import fs from 'node:fs';
 import { createKernel, hfsVolume } from '../../host/kernel.mjs';
@@ -15,7 +18,8 @@ Error.stackTraceLimit = 64;
 const argv = process.argv;
 const path = argv[2];
 const opt = (name) => { const i = argv.indexOf(name); return i > 0 ? argv[i + 1] : null; };
-const print = (s) => process.stdout.write(s);
+let tail = '';   // the console's last output (--input waits for a prompt)
+const print = (s) => { process.stdout.write(s); tail = (tail + s).slice(-200); };
 
 function nodeDisk(file) {
   const ro = !!process.env.XNU_DISK_RO;
@@ -28,6 +32,32 @@ function nodeDisk(file) {
 }
 
 const diskFile = opt('--disk'), rdFile = opt('--ramdisk');
+
+// console input
+const prompt = new RegExp(process.env.XNU_PROMPT || '[#$%>] $');
+let input = null;
+if (opt('--input')) {
+  const lines = fs.readFileSync(opt('--input'), 'utf8').split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  let pending = [];
+  input = () => {
+    if (!pending.length && prompt.test(tail)) {
+      if (!lines.length) { print(`\n[run.mjs] --input done at ${(performance.now() / 1000).toFixed(1)} s\n`); process.exit(0); }
+      pending = [...Buffer.from(lines.shift() + '\n')]; tail = '';
+    }
+    return pending.length ? pending.shift() : -1;
+  };
+} else if (process.stdin.isTTY) {
+  process.stdin.setRawMode(true);   // libuv makes the fd non-blocking: readSync throws EAGAIN when empty
+  const one = Buffer.alloc(1);
+  input = () => {
+    try {
+      if (fs.readSync(0, one, 0, 1, null) !== 1) return -1;
+    } catch { return -1; }
+    if (one[0] === 0x1d) process.exit(0);   // Ctrl-] quits
+    return one[0];
+  };
+}
 const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
 const k = await createKernel({
   kernel: fs.readFileSync(path),
@@ -36,6 +66,7 @@ const k = await createKernel({
   disk: diskFile ? hfsVolume(nodeDisk(diskFile), diskFile, print) : null,
   env: process.env,
   print,
+  input,
 });
 k.selfTest();
 if (argv.includes('--boot')) k.boot();

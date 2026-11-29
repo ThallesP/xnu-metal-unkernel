@@ -1,0 +1,7 @@
+echo hello from bash $BASH_VERSION
+uname -a
+sw_vers
+ls /
+ls -la /usr/bin | wc -l
+cat /System/Library/CoreServices/SystemVersion.plist | head -12
+echo $((6*7))
