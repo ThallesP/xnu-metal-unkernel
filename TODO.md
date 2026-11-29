@@ -22,8 +22,9 @@ holds those ports forever. networksetup -> logd -> com.apple.iohideventsystem, w
 WindowServer's (the cli image has WindowServer's binary now, it fails, the port stays held).
 - [ ] make-disk.sh: drop LaunchDaemon plists whose program is missing (7 on the cli image)
       and, in the cli profile, WindowServer and other GUI-only daemons (loginwindow,
-      corebrightnessd, ...). Test: work/mu28.txt does it from single-user (result pending
-      at handoff).
+      corebrightnessd, ...). Tested (work/mu28.txt, from single-user): 7 plists moved
+      + WindowServer off is NOT enough: networksetup still hangs, no DHCP, no DNS. Trace
+      networksetup again (wasm_user_trace_name=networksetup) to find the next held port.
 - [ ] Then re-check networksetup / ipconfig set en0 DHCP / scutil --dns / curl by name.
 - [ ] If configd still creates no service: `networksetup -createnetworkservice
       Ethernet en0` + `-setdhcp`, or bake a preferences.plist with an en0 service.
