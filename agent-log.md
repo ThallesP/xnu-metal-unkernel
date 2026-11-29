@@ -672,3 +672,48 @@ ISR_EL1 must be modelled; grant-all entitlements bite (Arcade, App Clips);
 config's ioconf.c (pseudo_inits) is not optional; kernel VAs here have no
 bit 55; wasm has no frame chain (backtraces empty); taskgated upcalls block
 exec without code signing; never mount a guest-written image on the host.
+
+## Multi-user console shell (2026-11-29 ~04:20)
+Done: `bash` on /dev/console under launchd in a multi-user boot
+(tools/xnu-node/multiuser-standins.sh, tests/macos case `multi-user`):
+pid 41, parent launchd; `launchctl list` 382 services; 55 processes; `id`
+resolves through opendirectoryd; TCP out works (nc to 1.1.1.1:80).
+What it took:
+- kwemu TBI for data accesses (patch 0003 ...-tbi): tagged pointers
+  (libmalloc, objc) faulted forever; that was opendirectoryd never answering
+  getpwuid and Installer Progress spinning at 84 % CPU.
+- copyio faults run with PAN set (a fault blocked in throttle_lowpri_io
+  panicked "context switch with PAN disabled").
+- watchdogd stand-in (exit 0): it traps without IOWatchdog and launchd
+  panics on its consecutive crashes.
+- patch 0026: connection-port send rights movable. The disk's macOS user
+  space is newer than the XNU sources (25.6 vs 25.0); its libxpc moves them
+  and our policy table made that a fatal kGUARD_EXC_IMMOVABLE (curl,
+  powerd, remoted, dscl...). Patch 0025 prints the exception in the
+  force-exit log line, which is how this was found.
+- boot-arg wasm_user_trace_name=NAME (pids vary between boots); trace=3
+  prints x3..x5 too (mach_msg2 passes the header in registers: x3 =
+  remote|local names, x4 = voucher|msgh_id).
+Open (next):
+- configd does not answer in multi-user (scutil --proxy, ipconfig, and so
+  curl, which asks configd for proxies, hang). The same configd answers in
+  single-user started by hand (`configd -d &`), and a kickstart does not
+  help. scutil's last message is an XPC pipe one ('w00t', msgh_id
+  0x77303074) to its bootstrap port; find which call never gets a reply.
+  Suspects: a daemon configd's plugins call synchronously that is
+  crash-looping or exits 78 in multi-user (many do: timed, locationd,
+  analyticsd, distnoted... `xpcproxy exited due to exit(78)`), or launchd
+  holding a demand-launch port for one.
+- en0 is not an IOKit interface, so configd's InterfaceNamer never sees
+  it: no automatic DHCP in multi-user. A small IONetworkInterface nub
+  for en0 would fix that (IONetworkingFamily is open source).
+- Crash-loopers to quiet: powerd, bluetoothd, loginwindow
+  (libLaunchServicesSupport missing in the cli image), corebrightnessd,
+  PerfPowerServices, nesessionmanager, kernelmanagerd/kmutil/warmd (brk).
+- tests/macos `multi-user` is opt-in (`python3 tests/macos/run.py
+  multi-user`): by hand the console shell answered every command twice;
+  under the test runner twice the line after the first prompt was never
+  echoed (launchd floods the same console; launchctl list also stalled
+  once). Make it reliable: launchd's log off the console (it logs there
+  because /var/log/com.apple.xpc.launchd/launchd.log does not open) and
+  find the stalled XPC replies.

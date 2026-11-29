@@ -33,3 +33,5 @@ osfmk/vm/vm_shared_region.c
 osfmk/kern/sched_clutch.c
 osfmk/arm64/copyio.c
 osfmk/kern/backtrace.c
+bsd/kern/kern_exit.c
+osfmk/ipc/ipc_policy.c

@@ -1,0 +1,6 @@
+echo multi-user shell, pid $$, parent $PPID
+t() { perl -e 'alarm shift; exec @ARGV' 30 "$@"; echo "[rc $? for $1]"; }
+t /usr/bin/id
+ifconfig en0 10.0.2.15 netmask 255.255.255.0 up; route -n add default 10.0.2.2 > /dev/null; t /usr/bin/nc -z -w 10 1.1.1.1 80
+t /bin/launchctl list | wc -l
+echo end-of-script

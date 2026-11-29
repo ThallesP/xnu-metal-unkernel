@@ -117,6 +117,22 @@ static uint64_t wasm_kw_pgd;
 static int wasm_user_trace;
 /* boot-arg wasm_user_trace_pid=N: only that process (default: all) */
 static int wasm_user_trace_pid = -1;
+/* boot-arg wasm_user_trace_name=NAME: only processes of that name (pids vary between boots) */
+static char wasm_user_trace_name[32];
+
+static bool
+wasm_user_traced(void)
+{
+	if (wasm_user_trace_pid >= 0 && wasm_user_trace_pid != proc_selfpid()) {
+		return false;
+	}
+	if (wasm_user_trace_name[0] != '\0') {
+		char name[32];
+		proc_selfname(name, sizeof(name));
+		return strncmp(name, wasm_user_trace_name, sizeof(name)) == 0;
+	}
+	return true;
+}
 
 /* instructions between timer checks while user code runs */
 #define USER_BUDGET 200000
@@ -142,6 +158,7 @@ kw_setup(void)
 	wasm_kw_ready = true;
 	PE_parse_boot_argn("wasm_user_trace", &wasm_user_trace, sizeof(wasm_user_trace));
 	PE_parse_boot_argn("wasm_user_trace_pid", &wasm_user_trace_pid, sizeof(wasm_user_trace_pid));
+	PE_parse_boot_argn("wasm_user_trace_name", wasm_user_trace_name, sizeof(wasm_user_trace_name));
 	xnu_wasm_log("xnu-wasm: user mode on kwemu (ABI %u, cpu state %u MiB)\n", KW_ABI_VERSION, KW_CPU_SIZE >> 20);
 }
 
@@ -275,13 +292,14 @@ xnu_wasm_user_loop(void)
 
 		kw_to_state(&wasm_kw_regs, th);
 		const struct kw_event *ev = &wasm_kw_cpu->ev;
-		if (wasm_user_trace && kind != KW_EV_BUDGET && (wasm_user_trace_pid < 0 || wasm_user_trace_pid == proc_selfpid())) {
+		if (wasm_user_trace && kind != KW_EV_BUDGET && wasm_user_traced()) {
 			kprintf("[user] pid %d tid %p: event %u pc 0x%llx x16 %lld x0 0x%llx addr 0x%llx access %u insn 0x%llx\n",
 			    proc_selfpid(), th, kind, wasm_kw_regs.pc, (long long)wasm_kw_regs.x[16], wasm_kw_regs.x[0],
 			    ev->addr, ev->access, ev->insn);
 			if (wasm_user_trace >= 3) {   /* =3: also lr, fp, sp (user backtraces) */
-				kprintf("[user]   lr 0x%llx fp 0x%llx sp 0x%llx x1 0x%llx x2 0x%llx\n", wasm_kw_regs.x[30],
-				    wasm_kw_regs.x[29], wasm_kw_regs.sp, wasm_kw_regs.x[1], wasm_kw_regs.x[2]);
+				kprintf("[user]   lr 0x%llx fp 0x%llx sp 0x%llx x1 0x%llx x2 0x%llx x3 0x%llx x4 0x%llx x5 0x%llx\n", wasm_kw_regs.x[30],
+				    wasm_kw_regs.x[29], wasm_kw_regs.sp, wasm_kw_regs.x[1], wasm_kw_regs.x[2],
+				    wasm_kw_regs.x[3], wasm_kw_regs.x[4], wasm_kw_regs.x[5]);
 			}
 		}
 		if (kind == KW_EV_ILLEGAL || kind == KW_EV_BREAKPOINT) {   /* rare and always worth knowing: an instruction kwemu lacks, a program's brk (assertion) */

@@ -15,7 +15,9 @@ a browser tab (headless Chrome on macOS, Linux and Windows in CI):
   browser): curl over HTTPS downloads jq, ripgrep and fzf from GitHub, and
   they run
 - multi-user boot: launchd runs every boot task and ~55 daemons (configd,
-  logd, opendirectoryd, securityd, ...); a console shell is not there yet
+  logd, opendirectoryd, securityd, ...) and a bash on the console
+  (`tools/xnu-node/multiuser-standins.sh`); configd does not answer clients
+  there yet, so curl hangs in multi-user (fine in single-user)
 - not yet: the GUI (WindowServer needs a display driver), Docker
 
 See [agent-log.md](agent-log.md) (decisions, how-tos, lessons, next steps) and

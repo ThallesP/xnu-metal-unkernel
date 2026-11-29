@@ -29,18 +29,47 @@ CASES = {
     'net-apps': ('net-apps.txt', True, ['ripgrep 14.1.1', 'SystemVersion.plist:1', '0.56.3', 'banana']),
     # on the dev image: python3, git, and clang compiling and running a C program
     'dev': ('dev.txt', False, ['python 3.9.6 arm64 499999500000', 'git version', '\n       1', 'compiled in macOS-on-wasm: 42']),
+    # multi-user: launchd's boot, ~55 daemons, a console shell (tools/xnu-node/multiuser-standins.sh)
+    # on a fresh image from XNU_MACOS_DMG; id resolves through opendirectoryd. launchctl list
+    # sometimes stalls (an XPC reply from launchd that does not come; agent-log): not checked
+    'multi-user': ('multi-user.txt', True, ['multi-user shell, pid', 'parent 1', 'uid=0(root) gid=0(wheel)',
+                                           'Connection to 1.1.1.1 port 80', 'end-of-script']),
 }
+DMG = os.environ.get('XNU_MACOS_DMG', os.path.join(ROOT, 'work', 'macos-cli.dmg'))
+MU_IMG = os.path.join(ROOT, 'work', 'macos-mu.img')
+# run only when named: multi-user is not reliable yet (input after the first prompt is sometimes lost
+# amid launchd's console logging; launchctl/XPC replies stall; agent-log)
+OPT_IN = {'multi-user'}
+
+
+def prepare_multi_user():
+    """A fresh multi-user image (each boot writes to it; macOS must mount it unbooted to add the stand-ins)."""
+    if os.path.exists(MU_IMG):
+        os.remove(MU_IMG)
+    tools = os.path.join(ROOT, 'tools', 'xnu-node')
+    for c in (['node', os.path.join(tools, 'udif-expand.mjs'), DMG, MU_IMG], ['bash', os.path.join(tools, 'multiuser-standins.sh'), MU_IMG],
+              ['node', os.path.join(tools, 'hfs-rootown.mjs'), MU_IMG]):
+        subprocess.run(c, check=True, capture_output=True)
 
 
 def run(build, name):
     script, net, want = CASES[name]
     t = time.time()
     img = DEV_IMG if name == 'dev' else IMG
+    mu = name == 'multi-user'
+    if mu:
+        if not os.path.exists(DMG) or sys.platform != 'darwin':
+            return name, ['SKIP: needs ' + DMG + ' and macOS (hdiutil)'], 0, ''
+        prepare_multi_user()
+        img = MU_IMG
     if not os.path.exists(img):
         return name, ['SKIP: no ' + img], 0, ''
     cmd = ['node', os.path.join(ROOT, 'tools', 'xnu-node', 'run.mjs'), os.path.join(build, 'xnu.wasm'), '--boot',
            '--disk', img, '--input', os.path.join(HERE, script)] + (['--net'] if net else [])
-    env = dict(os.environ, XNU_BOOTARGS='-s ' + os.environ.get('XNU_BOOTARGS', ''), XNU_TIMEOUT=os.environ.get('XNU_TIMEOUT', '300'))
+    env = dict(os.environ, XNU_BOOTARGS=('' if mu else '-s ') + os.environ.get('XNU_BOOTARGS', ''),
+               XNU_TIMEOUT=os.environ.get('XNU_TIMEOUT', '600' if mu else '300'))
+    if mu:
+        env['XNU_PROMPT'] = 'xnu-wasm# '
     p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=900)
     out = (p.stdout + p.stderr).replace('\r', '')
     at, problems = 0, []
@@ -61,7 +90,7 @@ def run(build, name):
 def main():
     args = sys.argv[1:]
     build = args.pop(0) if args and os.path.isdir(args[0]) else os.path.join(ROOT, 'work', 'bi')
-    names = args or list(CASES)
+    names = args or [c for c in CASES if c not in OPT_IN]
     if not os.path.exists(IMG):
         print(f'SKIP all: no {IMG} (scripts/make-disk.sh, agent-log)')
         return
