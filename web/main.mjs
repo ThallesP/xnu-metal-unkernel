@@ -13,6 +13,18 @@ const env = { XNU_TIMEOUT: '0', ...Object.fromEntries([...q].filter(([k]) => k.s
 // a disk boots single-user (a root shell) unless ?multiuser=1: multi-user needs
 // the image prepared with stand-ins (tools/xnu-node/multiuser-standins.sh)
 const singleUser = !q.has('multiuser');
+// ?multiuser=1: boot single-user, type web/multiuser-prep.sh (stand-ins for
+// hardware daemons, a console shell daemon), then exit: launchd goes on to a
+// multi-user boot and its console shell ("xnu-wasm# ") takes over
+const multiUser = q.has('multiuser');
+let prepPending = false, prepLines = [], prepSince = 0;
+// one line per prompt (bash's line editor drops input typed far ahead)
+function prepNext() {
+  const tail = xnu.output.slice(prepSince);
+  if (!prepLines.length || !/(?:I have no name!# |\n> )$/.test(tail)) return;
+  prepSince = xnu.output.length;
+  xnu.type(prepLines.shift() + '\n');
+}
 const con = document.getElementById('console');
 const status = document.getElementById('status');
 const xnu = window.xnu = { state: 'idle', output: '', result: null, stats: null, error: null };
@@ -59,12 +71,21 @@ con.addEventListener('paste', (e) => { xnu.type(e.clipboardData.getData('text'))
 
 function boot(msg) {
   worker?.terminate();
-  if ((msg.diskFile || msg.diskName) && singleUser && !/(^|\s)-s(\s|$)/.test(env.XNU_BOOTARGS || '')) env.XNU_BOOTARGS = ('-s ' + (env.XNU_BOOTARGS || '')).trim();
+  prepPending = multiUser && !!(msg.diskFile || msg.diskName);
+  if ((msg.diskFile || msg.diskName) && (singleUser || multiUser) && !/(^|\s)-s(\s|$)/.test(env.XNU_BOOTARGS || '')) env.XNU_BOOTARGS = ('-s ' + (env.XNU_BOOTARGS || '')).trim();
   con.textContent = ''; term?.reset(); xnu.output = ''; xnu.state = 'running'; xnu.result = xnu.stats = xnu.error = null;
   worker = new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
   worker.onmessage = ({ data: m }) => {
     if (m.type === 'out') {
       xnu.output += m.text;
+      if (prepPending && xnu.output.includes('I have no name!# ')) {
+        prepPending = false;
+        status.textContent = 'single-user: preparing the multi-user boot';
+        fetch('multiuser-prep.sh').then((r) => r.text()).then((t) => {
+          prepLines = [...t.split('\n').filter((l) => l.length), 'exit']; prepSince = 0; prepNext();
+        });
+      }
+      prepNext();
       if (term) { term.write(m.text); return; }
       const stick = con.scrollTop + con.clientHeight >= con.scrollHeight - 4;
       con.append(m.text);

@@ -13,12 +13,12 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DMG = process.env.XNU_MACOS_DMG || path.join(ROOT, 'work/macos-cli.dmg');
-const PROMPT = 'I have no name!# ';
+const DEFAULT_PROMPT = 'I have no name!# ';
 
 // Boot the image in a persistent profile (the default, incognito-like
 // context's storage quota is far below a disk image's size), run `cmds`,
 // return the transcript.
-async function macos(baseURL, testInfo, query, cmds) {
+async function macos(baseURL, testInfo, query, cmds, PROMPT = DEFAULT_PROMPT) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'xnu-profile-'));
   const ctx = await chromium.launchPersistentContext(profile, { baseURL });
   const page = ctx.pages()[0] || await ctx.newPage();
@@ -87,5 +87,14 @@ test('macOS from the bare page (no query)', async ({ baseURL }, testInfo) => {
   const x = await macos(baseURL, testInfo, '', ['uname -a', 'echo $((6*7))']);
   expect(x.error).toBeNull();
   expect(x.output).toContain('Darwin localhost 25.0.0');
+  expect(x.output).not.toContain('panic(');
+});
+
+test('macOS multi-user: launchd, daemons, a console shell', async ({ baseURL }, testInfo) => {
+  test.setTimeout(30 * 60_000);
+  const x = await macos(baseURL, testInfo, '?multiuser=1&net=1', ['echo multi-user shell, parent $PPID', 'id'], 'xnu-wasm# ');
+  expect(x.error).toBeNull();
+  expect(x.output).toContain('multi-user shell, parent 1');
+  expect(x.output).toContain('uid=0');
   expect(x.output).not.toContain('panic(');
 });
