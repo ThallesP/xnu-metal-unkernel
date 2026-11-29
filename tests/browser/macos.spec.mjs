@@ -81,3 +81,11 @@ test('macOS network: download an app over HTTPS and run it', async ({ baseURL },
   expect(x.error).toBeNull();
   expect(x.output).toContain('{"kernel":"xnu-wasm","answer":42}');
 });
+
+// What a visitor does: the bare page, pick the image, get a shell (single-user by default)
+test('macOS from the bare page (no query)', async ({ baseURL }, testInfo) => {
+  const x = await macos(baseURL, testInfo, '', ['uname -a', 'echo $((6*7))']);
+  expect(x.error).toBeNull();
+  expect(x.output).toContain('Darwin localhost 25.0.0');
+  expect(x.output).not.toContain('panic(');
+});

@@ -10,6 +10,9 @@
 // ring to the Worker; needs cross-origin isolation, web/serve.mjs).
 const q = new URLSearchParams(location.search);
 const env = { XNU_TIMEOUT: '0', ...Object.fromEntries([...q].filter(([k]) => k.startsWith('XNU_'))) };   // interactive: no time limit
+// a disk boots single-user (a root shell) unless ?multiuser=1: multi-user needs
+// the image prepared with stand-ins (tools/xnu-node/multiuser-standins.sh)
+const singleUser = !q.has('multiuser');
 const con = document.getElementById('console');
 const status = document.getElementById('status');
 const xnu = window.xnu = { state: 'idle', output: '', result: null, stats: null, error: null };
@@ -36,7 +39,7 @@ const KEYS = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b', ArrowU
 // full-screen programs; else the plain <pre> with its own key mapping.
 let term = null;
 if (self.Terminal) {
-  term = new self.Terminal({ convertEol: false, scrollback: 10000, fontSize: 13, cursorBlink: true,
+  term = new self.Terminal({ convertEol: true, scrollback: 10000, fontSize: 13, cursorBlink: true,
     fontFamily: 'ui-monospace, Menlo, monospace', theme: { background: '#000000' } });
   const el = document.getElementById('term');
   el.hidden = false; con.hidden = true;
@@ -56,6 +59,7 @@ con.addEventListener('paste', (e) => { xnu.type(e.clipboardData.getData('text'))
 
 function boot(msg) {
   worker?.terminate();
+  if ((msg.diskFile || msg.diskName) && singleUser && !/(^|\s)-s(\s|$)/.test(env.XNU_BOOTARGS || '')) env.XNU_BOOTARGS = ('-s ' + (env.XNU_BOOTARGS || '')).trim();
   con.textContent = ''; term?.reset(); xnu.output = ''; xnu.state = 'running'; xnu.result = xnu.stats = xnu.error = null;
   worker = new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
   worker.onmessage = ({ data: m }) => {

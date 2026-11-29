@@ -32,6 +32,7 @@
 
 extern int proc_selfpid(void);
 extern void proc_selfname(char *buf, int size);
+extern int xnu_wasm_port_receiver(mach_port_name_t name, char *buf, int size);
 
 extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 extern void xnu_wasm_fiber_user_restart(void) __dead2;
@@ -296,6 +297,13 @@ xnu_wasm_user_loop(void)
 			kprintf("[user] pid %d tid %p: event %u pc 0x%llx x16 %lld x0 0x%llx addr 0x%llx access %u insn 0x%llx\n",
 			    proc_selfpid(), th, kind, wasm_kw_regs.pc, (long long)wasm_kw_regs.x[16], wasm_kw_regs.x[0],
 			    ev->addr, ev->access, ev->insn);
+			if (kind == KW_EV_SYSCALL && (long long)wasm_kw_regs.x[16] == -47 && (wasm_kw_regs.x[1] & 1)) {
+				/* mach_msg2 with MACH_SEND_MSG: x3 low = remote name, x4 high = msgh_id */
+				char who[32];
+				int rpid = xnu_wasm_port_receiver((mach_port_name_t)wasm_kw_regs.x[3], who, sizeof(who));
+				kprintf("[user]   mach_msg2 send to 0x%x (receiver pid %d %s) id 0x%x options 0x%llx\n",
+				    (unsigned)wasm_kw_regs.x[3], rpid, who, (unsigned)(wasm_kw_regs.x[4] >> 32), wasm_kw_regs.x[1]);
+			}
 			if (wasm_user_trace >= 3) {   /* =3: also lr, fp, sp (user backtraces) */
 				kprintf("[user]   lr 0x%llx fp 0x%llx sp 0x%llx x1 0x%llx x2 0x%llx x3 0x%llx x4 0x%llx x5 0x%llx\n", wasm_kw_regs.x[30],
 				    wasm_kw_regs.x[29], wasm_kw_regs.sp, wasm_kw_regs.x[1], wasm_kw_regs.x[2],
