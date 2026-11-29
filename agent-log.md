@@ -931,3 +931,26 @@ Crash causes still open (cli image, multi-user):
   net tx 0: no DHCP yet), UserEventAgent x12, nehelper EXC_GUARD, mds/distnoted
   brk, amfid, syspolicyd. Test files: work/mu-prep2.txt (prep incl. MDS files
   and the relink), work/mu43.txt (probes).
+
+## Containers: Postgres native, QEMU TCG nested Linux (containers fork, 2026-11-29 ~15:20)
+- **Postgres 19 runs** (tests/macos case `postgres`, opt-in, on a cp -c clone): zonky's
+  embedded-postgres-binaries darwin-arm64v8 jar (Maven Central, 74 MB, self-contained,
+  no psql) fetched over HTTPS in single-user; initdb as _postgres (perl setuid wrapper);
+  pg_ctl start; SQL over TCP 127.0.0.1:5432 with a tiny perl wire client. Times: fetch
+  3.9 s, untar 25 s, initdb 20 s, `select 1+1` 1.6 s, 100k-row insert+sum 4.9 s.
+- **Loopback TCP was dead** for every grant-all process: NECP drops loopback traffic of
+  tasks with `com.apple.developer.media-device-discovery-extension`
+  (necp_task_has_loopback_drop_entitlement; `sysctl net.necp.drop_loopback_count`
+  counts it). Needs adding to wasm_amfi.c's never-granted list (main agent's file);
+  verified with a private build: nc and Postgres over 127.0.0.1 work.
+- User-space JIT works in the guest (tests/darwin/probes/jitprobe.c: MAP_JIT +
+  pthread_jit_write_protect_np + rewrite-and-rerun, and RW->RX mprotect).
+- **QEMU TCG in the guest boots Linux**: Homebrew's qemu 11.1.3 + its dylib closure
+  (keep each keg's lib/*.dylib symlinks; share/qemu/*.rom, else "failed to find
+  romfile efi-virtio.rom") served from the host (10.0.2.2 = host 127.0.0.1 in run.mjs
+  --net), Alpine 3.22 netboot vmlinuz/initramfs-virt: `Run /init` at 121 s Linux
+  time vs 2.07 s under host TCG (~60x slower: emulation in emulation). Docker on top
+  not tried (minutes-to-hours at this speed); docs/hypervisor-plan.md is the fast path.
+- Oddity: a shell `for ...; sleep 15` loop polling a log while qemu ran in the
+  background stalled with the whole guest idle (3 % host CPU); qemu in the foreground
+  with a `(sleep N; kill) &` guard was fine. Not chased.
