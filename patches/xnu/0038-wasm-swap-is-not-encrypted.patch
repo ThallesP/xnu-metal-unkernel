@@ -1,0 +1,48 @@
+From 8f3c5d3b1e2d32a564f9194fbe8e6b473460f43e Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 18:13:25 -0500
+Subject: [PATCH 38/39] wasm: swap is not encrypted
+
+AES-XTS comes from the corecrypto kext, which is not here: the first swapout
+panicked in xts_start ("xts mode not registered"). The swap files live on
+the host's disk image with the rest of the guest's data, so vm_swap_encrypt
+and vm_swap_decrypt do nothing.
+---
+ osfmk/vm/vm_compressor_backing_store.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/osfmk/vm/vm_compressor_backing_store.c b/osfmk/vm/vm_compressor_backing_store.c
+index e990059..6ab9b49 100644
+--- a/osfmk/vm/vm_compressor_backing_store.c
++++ b/osfmk/vm/vm_compressor_backing_store.c
+@@ -360,6 +360,16 @@ vm_swap_encrypt(c_segment_t c_seg)
+ 	int size = 0;
+ 	int rc   = 0;
+ 
++#if defined(__wasm__)
++	/*
++	 * wasm: swap is not encrypted. AES-XTS comes from the corecrypto kext
++	 * (not here: xts_start panicked "xts mode not registered" at the first
++	 * swapout), and the swap files live on the host's disk image, which
++	 * holds the rest of the guest's data in the clear anyway.
++	 */
++	(void)ptr; (void)iv; (void)ivnum; (void)size; (void)rc; (void)c_seg;
++	return;
++#endif
+ 	if (swap_crypt_initialized == FALSE) {
+ 		swap_crypt_initialize();
+ 	}
+@@ -401,6 +411,10 @@ vm_swap_decrypt(c_segment_t c_seg, bool disallow_page_replacement)
+ 	int size = 0;
+ 	int rc   = 0;
+ 
++#if defined(__wasm__)
++	(void)ptr; (void)iv; (void)ivnum; (void)size; (void)rc; (void)c_seg; (void)disallow_page_replacement;
++	return;   /* vm_swap_encrypt(): swap is not encrypted here */
++#endif
+ 	assert(swap_crypt_initialized);
+ 
+ 	/*
+-- 
+2.56.1
+

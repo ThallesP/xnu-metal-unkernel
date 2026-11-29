@@ -40,12 +40,16 @@ CASES = {
     # (images from an older make-disk get its fixes typed in first: net_multi_user_input)
     'net-multi-user': ('net-multi-user.txt', True, ['en0 address: 10.0.2.15', 'nameserver[0] : 10.0.2.3',
                                                    'by name: HTTP 200', 'end-of-script']),
+    # past RAM: the compressor, swap and a dirty file mapping give every page back; programs exec afterwards
+    # (dyld's shared-region page was lost under pressure once: wasm_pmap.c's kernel refmod). Single-user, ~1 min.
+    'memory-pressure': ('memory-pressure.txt', False, ['memprobe: anon pass 1: 0 bad words', 'memprobe: file read(2): 0 bad words',
+                                                      'memprobe: ok', 'ProductName:', 'after-pressure exec ok']),
     # Postgres 19 downloaded (74 MB), initdb, the server, SQL over TCP on 127.0.0.1 (a clone: ~400 MB written)
     'postgres': ('postgres.txt', True, ['Success. You can now start', 'server started',
                                         'row: 2 PostgreSQL 19', 'row: 100000 5000050000', 'row: ']),
 }
 # cases that run on a throwaway clone (cp -c) of the image: they write a lot
-CLONE = {'postgres', 'net-multi-user'}
+CLONE = {'postgres', 'net-multi-user', 'memory-pressure'}
 DMG = os.environ.get('XNU_MACOS_DMG', os.path.join(ROOT, 'work', 'macos-cli.dmg'))
 MU_IMG = os.path.join(ROOT, 'work', 'macos-mu.img')
 # cases run only when named
@@ -77,6 +81,23 @@ def net_multi_user_input():
     return path
 
 
+def memory_pressure_input():
+    """memprobe (tests/darwin/probes/memprobe.c) built here and typed in, then the case's lines."""
+    import tempfile
+    d = tempfile.mkdtemp()
+    exe = os.path.join(d, 'usr', 'local', 'bin', 'memprobe')
+    os.makedirs(os.path.dirname(exe))
+    subprocess.run(['cc', '-arch', 'arm64e', '-O1', '-o', exe, os.path.join(ROOT, 'tests', 'darwin', 'probes', 'memprobe.c')], check=True)
+    subprocess.run(['codesign', '-s', '-', '-f', exe], check=True, capture_output=True)
+    tar = subprocess.run(['tar', '-czf', '-', '--no-mac-metadata', '-C', d, 'usr'], check=True, capture_output=True).stdout
+    b64 = subprocess.run(['base64', '-b', '72'], input=tar, check=True, capture_output=True).stdout.decode().split()
+    path = os.path.join(ROOT, 'work', 'memory-pressure.input')
+    with open(path, 'w') as f:
+        f.write('mount -uw /\nrm -f /tmp/inject.b64\n' + ''.join(f'echo {l} >> /tmp/inject.b64\n' for l in b64) +
+                'base64 -D -i /tmp/inject.b64 | tar -xzf - -C / && echo injected\n' + open(os.path.join(HERE, 'memory-pressure.txt')).read())
+    return path
+
+
 def run(build, name):
     script, net, want = CASES[name]
     t = time.time()
@@ -97,7 +118,8 @@ def run(build, name):
         subprocess.run(['cp', '-c', img, clone], check=True)
         img = clone
     cmd = ['node', os.path.join(ROOT, 'tools', 'xnu-node', 'run.mjs'), os.path.join(build, 'xnu.wasm'), '--boot',
-           '--disk', img, '--input', net_multi_user_input() if name == 'net-multi-user' else os.path.join(HERE, script)] + (['--net'] if net else [])
+           '--disk', img, '--input', net_multi_user_input() if name == 'net-multi-user' else memory_pressure_input() if name == 'memory-pressure'
+           else os.path.join(HERE, script)] + (['--net'] if net else [])
     env = dict(os.environ, XNU_BOOTARGS=('' if mu else '-s ') + os.environ.get('XNU_BOOTARGS', ''),
                XNU_TIMEOUT=os.environ.get('XNU_TIMEOUT', '600' if mu or name == 'net-multi-user' else '300'))
     if mu:

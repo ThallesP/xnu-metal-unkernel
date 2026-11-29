@@ -25,6 +25,8 @@ for d in /System/Library/Frameworks/*.framework/* /System/Library/PrivateFramewo
 # LaunchAgents whose program is not on the disk (older make-disk): launchd holds their event subscriptions (UserEventAgent aborted on ESRCH)
 for dir in LaunchAgents; do mkdir -p /System/Library/$dir-missing; for f in /System/Library/$dir/*.plist; do p=$(plutil -extract Program raw "$f" 2>/dev/null || plutil -extract ProgramArguments.0 raw "$f" 2>/dev/null); if [ -n "$p" ] && [ ! -e "$p" ]; then mv "$f" /System/Library/$dir-missing/; fi; done; done
 mkdir -p /private/var/db/SystemPolicyConfiguration
+# the kernel's swap files go to /System/Volumes/VM (missing: no swap; a full compressor stalls the machine)
+mkdir -p /System/Volumes/VM
 # launchd jobs whose program is missing (and WindowServer, on images without the GUI's Metal bundle) hold their ports forever: configd's network plug-ins waited (no DHCP)
 mkdir -p /System/Library/LaunchDaemons-missing; for f in /System/Library/LaunchDaemons/*.plist; do p=$(plutil -extract Program raw "$f" 2>/dev/null || plutil -extract ProgramArguments.0 raw "$f" 2>/dev/null); if [ -n "$p" ] && [ ! -e "$p" ]; then mv "$f" /System/Library/LaunchDaemons-missing/; fi; done; [ -d /Library/GPUBundles/XnuCpuMetal.bundle ] || mv /System/Library/LaunchDaemons/com.apple.WindowServer.plist /System/Library/LaunchDaemons-missing/ 2>/dev/null; true
 echo multi-user prep done

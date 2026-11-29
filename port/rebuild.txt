@@ -49,3 +49,4 @@ osfmk/vm/vm_reclaim.c
 osfmk/vm/vm_user.c
 osfmk/ipc/mach_kernelrpc.c
 osfmk/kern/syscall_sw.c
+osfmk/vm/vm_resident.c

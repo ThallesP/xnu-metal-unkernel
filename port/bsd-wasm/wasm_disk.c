@@ -11,7 +11,8 @@
  *
  * Bytes: buf_map() gives the address where the buffer's pages live (in this
  * kernel a mapped page's bytes are at its kernel VA, see wasm_pmap.c), so the
- * host reads into / writes from that address directly.
+ * host reads into / writes from that address directly. Paging I/O (a buf with
+ * a UPL) goes page by page to each page's current home instead (phystokv).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -24,6 +25,10 @@
 #include <sys/uio_internal.h>
 #include <miscfs/devfs/devfs.h>
 #include <kern/kalloc.h>
+#include <sys/ubc.h>
+#include <mach/memory_object_types.h>
+
+extern vm_offset_t phystokv(uint64_t pa);   /* wasm_pmap.c: where a physical page's bytes are now */
 
 __attribute__((import_module("xnu_host"), import_name("disk_size")))
 extern uint64_t xnu_host_disk_size(void);
@@ -82,10 +87,37 @@ wd_strategy(struct buf *bp)
 		buf_biodone(bp);
 		return;
 	}
+	int err = 0;
+	upl_t upl = buf_upl(bp);
+	if (upl != NULL) {
+		/*
+		 * Paging I/O (cluster_io, the compressor's swap files): the UPL's
+		 * pages, each at its current home, without buf_map. Mapping them
+		 * would give a page a second kernel address when it already has one
+		 * (the compressor's segments, swapped out from its own range), which
+		 * this pmap cannot alias.
+		 */
+		upl_page_info_t *pl = ubc_upl_pageinfo(upl);
+		uint64_t uoff = buf_uploffset(bp);
+		for (uint64_t done = 0; done < count && err == 0;) {
+			uint64_t at = uoff + done, in = at & PAGE_MASK;
+			uint64_t n = MIN(PAGE_SIZE - in, count - done);
+			char *p = (char *)phystokv(ptoa_64(upl_phys_page(pl, (int)(at >> PAGE_SHIFT)))) + in;
+			err = (buf_flags(bp) & B_READ) ? xnu_host_disk_read(p, off + done, n)
+			    : xnu_host_disk_write(p, off + done, n);
+			done += n;
+		}
+		if (wd_debug) {
+			wd_debug--;
+			printf("wd: %s off %llu count %llu blk %lld upl %p+0x%llx flags 0x%x -> %d\n",
+			    (buf_flags(bp) & B_READ) ? "read" : "write", off, count, (long long)buf_blkno(bp), upl, uoff, buf_flags(bp), err);
+		}
+		goto done;
+	}
 	if (buf_map(bp, &va)) {
 		panic("wd_strategy: buf_map failed");
 	}
-	int err = (buf_flags(bp) & B_READ) ? xnu_host_disk_read(va, off, count)
+	err = (buf_flags(bp) & B_READ) ? xnu_host_disk_read(va, off, count)
 	    : xnu_host_disk_write(va, off, count);
 	if (wd_debug) {
 		wd_debug--;
@@ -94,6 +126,7 @@ wd_strategy(struct buf *bp)
 		    (uint8_t)va[0], (uint8_t)va[1], (uint8_t)va[2], (uint8_t)va[3]);
 	}
 	buf_unmap(bp);
+done:
 	if (err) {
 		buf_seterror(bp, EIO);
 	} else {

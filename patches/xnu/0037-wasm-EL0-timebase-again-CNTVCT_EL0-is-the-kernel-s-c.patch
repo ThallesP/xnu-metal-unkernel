@@ -1,0 +1,50 @@
+From b97529c8be717c4a408c1224a13a6e75c133a4d4 Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 18:13:25 -0500
+Subject: [PATCH 37/39] wasm: EL0 timebase again (CNTVCT_EL0 is the kernel's
+ clock)
+
+patches/kwemu/0004 sets kwemu's counter to the kernel's hardware clock before
+each user run, so the commpage's EL0 mach_absolute_time() agrees with the
+kernel's timers (dispatch_after, CFRunLoop timers on time). USER_TIMEBASE_SPEC
+replaces the mach_absolute_time trap: ~0.12 us per call instead of ~1.1 us.
+User time is coarse by at most one run's budget.
+---
+ osfmk/arm64/machine_routines.c | 20 +++++++++++++-------
+ 1 file changed, 13 insertions(+), 7 deletions(-)
+
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+index 6346a77..7811274 100644
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -495,14 +495,20 @@ user_timebase_type(void)
+ {
+ #if defined(__wasm__)
+ 	/*
+-	 * wasm: user mode runs on kwemu, whose CNTVCT_EL0 counts retired
+-	 * instructions, not the kernel's (virtual, idle-skipping) 24 MHz clock: a
+-	 * commpage mach_absolute_time() read in EL0 disagreed with the kernel's
+-	 * timers (a 1 s dispatch_after fired at once, CFRunLoop timers 3x fast or
+-	 * never: IPConfiguration's DHCP never retransmitted in multi-user). No EL0
+-	 * timebase: libsystem takes the mach_absolute_time trap.
++	 * wasm: EL0 reads CNTVCT_EL0 (libsystem's commpage mach_absolute_time),
++	 * which kwemu answers with the kernel's clock as of the current user run
++	 * (wasm_user.c: kw_set_counter(ml_get_hwclock()) before each kw_run,
++	 * patches/kwemu/0004), so user time is the kernel's time, coarse by at
++	 * most one run's budget. (Before 0004 it counted retired instructions and
++	 * user timers misfired; the trap cost ~1.1 us per mach_absolute_time.)
++	 * Boot-arg wasm_el0_timebase=0: the trap again.
+ 	 */
+-	return USER_TIMEBASE_NONE;
++	static int el0_timebase = -1;
++	if (el0_timebase < 0) {
++		el0_timebase = 1;
++		PE_parse_boot_argn("wasm_el0_timebase", &el0_timebase, sizeof(el0_timebase));
++	}
++	return el0_timebase ? USER_TIMEBASE_SPEC : USER_TIMEBASE_NONE;
+ #elif HAS_ACNTVCT
+ 	return USER_TIMEBASE_NOSPEC_APPLE;
+ #elif HAS_APPLE_GENERIC_TIMER
+-- 
+2.56.1
+

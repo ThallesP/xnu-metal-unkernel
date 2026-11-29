@@ -726,6 +726,19 @@ pmap_enter_options_addr(pmap_t pmap, vm_map_offset_t v, pmap_paddr_t pa, vm_prot
 	PMAP_LOCK();
 	if (pmap == kernel_pmap) {
 		kr = kernel_enter((vm_offset_t)v, pn);
+		/*
+		 * No MMU tracks the kernel's accesses: a page it maps writable counts
+		 * as modified. (Without this, a page the kernel alone wrote, such as
+		 * the shared region's fd==-1 page that dyld's dynamic config is
+		 * copied into, looked clean to the pageout daemon, which freed it
+		 * under memory pressure: dyld "mapped cache does not contain dynamic
+		 * config data", malloc traps in several daemons at once, launchd's
+		 * exit panic in multi-user.)
+		 */
+		struct wasm_pgmeta *km = (kr == KERN_SUCCESS) ? pgmeta(pn) : NULL;
+		if (km) {
+			km->refmod |= VM_MEM_REFERENCED | ((prot & VM_PROT_WRITE) ? VM_MEM_MODIFIED : 0);
+		}
 	} else {
 		uint64_t *pte = sv_walk(pmap, v, true);
 		ppnum_t old = (*pte & SV_V) ? home_to_pn((vm_offset_t)((*pte >> SV_PPN_SHIFT) << 12)) : 0;
@@ -1005,11 +1018,34 @@ pmap_clear_refmod_options(ppnum_t pn, unsigned int mask, __unused unsigned int o
 {
 	struct wasm_pgmeta *m = pgmeta(pn);
 	if (m) {
+		PMAP_LOCK();
 		m->refmod &= ~mask;
-		/* still mapped writable somewhere: a write may come without a fault */
+		/* still mapped writable in the kernel: a write may come without a fault */
 		if ((mask & VM_MEM_MODIFIED) && m->kva) {
 			m->refmod |= VM_MEM_MODIFIED;
 		}
+		/*
+		 * kwemu does not set dirty bits: write-protect the user mappings, as
+		 * arm's pmap does, so the next write faults and pmap_enter marks the
+		 * page modified again (else that write is lost if the page is then
+		 * paged out as clean).
+		 */
+		if (mask & VM_MEM_MODIFIED) {
+			for (struct wasm_pv *pv = m->pv; pv; pv = pv->next) {
+				bool hit = false;
+				for (unsigned i = 0; i < SV_SUBPAGES; i++) {
+					uint64_t *pte = sv_walk(pv->pmap, pv->va + (i << 12), false);
+					if (pte && (*pte & SV_V) && (*pte & SV_W)) {
+						*pte &= ~(SV_W | SV_D);
+						hit = true;
+					}
+				}
+				if (hit) {
+					user_flush(pv->pmap, pv->va, pv->va + PAGE_SIZE);
+				}
+			}
+		}
+		PMAP_UNLOCK();
 	}
 }
 

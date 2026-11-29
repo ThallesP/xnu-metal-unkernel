@@ -219,6 +219,11 @@ done
 # exception and SIGABRT); the readable configuration files come along.
 mkdir -p "$MNT/private/var/db/SystemPolicyConfiguration"
 cp /private/var/db/SystemPolicyConfiguration/*.plist "$MNT/private/var/db/SystemPolicyConfiguration/" 2>/dev/null || true
+# The kernel's swap files: /System/Volumes/VM/swapfileN on macOS (the VM
+# volume's mount point). Without the directory there is no swap ("Failed to
+# open swap file 2" = ENOENT): once the compressor is full, memorystatus
+# finds nothing to kill (vm-compressor-space-shortage) and the machine stalls.
+mkdir -p "$MNT/System/Volumes/VM"
 # --- end crash-loopers block
 # world-readable /etc/passwd has the same accounts; no password is copied.
 awk -F: '/^[^#]/ && NF >= 7 { printf "%s:*:%s:%s::0:0:%s:%s:%s\n", $1, $3, $4, $5, $6, $7 }' /etc/passwd > "$MNT/private/etc/master.passwd"

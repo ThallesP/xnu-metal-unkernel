@@ -206,12 +206,15 @@ wasm_priv_grant(kauth_cred_t cred __unused, int priv)
  * client entitlements ... Code=85", then an uncaught CKException). The DER
  * entitlements csops returns are the binary's own, from its signature.
  */
-static int __unused
+static int wasm_cs_signed;   /* boot-arg wasm_cs_signed=1: the hook below (off by default while the launchd regression is open) */
+static int
 wasm_vnode_check_signature(struct vnode *vp __unused, struct label *label __unused, cpu_type_t cpu_type __unused,
     struct cs_blob *cs_blob __unused, unsigned int *cs_flags, unsigned int *signer_type __unused, int flags __unused,
     unsigned int platform __unused, char **fatal_failure_desc __unused, size_t *fatal_failure_desc_len __unused)
 {
-	*cs_flags |= CS_SIGNED;
+	if (wasm_cs_signed) {
+		*cs_flags |= CS_SIGNED;
+	}
 	return 0;
 }
 
@@ -224,7 +227,7 @@ static struct mac_policy_ops wasm_amfi_ops = {
 	 * exit panic); bisected to this hook. Kept for the fix that brings back
 	 * csops entitlements without it.
 	 */
-	/* .mpo_vnode_check_signature = wasm_vnode_check_signature, */
+	.mpo_vnode_check_signature = wasm_vnode_check_signature,   /* a no-op unless wasm_cs_signed=1 */
 };
 static struct mac_policy_conf wasm_amfi_conf = {
 	.mpc_name = "AMFI",
@@ -238,6 +241,7 @@ wasm_amfi_policy_register(void)
 {
 	PE_parse_boot_argn("wasm_mac_trace", &wasm_mac_trace, sizeof(wasm_mac_trace));
 	PE_parse_boot_argn("wasm_priv_trace", &wasm_priv_trace, sizeof(wasm_priv_trace));
+	PE_parse_boot_argn("wasm_cs_signed", &wasm_cs_signed, sizeof(wasm_cs_signed));
 	int error = mac_policy_register(&wasm_amfi_conf, &wasm_amfi_handle, NULL);
 	printf("xnu-wasm: interim AMFI policy registered (%d)\n", error);
 }

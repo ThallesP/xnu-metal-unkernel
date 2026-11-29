@@ -1,0 +1,5 @@
+mkdir -p /System/Volumes/VM
+/usr/local/bin/memprobe -s -f 128 ram 2
+vm_stat | grep -E 'compressor|Compressions|Swapouts'
+sw_vers | head -1
+md5 -q /usr/bin/perl /bin/zsh | tr '\n' ' '; echo; echo after-pressure exec ok
