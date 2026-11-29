@@ -175,7 +175,27 @@ wasm_amfi_syscall(struct proc *p __unused, int call, user_addr_t arg)
 	return ENOTSUP;
 }
 
-static struct mac_policy_ops wasm_amfi_ops = { .mpo_policy_syscall = wasm_amfi_syscall };
+/*
+ * Privileges (priv_check_cred): root has them all; for other users the
+ * Sandbox kext grants each to processes holding its entitlement (e.g.
+ * PRIV_WORK_INTERVAL <- com.apple.private.kernel.work-interval). Every
+ * entitlement is granted here, so every privilege is too: WindowServer
+ * (_windowserver) failed work_interval_create (EPERM) and dereferenced the
+ * NULL work interval in WSInitialize. boot-arg wasm_priv_trace=1 logs grants.
+ */
+static int wasm_priv_trace;
+static int
+wasm_priv_grant(kauth_cred_t cred __unused, int priv)
+{
+	if (wasm_priv_trace) {
+		char name[32];
+		proc_selfname(name, sizeof(name));
+		printf("xnu-wasm: privilege %d granted to %s (pid %d)\n", priv, name, proc_selfpid());
+	}
+	return wasm_entitlements ? 0 : EPERM;
+}
+
+static struct mac_policy_ops wasm_amfi_ops = { .mpo_policy_syscall = wasm_amfi_syscall, .mpo_priv_grant = wasm_priv_grant };
 static struct mac_policy_conf wasm_amfi_conf = {
 	.mpc_name = "AMFI",
 	.mpc_fullname = "xnu-wasm interim AMFI (developer-VM policy)",
@@ -187,6 +207,7 @@ static void
 wasm_amfi_policy_register(void)
 {
 	PE_parse_boot_argn("wasm_mac_trace", &wasm_mac_trace, sizeof(wasm_mac_trace));
+	PE_parse_boot_argn("wasm_priv_trace", &wasm_priv_trace, sizeof(wasm_priv_trace));
 	int error = mac_policy_register(&wasm_amfi_conf, &wasm_amfi_handle, NULL);
 	printf("xnu-wasm: interim AMFI policy registered (%d)\n", error);
 }
