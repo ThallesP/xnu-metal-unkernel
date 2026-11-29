@@ -96,6 +96,8 @@ mkdir -p "$OUT"/{host,build,vendor,xterm/lib,xterm/css,licenses,source}
 cp web/index.html web/main.mjs web/worker.mjs web/keymap.mjs web/multiuser-prep.sh "$OUT/"
 # the guest's GUI input daemon (our code; make-disk.sh fetches it when it cannot build it)
 mkdir -p "$OUT/guest" && xcrun clang -arch arm64e -O2 -o "$OUT/guest/xnu-inputd" tools/guest/xnu-inputd.c -framework IOKit -framework CoreGraphics -framework CoreFoundation
+# the full profile's desktop user (make-disk.sh fetches it when run from curl | bash)
+mkdir -p "$OUT/tools/xnu-gui" && cp tools/xnu-gui/desktop-user.sh "$OUT/tools/xnu-gui/"
 cp host/*.mjs "$OUT/host/"
 cp "$W"/vendor/*.mjs "$OUT/vendor/"
 cp "$XT/lib/xterm.js" "$OUT/xterm/lib/"

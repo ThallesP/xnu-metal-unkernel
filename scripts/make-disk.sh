@@ -341,6 +341,19 @@ PLIST
 fi
 # ---- end GUI input ----
 
+# ---- desktop user (tools/xnu-gui/desktop-user.sh): full profile only ----
+# a local admin "xnu" (password xnu) that loginwindow logs in by itself, no
+# Setup Assistant; the image's own system accounts stay as make_dslocal made them
+if [ "$PROFILE" = full ]; then
+	DU="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/tools/xnu-gui/desktop-user.sh"
+	if [ -f "$DU" ]; then
+		bash "$DU" "$MNT" xnu xnu
+	elif curl -fsSL "https://$SITE/tools/xnu-gui/desktop-user.sh" -o "$WORK/desktop-user.sh" 2>/dev/null; then
+		bash "$WORK/desktop-user.sh" "$MNT" xnu xnu
+	fi
+fi
+# ---- end desktop user ----
+
 sw_vers > "$MNT/.xnu-wasm-source"
 du -sh "$MNT" | sed 's/^/make-disk: contents /'
 [ -s "$WORK/copy-errors.txt" ] && echo "make-disk: $(wc -l < "$WORK/copy-errors.txt" | tr -d ' ') files not readable as you (skipped; see below)" && head -5 "$WORK/copy-errors.txt"
