@@ -26,7 +26,7 @@ set -euo pipefail
 SITE=${XNU_WASM_SITE:-xnu-wasm}
 PROFILE=${1:-cli}                # cli: no frameworks' resources (smaller); full: with them;
                                  # dev: cli + the Command Line Tools (clang, git, python3), if installed
-# XNU_WASM_SIZE: the volume size (default 16g; cli uses ~7.5 GB). The site
+# XNU_WASM_SIZE: the volume size (default 16g, full 24g: it uses about 20; cli uses ~7.5 GB). The site
 # expands the image to a disk of that size in browser storage.
 OUT=${XNU_WASM_OUT:-$HOME/Desktop/Upload me to $SITE.dmg}
 CACHE=/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld
@@ -46,7 +46,7 @@ if [ -z "${1:-}" ] && [ -z "${XNU_WASM_YES:-}" ] && { : </dev/tty; } 2>/dev/null
 	printf "Which? [1] "; read -r answer </dev/tty || answer=
 	case "$answer" in 2) PROFILE=dev ;; *) PROFILE=cli ;; esac
 fi
-need_gb=$([ "$PROFILE" = dev ] && echo 30 || { [ "$PROFILE" = full ] && echo 22 || echo 20; })   # full: + ~1.9 GB of apps
+need_gb=$([ "$PROFILE" = dev ] && echo 30 || { [ "$PROFILE" = full ] && echo 46 || echo 20; })   # full: about 20 GB on the volume
 free_gb=$(df -g "${TMPDIR:-/tmp}" | awk 'NR==2 {print $4}')
 if [ "${free_gb:-0}" -lt "$need_gb" ]; then
 	echo "make-disk: needs about $need_gb GB free while it works (has ${free_gb} GB)" >&2; exit 1
@@ -63,7 +63,7 @@ cleanup() { [ -n "${MNT:-}" ] && hdiutil detach -quiet "$MNT" 2>/dev/null; rm -r
 trap cleanup EXIT
 
 echo "make-disk: $(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion)), profile $PROFILE"
-hdiutil create -quiet -size "${XNU_WASM_SIZE:-16g}" -type SPARSE -fs "Case-sensitive Journaled HFS+" -volname xnuroot "$WORK/root"
+hdiutil create -quiet -size "${XNU_WASM_SIZE:-$([ "$PROFILE" = full ] && echo 24g || echo 16g)}" -type SPARSE -fs "Case-sensitive Journaled HFS+" -volname xnuroot "$WORK/root"
 MNT=$(hdiutil attach -nobrowse -noverify -noautoopen "$IMG" | awk -F'\t' '/Apple_HFS/ {print $NF}')
 echo "make-disk: building in $MNT"
 
