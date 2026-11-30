@@ -1391,8 +1391,12 @@ regenerated; stub-defaults ml_device_is_prod_fused / x86_64 requirements.
 Tests on bi-121 (frozen pre-HID boot-iter, work/w121/boot-iter-nohid.sh):
 shell-basics, tools, net-basics, net-download (clone), net-apps: pass;
 tests/guests 5/5; reclaimprobe identical to the Mac WITHOUT 0039 (natively).
-memory-pressure hangs past RAM on both bases (the open swap-overcommit
-livelock, TODO), not rebase-specific.
+CORRECTION (~20:50): an earlier version said memory-pressure hangs on both bases.
+Not observed: it failed on bi-121 (300 s), but the old-base log compared
+(work/bi-crash) passed in 56.5 s. With the 1 GiB compressor pool (7327684) it
+passes on the new base (34 s). The passes above are from builds before the
+HID/profile patches and the final series; reclaimprobe's stress mode never
+completed on 121.6 (a stub, then a panic).
 BLOCKER before switching: with the HID component built in (current
 boot-iter), bi-121 never mounts root: IOKit queues a kext load for
 "com.apple.iokit.IOHIDFamily" (kextlog=0xfff: "Recorded kext ... candidate for
