@@ -12,8 +12,11 @@ purpose.
 
 On the live site (deployed 2026-11-30 02:20, commit ed09088): Shell and Full
 boot to a text console, from a disk image the user makes on their own Mac
-(`scripts/make-disk.sh`) and drops on the page. Checked in Node and in
-headless Chrome (macOS, Linux and Windows in CI):
+(`scripts/make-disk.sh`) and drops on the page. The deployed build was checked
+in headless Chromium on a Mac: Shell, and a Full boot that idled 16 minutes
+(locally, before deploying) and reached its prompt (live). The program list
+below is from earlier kernels, in Node and headless Chrome, and was not all
+rerun on this build:
 
 - single-user boot to Apple's bash in ~4 s; ps, sed, awk, tar, openssl,
   sqlite3, perl, zsh, python3, git, and clang compiling and running C
@@ -21,8 +24,7 @@ headless Chrome (macOS, Linux and Windows in CI):
   browser): curl over HTTPS downloads jq, ripgrep and fzf from GitHub, and
   they run
 - multi-user boot: launchd runs every boot task and ~55 daemons and a bash on
-  the console; configd does not answer clients there yet, so curl hangs in
-  multi-user (fine in single-user)
+  the console, with DHCP, DNS and HTTPS by name (tests/macos net-multi-user)
 
 Experiments, not on the site (Node only): WindowServer drawing, login starting
 the user's session (gui/501), input reaching WindowServer, and the WebGPU
