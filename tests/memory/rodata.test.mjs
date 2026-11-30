@@ -4,7 +4,8 @@
 //   node tests/memory/rodata.test.mjs BUILD_DIR [--disk IMG] [--input FILE] [--bootargs ARGS]
 // Boots BUILD_DIR/xnu.wasm (default: single-user, work/macos-cli.img read-only), takes
 // run.mjs's snapshot after the last input line and compares segment ".rodata".
-// KWEMU_WASM names another kwemu. Exit 0 equal, 1 changed (the ranges are listed), 2 could not test.
+// KWEMU_WASM names another kwemu. It sees what this boot wrote (a stack goes as deep as the boot takes it) and
+// .rodata only; kwemu_layout.py is the check that does not depend on a boot. macOS, Node 24. Exit 0 equal, 1 changed (the ranges are listed), 2 could not test.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,11 +16,14 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const args = process.argv.slice(2), opt = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args[i + 1]; };
 const build = args[0];
 if (!build || build.startsWith('--')) { console.error('usage: rodata.test.mjs BUILD_DIR [--disk IMG] [--input FILE] [--bootargs ARGS]'); process.exit(2); }
+const disk = opt('--disk', path.join(root, 'work/macos-cli.img'));
+if (process.platform !== 'darwin') { console.error('rodata.test: needs macOS (run.mjs snapshots clone the disk with cp -c)'); process.exit(2); }
+for (const f of [path.join(build, 'xnu.wasm'), process.env.KWEMU_WASM ?? path.join(build, 'kwemu.wasm'), disk]) if (!fs.existsSync(f)) { console.error(`rodata.test: no ${f}`); process.exit(2); }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rodata-'));
 const done = (code, msg) => { fs.rmSync(tmp, { recursive: true, force: true }); console.log(msg); process.exit(code); };
 const snap = path.join(tmp, 's'), input = opt('--input', path.join(tmp, 'in'));
 if (!args.includes('--input')) fs.writeFileSync(input, 'ls /; sw_vers; perl -e "print 1"\necho rodata-ready\n');
-const r = spawnSync(process.execPath, [path.join(root, 'tools/xnu-node/run.mjs'), path.join(build, 'xnu.wasm'), '--boot', '--disk', opt('--disk', path.join(root, 'work/macos-cli.img')),
+const r = spawnSync(process.execPath, [path.join(root, 'tools/xnu-node/run.mjs'), path.join(build, 'xnu.wasm'), '--boot', '--disk', disk,
   '--input', input, '--snapshot-save', snap], { env: { XNU_DISK_RO: '1', XNU_TIMEOUT: '600', ...process.env, XNU_BOOTARGS: opt('--bootargs', '-s') }, encoding: 'latin1', maxBuffer: 1 << 28 });
 if (!fs.existsSync(snap)) done(2, `no snapshot; run.mjs said:\n${(r.stdout + r.stderr).slice(-800)}`);
 // the module's data segments (passive ones have no address)

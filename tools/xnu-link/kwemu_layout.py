@@ -92,6 +92,9 @@ def main():
     def need(ok, what):
         if not ok:
             bad.append(what)
+    for k in ('xnu_wasm_emu_area', '__data_end', '__stack_low', '__stack_high', '__heap_base'):
+        if k not in ke:
+            sys.exit(f'kwemu_layout: {kernel} does not export {k}: not a kernel module?')
     emu = ke['xnu_wasm_emu_area']; end = emu + area
     need(min(a for a, _ in kseg) >= 0x4000, f'kernel data starts at {min(a for a, _ in kseg):#x}, below 0x4000')
     need(max(a + n for a, n in kseg) <= ke['__data_end'], 'kernel data segments pass __data_end')

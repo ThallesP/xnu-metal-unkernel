@@ -1791,3 +1791,7 @@ is not in these logs.
   logind, SecurityAgent, authd and opendirectoryd, and keep every frame (XNU_FB keeps only the last;
   a host loop that copies the file on change is enough). desktop-user.sh's chown job for /Users/xnu
   ran (org.xnu-wasm.home) in the runs' log; ls -ln /Users/xnu inside the guest has not been read.
+- (2026-11-30) The first input boot on that kernel (scratchpad hid/in1) stopped after 2 minutes at
+  "stub: mach_vm_deallocate", before any swap: its picture is the start-up colour bars. work/bi-hident
+  had the same undefined symbol (162 undefined, 155 on 12377.1.9's bi-crash); its one GUI boot did not reach it.
+  Next: tests/darwin/gui/input-boot.sh BUILD_DIR IMG OUTDIR (INPUT_HOST=private copy for the fiber hook).
