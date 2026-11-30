@@ -2339,3 +2339,41 @@ kept as work/gpu-night/plug/XnuCpuMetal.old). Images made or staged from now on 
 **Pack**: work/gpu-night/pack-login3 (a cache directory) and pack-login3.json: 69 translations and their pipelines, module 21754753259e9542; warmed in 53 ms here (Metal
 has them). work/gpu-night/boot3/run.sh KERNEL_DIR IN OUT is the boot, not run. host/gpu.mjs now keeps what AirWgsl refuses (cache/refused: request and
 AIR, local only) for the CoreImage question.
+
+## UserAccountUpdater: what it is, why login stops there, and the class behind it (GUI fork, 2026-11-30 ~09:10; binaries, sources and other forks' logs; no boot of mine)
+**Where it stops** (measured, HID fork's ginput boot on isa-login2.img, ASLR off, two samples 08:50:50 and 08:52:02, the same):
+UserAccountUpdater (pid 440, uid 501, 1.71 s CPU): -[UAUSession runOnePlugin] -> ScreenTimeUAU's updateAccount -> -[STManagementState
+applyDefaultUserPoliciesWithError:] -> NSXPC synchronous call, waiting for the reply. loginwindow waits for it in waitpid. (The GPU
+boot's snapshot had uid 0 eleven seconds after the spawn: an earlier moment, the privileged phase.)
+**Who should answer**: ScreenTimeAgent (gui/501, MachServices com.apple.ScreenTimeAgent*; that the call goes to .private or another of them
+was not read). It crashed 19 times there, each launch, and launchd spaces its respawns by 1200 s: the message waits in the port.
+**Why it crashes** (the class): every App-Sandboxed process dies in libsystem_secinit _libsecinit_appsandbox.cold.13, message "Reply message:
+invalid container extension." (NotificationCenter, routined, geod, axassetsd, photolibraryd, widget and control extensions,
+PlatformSSOToken, ...). secinitd's reply has no (or an empty) sandbox extension token. The only Sandbox calls our kernel answers are "0, nothing
+done": containermanagerd makes call 5 (__sandbox_extension_issue; seen in the log; that its token is the one secinitd passes on is
+inferred), libsandbox mallocs the token buffer, and takes 0 for "filled". So the token is whatever was in fresh memory, normally "".
+Call layout from libsystem_sandbox's __sandbox_extension_issue (7 words at arg): class char*, kind (0 file, 3 generic, ...),
+data char* (the path), flags, token out char* (0x3ff0 bytes), pid, pid version. flags bit 0 is answered in user space ("invalid"). Consume is call
+6 {token, length incl. NUL, handle out}: 0 is accepted (the handle's top bit clear); release is 7.
+**Fix (kernel, port/bsd-wasm/wasm_sandbox.c; not written, no boot allowed here)**: call 5 copies a token out (a NUL-terminated non-empty string, not
+"invalid"), call 6 accepts it. Nothing is confined either way, as now. Other crashes in that boot have other causes: cloudd, nsurlsessiond,
+syncdefaultsd (abort), rapportd (os_channel). An image workaround (the ScreenTimeAgent job off in launchd's override, as XNU_VM_PROFILE=1 has it)
+would remove this one stop only; the next sandboxed service a login calls synchronously would be the next. Not made.
+**When it runs** (disassembly, and this Mac): loginwindow reads four keys of domain "loginwindow" (any host, the user:
+~/Library/Preferences/loginwindow.plist): SystemVersionStampAsNumber/AsString, BuildVersionStampAsNumber/AsString; it launches the helper
+if UAULaunch says the previous build differs from the current one or the OpenDirectory record says migrated, and after exit
+status success writes the four keys. This Mac has them (26.6.2, 25G83) and runs no updater; our account has none, so previous
+versions are 0 (the GPU boot's log: "lastUpdatedSystemVersion = 0", arguments 0 26.6.2 0 25G83 standard notmigrated ""). The four keys are
+not a file we should make by hand: they say that 14 new-user plug-ins ran (below).
+**First login**: a plug-in is loaded for a new user only if it implements shouldRunForNewUsers (an inference: the selector at the call site is not named).
+38 plug-ins; 12 return YES by constant (CalendarMigration, ControlCenter, FontBook, HomeFolder, International, Messages, MiniLauncher, NetAuth,
+ScreenTime, Seeding, Settings, TextInputSource), DockUpdater and SpacesUpdater decide by code. Privileged work there: DockUpdater, FontBook,
+ScreenTime (launches ScreenTimeUAUTool and waits), Seeding (seedutil), SpacesUpdater, TextInputSource. The user phase of the others was read only
+as strings. Which of them blocks next is not known (they run after ScreenTimeUAU or beside it: not read).
+**After it**: the only other child loginwindow waits for in its own code are FirstLoginOptimizer's tool (qlmanage; at the
+login UI, for the last user) and MCX login hooks; nothing else waits with waitpid or posix_spawn in the login path. The order after the helper, from
+log strings: continueLaunchWorkspaceAfterUserAccountUpdaterCheck (keyboard monitor, startup volumes, user information to multi-user management,
+LFSMSetSessionUserInfo); Dock and Finder are launchd's. launchWorkspace's own steps before it: initgroups/setlogin, keybag and keychain,
+persona, SLSPackages, session launcher registration, CloudServices.
+**Confirms of dd21f13 in that boot**: analyticsd launched once (19 times before), securityd's lookup of com.apple.applekeystored was refused (the disabled
+job really has no service name), the login went through the keychain step. Not shown: anything else of dd21f13.

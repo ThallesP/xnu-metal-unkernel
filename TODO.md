@@ -61,7 +61,10 @@ History and how-tos: agent-log.md (read its last sections first).
 - [ ] Login after SecurityAgent: securityd waits for com.apple.applekeystored, whose stand-in (make-disk: /usr/bin/true)
       exits without answering. Booted out of launchd, the login keychain was made at once. Then loginwindow waits
       (through syslog's lock) for analyticsd, which exits 1: no /private/var/db/analyticsd. Booted out too, gui/501
-      starts. make-disk: applekeystored's job off and the account homes are in (work/isa-login2.img has both); no multi-user boot of them yet.
+      starts. make-disk: applekeystored's job off and the account homes are in (work/isa-login2.img has both); both shown in the HID fork's boot (analyticsd up, applekeystored refused).
+- [ ] Login stops in UserAccountUpdater (ScreenTimeUAU waits for ScreenTimeAgent): every App-Sandboxed process dies at launch
+      ("invalid container extension": Sandbox call 5 answered without a token). Kernel: port/bsd-wasm/wasm_sandbox.c, call
+      layout in agent-log (2026-11-30 ~09:10). Untried.
 - [x] Shader coverage scan of all system metallibs (gpu/metal2webgpu/scan; "compiled" = valid WGSL, not checked
       pixels: tests/gpu/shaders.test.mjs compares some with Metal); translation cache, pre-translation.
 - [x] Framebuffer fetch (PerPrimitive pass plan): one primitive per pass from a snapshot (tests/gpu/shaders.test.mjs).
