@@ -3,13 +3,16 @@
 //! refused for. A pipeline's stages and the functions linked into stages (visible ones) are counted apart: a visible
 //! function is translated as part of the stages that call it, not by itself; it is read, canonicalized and decoded here.
 //!
-//! Usage: `scan METALLIBS.txt OUT.tsv [THREADS] [FUNCTIONS.tsv]`   (AW_FEATURES: the host's features, comma separated)
+//! Usage: `scan METALLIBS.txt OUT.tsv [THREADS] [FUNCTIONS.tsv]`   (AW_FEATURES: the host's features, comma separated;
+//! AW_NAMES: a file for every air.* name the modules use, for tools/intrinsics_table.py)
 use airwgsl::HostCaps;
 use airwgsl::wgsl::{self, hooks, tracked};
 use std::collections::{BTreeMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NAMES: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
 
 fn key(m: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -40,7 +43,17 @@ fn one(bc: &[u8], name: &str, rules: &hooks::Rules, host: &HostCaps) -> (&'stati
 fn translate(bc: &[u8], name: &str, rules: &hooks::Rules, host: &HostCaps) -> (&'static str, String, String) {
     let item = |r: &airwgsl::Refusal| tracked::item_of(r).map(|(n, i)| format!("{:?}:{}", n, i).to_lowercase()).unwrap_or_else(|| "untracked".into());
     let m = match airwgsl::parse_bitcode(bc) {
-        Ok(m) => m,
+        Ok(m) => {
+            if std::env::var_os("AW_NAMES").is_some() {
+                let text = airwgsl::ir::print::print_module(&m);
+                let mut names = NAMES.lock().unwrap();
+                for (i, _) in text.match_indices("air.") {
+                    let n: String = text[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '.').collect();
+                    names.insert(n.trim_end_matches('.').to_string());
+                }
+            }
+            m
+        }
         Err(e) => return ("unread", format!("bitcode: {}", e.to_string().chars().take(50).collect::<String>()), String::new()),
     };
     let air = match airwgsl::air::AirModule::decode(m) {
@@ -135,6 +148,10 @@ fn main() {
         out += &format!("{}\t{}\t{}\t{}\n", k, w, n, e);
     }
     std::fs::write(&a[2], out).unwrap();
+    if let Ok(p) = std::env::var("AW_NAMES") {
+        let v: Vec<String> = NAMES.lock().unwrap().iter().cloned().collect();
+        std::fs::write(p, v.join("\n") + "\n").unwrap();
+    }
     if let Some(p) = a.get(4) {
         let mut v = each.lock().unwrap().clone();
         v.sort();

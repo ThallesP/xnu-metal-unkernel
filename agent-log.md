@@ -2542,3 +2542,13 @@ Empty bindings (361777): all from RenderBox's uber_fragment textures 0, 1, 3 in 
 the kind of draw. Not yet checked against RenderBox on the Mac.
 Timing of boot 11: pipelineMs (111.9 s) is the sum over 977 pipelines of the wall time from asking to the promise, overlapping and including waits for the event
 loop; what the guest waited is pipelineWaitMs, 22.1 s in 777 waits; translation 8.6 s.
+
+## 2026-11-30: the language table, unbound slots
+
+docs/shader-translation.md (design: one translator in the page, on the fly or from its cache; what pipelineMs is; why no separate bitcode step is built).
+gpu/metal2webgpu/language/table.mjs: every builtin x type of MSL 3.1 (upstream's generator, run, 47379 forms) through this Mac's runtime compiler, the
+translator and real Metal; table.tsv is the gate (about 8 minutes). First totals: 15026 forms are MSL: 4286 exact, 471 close, 139 differ, 2648 translated and not
+run, 7392 refused, 90 Metal does not run. 6752 of the first refusals were names the intrinsics table lacked (it had macOS's libraries' only): 2743 names added,
+no unregistered lowering is left. scan.sh: unchanged (11133 of 15180).
+Unbound slots (361777 in boot 11, all RenderBox's uber_fragment in the recorded requests): on this Mac, with Metal itself, RenderBox draws its uber pipeline with fragment textures [0], [3],
+[0, 3] and none bound (swizzled draw calls of a SwiftUI view): its own empty slots, zeros in Metal and here. No longer counted as drops: stats.unbound and the report name them.

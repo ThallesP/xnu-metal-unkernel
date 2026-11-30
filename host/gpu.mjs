@@ -185,7 +185,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   let inflight = 0;   // batches queued or waiting on a readback
   let mirrorSeq = 0;  // order of whole-texture copies back into surfaces (scanoutTexture)
   const keepScanout = !!env.XNU_GPU_SCANOUT_READBACK;
-  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0; stats.memoryRefused = 0; stats.castCopies = 0;
+  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0; stats.memoryRefused = 0; stats.castCopies = 0; stats.unbound = 0;
   let ctx = null;
   if (canvas) {
     ctx = canvas.getContext('webgpu');
@@ -253,7 +253,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     m.set(msg, n);
     if (n === 1) log(`[gpu] ${st.who}: ${msg}`);
   }
-  const newArena = (a) => ({ at: a, dead: false, objects: new Map(), retired: new Map(), gone: new Map(), drops: new Map(), batch: 0, who: `arena 0x${a.toString(16)}`, problems: new Map(), notes: new Map(),
+  const newArena = (a) => ({ at: a, dead: false, objects: new Map(), retired: new Map(), gone: new Map(), drops: new Map(), batch: 0, who: `arena 0x${a.toString(16)}`, problems: new Map(), notes: new Map(), unbound: new Map(),
     n: { batches: 0, commands: 0, draws: 0, dispatches: 0, droppedDraws: 0, droppedDispatches: 0, droppedBatches: 0 } });
   // every piece of work that was not done, or not as asked: by process and kind; the first of each with its whole batch
   function dropped(st, kind, message, what = null) {
@@ -280,6 +280,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     for (const st of [...ended, ...arenas.values()]) {
       out.push(`[gpu] report: ${st.who}: ${JSON.stringify(st.n)}`);
       if (st.drops.size) out.push(`[gpu] report:   drops: ${[...st.drops].map(([k, d]) => `${k} ${d.count}`).join(', ')}`);
+      if (st.unbound?.size) out.push(`[gpu] report:   unbound (zeros, as Metal): ${[...st.unbound].sort((x, y) => y[1] - x[1]).slice(0, 6).map(([k2, n2]) => `${k2} x${n2}`).join(', ')}`);
       for (const k of ['problems', 'notes']) for (const [m, c] of st[k]) out.push(`[gpu] report:   ${k === 'notes' ? 'note' : 'problem'} x${c}: ${m.slice(0, 260)}`);
     }
     return out.join('\n');
@@ -1008,6 +1009,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             if (odd.state.pending) yield waitFor(odd.state);
             drawFetching(v, odd, prim, vstart, count, inst || 1, binst, ib, itype, ioff, bvertex); stats.draws++; st.n.draws++; break;
           }
+          st.drawing = rs.pipeline.what;
           const sub = hazards(v, rs.bind, false);
           pass.setPipeline(pipelineOf(v));
           bindGroups(pass, v, rs.bind, { base_vertex: bvertex || vstart, base_instance: binst }, null, sub);
@@ -1318,7 +1320,8 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   function bindGroups(pass, v, bind, draw, snapshots = null, subst = null) {
     const minAlign = device.limits.minStorageBufferOffsetAlignment ?? 256;
     const stageIx = (s) => STAGES.indexOf(s);
-    const empty = (what) => dropped(cur.st, 'binding', `${what}: nothing bound, zeros instead (${v.r.wgsl?.[0]?.entry_point ?? ''})`);
+    // an unbound slot reads zero, as in Metal; RenderBox leaves slots of its general shader empty (so it does on a Mac): counted, no drop
+    const empty = (what) => { stats.unbound++; const u = cur.st.unbound, k = `${what} of ${(cur.st.drawing ?? v.r.wgsl?.[0]?.entry_point ?? '')}`; u.set(k, (u.get(k) ?? 0) + 1); };
     const slot = (src) => {
       const B = bind[stageIx(src.stage)];
       const b = B?.buffers.get(src.index);

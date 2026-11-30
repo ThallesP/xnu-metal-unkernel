@@ -78,7 +78,7 @@ test('a texture that cannot be: refused once with the reason, its uses run witho
   assert.match(P.problems().join('\n'), /texture \d+ \(16x16 GBGR422\): 4:2:2 video texels/);
   await run([6, t, 0, 0, 0, 16, 16, 1, 0, 0, 64, 0, H.alloc(4096)], begin(o, 2, [0.5, 0.5, 0.5, 0.5]), [21, await pipe('more')], [24, 1, 0, t], DRAW, END);
   all(await pixels(o), 0.25);                                              // zeros were read
-  assert.equal(count('format'), f0 + 2); assert.equal(count('binding'), b0 + 2); P.problems();
+  assert.equal(count('format'), f0 + 2); assert.equal(count('binding'), b0 + 1); P.problems();   // (bound though refused; the empty slot it leaves reads zero)
   await run([20, 1, t, 0, 0, 2, 1, f64(0), f64(0), f64(0), f64(0), 0, 0, 0, f64(1)], [21, await pipe('rd')], DRAW, DRAW, END);
   assert.equal(P.problems().filter((l) => /GBGR422/.test(l)).length, 1);   // the pass, once; its draws are counted
   assert.ok(count('pass') >= 2);
@@ -177,11 +177,11 @@ test('buffer copies: within one buffer, and not of whole words', async () => {
 
 // ---- empty slots and shapes
 test('unbound texture, sampler, buffer: zeros, counted', async () => {
-  const o = H.id(), b0 = count('binding');
+  const o = H.id(), b0 = H.g.stats.unbound;
   await run(tex(o));
   await run(begin(o), [21, await pipe('smp')], DRAW, END); all(await pixels(o), 0.125);
   await run(begin(o), [21, await pipe('buf')], DRAW, END); all(await pixels(o), 0.5);
-  assert.ok(count('binding') >= b0 + 3, `${count('binding')}`); clean();
+  assert.ok(H.g.stats.unbound >= b0 + 3, `${H.g.stats.unbound}`); clean();   // (counted by name in the report, not as drops: Metal reads zero too)
 });
 test('cube and array textures are bound as the shader declares them', async () => {
   const [c, a, o, s] = [H.id(), H.id(), H.id(), H.id()];
