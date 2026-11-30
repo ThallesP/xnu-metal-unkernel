@@ -37,3 +37,4 @@ done
 echo "hidgen: $(find "$G/inc" -type l | wc -l | tr -d ' ') headers, $(ls "$G/src" | wc -l | tr -d ' ') iig sources"
 # the kext's IOKit personalities (port/hid-wasm/XNUWasmHID.cpp registers them)
 python3 "$ROOT/tools/xnu-hid/personalities.py" "$S" "$ROOT/tools/xnu-hid/sources.txt" "$G/inc/hid_personalities.gen.h"
+touch "$G/stamp"

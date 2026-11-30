@@ -14,7 +14,8 @@ mkdir -p "$OUT/port/obj"
 cp -r "$OBJ/../stubs" "$OUT/port/" 2>/dev/null || true
 . "$ROOT/tools/env.sh"
 # IOHIDFamily built in (tools/xnu-hid): headers, iig output, personalities
-[ -f "$W/hidgen/inc/hid_personalities.gen.h" ] || bash "$ROOT/tools/xnu-hid/prepare.sh" > /dev/null
+# (again whenever the generators or the IOHIDFamily patches change: a stale personality table made IOKit ask user space for the kext)
+if [ ! -f "$W/hidgen/stamp" ] || [ -n "$(find "$ROOT/tools/xnu-hid" "$ROOT/patches/IOHIDFamily" "$W/IOHIDFamily-defs" -newer "$W/hidgen/stamp" 2>/dev/null | head -1)" ]; then bash "$ROOT/tools/xnu-hid/prepare.sh" > /dev/null; fi
 { ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; ls "$ROOT"/port/iokit-wasm/*.cpp | sed 's/^/iokit:/'; ls "$ROOT"/port/bsd-wasm/*.c | sed 's/^/bsd:/'; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" ${XNU_EXTRA_REBUILD:+"$XNU_EXTRA_REBUILD"} | grep -v '^#' | grep .; ls "$HFS_SRC"/core/*.c "$HFS_SRC"/core/*.cpp "$HFS_SRC"/hfs_encodings/hfs_encodinghint.c | sed 's/^/kext:/'; ls "$PTHREAD_SRC"/kern/*.c | sed 's/^/pthread:/'; ls "$XNU_GEN"/src/ioconf.c | sed 's/^/bsd:/'; ls "$XNU_GEN"/mig/src/mach/mach_vm_server.c | sed 's/^/osfmk:/'; ls "$W"/libdispatch/src/firehose/firehose_buffer.c | sed 's/^/bsd:/'; bash "$ROOT/tools/xnu-hid/list.sh"; } > "$OUT/port.txt"
 # Incremental (.d files); drop objects whose source left the list (stale duplicates).
 python3 "$ROOT/tools/xnu-node/prune_objs.py" "$OUT/port.txt" "$OUT/port/obj"
