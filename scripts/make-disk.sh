@@ -474,13 +474,74 @@ if [ -n "$off" ]; then
 fi
 # ---- end launchd overrides ----
 
-# ---- Metal device (tools/xnu-gpu): a built XnuCpuMetal.bundle, if any ----
+# ---- Metal device, host GPU (gpu/metal2webgpu, docs/gpu-install.md section 1): full profile ----
+# The XnuCpuMetal.bundle the site serves (gpu-bundle/XnuCpuMetal-bundle.tar.gz + .sha256,
+# built by deploy/build-site.sh: xnulinux's plugin GPL-2.0-or-later, our libxnu_m2v.dylib MIT,
+# own archive, own source archive at /source/xnu-cpu-metal-src.tar.gz). Only curl, shasum, tar
+# and PlistBuddy here. XNU_GPU_BUNDLE=FILE: a local archive (FILE.sha256 beside it) instead of
+# the site; XNU_GPU_BUNDLE_URL: another base URL; XNU_NO_GPU_BUNDLE=1: none (no desktop then).
+# Before the static trust cache, so its code directories are in it.
+GPU_ERR=
+gpu_bundle_fetch() {  # gpu_bundle_fetch DIR: DIR/bundle.tar.gz, checked against its sha256
+	local dir=$1 base want got
+	if [ -n "${XNU_GPU_BUNDLE:-}" ]; then
+		[ -f "$XNU_GPU_BUNDLE" ] || { GPU_ERR="XNU_GPU_BUNDLE=$XNU_GPU_BUNDLE is not a file"; return 1; }
+		[ -f "$XNU_GPU_BUNDLE.sha256" ] || { GPU_ERR="no $XNU_GPU_BUNDLE.sha256 beside it"; return 1; }
+		cp "$XNU_GPU_BUNDLE" "$dir/bundle.tar.gz" && cp "$XNU_GPU_BUNDLE.sha256" "$dir/bundle.sha256" || { GPU_ERR="cannot read $XNU_GPU_BUNDLE"; return 1; }
+	else
+		base=${XNU_GPU_BUNDLE_URL:-https://$SITE/gpu-bundle}
+		curl -fsSL -o "$dir/bundle.tar.gz" "$base/XnuCpuMetal-bundle.tar.gz" 2>/dev/null || { GPU_ERR="cannot download $base/XnuCpuMetal-bundle.tar.gz"; return 1; }
+		curl -fsSL -o "$dir/bundle.sha256" "$base/XnuCpuMetal-bundle.tar.gz.sha256" 2>/dev/null || { GPU_ERR="cannot download $base/XnuCpuMetal-bundle.tar.gz.sha256"; return 1; }
+	fi
+	want=$(awk 'NR == 1 { print $1 }' "$dir/bundle.sha256")
+	case "$want" in *[!0-9a-f]*|"") GPU_ERR="the .sha256 file does not hold a sha256"; return 1 ;; esac
+	[ "${#want}" = 64 ] || { GPU_ERR="the .sha256 file does not hold a sha256"; return 1; }
+	got=$(shasum -a 256 "$dir/bundle.tar.gz" | awk '{ print $1 }')
+	[ "$got" = "$want" ] || { GPU_ERR="sha256 mismatch: the archive is $got, expected $want"; return 1; }
+}
+gpu_bundle_install() {  # gpu_bundle_install MNT DIR: unpack into MNT/Library/GPUBundles, WindowServer's variable
+	local mnt=$1 dir=$2 ws
+	# only XnuCpuMetal.bundle/..., nothing absolute or with ..
+	tar -tzf "$dir/bundle.tar.gz" > "$dir/bundle.list" 2>/dev/null || { GPU_ERR="the archive does not unpack"; return 1; }
+	if grep -q -E '^/|(^|/)\.\.(/|$)' "$dir/bundle.list" || grep -q -v '^XnuCpuMetal\.bundle/' "$dir/bundle.list"; then
+		GPU_ERR="the archive holds files outside XnuCpuMetal.bundle/"; return 1
+	fi
+	mkdir -p "$mnt/Library/GPUBundles" && rm -rf "$mnt/Library/GPUBundles/XnuCpuMetal.bundle" || { GPU_ERR="cannot write $mnt/Library/GPUBundles"; return 1; }
+	# no owner to set: as for the rest of the disk, the site makes everything root's when it imports
+	tar -xzf "$dir/bundle.tar.gz" -C "$mnt/Library/GPUBundles" || { GPU_ERR="the archive did not unpack"; return 1; }
+	[ -f "$mnt/Library/GPUBundles/XnuCpuMetal.bundle/Contents/MacOS/XnuCpuMetal" ] || { GPU_ERR="no Contents/MacOS/XnuCpuMetal in the archive"; return 1; }
+	# no generic shaders in WindowServer's job (gpu/metal2webgpu/tools/stage-host-backend.sh does the same)
+	ws="$mnt/System/Library/LaunchDaemons/com.apple.WindowServer.plist"
+	[ -f "$ws" ] || { GPU_ERR="no WindowServer job at $ws"; return 1; }
+	/usr/libexec/PlistBuddy -c 'Add :EnvironmentVariables dict' "$ws" 2>/dev/null || true
+	/usr/libexec/PlistBuddy -c 'Delete :EnvironmentVariables:CA_DISABLE_GENERIC_SHADERS' "$ws" 2>/dev/null || true
+	/usr/libexec/PlistBuddy -c 'Add :EnvironmentVariables:CA_DISABLE_GENERIC_SHADERS string 1' "$ws" || { GPU_ERR="PlistBuddy could not edit $ws"; return 1; }
+}
+if [ "$PROFILE" = full ] && [ "${XNU_LAVAPIPE:-}" != 1 ]; then
+	if [ "${XNU_NO_GPU_BUNDLE:-}" = 1 ]; then
+		echo "make-disk: no Metal device bundle (XNU_NO_GPU_BUNDLE=1): the desktop cannot start on this disk"
+	else
+		echo "make-disk: Metal device bundle (host GPU, from ${XNU_GPU_BUNDLE:-${XNU_GPU_BUNDLE_URL:-https://$SITE/gpu-bundle}})"
+		mkdir "$WORK/gpu-bundle"
+		if gpu_bundle_fetch "$WORK/gpu-bundle" && gpu_bundle_install "$MNT" "$WORK/gpu-bundle"; then
+			echo "make-disk: Metal device bundle installed (sha256 verified)"
+		else
+			echo "make-disk: the Metal device bundle could not be installed: $GPU_ERR" >&2
+			echo "make-disk: a full image without it cannot show a desktop. Try again, or XNU_NO_GPU_BUNDLE=1 to make the image anyway." >&2
+			exit 1
+		fi
+	fi
+fi
+# ---- end Metal device, host GPU ----
+
+# ---- Metal device, lavapipe (tools/xnu-gpu): parked, XNU_LAVAPIPE=1 only ----
+# A built XnuCpuMetal.bundle (software Vulkan), if any.
 # XNU_WASM_GPU_BUNDLE, else the repo's build output. The kernel's IOAccelerator
 # names it; WindowServer needs a Metal device. Relabeled arm64e (kwemu runs PAC
 # as NOPs) and ad-hoc signed here.
 GPU_BUNDLE=${XNU_WASM_GPU_BUNDLE:-$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/work/xnulinux/gpu/xnu-cpu-metal/dist/XnuCpuMetal.bundle}
-if [ -d "$GPU_BUNDLE/Contents/MacOS" ]; then
-	echo "make-disk: Metal device bundle (XnuCpuMetal)"
+if [ "${XNU_LAVAPIPE:-}" = 1 ] && [ -d "$GPU_BUNDLE/Contents/MacOS" ]; then
+	echo "make-disk: Metal device bundle (XnuCpuMetal, lavapipe)"
 	mkdir -p "$MNT/Library/GPUBundles"
 	rm -rf "$MNT/Library/GPUBundles/XnuCpuMetal.bundle"
 	cp -R "$GPU_BUNDLE" "$MNT/Library/GPUBundles/"
@@ -495,7 +556,7 @@ for p in sys.argv[1:]:
 PY
 	for f in "$GB"/Contents/Frameworks/*.dylib "$GB/Contents/MacOS/XnuCpuMetal" "$GB"; do codesign -s - --force "$f" 2>/dev/null || true; done
 fi
-# ---- end Metal device ----
+# ---- end Metal device, lavapipe ----
 
 # ---- GUI input (tools/guest/xnu-inputd.c): the page's keyboard and pointer ->
 # CGEventPost, on images with WindowServer. Built here from a repo checkout
