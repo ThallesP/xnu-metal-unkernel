@@ -1,0 +1,268 @@
+diff --git a/src/tex/lower.rs b/src/tex/lower.rs
+index 5e10cf7..a6afca5 100644
+--- a/src/tex/lower.rs
++++ b/src/tex/lower.rs
+@@ -292,6 +292,15 @@ fn default_bits(t: &Tex, e: Elem) -> String {
+     format!("vec4<u32>(0u, 0u, 0u, {})", alpha)
+ }
+ 
++/// What is outside a texture under clampToZero, or an MSL sampler's clamp_to_border: its border color (the sampler's word).
++fn border_bits(t: &Tex, e: Elem, d: &SamplerSlot) -> String {
++    match d.border_color {
++        1 => format!("vec4<u32>(0u, 0u, 0u, {})", one_bits(e)),
++        2 => format!("vec4<u32>({})", one_bits(e)),
++        _ => default_bits(t, e),
++    }
++}
++
+ /// The format's own component mapping composed with the bound view's swizzle (MTLTextureSwizzle: 0 zero, 1 one,
+ /// 2..5 red..alpha), when the shader applies it; `None` when the view applies it or there is none.
+ fn swizzle(cx: &mut dyn RuleCx, t: &Tex) -> Option<[u8; 4]> {
+@@ -858,7 +867,7 @@ fn path(t: &Tex, n: &Name, s: &Smp, gather: bool, c: &str, host: &crate::api::Ho
+     let mut d = s.desc.unwrap_or_else(default_sampler);
+     check_sampler(&d, axes(n.dim), c)?;
+     let integer = t.component != Component::Float && !gather;
+-    let emulated_mode = d.address_modes[..axes(n.dim)].contains(&4);
++    let emulated_mode = d.address_modes[..axes(n.dim)].iter().any(|m| matches!(m, 1 | 4));
+     // (xnu-wasm) what the host cannot filter with this sampler is filtered here, by fetches
+     let filtering = d.min_filter != 0 || d.mag_filter != 0 || d.mip_filter == 2;
+     let unfilterable = filtering
+@@ -876,7 +885,7 @@ fn path(t: &Tex, n: &Name, s: &Smp, gather: bool, c: &str, host: &crate::api::Ho
+     } else if unfilterable {
+         "a format the host does not filter"
+     } else if emulated_mode {
+-        "the clampToZero address mode"
++        "the clampToZero or mirrorClampToEdge address mode"
+     } else {
+         "unnormalized coordinates"
+     };
+@@ -903,6 +912,7 @@ fn wrap(i: &str, off: i32, n: &str, mode: u64) -> String {
+         2 => format!("((({} % {n}) + {n}) % {n})", k, n = n),
+         3 => format!("aw_tex_mirror({}, {})", k, n),
+         4 => format!("select(-1, {k}, {k} >= 0 && {k} < {n})", k = k, n = n),
++        1 => format!("clamp(select({k}, -1 - {k}, {k} < 0), 0, {n} - 1)", k = k, n = n),
+         _ => format!("clamp({}, 0, {} - 1)", k, n),
+     }
+ }
+@@ -958,7 +968,7 @@ fn fetch_sample(
+         Some(s) => format!(", min({}, textureNumLayers({}) - 1u)", s, v),
+         None => String::new(),
+     };
+-    cx.line(format!("var {}_r = {};", p, default_bits(t, n.elem)));
++    cx.line(format!("var {}_r = {};", p, border_bits(t, n.elem, d)));
+     cx.line(format!("if ({}) {{", inside));
+     cx.line(format!("let {}_t = textureLoad({}, {}{}, {});", p, v, cvec_i, layer, level));
+     let bits = texel_bits(cx, t, &format!("{}_t", p), n.elem)?;
+@@ -967,6 +977,47 @@ fn fetch_sample(
+     Ok(format!("{}_r", p))
+ }
+ 
++/// `{p}_l`: the level of detail of a fetch-based sample, in the sampler's clamp. Metal's: log2 of the larger of the coordinate's
++/// screen derivatives in texels.
++fn lod_of(cx: &mut dyn RuleCx, p: &str, n: &Name, v: &str, d: &SamplerSlot, coord: &str, lod: &Lod) -> R<()> {
++    let k = if n.dim == Dim::D3 { 3 } else { 2 };
++    let dims = format!("vec{}<i32>", k);
++    let scale = |level: &str| {
++        if d.normalized_coordinates { format!(" * vec{}<f32>({}(textureDimensions({}, {})))", k, dims, v, level) } else { String::new() }
++    };
++    let from = |cx: &mut dyn RuleCx, dx: String, dy: String| {
++        cx.line(format!("let {p}_dx = {dx}{s};", s = scale("0u")));
++        cx.line(format!("let {p}_dy = {dy}{s};", s = scale("0u")));
++        format!("0.5 * log2(max(max(dot({p}_dx, {p}_dx), dot({p}_dy, {p}_dy)), 1e-30))")
++    };
++    let float = |cx: &mut dyn RuleCx, x: Value| -> R<String> { Ok(format!("bitcast<f32>({})", cx.operand(x)?)) };
++    let l = match lod {
++        Lod::Level(l) => float(cx, *l)?,
++        Lod::Implicit | Lod::Bias(_) if fragment(cx) => {
++            cx.derivatives();
++            let e = from(cx, format!("dpdx({})", coord), format!("dpdy({})", coord));
++            match lod {
++                Lod::Bias(b) => format!("{} + {}", e, float(cx, *b)?),
++                _ => e,
++            }
++        }
++        Lod::Implicit => "0.0".to_string(),
++        Lod::Bias(b) => float(cx, *b)?,
++        Lod::Grad(x, y) => {
++            let (x, y) = (cx.operand(*x)?, cx.operand(*y)?);
++            let g = |e: String| match (n.dim, k) {
++                (Dim::D1 | Dim::D1Array, _) => format!("vec2<f32>(bitcast<f32>({}), 0.0)", e),
++                (_, 3) => format!("bitcast<vec3<f32>>({})", e),
++                _ => format!("bitcast<vec2<f32>>({})", e),
++            };
++            from(cx, g(x), g(y))
++        }
++    };
++    let max = if d.lod_max_clamp > 1000.0 { 1000.0 } else { d.lod_max_clamp };
++    cx.line(format!("let {p}_l = clamp({l}, f32({min:?}), f32({max:?}));", min = d.lod_min_clamp));
++    Ok(())
++}
++
+ /// (xnu-wasm) A sample of a float texture by fetches, for what the host's samplers cannot do: each texel is converted
+ /// first (shims), then blended in f32 under the sampler's filters, address modes (clampToZero: the border outside),
+ /// levels and LOD clamp. The LOD is Metal's: log2 of the larger of the coordinate's screen derivatives in texels.
+@@ -987,42 +1038,10 @@ fn fetch_filter(
+     let lanes = axes(n.dim);
+     let k = if n.dim == Dim::D3 { 3 } else { 2 };
+     let dims = format!("vec{}<i32>", k);
+-    let scale = |level: &str| {
+-        if d.normalized_coordinates { format!(" * vec{}<f32>({}(textureDimensions({}, {})))", k, dims, v, level) } else { String::new() }
+-    };
+     let mips = d.mip_filter != 0 && d.normalized_coordinates && !matches!(n.dim, Dim::D1 | Dim::D1Array);
+     let two = d.min_filter != d.mag_filter;
+     if mips || two {
+-        let from = |cx: &mut dyn RuleCx, dx: String, dy: String| {
+-            cx.line(format!("let {p}_dx = {dx}{s};", s = scale("0u")));
+-            cx.line(format!("let {p}_dy = {dy}{s};", s = scale("0u")));
+-            format!("0.5 * log2(max(max(dot({p}_dx, {p}_dx), dot({p}_dy, {p}_dy)), 1e-30))")
+-        };
+-        let float = |cx: &mut dyn RuleCx, x: Value| -> R<String> { Ok(format!("bitcast<f32>({})", cx.operand(x)?)) };
+-        let l = match lod {
+-            Lod::Level(l) => float(cx, *l)?,
+-            Lod::Implicit | Lod::Bias(_) if fragment(cx) => {
+-                cx.derivatives();
+-                let e = from(cx, format!("dpdx({})", coord), format!("dpdy({})", coord));
+-                match lod {
+-                    Lod::Bias(b) => format!("{} + {}", e, float(cx, *b)?),
+-                    _ => e,
+-                }
+-            }
+-            Lod::Implicit => "0.0".to_string(),
+-            Lod::Bias(b) => float(cx, *b)?,
+-            Lod::Grad(x, y) => {
+-                let (x, y) = (cx.operand(*x)?, cx.operand(*y)?);
+-                let g = |e: String| match (n.dim, k) {
+-                    (Dim::D1 | Dim::D1Array, _) => format!("vec2<f32>(bitcast<f32>({}), 0.0)", e),
+-                    (_, 3) => format!("bitcast<vec3<f32>>({})", e),
+-                    _ => format!("bitcast<vec2<f32>>({})", e),
+-                };
+-                from(cx, g(x), g(y))
+-            }
+-        };
+-        let max = if d.lod_max_clamp > 1000.0 { 1000.0 } else { d.lod_max_clamp };
+-        cx.line(format!("let {p}_l = clamp({l}, f32({min:?}), f32({max:?}));", min = d.lod_min_clamp));
++        lod_of(cx, &p, n, v, d, coord, lod)?;
+     }
+     if mips {
+         cx.line(format!("let {p}_m = f32(textureNumLevels({v}) - 1u);"));
+@@ -1043,8 +1062,10 @@ fn fetch_filter(
+             cx.line(format!("let {q}_b = select(floor({q}_u), floor({q}_u - 0.5), {lin});"));
+             cx.line(format!("let {q}_f = select(vec{k}<f32>(0.0), {q}_u - 0.5 - {q}_b, {lin});"));
+         } else if linear {
+-            cx.line(format!("let {q}_b = floor({q}_u - 0.5);"));
+-            cx.line(format!("let {q}_f = {q}_u - 0.5 - {q}_b;"));
++            // (the position in 1/256 texels, as Apple silicon filters)
++            cx.line(format!("let {q}_q = floor(({q}_u - 0.5) * 256.0 + 0.5);"));
++            cx.line(format!("let {q}_b = floor({q}_q / 256.0);"));
++            cx.line(format!("let {q}_f = ({q}_q - {q}_b * 256.0) / 256.0;"));
+         } else {
+             cx.line(format!("let {q}_b = floor({q}_u);"));
+         }
+@@ -1065,7 +1086,7 @@ fn fetch_filter(
+             cx.line(format!("let {q}_w{tap} = textureLoad({v}, vec{}<i32>({}){layer}, {level});", at.len(), at.join(", ")));
+             let bits = texel_bits(cx, t, &format!("{q}_w{tap}"), Elem::F32)?;
+             let value = format!("bitcast<vec4<f32>>({})", bits);
+-            let value = if border { format!("select(bitcast<vec4<f32>>({}), {}, {})", default_bits(t, Elem::F32), value, inside) } else { value };
++            let value = if border { format!("select(bitcast<vec4<f32>>({}), {}, {})", border_bits(t, Elem::F32, d), value, inside) } else { value };
+             cx.line(format!("let {q}_t{tap} = {value};"));
+         }
+         let mut row: Vec<String> = (0..taps).map(|i| format!("{q}_t{i}")).collect();
+@@ -1172,13 +1193,13 @@ fn sample(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<Stri
+             let f = fetch_filter(cx, t, n, &v, &d, &coord_e, slice_e, &off, &lod)?;
+             float_bits(cx, &f, n.elem)?
+         } else {
+-            // the level fetched: an explicit level(), rounded and clamped (nearest mip), else level 0
+-            let level = match lod {
+-                Lod::Level(l) if d.mip_filter != 0 => {
+-                    let e = cx.operand(l)?;
+-                    format!("u32(clamp(round(bitcast<f32>({})), 0.0, f32(textureNumLevels({}) - 1u)))", e, v)
+-                }
+-                _ => "0u".to_string(),
++            // the level fetched: the sampler's nearest
++            let level = if d.mip_filter != 0 && d.normalized_coordinates && !matches!(n.dim, Dim::D1 | Dim::D1Array) {
++                let p = cx.fresh();
++                lod_of(cx, &p, n, &v, &d, &coord_e, &lod)?;
++                format!("u32(clamp(round({p}_l), 0.0, f32(textureNumLevels({v}) - 1u)))")
++            } else {
++                "0u".to_string()
+             };
+             fetch_sample(cx, t, n, &v, &d, &coord_e, slice_e, &off, &level)?
+         };
+@@ -1188,7 +1209,15 @@ fn sample(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<Stri
+     }
+     let frag = fragment(cx);
+     let st = sample_type(cx, t, n.depth);
+-    let sty = if compare { SamplerBindingType::Comparison } else { plain_sampler_type(&s) };
++    // (xnu-wasm) an anisotropic sampler filters, whatever its filters say
++    let soft = st == S::Float && s.desc.as_ref().is_some_and(|d| d.max_anisotropy > 1);
++    let sty = if compare {
++        SamplerBindingType::Comparison
++    } else if soft {
++        SamplerBindingType::Filtering
++    } else {
++        plain_sampler_type(&s)
++    };
+     if sty == SamplerBindingType::Filtering && st != S::Float {
+         return Err(unfilterable(t, c));
+     }
+@@ -1382,7 +1411,15 @@ fn gather(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<Stri
+         return gather_fetch(cx, call, t, &v, &d, &coord_e, slice_e, &off, effective, elem);
+     }
+     let st = sample_type(cx, t, n.depth);
+-    let sty = if compare { SamplerBindingType::Comparison } else { plain_sampler_type(&s) };
++    // (xnu-wasm) an anisotropic sampler filters, whatever its filters say
++    let soft = st == S::Float && s.desc.as_ref().is_some_and(|d| d.max_anisotropy > 1);
++    let sty = if compare {
++        SamplerBindingType::Comparison
++    } else if soft {
++        SamplerBindingType::Filtering
++    } else {
++        plain_sampler_type(&s)
++    };
+     if sty == SamplerBindingType::Filtering && !matches!(st, S::Float | S::Sint | S::Uint) {
+         return Err(unfilterable(t, c));
+     }
+@@ -1479,7 +1516,7 @@ fn gather_fetch(
+         let j = wrap(&format!("{}_x.y", p), oy + dj, &format!("{}_n.y", p), d.address_modes[1]);
+         cx.line(format!("let {}_i{} = {};", p, k, i));
+         cx.line(format!("let {}_j{} = {};", p, k, j));
+-        cx.line(format!("var {}_r{} = {};", p, k, default_bits(t, e)));
++        cx.line(format!("var {}_r{} = {};", p, k, border_bits(t, e, d)));
+         cx.line(format!("if ({p}_i{k} >= 0 && {p}_j{k} >= 0) {{", p = p, k = k));
+         cx.line(format!(
+             "let {p}_t{k} = textureLoad({v}, vec2<i32>({p}_i{k}, {p}_j{k}){layer}, 0);",
+diff --git a/src/tex/mod.rs b/src/tex/mod.rs
+index 1d884f1..a39fa79 100644
+--- a/src/tex/mod.rs
++++ b/src/tex/mod.rs
+@@ -586,13 +586,6 @@ fn half_to_f32(h: u16) -> f32 {
+ pub(crate) fn check_sampler(d: &SamplerSlot, axes: usize, construct: &str) -> R<()> {
+     for &m in &d.address_modes[..axes] {
+         match m {
+-            1 => {
+-                return Err(above_family(
+-                    construct,
+-                    "the mirrorClampToEdge address mode",
+-                    "getters.supportsMirrorClampToEdgeSamplerMode = false",
+-                ));
+-            }
+             5 => {
+                 return Err(above_family(
+                     construct,
+@@ -600,10 +593,15 @@ pub(crate) fn check_sampler(d: &SamplerSlot, axes: usize, construct: &str) -> R<
+                     "getters.supportsBlackOrWhiteSamplerBorderColors and isCustomBorderColorSupported = false",
+                 ));
+             }
+-            0 | 2..=4 => {}
++            0..=4 => {}
+             _ => return Err(refuse("texture-slot-mismatch", construct, format!("address mode {}", m))),
+         }
+     }
++    // (xnu-wasm) WebGPU's anisotropic samplers are linear in every filter; Metal's with a nearest one is another result. With the
++    // nearest level only the host leaves the anisotropy out (and says so): equal unless the pixel's footprint is longer one way.
++    if d.max_anisotropy > 1 && (d.min_filter == 0 || d.mag_filter == 0) {
++        return Err(refuse("texture-filter-mode", construct, "an anisotropic sampler with a nearest filter"));
++    }
+     if d.min_filter > 1 || d.mag_filter > 1 || d.mip_filter > 2 {
+         return Err(refuse(
+             "texture-filter-mode",

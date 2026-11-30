@@ -1,17 +1,17 @@
 # 25G83; chapter, builtin, forms by state
-atomic	compare_exchange_weak	close=3	exact=3	family:atomic-float=1	not MSL=93
-atomic	exchange	close=1	differ=2	exact=3	family:atomic-float=1	not MSL=93
-atomic	fetch_add	differ=2	exact=2	family:atomic-float=1	not MSL=95
-atomic	fetch_and	differ=2	exact=2	not MSL=96
-atomic	fetch_max	differ=2	exact=2	not MSL=96
-atomic	fetch_min	differ=2	exact=2	not MSL=96
-atomic	fetch_or	differ=2	exact=2	not MSL=96
-atomic	fetch_sub	differ=2	exact=2	family:atomic-float=1	not MSL=95
-atomic	fetch_xor	differ=2	exact=2	not MSL=96
-atomic	load	close=1	differ=2	exact=3	family:atomic-float=1	not MSL=93
+atomic	compare_exchange_weak	exact=6	family:atomic-float=1	not MSL=93
+atomic	exchange	exact=6	family:atomic-float=1	not MSL=93
+atomic	fetch_add	exact=4	family:atomic-float=1	not MSL=95
+atomic	fetch_and	exact=4	not MSL=96
+atomic	fetch_max	exact=4	not MSL=96
+atomic	fetch_min	exact=4	not MSL=96
+atomic	fetch_or	exact=4	not MSL=96
+atomic	fetch_sub	exact=4	family:atomic-float=1	not MSL=95
+atomic	fetch_xor	exact=4	not MSL=96
+atomic	load	exact=6	family:atomic-float=1	not MSL=93
 atomic	max	family:atomic-int64=1	not MSL=99
 atomic	min	family:atomic-int64=1	not MSL=99
-atomic	store	close=3	exact=3	family:atomic-float=1	not MSL=93
+atomic	store	exact=6	family:atomic-float=1	not MSL=93
 command_buffer	clear_barrier	compiler:icb-layout=2
 command_buffer	concurrent_dispatch_threadgroups	compiler:icb-layout=1
 command_buffer	concurrent_dispatch_threads	compiler:icb-layout=1
@@ -118,8 +118,9 @@ command_buffer	set_vertex_buffer:device:uchar:stride	compiler:icb-layout=1
 command_buffer	size	compiler:icb-layout=1
 compute	simdgroup_barrier	translated=9
 compute	threadgroup_barrier	exact=9
-conversion	convert_as_type	close=15	differ=4	exact=345	family:bfloat=46	not MSL=66
-conversion	convert_static_cast	close=3	exact=481	family:bfloat=92
+conversion	convert_as_type	close=46	exact=318	family:bfloat=46	not MSL=66
+conversion	convert_static_cast	bounded=3	exact=481	family:bfloat=92
+extra	extra	approximate=1	close=2	exact=5	ulp=64
 function_constant	argument	translated=1
 function_constant	function_constants	Metal refuses=88	compiler:unbounded-pointer-provenance=44	not MSL=12
 function_constant	is_defined	Metal refuses=1
@@ -132,12 +133,12 @@ fuzz	fuzz_004	exact=50
 fuzz	fuzz_005	exact=50
 fuzz	fuzz_006	exact=50
 fuzz	fuzz_007	exact=50
-graphics	dfdx	family:bfloat=1	not MSL=39	translated=8
-graphics	dfdy	family:bfloat=1	not MSL=39	translated=8
-graphics	discard_fragment	translated=1
-graphics	fwidth	family:bfloat=1	not MSL=39	translated=8
-graphics	get_num_samples	translated=1
-graphics	get_sample_position	translated=1
+graphics	dfdx	exact=8	family:bfloat=1	not MSL=39
+graphics	dfdy	exact=8	family:bfloat=1	not MSL=39
+graphics	discard_fragment	exact=1
+graphics	fwidth	exact=8	family:bfloat=1	not MSL=39
+graphics	get_num_samples	exact=1
+graphics	get_sample_position	exact=1
 graphics	map_physical_to_screen_coordinates	family:rasterization-rate=2
 graphics	map_screen_to_physical_coordinates	family:rasterization-rate=2
 imageblock	color_coverage_mask	not MSL=1
@@ -155,44 +156,44 @@ imageblock	imageblock_slice_write	not MSL=1
 imageblock	raster_order_group	compiler:raster-order-group=1
 imageblock	tile_kernel_explicit	family:imageblock-tile=1
 imageblock	tile_kernel_implicit	family:imageblock-tile=1
-interface	msl_address_spaces	compiler:argument-buffer-buffer=1	translated=11
-interface	msl_argument_buffers	compiler:argument-buffer-buffer=3	compiler:argument-buffer-handle=3
+interface	msl_address_spaces	compiler:pointer-in-memory=1	translated=11
+interface	msl_argument_buffers	translated=6
 interface	msl_llvm_idioms	translated=10
 interface	msl_llvm_idioms__fno-fast-math	translated=10
 interface	msl_stage_fragment	compiler:early-fragment-tests=1	compiler:pointer-in-memory=1	family:builtins-above-family=2	refusals:stencil-export=1	translated=7
 interface	msl_stage_kernel	family:simdgroup-attributes=3	not MSL=1	translated=6
 interface	msl_stage_vertex	family:builtins-above-family=1	family:mesh-object=1	refusals:clip-distances=1	refusals:vertex-stage-writes=1	translated=5
-interpolation	interpolants	not MSL=384
-math	abs	exact=69	host: dropped=2	not MSL=73
+interpolation	interpolants	not MSL=320	refusals:pull-model-interpolation=64
+math	abs	exact=69	family:bfloat=2	not MSL=73
 math	absdiff	exact=33	not MSL=111
-math	acos	close=14	exact=22	family:bfloat=3	not MSL=105
-math	acosh	close=27	differ=3	exact=6	family:bfloat=3	not MSL=105
+math	acos	close=14	exact=22	family:bfloat=3	not MSL=105	ulp=2
+math	acosh	bounded=3	close=25	exact=8	family:bfloat=3	not MSL=105	ulp=2
 math	addsat	exact=33	not MSL=111
 math	all	exact=14	family:bfloat=1	not MSL=129
-math	any	exact=14	host: dropped=1	not MSL=129
-math	asin	close=18	exact=18	family:bfloat=3	not MSL=105
-math	asinh	close=27	differ=4	exact=5	family:bfloat=3	not MSL=105
-math	atan	close=10	exact=26	family:bfloat=3	not MSL=105
-math	atan2	close=13	exact=23	family:bfloat=3	not MSL=105
-math	atanh	close=5	exact=31	family:bfloat=3	not MSL=105
+math	any	exact=14	family:bfloat=1	not MSL=129
+math	asin	close=18	exact=18	family:bfloat=3	not MSL=105	ulp=2
+math	asinh	bounded=4	close=27	exact=5	family:bfloat=3	not MSL=105	ulp=12
+math	atan	close=10	exact=26	family:bfloat=3	not MSL=105	ulp=1
+math	atan2	close=13	exact=23	family:bfloat=3	not MSL=105	ulp=1
+math	atanh	close=5	exact=31	family:bfloat=3	not MSL=105	ulp=2
 math	ceil	exact=36	family:bfloat=3	not MSL=105
 math	clamp	exact=105	family:bfloat=2	not MSL=145
 math	clz	exact=33	not MSL=111
 math	copysign	exact=36	family:bfloat=3	not MSL=105
-math	cos	close=13	exact=23	family:bfloat=3	not MSL=105
-math	cosh	close=21	exact=15	family:bfloat=3	not MSL=105
-math	cospi	close=15	differ=3	exact=18	family:bfloat=3	not MSL=105
-math	cross	differ=1	exact=2	not MSL=141
+math	cos	close=13	exact=23	family:bfloat=3	not MSL=105	ulp=1
+math	cosh	close=21	exact=15	family:bfloat=3	not MSL=105	ulp=30
+math	cospi	close=18	exact=18	family:bfloat=3	not MSL=105	ulp=1
+math	cross	close=1	exact=2	not MSL=141	ulp=1
 math	ctz	exact=33	not MSL=111
-math	determinant	close=5	exact=1	not MSL=12
+math	determinant	close=5	exact=1	not MSL=12	ulp=52
 math	distance	exact=12	not MSL=132
 math	distance_squared	exact=6	not MSL=138
-math	divide	close=17	exact=19	family:bfloat=3	not MSL=105
+math	divide	close=17	exact=19	family:bfloat=3	not MSL=105	ulp=1
 math	dot	exact=6	not MSL=138
-math	exp	close=8	exact=28	family:bfloat=3	not MSL=105
-math	exp10	close=9	differ=3	exact=24	family:bfloat=3	not MSL=105
-math	exp2	close=5	exact=31	family:bfloat=3	not MSL=105
-math	extract_bits	close=8	differ=25	not MSL=15
+math	exp	close=8	exact=28	family:bfloat=3	not MSL=105	ulp=1
+math	exp10	close=6	exact=30	family:bfloat=3	not MSL=105	ulp=1
+math	exp2	close=5	exact=31	family:bfloat=3	not MSL=105	ulp=1
+math	extract_bits	exact=33	not MSL=15
 math	fabs	exact=36	family:bfloat=3	not MSL=105
 math	faceforward	exact=6	not MSL=138
 math	fdim	exact=36	family:bfloat=3	not MSL=105
@@ -208,7 +209,7 @@ math	fract	exact=36	family:bfloat=3	not MSL=105
 math	frexp	exact=36	family:bfloat=3	not MSL=105
 math	hadd	exact=33	not MSL=111
 math	ilogb	exact=36	family:bfloat=3	not MSL=105
-math	insert_bits	close=9	differ=24	not MSL=15
+math	insert_bits	exact=33	not MSL=15
 math	isfinite	exact=12	not MSL=132
 math	isinf	exact=12	not MSL=132
 math	isnan	exact=12	not MSL=132
@@ -218,17 +219,17 @@ math	isunordered	exact=12	not MSL=132
 math	ldexp	exact=36	family:bfloat=3	not MSL=105
 math	length	exact=12	not MSL=132
 math	length_squared	exact=6	not MSL=138
-math	log	close=13	exact=23	family:bfloat=3	not MSL=105
-math	log10	close=16	exact=20	family:bfloat=3	not MSL=105
-math	log2	close=13	exact=23	family:bfloat=3	not MSL=105
+math	log	close=13	exact=23	family:bfloat=3	not MSL=105	ulp=1
+math	log10	close=11	exact=25	family:bfloat=3	not MSL=105	ulp=1
+math	log2	close=13	exact=23	family:bfloat=3	not MSL=105	ulp=1
 math	mad24	exact=13	not MSL=131
 math	madhi	exact=33	not MSL=111
 math	madsat	exact=33	not MSL=111
-math	max	exact=105	host: dropped=2	not MSL=145
-math	max3	exact=105	host: dropped=2	not MSL=145
-math	median3	exact=69	host: dropped=2	not MSL=73
-math	min	exact=105	family:bfloat=1	host: dropped=1	not MSL=145
-math	min3	exact=105	host: dropped=2	not MSL=145
+math	max	exact=105	family:bfloat=2	not MSL=145
+math	max3	exact=105	family:bfloat=2	not MSL=145
+math	median3	exact=69	family:bfloat=2	not MSL=73
+math	min	exact=105	family:bfloat=2	not MSL=145
+math	min3	exact=105	family:bfloat=2	not MSL=145
 math	mix	exact=14	family:bfloat=1	not MSL=237
 math	modf	exact=16	not MSL=128
 math	mul24	exact=13	not MSL=131
@@ -236,10 +237,10 @@ math	mulhi	exact=33	not MSL=111
 math	nextafter	exact=36	family:bfloat=3	not MSL=105
 math	normalize	exact=12	not MSL=132
 math	popcount	exact=33	not MSL=111
-math	pow	close=5	differ=10	exact=21	family:bfloat=3	not MSL=105
-math	powr	close=5	exact=31	family:bfloat=3	not MSL=105
-math	reflect	close=3	exact=3	not MSL=138
-math	refract	differ=3	exact=3	not MSL=138
+math	pow	close=5	exact=31	family:bfloat=3	not MSL=105	ulp=1
+math	powr	close=5	exact=31	family:bfloat=3	not MSL=105	ulp=1
+math	reflect	close=3	exact=3	not MSL=138	ulp=2
+math	refract	bounded=3	exact=3	not MSL=138	ulp=4
 math	reverse_bits	exact=33	not MSL=111
 math	rhadd	exact=33	not MSL=111
 math	rint	exact=36	family:bfloat=3	not MSL=105
@@ -250,17 +251,17 @@ math	saturate	exact=36	family:bfloat=3	not MSL=105
 math	select	exact=44	family:bfloat=4	not MSL=96
 math	sign	exact=8	family:bfloat=1	not MSL=135
 math	signbit	exact=12	not MSL=132
-math	sin	close=14	exact=22	family:bfloat=3	not MSL=105
-math	sincos	close=4	exact=12	not MSL=128
-math	sinh	close=21	exact=15	family:bfloat=3	not MSL=105
-math	sinpi	close=31	differ=3	exact=2	family:bfloat=3	not MSL=105
+math	sin	close=14	exact=22	family:bfloat=3	not MSL=105	ulp=2
+math	sincos	close=4	exact=12	not MSL=128	ulp=2
+math	sinh	close=20	exact=16	family:bfloat=3	not MSL=105	ulp=30
+math	sinpi	close=32	exact=4	family:bfloat=3	not MSL=105	ulp=2
 math	smoothstep	exact=14	family:bfloat=1	not MSL=237
-math	sqrt	close=1	exact=35	family:bfloat=3	not MSL=105
+math	sqrt	close=1	exact=35	family:bfloat=3	not MSL=105	ulp=1
 math	step	exact=14	family:bfloat=1	not MSL=237
 math	subsat	exact=33	not MSL=111
-math	tan	close=26	differ=4	exact=6	family:bfloat=3	not MSL=105
-math	tanh	close=8	differ=17	exact=11	family:bfloat=3	not MSL=105
-math	tanpi	close=31	differ=3	exact=2	family:bfloat=3	not MSL=105
+math	tan	bounded=4	close=26	exact=6	family:bfloat=3	not MSL=105	ulp=3
+math	tanh	bounded=17	close=7	exact=12	family:bfloat=3	not MSL=105	ulp=4
+math	tanpi	close=34	exact=2	family:bfloat=3	not MSL=105	ulp=2
 math	transpose	exact=6	not MSL=12
 math	trunc	exact=36	family:bfloat=3	not MSL=105
 mesh	mesh	family:mesh-object=1
@@ -291,13 +292,13 @@ pack	unpack_unorm10a2_to_float	exact=4
 pack	unpack_unorm10a2_to_half	exact=4
 pack	unpack_unorm2x16_to_float	exact=4
 pack	unpack_unorm2x16_to_half	exact=4
-pack	unpack_unorm4x8_srgb_to_float	differ=4
-pack	unpack_unorm4x8_srgb_to_half	close=4
+pack	unpack_unorm4x8_srgb_to_float	bounded=4
+pack	unpack_unorm4x8_srgb_to_half	close=4	ulp=4
 pack	unpack_unorm4x8_to_float	exact=4
 pack	unpack_unorm4x8_to_half	exact=4
-pack	unpack_unorm565_to_float	close=4
+pack	unpack_unorm565_to_float	close=4	ulp=1
 pack	unpack_unorm565_to_half	exact=4
-pixel	pixel_formats	differ=10	family:pack-unpack=16	not MSL=742
+pixel	pixel_formats	bounded=1	close=1	exact=8	family:pack-unpack=16	not MSL=742	ulp=50
 quadgroup	quad_active_threads_mask	family:simd-quad-functions=2
 quadgroup	quad_all	family:simd-quad-functions=2
 quadgroup	quad_and	family:simd-quad-functions=48	not MSL=48
@@ -442,33 +443,33 @@ texture	atomic_store	family:texture-atomic=12	not MSL=6
 texture	calculate_clamped_lod	family:texture-lod-query=30	not MSL=122
 texture	calculate_unclamped_lod	family:texture-lod-query=30	not MSL=122
 texture	fence	family:texture-fence=372	not MSL=204
-texture	gather	compiler:texture-above-family=6	not MSL=104	translated=18
+texture	gather	compiler:texture-above-family=6	exact=18	not MSL=104
 texture	gather_compare	not MSL=32
 texture	gather_compare_offset	not MSL=16
-texture	gather_offset	not MSL=52	translated=12
-texture	gather_w	compiler:texture-above-family=6	not MSL=72	translated=18
-texture	gather_x	compiler:texture-above-family=6	not MSL=72	translated=18
-texture	gather_y	compiler:texture-above-family=6	not MSL=72	translated=18
-texture	gather_z	compiler:texture-above-family=6	not MSL=72	translated=18
-texture	get_array_size	compiler:texture-above-family=84	not MSL=84	translated=72
-texture	get_depth	compiler:texture-above-family=12	translated=36
-texture	get_depth_lod	compiler:texture-above-family=12	translated=36
-texture	get_height	compiler:texture-above-family=108	not MSL=168	translated=156
-texture	get_height_lod	compiler:texture-above-family=96	not MSL=64	translated=144
-texture	get_num_mip_levels	compiler:texture-above-family=120	not MSL=64	translated=216
-texture	get_num_samples	compiler:texture-above-family=12	not MSL=104	translated=12
-texture	get_width	compiler:texture-above-family=132	compiler:texture-buffer=36	not MSL=180	translated=228
-texture	get_width_lod	compiler:texture-above-family=96	not MSL=160	translated=144
-texture	is_null_texture	not MSL=180	translated=396
+texture	gather_offset	exact=12	not MSL=52
+texture	gather_w	compiler:texture-above-family=6	exact=18	not MSL=72
+texture	gather_x	compiler:texture-above-family=6	exact=18	not MSL=72
+texture	gather_y	compiler:texture-above-family=6	exact=18	not MSL=72
+texture	gather_z	compiler:texture-above-family=6	exact=18	not MSL=72
+texture	get_array_size	compiler:texture-above-family=84	exact=72	not MSL=84
+texture	get_depth	compiler:texture-above-family=12	exact=36
+texture	get_depth_lod	compiler:texture-above-family=12	exact=36
+texture	get_height	compiler:texture-above-family=108	exact=156	not MSL=168
+texture	get_height_lod	compiler:texture-above-family=96	exact=144	not MSL=64
+texture	get_num_mip_levels	compiler:texture-above-family=120	exact=216	not MSL=64
+texture	get_num_samples	compiler:texture-above-family=12	exact=12	not MSL=104
+texture	get_width	compiler:texture-above-family=132	compiler:texture-buffer=36	exact=228	not MSL=180
+texture	get_width_lod	compiler:texture-above-family=96	exact=144	not MSL=160
+texture	is_null_texture	exact=348	not MSL=180	translated=48
 texture	null_texture	family:texture-null=60	not MSL=12
-texture	read_uint	compiler:texture-above-family=120	compiler:texture-buffer=24	not MSL=276	translated=156
-texture	read_uint_lod	compiler:texture-above-family=84	not MSL=220	translated=96
-texture	read_ushort	compiler:texture-above-family=120	compiler:texture-buffer=24	not MSL=276	translated=156
-texture	read_ushort_lod	compiler:texture-above-family=84	not MSL=220	translated=96
-texture	sample	compiler:texture-above-family=6	compiler:texture-fetch-filtering=4	not MSL=158	translated=32
-texture	sample_bias	compiler:texture-above-family=6	compiler:texture-fetch-filtering=4	not MSL=122	translated=20
+texture	read_uint	compiler:texture-above-family=120	compiler:texture-buffer=24	exact=156	not MSL=276
+texture	read_uint_lod	compiler:texture-above-family=84	exact=96	not MSL=220
+texture	read_ushort	compiler:texture-above-family=120	compiler:texture-buffer=24	exact=156	not MSL=276
+texture	read_ushort_lod	compiler:texture-above-family=84	exact=96	not MSL=220
+texture	sample	compiler:texture-above-family=6	compiler:texture-fetch-filtering=4	exact=32	not MSL=158
+texture	sample_bias	compiler:texture-above-family=6	compiler:texture-fetch-filtering=4	exact=20	not MSL=122
 texture	sample_bias_min_lod_clamp	compiler:texture-above-family=6	compiler:texture-min-lod-clamp=24	not MSL=122
-texture	sample_bias_offset	not MSL=70	translated=18
+texture	sample_bias_offset	exact=18	not MSL=70
 texture	sample_compare	not MSL=32
 texture	sample_compare_bias	not MSL=32
 texture	sample_compare_grad	not MSL=64
@@ -476,18 +477,18 @@ texture	sample_compare_grad_min_lod_clamp	not MSL=64
 texture	sample_compare_level	not MSL=64
 texture	sample_compare_min_lod_clamp	not MSL=32
 texture	sample_compare_offset	not MSL=16
-texture	sample_grad	compiler:texture-above-family=12	compiler:texture-fetch-filtering=8	not MSL=244	translated=40
+texture	sample_grad	compiler:texture-above-family=12	compiler:texture-fetch-filtering=8	exact=40	not MSL=244
 texture	sample_grad_min_lod_clamp	compiler:texture-above-family=12	compiler:texture-min-lod-clamp=48	not MSL=244
-texture	sample_grad_offset	not MSL=140	translated=36
-texture	sample_level	compiler:texture-above-family=12	compiler:texture-fetch-filtering=8	not MSL=244	translated=40
-texture	sample_level_offset	not MSL=140	translated=36
+texture	sample_grad_offset	exact=36	not MSL=140
+texture	sample_level	compiler:texture-above-family=12	compiler:texture-fetch-filtering=8	exact=40	not MSL=244
+texture	sample_level_offset	exact=36	not MSL=140
 texture	sample_min_lod_clamp	compiler:texture-above-family=6	compiler:texture-min-lod-clamp=24	not MSL=122
-texture	sample_offset	not MSL=118	translated=18
-texture	samplers	compiler:texture-above-family=2	not MSL=1	translated=31
-texture	write_uint	compiler:texture-above-family=96	compiler:texture-buffer=24	not MSL=256	translated=72
-texture	write_uint_lod	compiler:texture-above-family=72	not MSL=280	translated=48
-texture	write_ushort	compiler:texture-above-family=96	compiler:texture-buffer=24	not MSL=256	translated=72
-texture	write_ushort_lod	compiler:texture-above-family=72	not MSL=280	translated=48
+texture	sample_offset	exact=18	not MSL=118
+texture	samplers	compiler:texture-above-family=2	compiler:texture-filter-mode=1	exact=30	not MSL=1
+texture	write_uint	compiler:texture-above-family=96	compiler:texture-buffer=24	exact=72	not MSL=256
+texture	write_uint_lod	compiler:texture-above-family=72	exact=48	not MSL=280
+texture	write_ushort	compiler:texture-above-family=96	compiler:texture-buffer=24	exact=72	not MSL=256
+texture	write_ushort_lod	compiler:texture-above-family=72	exact=48	not MSL=280
 uniform	uniform	exact=44	family:bfloat=4
 visible_function_table	call	not MSL=1
 visible_function_table	external	not MSL=1

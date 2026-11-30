@@ -1,0 +1,51 @@
+diff --git a/src/num/lower.rs b/src/num/lower.rs
+index 0189175..3f82b5f 100644
+--- a/src/num/lower.rs
++++ b/src/num/lower.rs
+@@ -345,6 +345,22 @@ fn rne_native(stem: &str) -> Option<&'static str> {
+     }
+ }
+ 
++/// sinpi(x) = sin(pi u), u in [-0.5, 0.5] with the exact zeros; cospi(x) = sinpi(x + 0.5).
++fn half_by_single(stem: &str) -> Option<&'static str> {
++    Some(match stem {
++        "sinpi" => "{T}(sin(3.14159265358979323846 * (0.5 - abs(abs(f32({0}) - 2.0 * floor(f32({0}) * 0.5 + 0.5) + 0.5) - 1.0))))",
++        "cospi" => {
++            "{T}(sin(3.14159265358979323846 * (0.5 - abs(abs(f32({0}) + 0.5 - 2.0 * floor(f32({0}) * 0.5 + 0.75) + 0.5) - 1.0))))"
++        }
++        "tanpi" => {
++            "{T}(sin(3.14159265358979323846 * (0.5 - abs(abs(f32({0}) - 2.0 * floor(f32({0}) * 0.5 + 0.5) + 0.5) - 1.0))) / sin(3.14159265358979323846 * (0.5 - abs(abs(f32({0}) + 0.5 - 2.0 * floor(f32({0}) * 0.5 + 0.75) + 0.5) - 1.0))))"
++        }
++        "exp10" => "{T}(exp2(f32({0}) * 3.32192809488736234787))",
++        "log10" => "{T}(log2(f32({0})) * 0.301029995663981195214)",
++        _ => return None,
++    })
++}
++
+ fn lower_math(c: &mut Ctx, f: &MathFn, fast_name: bool, b: &[String], tys: &[Ty], flags: FastMath) -> R<Out> {
+     if b.len() != f.arity + usize::from(f.stem == "sincos") {
+         return Err(c.malformed(format!("{} operands", b.len())));
+@@ -362,11 +378,20 @@ fn lower_math(c: &mut Ctx, f: &MathFn, fast_name: bool, b: &[String], tys: &[Ty]
+     let (rule, native) = decide(c, f.row, ty.scalar, fast)?;
+     let ops: Vec<(&str, Ty)> = b.iter().map(String::as_str).zip(tys.iter().copied()).collect();
+     let int_ops: Vec<usize> = f.int_op.into_iter().collect();
+-    // MSL's pow takes a negative base (with an integer exponent), WGSL's does not.
++    // MSL's pow takes a negative base (with an integer exponent; else NaN), WGSL's does not.
+     let host_pow = native && f.stem == "pow" && ty.scalar == Scalar::F32;
++    // (xnu-wasm) Half precision by single precision where a half multiplication before the function would be the error: the
++    // argument in turns, or the exponent.
++    let half_by_single = if native && ty.scalar == Scalar::F16 { half_by_single(f.stem) } else { None };
+     let pattern = if host_pow {
+-        "(pow(abs({0}), {1}) * select(1.0, -1.0, {0} < 0.0 && fract({1} * 0.5) != 0.0))"
+-    } else if rule.how == How::NativeRne { rne_native(f.stem).unwrap_or(f.native) } else { f.native };
++        "select(pow({0}, {1}), select(pow(abs({0}), {1}) * select(1.0, -1.0, {0} < 0.0 && fract({1} * 0.5) != 0.0), 1.0, {1} == 0.0), trunc({1}) == {1})"
++    } else if let Some(p) = half_by_single {
++        p
++    } else if rule.how == How::NativeRne {
++        rne_native(f.stem).unwrap_or(f.native)
++    } else {
++        f.native
++    };
+     let imp = if native && !pattern.is_empty() {
+         FloatImpl::Native(pattern)
+     } else {

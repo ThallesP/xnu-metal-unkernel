@@ -22,6 +22,9 @@ Nothing outside this directory contains its code; `gpu/metal2webgpu/airwgsl-js` 
   - `0007-native-write-rounding.patch` float writes to half-float textures round as Apple silicon does
   - `0008-argument-buffers.patch` `src/passes/arguments.rs`: the handles a stage loads from argument buffers as arguments of
     their own, with the path to each; a shader whose reflection cannot be made is not refused for it
+  - `0009-half-functions-pow.patch` half sinpi, cospi, tanpi, exp10, log10 by single precision; pow of a negative base or of nothing
+  - `0010-integer-levels-borders-anisotropy.patch` integer textures' level of detail, mirrored clamping and border colors, filter
+    weights as Apple silicon's, anisotropic samplers with a nearest filter refused
 - `intrinsics.toml`: the table of `air.*` names and their families that `upstream/build.rs` asks for, made by
   `gpu/metal2webgpu/tools/intrinsics_table.py` from `upstream/tables/gen/families.toml` and the names in macOS's metallibs.
 

@@ -2561,3 +2561,10 @@ limits: docs/shader-translation.md. Encoder layouts (6 functions, a nested one, 
 handles, draws with offsets. Scan: 11133 -> 11234; argument-buffer-* (211 functions) is gone, 101 of them translate and the rest are refused for something else (ray
 tracing 18, simdgroup 13, pointers stored to device memory or given to a function to be linked 48, ...). None that worked stopped. The guest bundle must be rebuilt for encoders (an older one returns
 nil as before); an older host ignores op 16. Not checked in a boot.
+
+## 2026-11-30: the language table's "differ" is zero; textures, samplers and fragment functions run against Metal
+
+gpu/metal2webgpu/language: forms rewritten to be defined (bit ranges, races, undefined lanes), element types known to the comparison, true values for what Metal's fast formulas are poor
+at, textures of every kind, samplers, fragment functions, pull-model interpolants, own sampler forms (extra.metal): 7930 forms run (5387 before). 6926 exact, 473 close (most
+units per row in table.tsv), 39 bounded, 1 approximate, 0 differ, 118 translated and not run, 7451 refused. Causes and fixes: docs/shader-translation.md. Patches 0009, 0010; host/gpu.mjs:
+not-mipmapped samplers (lod clamp 0.25), samplers by binding type, multisampled textures checked before use. Scan unchanged (11234).

@@ -39,19 +39,28 @@ first draw is made, so that is when a pipeline is translated.
 compiler, translated, and run on real Metal and on ours. Gate: `table.tsv` may not get worse. And by weight: `scan/scan.sh`, every function of every
 metallib of macOS 26.6.2, `baseline.tsv`.
 
-First full run (2026-11-30, 25G83, M-series Mac): 47379 forms, of which 15026 are MSL (the compiler takes them).
+Second full run (2026-11-30, 25G83, M-series Mac): 47387 forms, 15098 of them MSL (the compiler takes them).
 
 | state | forms | |
 |---|---|---|
-| exact | 4286 | bytes equal to real Metal |
-| close | 471 | floats within 3e-5 (half 4e-3) |
-| differ | 139 | run, and not equal: `table.tsv` names them: 49 extract_bits/insert_bits (the random inputs go past the width, which MSL leaves undefined; not separated), 17 tanh, 10 pow, about 25 other transcendentals, 18 atomics (results depend on order), 10 pixel formats, 4 sRGB unpack, others; only the first few were looked at |
-| translated | 2648 | valid WGSL, not run (textures, graphics stages, other arguments) |
-| refused | 7392 | below |
+| exact | 6926 | bytes equal to real Metal |
+| close | 473 | every element within 64 units in the last place of Metal's (half: 6), or 2^-20 (half 2^-10; a texel filtered in the shader 2^-12); `table.tsv` has the most of each row (`ulp=`): over 12 only for determinant, sinh, cosh, one packed format read and filtered border texels |
+| bounded | 39 | not near Metal's result, which is a fast formula's: ours is within 4 units of the true value (half 1; refract of half 4 of its terms). tanh, tan, asinh, acosh of large arguments (Metal: NaN or noise), sRGB decoding (Metal: 2e-4 off), ulong2..4 to bool (Metal: always 0) |
+| approximate | 1 | anisotropy with the nearest mipmap level, below |
+| differ | 0 | |
+| translated | 118 | valid WGSL, not run: 48 `is_null_texture` of multisampled arrays (such textures are refused), 9 simdgroup barriers, 61 functions of other shapes (several buffers, vertex functions, tessellation) |
+| refused | 7451 | below |
 | Metal refuses, aborts | 90 | no pipeline on the Mac either |
 
-Before the intrinsics table had the language's names (it had those of macOS's libraries: 2743 were missing): 3034 exact, 1798 translated, 6752 refused
-as `unregistered-lowering`. Now none is.
+What the first run called "differ" (139), by cause. Not defined by MSL, now run as defined (the tool rewrites the form): bit ranges past the width (49),
+threads that read what others write or uninitialized threadgroup memory (28), the fourth lane of a vector of three (4). Metal's formula poor: bounded
+(36). **Wrong here, fixed**: half sinpi, cospi, tanpi, exp10 (up to 33 units: the multiplication by pi was in half), pow of a negative base with a fractional
+exponent and of 0 to the 0. And what the first run's comparison hid (integers compared as floats) or did not run: **samplers that are not mipmapped
+sampled mipmaps** (every app's default sampler, on textures with levels); integer textures never left level 0 except by `level()`; border colors were
+zero; a sampler's compare function was bound where nothing compares, and "always" missing where it does; multisampled array textures took their whole batch with them.
+
+Approximate, drawn and counted (a note in the report): a sampler with anisotropy and the nearest mipmap level (QuartzCore uses one). WebGPU's anisotropy needs linear levels, so
+it is isotropic here: equal unless a pixel's footprint is longer one way, then the level of the longer axis.
 
 Shape of support of what is refused (a capability that is not offered is answered no: M2W_CAPS, `tests/gpu/caps.test.mjs`):
 

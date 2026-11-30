@@ -162,14 +162,24 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   }
 
   // a sampler from MTLSamplerDescriptor's values
-  const samplerDesc = ({ min, mag, mip, address: [u, v, w], aniso, compare, lodMin, lodMax }) => {
-    const d = { minFilter: min ? 'linear' : 'nearest', magFilter: mag ? 'linear' : 'nearest', mipmapFilter: mip === 2 ? 'linear' : 'nearest',
+  // MTLSamplerMipFilterNotMipmapped (0) is level 0 only, and the level still chooses between the min and mag filters: WebGPU has no
+  // such mode, levels up to 0.25 rounded to the nearest are it. compare: null, for a sampler that does not
+  const samplerDesc = ({ min, mag, mip, address: [u, v, w], aniso, compare, lodMin, lodMax, type }) => {
+    const soft = aniso > 1 && type === 'filtering';   // (anisotropic is linear, in Metal, whatever the filters)
+    const d = { minFilter: min || soft ? 'linear' : 'nearest', magFilter: mag || soft ? 'linear' : 'nearest', mipmapFilter: mip === 2 ? 'linear' : 'nearest',
       addressModeU: ADDRESS[u], addressModeV: ADDRESS[v], addressModeW: ADDRESS[w], lodMinClamp: lodMin, lodMaxClamp: Math.min(lodMax, 32),
       maxAnisotropy: Math.max(1, Math.min(aniso, 16)) };
+    if (!mip) {
+      const a = d.maxAnisotropy > 1;
+      if (a) d.mipmapFilter = 'linear';
+      d.lodMaxClamp = Math.min(d.lodMaxClamp, a ? 0 : 0.25); d.lodMinClamp = Math.min(d.lodMinClamp, d.lodMaxClamp);
+    }
     if (d.maxAnisotropy > 1 && (d.minFilter !== 'linear' || d.magFilter !== 'linear' || d.mipmapFilter !== 'linear')) d.maxAnisotropy = 1;
-    if (compare && compare !== 7) d.compare = COMPARE[compare];
+    if (compare !== null && compare !== undefined) d.compare = COMPARE[compare];
     return d;
   };
+  // a sampler as a binding of the shader's type wants it (a Metal sampler has a compare function whether it is used to compare or not)
+  const samplerOf = (o, type) => (type === 'comparison' ? (o.comparing ??= device.createSampler(samplerDesc({ ...o.state, type }))) : ((o.plain ??= {})[type] ??= device.createSampler(samplerDesc({ ...o.state, compare: null, type }))));
 
   const libraries = new Map();   // libKey -> { bytes, r: AirWgsl's function list }
   const libKey = (b) => {
@@ -777,6 +787,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           const F = formatOf(fmt), what = `${w}x${hh}${type === 7 ? `x${d}` : ''} ${F.name}${samples > 1 ? ` ${samples}x` : ''}`;
           const no = (kind, reason) => { keep(id, { kind: 'texture', what, type, mtlFormat: fmt, w, h: hh, refused: { kind, reason } }); throw new Drop(kind, `texture ${id} (${what}): ${reason}`); };
           if (F.reason) no('format', F.reason);
+          if (samples > 1 && (type !== 4 || samples !== 4 || layers > 1 || mips > 1)) no('format', `${samples} samples${layers > 1 ? ', an array' : ''}: WebGPU has 2D textures of 4 alone`);
           if (usage & 4 && !F.render) no('format', `not a render target on this host (${F.webgpu})`);
           let tu = TU.TEXTURE_BINDING | TU.COPY_SRC | TU.COPY_DST;
           if (F.render && type > 1) tu |= TU.RENDER_ATTACHMENT;             // targets, and how mipmaps are made
@@ -790,7 +801,8 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             backing: bh ? { h: bh, bpr } : null });
           device.pushErrorScope('validation');
           o.gpu = device.createTexture({ size: [align(w, F.block[0]), align(hh, F.block[1]), gd], format: F.webgpu, mipLevelCount: mips, sampleCount: samples, dimension: type === 7 ? '3d' : '2d', usage: tu, viewFormats });
-          device.popErrorScope().then((e) => { if (e) { o.refused = { kind: 'webgpu', reason: e.message.split('\n')[0] }; tell(st, 'problems', `texture ${id} (${what}): ${o.refused.reason.slice(0, 200)}`); dropped(st, 'webgpu', o.refused.reason); } }, () => {});
+          const checked = device.popErrorScope().then((e) => { if (e) { o.refused = { kind: 'webgpu', reason: e.message.split('\n')[0] }; tell(st, 'problems', `texture ${id} (${what}): ${o.refused.reason.slice(0, 200)}`); dropped(st, 'webgpu', o.refused.reason); } }, () => {});
+          if (samples > 1) yield checked;   // a format WebGPU does not multisample: known before something uses it (an invalid texture takes its whole command buffer with it)
           break;
         }
         case OP.TEXTURE_VIEW: {
@@ -847,8 +859,8 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         case OP.SAMPLER_NEW: {
           const id = gi(), min = gi(), mag = gi(), mip = gi(), s = gi(), t = gi(), r = gi(), aniso = gi(), cmp = gi(),
             lodMin = gf(), lodMax = gf(), normalized = gi();
-          const desc = samplerDesc({ min, mag, mip, address: [s, t, r], aniso, compare: cmp, lodMin, lodMax });
-          keep(id, { kind: 'sampler', what: 'sampler', gpu: device.createSampler(desc),
+          if (aniso > 1 && mip === 1) { const m = 'a sampler of anisotropy with the nearest mipmap level: isotropic here (docs/shader-translation.md)'; st.notes.set(m, (st.notes.get(m) ?? 0) + 1); }
+          keep(id, { kind: 'sampler', what: 'sampler', state: { min, mag, mip, address: [s, t, r], aniso, compare: cmp, lodMin, lodMax },
             slot: { min, mag, mip, address: [s, t, r], normalized: !!normalized, compare: cmp, anisotropy: aniso || 1, lod_min: lodMin,
               lod_max: lodMax } });
           break;
@@ -1446,9 +1458,9 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         if (s.kind === 'sampler') {
           const sm = bind[stageIx(s.stage)].samplers.get(s.index);
           if (!sm) { empty(`${s.stage} sampler ${s.index}`); return { binding: e.binding, resource: plainSampler(e.resource.type) }; }
-          return { binding: e.binding, resource: sm.gpu };
+          return { binding: e.binding, resource: samplerOf(sm, e.resource.type) };
         }
-        if (s.kind === 'constant_sampler') return { binding: e.binding, resource: constantSampler(s) };
+        if (s.kind === 'constant_sampler') return { binding: e.binding, resource: constantSampler(s, e.resource.type) };
         if (s.kind === 'uniforms') {
           const words = new Uint32Array(Math.max(4, align(s.size, 16) / 4));
           for (const f of s.fields) {
@@ -1476,7 +1488,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const samplerCache = new Map();
   const half = (b) => { const e = (b >> 10) & 31, m = b & 1023; return (b & 0x8000 ? -1 : 1) * (e === 31 ? (m ? NaN : Infinity) : e ? (1 + m / 1024) * 2 ** (e - 15) : m * 2 ** -24); };
   // an MSL constexpr sampler, as AirWgsl decodes its state word (airwgsl-js `sampler`)
-  function constantSampler(src) {
+  function constantSampler(src, type) {
     const k = String(src.encoding);
     if (!samplerCache.has(k)) {
       let d = src.sampler;
@@ -1485,10 +1497,9 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         const linear = ((BigInt(src.encoding) >> 4n) & 3n) === 1n || ((BigInt(src.encoding) >> 6n) & 3n) === 1n ? 1 : 0;
         d = { min: linear, mag: linear, mip: 0, address: [0, 0, 0], anisotropy: 1, compare: 0, lod_min_bits: 0, lod_max_bits: 0x7bff };
       }
-      samplerCache.set(k, device.createSampler(samplerDesc({ min: d.min, mag: d.mag, mip: d.mip, address: d.address, aniso: d.anisotropy,
-        compare: d.compare, lodMin: half(d.lod_min_bits), lodMax: half(d.lod_max_bits) })));
+      samplerCache.set(k, { state: { min: d.min, mag: d.mag, mip: d.mip, address: d.address, aniso: d.anisotropy, compare: d.compare, lodMin: half(d.lod_min_bits), lodMax: half(d.lod_max_bits) } });
     }
-    return samplerCache.get(k);
+    return samplerOf(samplerCache.get(k), type);
   }
 
   // ---- CPU access to surfaces (IOSurface lock/unlock, XNUWasmIOSurface.cpp) ----
