@@ -1481,3 +1481,27 @@ CGEventPost) or hand-made IOHIDSystem. Commits 4586825, fd48391, af426fd.
   tests/macos memory-pressure 65 -> 21 s. 2 GiB (KVA past 4 GiB) panics at boot in
   vm_page_insert (not chased). boot-arg wasm_vmwatch=N prints the VM's state every N s
   (it starves with the VM threads: hence the host-side reads).
+
+## Static trust cache, and corrections to 9d37d12 (GUI fork, 2026-11-29 ~20:40)
+- Verified: make-disk's trust cache loads (8418 cdhashes, full image); csops
+  status launchd 0x26004001, bash 0x26000001, ad-hoc 0x22000001; no "not in
+  trust cache" from the shared region. docs/code-signing.md.
+- **Corrections.** 9d37d12 says SecurityAgent's "Unapproved caller" dialog is
+  gone: NOT established. In the boots after it loginwindow never ran (launchctl:
+  runs = 0), so nothing called SecurityAgent. That the dialog tests platform
+  status is an inference; measured is only that SecCode validity and "anchor
+  apple" pass for authd, SecurityAgent and launchd with status 0x1 (multi-user,
+  before the trust cache), so those are not what failed.
+- Boots g2-g5 behind it were not controlled: one image reused across killed
+  boots, plists rewritten from the host and left owned by 501:20 (hdiutil ignores
+  owners; run hfs-rootown.mjs IMAGE --from 501:20 afterwards, a plain run changes
+  nothing on an image it already fixed), launchd's console log missing from the
+  first of them. So "no loginwindow" may be the trust cache, the image or the
+  edits: an A/B on one clean base (wasm_cs_signed -1 / 0) is running.
+- WindowServer can abort in WSSystemCanCompositeWithMetal (seen once, pid 104:
+  no Metal device within its 30 s wait; no plugin output before it). Why is
+  unknown; lavapipe's device took 8-62 s in single-user, the same with and
+  without CS_SIGNED (2 runs each, noisy). Its later respawn is an inference from
+  pids, except that one abort.
+- opendirectoryd's DYLD_INSERT_LIBRARIES shim as a platform binary: untested (the
+  run ended in its dscl under load ~65).
