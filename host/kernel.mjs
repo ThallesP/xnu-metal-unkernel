@@ -510,8 +510,11 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     const big = typeof stats.jitBuf === 'bigint';
     f(cpuOf(stats.jitBuf), big ? BigInt(at) : at);
     const w = new BigUint64Array(mem.buffer, at, n), v = (i) => Number(w[i]);
-    const interp = v(5), jit = v(203), all = interp + jit;
-    log(`[kwemu] insns ${all} (interpreted ${interp} = ${(100 * interp / all).toFixed(1)} %, compiled ${jit}), blocks run ${v(4)}, ` +
+    // interpreted: the per-reason counts (Ax 0..3) and the single steps. Not block_insns (v(5)): that counts the
+    // first pass of every block entered, compiled ones too. icount (kw_cpu + 32) is kwemu's own retired total.
+    const interp = v(397) + v(398) + v(399) + v(400) + v(6), jit = v(203), all = interp + jit;
+    const icount = Number(new BigUint64Array(mem.buffer, Number(cpuOf(stats.jitBuf)) + 32, 1)[0]);
+    log(`[kwemu] insns ${all} (interpreted ${interp} = ${(100 * interp / all).toFixed(1)} %, compiled ${jit}), icount ${icount}, blocks run ${v(4)}, ` +
       `decoded ${v(2)}, cache resets ${v(3)}, single steps ${v(6)}, page walks r/w/x ${v(7)}/${v(8)}/${v(9)}, hand-backs ${v(204)}`);
     const ax = [];
     for (let i = 0; i < 40; i++) if (v(397 + i)) ax.push(`${i}:${v(397 + i)}`);
