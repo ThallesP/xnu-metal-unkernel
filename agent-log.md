@@ -2396,3 +2396,31 @@ Owner: WebGPU only, no software rendering. Page code and Chromium tests, kernel 
   under a running shell. Simulated: the rest. Six of its tests fail on the page without the change.
 - Not measured: Chrome with acceleration switched off by hand, a GPU process crash, Windows/Linux/Android, a desktop guest.
 - 46378e8 had my unfinished hunks in it for two minutes (two forks in the same files); 4c03aa8 took them out.
+
+## The host GPU's executor, by class of failure (browser/GPU fork, 2026-11-30 ~12:00-12:40; no boot of mine)
+From the GUI boot of 11:41 (bi-gui kernel, host GPU; its log read-only, up to 11:55): WindowServer 7964 batches, 7879 draws, 1 dropped, 1 batch
+dropped. Its lines are one chain and one hazard: RGBA16Unorm (110) had no WebGPU format, so textures 174 and 180 never existed ("no texture", "nothing
+bound"); and a 512x64 RGBA16Float was sampled in the pass that draws it. Closed as classes:
+1. **Lifetime**: an object is its id within its process (a new process in an arena clears it), with what it is and the batch that made it. Released: kept for 8 batches for work recorded
+   before (counted as `late`), then refused with "a texture (16x16 ...) released in batch N". Views hold their texture.
+   Refused objects exist as such: each use says why, a pass on one is dropped once with its draws counted, an argument slot becomes empty (not: what it was before).
+2. **Formats**: host/formats.mjs, the 139 values of MTLPixelFormat.h: 112 stored here (58 on a host without the optional features), the rest refused at creation with a reason
+   (PVRTC, ASTC HDR, 4:2:2 video, XR sRGB, Unspecialized; private and YCbCr values by rule). 16-bit normalized formats native with
+   texture-formats-tier1, else in half floats. BGR10A2 by exchange. Usages from the table (they were guessed: a target or storage flag a format cannot have made a texture that
+   failed every batch). AirWgsl's table got BC, Depth24 and the fallback; a test keeps the two equal.
+3. **Hazards**: from a pipeline's bindings, every draw and dispatch: a texture part that is a target, or is read and written by one call, is read from a copy made
+   just before; use the other way by an earlier draw ends the pass and enters a new one; buffers likewise. Shared memory (linear
+   texture and buffer, two buffers, a blit's destination): written back and read again in the middle of a batch. Queue writes no longer overtake recorded commands.
+4. **Bindings**: empty or mis-shaped texture, sampler, buffer slots: zeros of the declared shape, counted. Views are made as the shader declares them (cube, array, 3D, 1D, one aspect).
+5. **Account**: `drops` in gpuStats and Node's exit: by process and kind (format, lifetime, late, binding, hazard, pass, shader, pipeline, command, webgpu); the first of each kind and process saved
+   whole (cache/drops/*.json: message, batch, pipeline, objects). Local only.
+m2w_guest.c: getBytes and replaceRegion take texel and block sizes from the same table (a partial list before: whole strides for others, four times the rows of blocks).
+Also: generateMipmaps (box filter), copies within a texture, unaligned buffer copies, dual-source factors; AirWgsl: reads of array, depth, cube, 1D and multisampled textures
+(macOS 26's form with a read sampler was refused but for 2D and 3D).
+Tests: tests/gpu/formats.test.mjs (7), robust.test.mjs (19), with the older ones 73; again without the tier-1 formats; robust and shaders with XNU_GPU_MATH=exact;
+replay 4/4; Chromium present and fps specs. This boot's 25 shader requests with the earlier ones: 92 translate, their pipelines are made without errors (7 have functions not on this Mac).
+No batches of the boot were recorded, so none replayed. A draw costs 9 us instead of 7 (Node, load 6).
+Not proven: anything in a guest; a frame compared with the Mac's; multisampled targets with hazards; a write by two arguments of one dispatch to the same texture or buffer
+(WebGPU forbids it: reported, not solved); stencil load actions and stencil copies; blocks' partial edges. AirWgsl's own tex test the_rule_claims_the_texture_families_only fails before and after.
+Default translator rebuilt: source ec4175191d8d6247, sha256 de9259f9bc532e989ea6a4ec48f7d416e919f1501d24f62c92598dccb612d856 (older caches and packs do not apply: the module and the
+device's features are in the keys; the features grew by the texture formats).

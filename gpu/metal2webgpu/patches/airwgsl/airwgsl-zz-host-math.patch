@@ -133,8 +133,106 @@ index 22b2e61..d4434f6 100644
 +fn nm_hd(v: f32) -> u32 {
 +    return pack2x16float(vec2<f32>(v, 0.0)) & 0xffffu;
 +}
+diff --git a/src/tex/format.rs b/src/tex/format.rs
+index 41e12cd..f0eb41e 100644
+--- a/src/tex/format.rs
++++ b/src/tex/format.rs
+@@ -162,6 +162,20 @@ pub const FORMATS: &[Format] = &[
+     f(123, "RGBA32Uint", RGBA, U),
+     f(124, "RGBA32Sint", RGBA, S),
+     f(125, "RGBA32Float", RGBA, F),
++    f(130, "BC1_RGBA", RGBA, F),
++    f(131, "BC1_RGBA_sRGB", RGBA, F),
++    f(132, "BC2_RGBA", RGBA, F),
++    f(133, "BC2_RGBA_sRGB", RGBA, F),
++    f(134, "BC3_RGBA", RGBA, F),
++    f(135, "BC3_RGBA_sRGB", RGBA, F),
++    f(140, "BC4_RUnorm", R, F),
++    f(141, "BC4_RSnorm", R, F),
++    f(142, "BC5_RGUnorm", RG, F),
++    f(143, "BC5_RGSnorm", RG, F),
++    f(150, "BC6H_RGBFloat", RGB, F),
++    f(151, "BC6H_RGBUfloat", RGB, F),
++    f(152, "BC7_RGBAUnorm", RGBA, F),
++    f(153, "BC7_RGBAUnorm_sRGB", RGBA, F),
+     f(160, "PVRTC_RGB_2BPP", RGB, F),
+     f(161, "PVRTC_RGB_2BPP_sRGB", RGB, F),
+     f(162, "PVRTC_RGB_4BPP", RGB, F),
+@@ -211,8 +225,10 @@ pub const FORMATS: &[Format] = &[
+     f(250, "Depth16Unorm", R, D),
+     f(252, "Depth32Float", R, D),
+     f(253, "Stencil8", R, St),
++    f(255, "Depth24Unorm_Stencil8", R, D),
+     f(260, "Depth32Float_Stencil8", R, D),
+     f(261, "X32_Stencil8", R, St),
++    f(262, "X24_Stencil8", R, St),
+     f(552, "BGRA10_XR", RGBA, F),
+     f(553, "BGRA10_XR_sRGB", RGBA, F),
+     f(554, "BGR10_XR", RGB, F),
+@@ -245,13 +261,20 @@ pub fn stored(value: u64, host: &HostCaps) -> Result<Stored, Unavailable> {
+     use Storage::{Always, Feature, Never};
+     use Texel::*;
+     let native = |webgpu, texel, storage| Ok(st(webgpu, texel, storage, Shim::None));
+-    let tier1 = |webgpu, texel, storage| {
++    // Without the tier-1 formats the executor stores 16-bit normalized texels as half floats (xnu-wasm
++    // host/formats.mjs: converted at the boundary, 11 bits of precision near 1).
++    let tier1 = |webgpu: &'static str, texel, storage| {
+         if has(host, "texture-formats-tier1") {
+             native(webgpu, texel, storage)
++        } else if webgpu.starts_with("rgba16") {
++            native("rgba16float", Float, Always)
++        } else if webgpu.starts_with("rg16") {
++            native("rg16float", Float, TIER1)
+         } else {
+-            Err(Unavailable::Host("texture-formats-tier1"))
++            native("r16float", Float, TIER1)
+         }
+     };
++    let bc = |webgpu| if has(host, "texture-compression-bc") { native(webgpu, Float, Never) } else { Err(Unavailable::Host("texture-compression-bc")) };
+     let etc2 = has(host, "texture-compression-etc2");
+     let astc = has(host, "texture-compression-astc");
+     let core = Feature("core-features-and-limits");
+@@ -308,6 +331,20 @@ pub fn stored(value: u64, host: &HostCaps) -> Result<Stored, Unavailable> {
+         123 => native("rgba32uint", Uint, Always),
+         124 => native("rgba32sint", Sint, Always),
+         125 => native("rgba32float", Float32, Always),
++        130 => bc("bc1-rgba-unorm"),
++        131 => bc("bc1-rgba-unorm-srgb"),
++        132 => bc("bc2-rgba-unorm"),
++        133 => bc("bc2-rgba-unorm-srgb"),
++        134 => bc("bc3-rgba-unorm"),
++        135 => bc("bc3-rgba-unorm-srgb"),
++        140 => bc("bc4-r-unorm"),
++        141 => bc("bc4-r-snorm"),
++        142 => bc("bc5-rg-unorm"),
++        143 => bc("bc5-rg-snorm"),
++        150 => bc("bc6h-rgb-float"),
++        151 => bc("bc6h-rgb-ufloat"),
++        152 => bc("bc7-rgba-unorm"),
++        153 => bc("bc7-rgba-unorm-srgb"),
+         // Decoded on upload: WebGPU has no PVRTC.
+         160..=167 => native(if value % 2 == 1 { "rgba8unorm-srgb" } else { "rgba8unorm" }, Float, Never),
+         170 | 172 | 174 | 176 if etc2 => native(
+@@ -341,6 +378,8 @@ pub fn stored(value: u64, host: &HostCaps) -> Result<Stored, Unavailable> {
+         250 => native("depth16unorm", Depth, Never),
+         252 => native("depth32float", Depth, Never),
+         253 => native("stencil8", Uint, Never),
++        255 => native("depth24plus-stencil8", Depth, Never),
++        262 => native("depth24plus-stencil8", Uint, Never),
+         260 | 261 if !has(host, "depth32float-stencil8") => Err(Unavailable::Host("depth32float-stencil8")),
+         260 => native("depth32float-stencil8", Depth, Never),
+         261 => native("depth32float-stencil8", Uint, Never),
+@@ -433,7 +472,7 @@ mod tests {
+         host.features.insert("texture-formats-tier1".into());
+         assert!(r8.writable(&host));
+         assert_eq!(stored(41, &host).unwrap().shim, Shim::Packed(A1BGR5));
+-        assert!(matches!(stored(20, &HostCaps::default()), Err(Unavailable::Host("texture-formats-tier1"))));
++        assert_eq!(stored(20, &HostCaps::default()).unwrap().webgpu, "r16float");
+         host.features.insert("texture-compression-astc".into());
+         assert_eq!(stored(186, &host).unwrap().webgpu, "astc-4x4-unorm-srgb");
+         assert_eq!(stored(218, &host).unwrap().webgpu, "astc-12x12-unorm");
 diff --git a/src/tex/lower.rs b/src/tex/lower.rs
-index 2224fb4..f73d057 100644
+index 2224fb4..207008c 100644
 --- a/src/tex/lower.rs
 +++ b/src/tex/lower.rs
 @@ -327,6 +327,17 @@ fn apply_swizzle(v: &str, sw: Option<[u8; 4]>, e: Elem) -> String {
@@ -155,6 +253,36 @@ index 2224fb4..f73d057 100644
          Elem::F16 => {
              cx.prelude("nm_f32_to_f16")?;
              cx.module_item(
+@@ -433,24 +444,23 @@ fn result(cx: &mut dyn RuleCx, call: &CallSite<'_>, value: String) -> R<String>
+ fn read(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<String> {
+     let c = call.name;
+     let mut o = Operands { args: call.args, k: 1, construct: c };
+-    // (xnu-wasm) macOS 26's form (texture, read sampler, coordinates, offset, level, access): two more operands than
++    // (xnu-wasm) macOS 26's form (texture, read sampler, [depth flag,] coordinates, [slice,] offset, level, access): two more operands than
+     // the older (texture, [depth flag,] coordinates, [face,] [slice,] level, access); the read sampler
+     // (air.get_read_sampler) carries no state and the offset is added to the coordinates
+     let older = 1 + n.depth as usize + 1 + (n.dim == Dim::Cube) as usize + n.dim.arrayed() as usize + 2;
+-    let sampler_form = call.args.len() == older + 2;
++    // (1D, cube and multisampled reads have no offset)
++    let extra = call.args.len().saturating_sub(older);
++    let sampler_form = extra == 1 || extra == 2;
+     if sampler_form {
+-        if n.depth || n.dim == Dim::Cube || n.dim.arrayed() {
+-            return Err(call_form(c, "a read with a read sampler of a depth, cube or array texture"));
+-        }
+         o.next()?;
+     }
+     if n.depth {
+         depth_flag(cx, c, o.next()?)?;
+     }
+     let coord = o.next()?;
+-    let read_offset = if sampler_form { Some(o.next()?) } else { None };
+     let face = if n.dim == Dim::Cube { Some(o.next()?) } else { None };
+     let slice = if n.dim.arrayed() { Some(o.next()?) } else { None };
++    let read_offset = if extra == 2 { Some(o.next()?) } else { None };
+     let lod_or_sample = o.next()?;
+     let acc = o.next()?;
+     o.done()?;
 diff --git a/src/wgsl/mod.rs b/src/wgsl/mod.rs
 index 3f64b60..d23b652 100644
 --- a/src/wgsl/mod.rs

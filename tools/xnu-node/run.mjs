@@ -208,7 +208,7 @@ if (process.env.XNU_GPU) {
   gpu = await createGpu({ gpu: create([]), memory: () => kMem.buffer, airwgsl: fs.existsSync(awPath) ? fs.readFileSync(awPath) : null,
     log: (m) => print(m + '\n'), env: process.env, onPixels: fbGpuPixels, pixelsMs: Number(process.env.XNU_FB_MS ?? 1000),
     cache: cacheDir !== '0' ? nodeShaderCache(fs, cacheDir) : null });
-  process.on('exit', () => process.stdout.write(`${gpu.report()}\n[run.mjs] frames: ${JSON.stringify(gpu.frameRate())}\n[run.mjs] gpu: ${JSON.stringify(gpu.stats)}\n`));
+  process.on('exit', () => process.stdout.write(`${gpu.report()}\n[run.mjs] frames: ${JSON.stringify(gpu.frameRate())}\n[run.mjs] drops: ${JSON.stringify(gpu.drops())}\n[run.mjs] gpu: ${JSON.stringify(gpu.stats)}\n`));
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));   // the report when a script ends the run
   // XNU_FPS=SECONDS: the display's frames per second that often, while frames come (host/framerate.mjs)
   if (process.env.XNU_FPS) {

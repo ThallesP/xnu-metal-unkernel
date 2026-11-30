@@ -127,6 +127,13 @@ at the start of the next run (`warm`).
 QuartzCore draws with a generic function (2.4 MB of WGSL) until a specialized
 pipeline exists; stage-host-backend.sh gives WindowServer CA_DISABLE_GENERIC_SHADERS.
 
+What does not fit WebGPU is handled by class (tests/gpu/robust.test.mjs): a resource read and
+written in one pass or dispatch (copies, split passes), resources that share guest memory
+(written back within a batch), empty argument slots (zeros), released or refused objects (kept
+for 8 batches; refused with what they were). host/formats.mjs has every MTLPixelFormat. What is
+not done is counted by process and kind: `(await window.xnu.gpuStats()).drops`, Node's exit line, and the
+first of each kind in `drops/` of the cache directory (XNU_GPU_CACHE).
+
 Textures over guest memory (buffers' linear textures, IOSurfaces) are uploaded
 at the first use in each batch, sampled ones included, and what a shader or a
 render pass writes to them goes back to the memory.

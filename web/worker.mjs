@@ -188,6 +188,7 @@ async function idbShaderCache() {
     get: (k) => map.get(k),
     recipes: () => [...map.keys()].filter((k) => k.startsWith('pipeline:')).map((k) => k.slice(9)),   // the WebGPU pipelines to make ahead
     recordPipeline(t) { this.set('pipeline:' + t, '1'); },
+    keepDrop(name, json) { this.set('drop:' + name, json); },   // the first work of a kind that could not be done (local: IndexedDB xnu-wasm-gpu)
     set: (k, v) => { map.set(k, v); try { db.transaction('shaders', 'readwrite').objectStore('shaders').put(v, k); } catch {} },
   };
 }
@@ -349,7 +350,7 @@ self.onmessage = async ({ data: m }) => {
         // the page counts frames (a message at most every 100 ms: the canvas itself needs none)
         onPresent: (w, h) => { shown++; const t = performance.now(); if (shown === 1 || t - shownAt > 100) { shownAt = t; post({ type: 'gpuFrame', width: w, height: h, n: shown }); } } })
         .catch((e) => { throw new Error(gpuBlocker({ state: 'error', detail: e.message })); });   // gone since the page's check
-      gpuStats = () => ({ ...gpu.stats, frames: gpu.frameRate() });
+      gpuStats = () => ({ ...gpu.stats, frames: gpu.frameRate(), drops: gpu.drops() });
       post({ type: 'status', text: `host GPU: WebGPU${aw ? '' : ' (no shader translator)'}` });
     }
     const k = await createKernel({

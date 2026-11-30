@@ -394,29 +394,46 @@ EXPORT Tex *xm2v_texture_new_view(Tex *t, uint64_t fmt, uint64_t type, uint64_t 
 }
 EXPORT void xm2v_texture_release(Tex *t) { if (t) { PRE(M2W_OBJECT_FREE, t->id); free(t); } }
 EXPORT uint64_t xm2v_texture_gpu_resource_id(const Tex *t) { return t ? t->id : 0; }
-static uint64_t region_bytes(uint64_t bpr, uint64_t bpi, uint64_t h, uint64_t d) { return bpi && d > 1 ? bpi * d : bpr * h; }
-/* bytes per texel of the formats host/gpu.mjs maps (0: unknown) */
-static uint64_t texel_bytes(uint64_t f) {
-	switch (f) {
-	case 10: case 13: case 14: case 253: return 1;
-	case 25: case 23: case 30: case 250: return 2;
-	case 53: case 54: case 55: case 60: case 65: case 70: case 71: case 73: case 80: case 81: case 90: case 92: case 252: case 255: return 4;
-	case 103: case 105: case 113: case 115: case 260: return 8;
-	case 123: case 125: return 16;
-	default: return 0;
-	}
+/* every pixel format with a size: MTLPixelFormat, bytes per block, block width and height (host/formats.mjs; the two are
+ * kept equal by tests/gpu/formats.test.mjs) */
+static const struct texel { uint16_t format; uint8_t bytes, bw, bh; } kTexels[] = {
+	{1,1,1,1}, {10,1,1,1}, {11,1,1,1}, {12,1,1,1}, {13,1,1,1}, {14,1,1,1}, {20,2,1,1}, {22,2,1,1}, {23,2,1,1}, {24,2,1,1}, 
+	{25,2,1,1}, {30,2,1,1}, {31,2,1,1}, {32,2,1,1}, {33,2,1,1}, {34,2,1,1}, {40,2,1,1}, {41,2,1,1}, {42,2,1,1}, 
+	{43,2,1,1}, {53,4,1,1}, {54,4,1,1}, {55,4,1,1}, {60,4,1,1}, {62,4,1,1}, {63,4,1,1}, {64,4,1,1}, {65,4,1,1}, 
+	{70,4,1,1}, {71,4,1,1}, {72,4,1,1}, {73,4,1,1}, {74,4,1,1}, {80,4,1,1}, {81,4,1,1}, {90,4,1,1}, {91,4,1,1}, 
+	{92,4,1,1}, {93,4,1,1}, {94,4,1,1}, {103,8,1,1}, {104,8,1,1}, {105,8,1,1}, {110,8,1,1}, {112,8,1,1}, {113,8,1,1}, 
+	{114,8,1,1}, {115,8,1,1}, {123,16,1,1}, {124,16,1,1}, {125,16,1,1}, {130,8,4,4}, {131,8,4,4}, {132,16,4,4}, 
+	{133,16,4,4}, {134,16,4,4}, {135,16,4,4}, {140,8,4,4}, {141,8,4,4}, {142,16,4,4}, {143,16,4,4}, {150,16,4,4}, 
+	{151,16,4,4}, {152,16,4,4}, {153,16,4,4}, {160,8,1,1}, {161,8,1,1}, {162,8,1,1}, {163,8,1,1}, {164,8,1,1}, 
+	{165,8,1,1}, {166,8,1,1}, {167,8,1,1}, {170,8,4,4}, {172,8,4,4}, {174,16,4,4}, {176,16,4,4}, {178,16,4,4}, 
+	{179,16,4,4}, {180,8,4,4}, {181,8,4,4}, {182,8,4,4}, {183,8,4,4}, {186,16,4,4}, {187,16,5,4}, {188,16,5,5}, 
+	{189,16,6,5}, {190,16,6,6}, {192,16,8,5}, {193,16,8,6}, {194,16,8,8}, {195,16,10,5}, {196,16,10,6}, {197,16,10,8}, 
+	{198,16,10,10}, {199,16,12,10}, {200,16,12,12}, {204,16,4,4}, {205,16,5,4}, {206,16,5,5}, {207,16,6,5}, {208,16,6,6}, 
+	{210,16,8,5}, {211,16,8,6}, {212,16,8,8}, {213,16,10,5}, {214,16,10,6}, {215,16,10,8}, {216,16,10,10}, {217,16,12,10}, 
+	{218,16,12,12}, {222,16,4,4}, {223,16,5,4}, {224,16,5,5}, {225,16,6,5}, {226,16,6,6}, {228,16,8,5}, {229,16,8,6}, 
+	{230,16,8,8}, {231,16,10,5}, {232,16,10,6}, {233,16,10,8}, {234,16,10,10}, {235,16,12,10}, {236,16,12,12}, 
+	{240,4,1,1}, {241,4,1,1}, {250,2,1,1}, {252,4,1,1}, {253,1,1,1}, {255,4,1,1}, {260,8,1,1}, {261,8,1,1}, {262,4,1,1}, 
+	{552,8,1,1}, {553,8,1,1}, {554,4,1,1}, {555,4,1,1},
+};
+static struct texel texel_of(uint64_t f) {
+	for (size_t i = 0; i < sizeof kTexels / sizeof kTexels[0]; i++) if (kTexels[i].format == f) return kTexels[i];
+	return (struct texel){ 0, 0, 1, 1 };   /* not known: whole strides */
+}
+static uint64_t region_bytes(struct texel x, uint64_t bpr, uint64_t bpi, uint64_t h, uint64_t d) {
+	return bpi && d > 1 ? bpi * d : bpr * ((h + x.bh - 1) / x.bh);
 }
 /* copy a region row by row: Metal touches w texels of each of h rows (of d images), not whole strides */
-static void copy_region(uint8_t *dst, const uint8_t *src, uint64_t bpr, uint64_t bpi, uint64_t w, uint64_t h, uint64_t d, uint64_t bpp) {
-	uint64_t row = bpp ? w * bpp : bpr, img = bpi ? bpi : bpr * h;
-	if (row > bpr) row = bpr;
+static void copy_region(uint8_t *dst, const uint8_t *src, uint64_t bpr, uint64_t bpi, uint64_t w, uint64_t h, uint64_t d, struct texel x) {
+	uint64_t rows = (h + x.bh - 1) / x.bh, row = x.bytes ? (w + x.bw - 1) / x.bw * x.bytes : bpr, img = bpi ? bpi : bpr * rows;
+	if (bpr && row > bpr) row = bpr;
 	for (uint64_t k = 0; k < d; k++)
-		for (uint64_t r = 0; r < h; r++) memcpy(dst + k * img + r * bpr, src + k * img + r * bpr, row);
+		for (uint64_t r = 0; r < rows; r++) memcpy(dst + k * img + r * bpr, src + k * img + r * bpr, row);
 }
 EXPORT bool xm2v_texture_replace_region(const Tex *t, uint64_t x, uint64_t y, uint64_t z, uint64_t w, uint64_t h, uint64_t d,
     uint64_t lvl, uint64_t slice, const void *bytes, uint64_t bpr, uint64_t bpi) {
 	if (!t) return false;
-	uint64_t n = region_bytes(bpr, bpi, h, d);
+	struct texel x_ = texel_of(t->d.pixel_format);
+	uint64_t n = region_bytes(x_, bpr, bpi, h, d);
 	/* memory the host can read in place (an IOSurface: wired, contiguous): no staging copy */
 	uint64_t direct = n >= 65536 ? translate(bytes, n) : 0;
 	if (direct) {
@@ -425,7 +442,7 @@ EXPORT bool xm2v_texture_replace_region(const Tex *t, uint64_t x, uint64_t y, ui
 		return ok;
 	}
 	uint8_t *st = arena_alloc(n, 256); if (!st) return false;
-	copy_region(st, bytes, bpr, bpi, w, h, d ? d : 1, texel_bytes(t->d.pixel_format));
+	copy_region(st, bytes, bpr, bpi, w, h, d ? d : 1, x_);
 	Vec v = {0}; CMD(&v, M2W_TEXTURE_WRITE, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, h_of(st));
 	bool ok = roundtrip(&v); free(v.p); arena_free(st, n);
 	return ok;
@@ -433,7 +450,8 @@ EXPORT bool xm2v_texture_replace_region(const Tex *t, uint64_t x, uint64_t y, ui
 EXPORT bool xm2v_texture_get_bytes(const Tex *t, void *out, uint64_t bpr, uint64_t bpi, uint64_t x, uint64_t y, uint64_t z,
     uint64_t w, uint64_t h, uint64_t d, uint64_t lvl, uint64_t slice) {
 	if (!t) return false;
-	uint64_t n = region_bytes(bpr, bpi, h, d);
+	struct texel x_ = texel_of(t->d.pixel_format);
+	uint64_t n = region_bytes(x_, bpr, bpi, h, d);
 	/* straight into memory the host can write in place (an IOSurface XnuCpuMetal syncs after each command
 	 * buffer): no staging copy, and the host knows the texture's mirror (the display presents it from the GPU) */
 	uint64_t direct = n >= 65536 ? translate(out, n) : 0;
@@ -445,7 +463,7 @@ EXPORT bool xm2v_texture_get_bytes(const Tex *t, void *out, uint64_t bpr, uint64
 	uint8_t *st = arena_alloc(n, 256); if (!st) return false;
 	Vec v = {0}; CMD(&v, M2W_TEXTURE_READ, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, h_of(st));
 	bool ok = roundtrip(&v); free(v.p);
-	if (ok) copy_region(out, st, bpr, bpi, w, h, d ? d : 1, texel_bytes(t->d.pixel_format));
+	if (ok) copy_region(out, st, bpr, bpi, w, h, d ? d : 1, x_);
 	arena_free(st, n);
 	return ok;
 }

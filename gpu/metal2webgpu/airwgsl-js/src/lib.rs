@@ -313,6 +313,26 @@ fn source_json(s: &BindingSource) -> Value {
     }
 }
 
+/// How shaders expect each pixel format stored on a host with these features (JSON: names): {value: format or null}.
+/// # Safety
+/// `p`/`n` point at readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn m2w_formats(p: *const u8, n: usize) -> u32 {
+    let mut host = HostCaps::default();
+    if let Ok(Value::Array(a)) = serde_json::from_slice::<Value>(slice(p, n)) {
+        for f in a.iter().filter_map(Value::as_str) {
+            host.features.insert(f.to_string());
+        }
+    }
+    let m: serde_json::Map<String, Value> = airwgsl::tex::format::FORMATS.iter().map(|f| {
+        (f.value.to_string(), match airwgsl::tex::format::stored(f.value, &host) {
+            Ok(s) => json!({"webgpu": s.webgpu, "name": f.name, "writable": s.writable(&host)}),
+            Err(_) => Value::Null,
+        })
+    }).collect();
+    set_result(Value::Object(m))
+}
+
 /// The self-test of a host's f32 `+ - *` and `fma` (AirWgsl's num::selftest): its WGSL and input words.
 #[unsafe(no_mangle)]
 pub extern "C" fn m2w_probe() -> u32 {
