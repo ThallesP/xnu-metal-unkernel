@@ -2055,3 +2055,51 @@ prepareForSession; that explains the early lines, not the later ones. Whether th
 shown (my file was lost; the HID fork's counts at the end of its boot will say).
 Next (cheap): one ustack sample of SecurityAgent on another kernel/host path (the host GPU route) to see whether its
 rendering finishes; and the interposer in the HID image to see whether opendirectoryd's crash changes the sequence.
+
+## The host-GPU login boot, why it was black, and what lavapipe compiles cost (browser/GPU fork, 2026-11-30 02:00-07:10)
+**Boot** (work/gpu-night/boot: bi-site5, clone of isa-login.img with the host backend, 02:25:52 to 02:49:30, stopped by
+its 4 GB floor; load 13-16). Processes that opened the host GPU: WindowServer (109) and Installer Progress (63).
+SecurityAgent did not. Totals at the end: WindowServer 194 batches, 1770 commands, 166 draws, 2 dropped (pass plan
+PerPrimitive: framebuffer fetch), 0 WebGPU errors, 0 refusals; Installer Progress 1 batch, 0 draws. 82 presents in
+all; the batch and draw counts do not change after 02:30:52. Kept
+frames: one at 02:25:53 (before WindowServer; no black pixel in it) and a black one at 02:27:16; fb.png is all black.
+- SecurityAgent (418) did not crash: spawned 02:29:42, launchd: "exited due to exit(0), ran for 42504ms" at 02:30:25,
+  1 s after authorizationhost (430) exited 0; no second one. 1.44 s of CPU. That it ended because authorization
+  succeeded is my reading, not shown. Not comparable with the lavapipe boot's SecurityAgent: this one opened no GPU.
+- After it loginwindow's main thread is in SecKeychainLogin -> StorageManager::login -> DbCreate -> a Mach reply
+  (four samples, 02:34 to 02:49, the same; securityd by the API, its own stack was not sampled). Another loginwindow thread
+  waits in asl_log -> _xpc_pipe_routine for a reply in all four (syslogd, pid 64, was running; not sampled). No Dock
+  or Finder. WindowServer idle in its run loops.
+- HID fork's lavapipe boot, third sample (02:21:35): SecurityAgent out of RB::ImageProvider::wait_phase, main thread
+  in CMPhoto under ImageIO's HEIF reader (CPU 10:16): its shader compile was slow, not stuck.
+**Why black** (found after the boot; both fixed in host/gpu.mjs, shown by host-side tests, not yet by a boot):
+1. bindGroups() bound a texture without uploading its guest memory; only render targets and blits did. WindowServer's
+   textures at 02:33 (inspector): 84x103 RG8Unorm and three 234x18 BGRA8Unorm over guest memory (the sizes of the
+   Apple logo's mask and the progress bar; that they are these is inferred), so every sample of them was 0.
+   tests/gpu/shaders.test.mjs: 5 tests failed before, pass after (a shader's writes to such textures were lost too).
+2. The 2 dropped draws: QuartzCore's generic fragment function reads [[color(0)]] although the device reports no Apple
+   family, so "the Mac families avoid framebuffer fetch" (docs) was wrong. Now drawn one primitive per pass from a
+   snapshot. 24 of the 86 cached translations of WindowServer runs are of this kind; all 86 are valid WGSL on Dawn.
+Which of the two blacked out which pixels is not known.
+**Asynchronous pipelines**: newRenderPipelineStateWithDescriptor:completionHandler: (and the options and compute forms)
+never called back, on both backends (Metal's base class asks [self compiler], nil). Added in m2w_guest.c
+(tests/darwin/probes/asyncprobe.m: all ok in the guest). The lavapipe plugin still has it; the lavapipe
+SecurityAgent got past RenderBox without, so it was not what held that one.
+**Per-process reports**: dropped draws, WebGPU errors, unimplemented selectors by process (M2W_NOTE, error scopes);
+XNU_FB_KEEP=DIR keeps each distinct frame; the report also on SIGTERM.
+**lavapipe's compile cost** (single-user, bi-site5, tests/darwin/probes/fsbench.m: pipeline + first draw of 6 UI-like
+shaders; one boot each group, load ~4-12, +-15 %):
+| | total ms |
+|---|---|
+| cold, no disk cache | 13549 |
+| cold, GALLIVM_PERF=nopt | 5810 |
+| cold, filling the disk cache | 10498-11812 |
+| warm disk cache | 642-751 |
+| nopt, warm | 550 |
+| host GPU, cold / next process | 2022 / 7 |
+The slowest single first draw cold: 3.5 s (a fragment function that switches over 6 paints). Cache: 2.2 MB, 23 files.
+Plus, each process: device 2.7-6.8 s and library 1.7-3.2 s on lavapipe (no cache for these). nopt and default do not
+share entries. **A prefilled cache works**: copied aside and back 677-956 ms, from another directory 1236 ms (no m2v cache there),
+owned by uid 501 907 ms, after touching every driver dylib 855 ms, after a reboot 642 ms. Not when the user cannot write the
+directory (root-owned, readable: 10087 ms), so each user needs a copy. Not tried: filling it on the Mac
+instead of in the guest (LLVM's CPU name is likely to differ).

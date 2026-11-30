@@ -100,8 +100,15 @@ make-disk time with the same keys (36/36 of a WindowServer run hit). Within a
 run, shader modules and pipelines are reused across equal requests.
 
 The guest's Metal device reports GPU families Mac1-2 and Common1-3 (an Intel
-Mac's), not Apple ones: Apple1+ makes QuartzCore use framebuffer fetch (a
-WebGPU pass per primitive) and Apple4+ imageblock kernels.
+Mac's), not Apple ones: Apple1+ makes QuartzCore use framebuffer fetch more and
+Apple4+ imageblock kernels. QuartzCore's generic fragment function still fetches
+under WindowServer (2 of 166 draws of the login boot): host/gpu.mjs draws such a
+pipeline one primitive at a time, each from a copy of the target (AirWgsl's
+PerPrimitive pass plan; its overlap prover is not used).
+
+Textures over guest memory (buffers' linear textures, IOSurfaces) are uploaded
+at the first use in each batch, sampled ones included, and what a shader or a
+render pass writes to them goes back to the memory.
 
 Pieces:
 - `gpu/metal2webgpu/guest/m2w_proto.h`: the wire protocol (commands as u64

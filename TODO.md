@@ -32,11 +32,17 @@ History and how-tos: agent-log.md (read its last sections first).
       context: no APFS/AKS); tools/guest/od-nullsafe-lock.c. dscl -authonly works.
 - [x] Guest Metal on the host GPU in the page (?gpu=1, tests/browser/gpu.spec.mjs; 0.5 ms/frame).
 - [ ] WindowServer on the host GPU path: starts, composites and swaps frames (cursor on black); draws are still
-      refused or dropped and no frame was compared with lavapipe. Needs a boot on a kernel after eaf2fe9 with the
-      Mac1-2/Common1-3 families (agent-log, the night of 2026-11-30).
+      refused or dropped and no frame was compared with lavapipe. The login boot of 2026-11-30 was black: textures
+      over guest memory were never uploaded for sampling, and 2 draws fetched the framebuffer; both fixed with
+      host-side tests, not yet seen in a boot (agent-log).
+- [ ] lavapipe path: a prefilled Mesa shader cache at make-disk time (12 s -> 1 s for 6 shaders; must be writable by
+      each user; agent-log), and its Metal plugin's missing completionHandler: pipeline forms.
+- [ ] Login after SecurityAgent: loginwindow waits in SecKeychainLogin -> DbCreate for securityd (one boot, no
+      securityd stack yet).
 - [x] Shader coverage scan of all system metallibs (gpu/metal2webgpu/scan; "compiled" = valid WGSL, not checked
       pixels: tests/gpu/shaders.test.mjs compares some with Metal); translation cache, pre-translation.
-- [ ] Framebuffer fetch (PerPrimitive pass plan) if the Mac families do not avoid it; CoreImage's stitchable functions
+- [x] Framebuffer fetch (PerPrimitive pass plan): one primitive per pass from a snapshot (tests/gpu/shaders.test.mjs).
+- [ ] CoreImage's stitchable functions
       (45/2218); QuartzCore's remaining 21 (scan report). Point sprites: no use recorded.
 - [ ] ?gpu=1 on the 32-bit-memory kernel (the page's default): the guest cannot open the GPU (64 MiB arena).
 - [x] Memory-pressure panic fixed; XNU_DRAM_MIB=2048; 8 GiB on branch wasm-16g-va.
