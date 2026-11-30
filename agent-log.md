@@ -1660,10 +1660,9 @@ still granted to all. Test: tools/xnu-ent/guest-test.sh KERNEL OUTDIR [BOOTARGS]
   0x0 with the fix, 0xe00002c2 without; an unentitled copy is refused in all four.
   Every answer for WindowServer, opendirectoryd, securityd, loginwindow, configd,
   hidutil and ls equals codesign's on this Mac; six damaged signatures give absent.
-- OPEN, kernel-wide: OSUnserializeXML rejects <false/> (<true/>, <integer>, <set/>...
-  parse), so one false value makes a program's entitlements absent
-  (diskarbitrationd; 5 of 495 entitlement blobs under /usr/libexec, /bin...). The object code of the
-  false and true cases is the same and the linked strcmp is right; not found.
+- Those runs had "the kernel's OSUnserializeXML rejects <false/>" (91e4a14 says so
+  too): wrong blame, the parser is fine. kwemu's stack overwrote the literal "false";
+  see the next section.
 - One multi-user boot (clone of isa-base.img): WindowServer runs = 1, never exited, after ~10 min;
   9 frames, the last all black (not the colour bars, no content). No
   without-the-fix GUI control on that image; input never tried.
@@ -1713,3 +1712,22 @@ still granted to all. Test: tools/xnu-ent/guest-test.sh KERNEL OUTDIR [BOOTARGS]
   the 1 GiB pool (twice), 1260-1279 at 512 MiB (once); difference 440 +- 20. A fiber is 128 KiB + a header = 144
   KiB, in a 256 KiB guard-object slot, 6 of 8 slots of 2 MiB usable: 990 and 1428 (438 apart) for data ranges of 330
   and 476 MiB. kern.num_threads is 2560. Thread counts of GUI boots are not in any log.
+
+## kwemu's stack lay over the kernel's read-only data (2026-11-29, ~21:35-21:55)
+boot-iter.sh linked kwemu with --stack-first (since dcaaa57): its 256 KiB stack was
+at 0..0x40000 of the shared memory whatever --global-base said, and the kernel's
+.rodata starts at 0x4000. User code running overwrote the constants just below
+0x40000; wasm has no read-only memory, so nothing faulted. On one kernel "false"
+(0x3fb23) was hit: OSUnserializeXML rejected <false/>, and a program with one false
+entitlement had none. Which constants lie there changes with every link.
+Every kwemu looked at had the stack at 262144 (both bases, kwemu32 too); the damage
+itself was measured on two 121.6 kernels, single-user only (2 KB; a deeper stack reaches lower).
+Found by: snapshot of a booted kernel vs the module's data segment.
+- Fix: no --stack-first (the stack follows kwemu's data, in xnu_wasm_emu_area).
+  tools/xnu-link/kwemu_layout.py fails the build (boot-iter.sh, lower32.sh) when
+  kwemu's data or stack leaves the area, or the kernel's data, boot stack and emu area overlap.
+- Regression: node tests/memory/rodata.test.mjs BUILD_DIR (boots, compares .rodata
+  with the linked image). It fails with a --stack-first kwemu and passes with the fix.
+- work/bi-hidfix (121.6, full build): rodata PASS; entitlements 0 of 254 different from
+  this Mac (20 before); guests 5/5; shell-basics.
+Any earlier result of a kernel built before this ran with damaged constants; not shown that any one of them was caused by it.

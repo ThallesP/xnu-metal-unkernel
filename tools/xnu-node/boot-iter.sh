@@ -22,7 +22,7 @@ python3 "$ROOT/tools/xnu-node/prune_objs.py" "$OUT/port.txt" "$OUT/port/obj"
 t0=$(date +%s); python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs "${XNU_JOBS:-$(getconf _NPROCESSORS_ONLN)}" --incremental --only-wasm --obj --extra-flags="-O1 -DMOCKFS=1 ${XNU_EXTRA_CFLAGS:-}" "$OUT/port" $(cat "$OUT/port.txt") | tail -1
 # port/raw: no XNU headers (the sysreg/WFE hooks the XNU objects call)
 for f in "$ROOT"/port/raw/*.c; do
-  "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc -c "$f" \
+  "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc $(python3 "$ROOT/tools/prefix_map.py") -c "$f" \
     -o "$OUT/port/obj/raw__port__$(basename "$f").o"
 done
 python3 - "$OUT/port/results.json" <<'EOF'
@@ -54,7 +54,9 @@ t2=$(date +%s); "$WASM_OPT" --enable-memory64 --enable-bulk-memory --enable-sign
 # import a table64, so this module keeps its 64-bit table (no table32.py).
 KWEMU_O=${KWEMU_O:-$W/unkernel/zig-out/lib/kwemu-jit.o}
 EMU=$(python3 "$ROOT/tools/xnu-link/export_addr.py" "$OUT/xnu-noasync.wasm" xnu_wasm_emu_area)
-zig wasm-ld -mwasm64 --no-entry --import-memory --global-base="$EMU" -z stack-size=262144 --stack-first --export-table \
+# (no --stack-first: that put kwemu's stack at 0..256 KiB of the shared memory,
+# over the kernel's read-only data; kwemu_layout.py fails the build if it happens)
+zig wasm-ld -mwasm64 --no-entry --import-memory --global-base="$EMU" -z stack-size=262144 --export-table --export=__data_end \
   $(for f in kw_cpu_init kw_run kw_set_pgd kw_flush_tlb_all kw_flush_tlb_range kw_clear_reservation \
       kw_abi_version kw_set_pac_keys kw_set_tpidrro kw_set_counter kw_set_isa kw_isa_supported kw_host_reset; do echo "--export=$f"; done) \
   --export-if-defined=kw_debug_stats --export-if-defined=kw_debug_cpu_of_jit_buf \
@@ -63,5 +65,6 @@ case "$KWEMU_O" in
   *-jit.o) cp "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" ;;
   *) python3 "$ROOT/tools/xnu-link/table32.py" "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" > /dev/null ;;
 esac
+python3 "$ROOT/tools/xnu-link/kwemu_layout.py" "$OUT/xnu-noasync.wasm" "$OUT/kwemu.wasm"
 t3=$(date +%s); echo "[iter] compile $((t1-t0))s link $((t2-t1))s asyncify $((t3-t2))s"
 node "$ROOT/tools/xnu-node/run.mjs" "$OUT/xnu.wasm" --boot ${XNU_RAMDISK:+--ramdisk "$XNU_RAMDISK"} ${XNU_DISK:+--disk "$XNU_DISK"}

@@ -31,4 +31,5 @@ F=(--enable-memory64 --enable-bulk-memory --enable-simd --enable-mutable-globals
    --enable-nontrapping-float-to-int --enable-multivalue --enable-reference-types)
 "$WASM_OPT" "${F[@]}" --memory64-lowering "$OUT/xnu.wasm" -o "$OUT/xnu32.wasm"
 "$WASM_OPT" "${F[@]}" --memory64-lowering "$OUT/kwemu.wasm" -o "$OUT/kwemu32.wasm"
+python3 "$ROOT/tools/xnu-link/kwemu_layout.py" "$OUT/xnu32.wasm" "$OUT/kwemu32.wasm"
 echo "lower32: kernel VA top $top MiB; $(wc -c < "$OUT/xnu32.wasm") + $(wc -c < "$OUT/kwemu32.wasm") bytes: $OUT/xnu32.wasm, $OUT/kwemu32.wasm"
