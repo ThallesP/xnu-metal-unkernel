@@ -2375,5 +2375,5 @@ login UI, for the last user) and MCX login hooks; nothing else waits with waitpi
 log strings: continueLaunchWorkspaceAfterUserAccountUpdaterCheck (keyboard monitor, startup volumes, user information to multi-user management,
 LFSMSetSessionUserInfo); Dock and Finder are launchd's. launchWorkspace's own steps before it: initgroups/setlogin, keybag and keychain,
 persona, SLSPackages, session launcher registration, CloudServices.
-**Confirms of dd21f13 in that boot**: analyticsd launched once (19 times before), securityd's lookup of com.apple.applekeystored was refused (the disabled
+**Confirms of dd21f13 in that boot**: analyticsd launched once and did not exit in the log (GPU boot without its home: 126 launches), securityd's lookup of com.apple.applekeystored was refused (the disabled
 job really has no service name), the login went through the keychain step. Not shown: anything else of dd21f13.
