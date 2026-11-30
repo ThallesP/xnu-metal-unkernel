@@ -133,6 +133,48 @@ index 22b2e61..d4434f6 100644
 +fn nm_hd(v: f32) -> u32 {
 +    return pack2x16float(vec2<f32>(v, 0.0)) & 0xffffu;
 +}
+diff --git a/src/passes/static_init.rs b/src/passes/static_init.rs
+index d3393b0..9fbad39 100644
+--- a/src/passes/static_init.rs
++++ b/src/passes/static_init.rs
+@@ -118,16 +118,7 @@ pub fn run(m: &mut Module) -> Result<(), Refusal> {
+ /// Whether a function other than the constructors may write memory in the constant address space (2): a store, an
+ /// atomic, or a call that may write memory, with a pointer of that address space.
+ fn writes_constant_space(m: &Module, ctors: &[usize]) -> bool {
+-    use crate::ir::{AttrKind, AttrSet, Attribute, Op, Type, TypeId};
+-    let effects = |set: &AttrSet| -> u64 {
+-        if set.has(AttrKind::ReadNone) || set.has(AttrKind::ReadOnly) {
+-            return 0;
+-        }
+-        match set.get(AttrKind::Memory) {
+-            Some(Attribute::Int(_, me)) => *me,
+-            _ => 0xff,
+-        }
+-    };
++    use crate::ir::{Op, Type, TypeId};
+     for (fi, f) in m.functions.iter().enumerate() {
+         if f.is_declaration() || ctors.contains(&fi) {
+             continue;
+@@ -152,17 +143,8 @@ fn writes_constant_space(m: &Module, ctors: &[usize]) -> bool {
+                     // its own function here, and a declaration is one of AIR's functions, which take constant-space
+                     // pointers (samplers, macOS 26's read sampler, function-constant queries) and write none (MSL's
+                     // constant address space is read-only to all shader code but the static initializers)
+-                    Op::Call { callee: Value::Global(GlobalId::Function(_)), .. } => false,
+-                    Op::Call { callee, args, attrs, .. } => {
+-                        let decl = match callee {
+-                            Value::Global(GlobalId::Function(c)) => {
+-                                effects(m.attrs(m.functions[*c as usize].attrs.function))
+-                            }
+-                            _ => 0xff,
+-                        };
+-                        (decl & effects(m.attrs(attrs.function))) & 0xaa != 0
+-                            && args.iter().any(|a| in_constant_space(*a))
+-                    }
++                    // A call through a pointer reaches a visible function, for which the same holds: it is AIR as well.
++                    Op::Call { .. } => false,
+                     _ => false,
+                 };
+                 if writes {
 diff --git a/src/tex/format.rs b/src/tex/format.rs
 index 41e12cd..f7ece55 100644
 --- a/src/tex/format.rs

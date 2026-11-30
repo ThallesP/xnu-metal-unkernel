@@ -2467,3 +2467,28 @@ no float32-filterable, XNU_GPU_MATH=exact; Chromium present and fps specs pass. 
 its own target was taken as current by later passes.
 Not proven: a GUI boot; the batch's real textures and shaders together; cost of copies in a desktop (stats.filterCopies counts them).
 Without float32-filterable the copy has 11 bits, also for plain reads of it.
+
+## 2026-11-30: KeyboardSetupAssistant's function tables, the capability table, the shader pack
+
+The 6 draws refused in out7 (air.get_function_pointer_visible_function_table in RenderBox's uber_fragment) were no capability
+mismatch: the device says no to function pointers and RenderBox obeyed (bit 15 of its shader state, has_function_table, is 0). The calls are
+behind a global that a static initializer computes; AirWgsl kept such globals unknown when the module has a call through a pointer
+that takes a constant-space pointer, so the dead branch stayed. Now such a call writes no constant space (as direct calls already):
+the specialized function has no table call. All three requests translate and make pipelines. Not lowered: tables themselves (answered no).
+Behind it: an indexed draw of a strip had no stripIndexFormat (WebGPU refuses the whole batch); fixed, tested.
+Capabilities: gpu/metal2webgpu/guest/m2w_proto.h M2W_CAPS is the one table. The guest library installs its answers,
+tests/gpu/caps.test.mjs requires answered yes <=> translates (probes in caps.metal), and asks the built plugin on the Mac: it may say
+yes to nothing without a row. Was answered yes and is not so (now no): readWriteTextureSupport 2, argumentBuffers Tier2 (Tier1 is the
+API's least), texture cube arrays, non-uniform threadgroups, texture swizzle and depth clip mode (both dropped silently by the plugin),
+16 viewports (one is set), 32-bit MSAA, placement heaps, supportsFeatureSet: yes to any number. Contradictions settled:
+supports32BitFloatFiltering and supportsBCTextureCompression are yes like their SPI twins. No answer can say no to these, still missing: argument
+buffers (Tier1), [[primitive_id]], SIMD-group functions, clip distances, more than 10 storage buffers in a stage.
+Pack: the caps were right (pack-login5 serves 14 of 14 of out2's requests). out7 asked for other things: 71 requests with constants never recorded, 5
+functions never recorded, 49 with other bindings or targets. Also: hits of pipelines warmed from the pack counted as memoHits (so "0 hits" was 0 to 17 of
+144), requests.jsonl held misses only, and slots were in the order of the calls (127 requests are 112). Fixed: slot order, counting, recording of every
+request, RenderBox's library, caps asked of the device (work/m2w/hostcaps.json is stale and serves nothing). Offline: pretranslate.mjs --check REQUESTS PACK.
+A pack of out7's own requests serves 110 of 112 of them (2 functions are not on this Mac); the old list serves 3.
+Default translator: source a89fe63643a94c8d, sha256 4efa4424b08a3cf66ddd35a46d55967757966f4ca2941dd74b48053eb8b19601 (older caches and packs do not apply).
+Tests: 92 pass in default, no tier1, no float32-filterable, XNU_GPU_MATH=exact, with out2's and out7's drops; Chromium present and fps pass.
+AirWgsl unit tests: 86 pass, 4 fail, the same 4 as without any of our changes.
+Not proven: any boot. The new answers change which shaders frameworks choose.

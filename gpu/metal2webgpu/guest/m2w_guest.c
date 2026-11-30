@@ -815,6 +815,13 @@ static void add_catch_all(const char *name) {
 	class_addMethod(c, sel_registerName("methodSignatureForSelector:"), (IMP)m2w_sig_for, "@24@0:8:16");
 	class_addMethod(c, sel_registerName("forwardInvocation:"), (IMP)m2w_forward, "v24@0:8@16");
 }
+/* MTLFeatureSet: macOS GPUFamily1 v1-v4 and GPUFamily2 v1, as the families; not 10002 (read-write texture tier 2), no iOS or tvOS
+ * set (XnuCpuMetal says YES to each number) */
+static BOOL m2w_supports_feature_set(id self, SEL cmd, uint64_t f) { (void)self; (void)cmd; return f == 10000 || f == 10001 || (f >= 10003 && f <= 10005); }
+static void answer(Class c, const char *sel, uint64_t v) {
+	Method m = class_getInstanceMethod(c, sel_registerName(sel));
+	class_replaceMethod(c, sel_registerName(sel), imp_implementationWithBlock((id)^uint64_t(id self) { (void)self; return v; }), m ? method_getTypeEncoding(m) : "B16@0:8");
+}
 static void add_device_methods(void) {
 	static bool done;
 	if (done) return;
@@ -827,6 +834,10 @@ static void add_device_methods(void) {
 	class_addMethod(dc, sel_registerName("newRenderPipelineStateWithDescriptor:options:completionHandler:"), (IMP)m2w_render_async_opts, "v40@0:8@16Q24@?32");
 	class_addMethod(dc, sel_registerName("newComputePipelineStateWithDescriptor:options:completionHandler:"), (IMP)m2w_compute_async_opts, "v40@0:8@16Q24@?32");
 	class_replaceMethod(dc, sel_registerName("supportsFamily:"), (IMP)m2w_supports_family, "B24@0:8q16");
+	class_replaceMethod(dc, sel_registerName("supportsFeatureSet:"), (IMP)m2w_supports_feature_set, "B24@0:8Q16");
+#define C(sel, value, probes) answer(dc, #sel, value);
+	M2W_CAPS(C)
+#undef C
 	Class sc = objc_getClass("XcmSharedEvent");
 	if (sc) class_addMethod(sc, sel_registerName("eventPort"), (IMP)m2w_shared_event_port, "I16@0:8");
 	static const char *classes[] = { "XcmBackendDevice", "XcmObject", "XcmCommandBuffer", "XcmComputeEncoder", "XcmRenderEncoder",

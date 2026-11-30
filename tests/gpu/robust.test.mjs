@@ -213,4 +213,15 @@ test('drops by process and kind, the first of each saved with its batch', () => 
   assert.equal(f.kind, 'format'); assert.match(f.message, /GBGR422/); assert.ok(atob(f.batch).length > 40 && f.objects.some((o) => o.what === 'vs'));
   assert.match(H.g.report(), /drops: .*lifetime \d+/);
 });
+test('indexed strips: 16 and 32 bit indices, a restart, then the same pipeline without indices', async () => {
+  const H = await host(), P = H.process(), { run } = P, out = H.alloc(4096), i16 = H.alloc(64), i32 = H.alloc(64);
+  [0, 1, 2, 0xffff, 0, 1, 2].forEach((x, i) => { H.dv.setUint16(i16 + i * 2, x, true); H.dv.setUint32(i32 + i * 4, x === 0xffff ? 0xffffffff : x, true); });
+  await run([9, 1, H.put(lib), lib.length, H.alloc(65536), 65536], [10, 2, 1, str('vs'), 0], [10, 3, 1, str('solid'), 0], P.pipeline(4, 2, 3, 115, [115, 1, 0, 0, 1, 1, 1, 1, 15]), [1, 20, 64, i16], [1, 21, 64, i32], [3, 5, 2, 115, 16, 16, 1, 1, 1, 1, 5, 0, 0]);
+  for (const prim of [4, 2]) {
+    await run(P.begin(5), [21, 4], [29, prim, 3, 0, 20, 0, 1, 0, 0], [29, prim, 3, 1, 21, 0, 1, 0, 0], [29, prim, 7, 0, 20, 0, 1, 0, 0], [28, prim, 0, 3, 1, 0], [30], [7, 5, 0, 0, 0, 16, 16, 1, 0, 0, 128, 0, out]);
+    assert.deepEqual(P.problems(), []);
+    if (prim === 4) assert.equal(H.dv.getUint16(out, true), 0x4100);   // 2.5: five triangles, a half each
+  }
+  assert.deepEqual(H.drops(), {});
+});
 done(test);

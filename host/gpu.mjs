@@ -63,7 +63,7 @@ export function hash64(u8) {
 }
 
 // the fixed-function state beyond the shaders (targets, blending, depth, topology, cull)
-export function renderState(colors, { fmts = [], prim, samples, cull, front, depth, features = new Set() }) {
+export function renderState(colors, { fmts = [], prim, samples, cull, front, depth, features = new Set(), index = null }) {   // index: an indexed strip's format
   const targets = colors.map((col, i) => {
     if (!col.pixel_format) return null;   // MTLPixelFormatInvalid: an unused slot
     // MTLColorWriteMask: red 8, green 4, blue 2, alpha 1; GPUColorWrite: red 1, green 2, blue 4, alpha 8
@@ -75,10 +75,15 @@ export function renderState(colors, { fmts = [], prim, samples, cull, front, dep
     return t;
   });
   while (targets.length && targets[targets.length - 1] === null) targets.pop();
-  return { primitive: { topology: TOPOLOGY[prim] ?? 'triangle-list', cullMode: cull, frontFace: front }, multisample: { count: samples || 1 },
+  return { primitive: { topology: TOPOLOGY[prim] ?? 'triangle-list', cullMode: cull, frontFace: front, ...(index ? { stripIndexFormat: index } : {}) }, multisample: { count: samples || 1 },
     depthStencil: depth ? { format: depth.format, depthWriteEnabled: depth.write, depthCompare: depth.compare } : null, targets };
 }
 
+// a request's bindings by slot: the order the application set them in changes no translation, and would be another key
+export function sortBindings(bindings) {
+  for (const b of bindings) { b.buffers.sort((x, y) => x - y); b.textures.sort((x, y) => x.index - y.index); b.samplers.sort((x, y) => x.index - y.index); }
+  return bindings;
+}
 // the translation cache's key: the translator build, the request (JSON bytes) and the AIR modules it names
 export const translationKey = (awHash, reqBytes, blob) => `${awHash}-${hash64(reqBytes)}-${hash64(blob)}-${blob.length}`;
 
@@ -856,11 +861,11 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           if (op === OP.DRAW) { prim = gi(); vstart = gi(); count = gi(); inst = gi(); binst = gi(); }
           else { prim = gi(); count = gi(); itype = gi(); ib = obj(gi(), 'buffer'); ioff = gi(); inst = gi(); bvertex = Number(BigInt.asIntN(64, g())); binst = gi(); }
           if (!rs?.pipeline) throw new Drop('pipeline', 'a draw without a pipeline (refused earlier)');
-          const v = renderVariant(rs, prim);
+          const format = ib ? (itype === 0 ? 'uint16' : 'uint32') : null, v = renderVariant(rs, prim, format);
           if (v.state.pending) yield waitFor(v.state);
           if (dirty() && stale([...memoryOf(v, rs.bind), ...(ib ? [ib] : [])])) yield* sync();
           if (v.fetched.length) {
-            const odd = prim === 4 ? renderVariant({ ...rs, front: rs.front === 'cw' ? 'ccw' : 'cw' }, prim) : v;   // a strip's odd triangle alone has the other winding
+            const odd = prim === 4 ? renderVariant({ ...rs, front: rs.front === 'cw' ? 'ccw' : 'cw' }, prim, format) : v;   // a strip's odd triangle alone has the other winding
             if (odd.state.pending) yield waitFor(odd.state);
             drawFetching(v, odd, prim, vstart, count, inst || 1, binst, ib, itype, ioff, bvertex); stats.draws++; st.n.draws++; break;
           }
@@ -1012,13 +1017,13 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
 
   // ---- pipeline variants: AirWgsl compiles per pipeline + bindings ----
   function bindingsJson(bind, stages) {
-    return stages.map((s) => {
+    return sortBindings(stages.map((s) => {
       const B = bind[s];
       return { stage: STAGES[s], buffers: [...B.buffers.keys()],
         textures: [...B.textures].map(([index, t]) => ({ index, texture_type: t.type ?? 2, pixel_format: t.mtlFormat, mips: t.levels ?? t.mips ?? 1,
           sample_count: (t.kind === 'view' ? t.parent : t).samples })),
         samplers: [...B.samplers].map(([index, s]) => ({ index, ...s.slot })) };
-    });
+    }));
   }
   function moduleBlob(fns) {
     // the pipeline's modules, concatenated (AirWgsl takes ranges of one blob)
@@ -1028,6 +1033,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const mods = fns.map((f, i) => { const m = { off: at, len: parts[i].length, function: f.name, function_type: f.f.type, constants: f.constants ?? [] }; blob.set(parts[i], at); at += parts[i].length; return m; });
     return { blob, mods };
   }
+  const recorded = new Set();
   function compile(req, blob) {
     stats.compiles++;
     req.features = [...device.features].sort();
@@ -1038,21 +1044,28 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const key = translationKey(awHash, reqBytes, blob);
     // in this process: the WebGPU objects of a translation already made (frameworks create equal pipelines again)
     const done = compiled.get(key);
-    if (done) { stats.memoHits++; if (done.refused) throw new Error(done.refused); return done; }
+    // the request as a template for pre-translation (gpu/metal2webgpu/scan/pretranslate.mjs), once each: function names
+    // instead of AIR bytes, no device fields. Hits too: a boot's list is all it asked for
+    const record = () => {
+      if (!cache?.record || recorded.has(key)) return;
+      recorded.add(key);
+      const { features, limits, wgsl_language_features, math: m_, fast_math: f_, ...rest } = req;
+      cache.record(JSON.stringify({ ...rest, modules: req.modules.map(({ off, len, ...m }) => m) }));
+    };
+    if (done) {
+      if (done.warm) { done.warm = false; stats.cacheHits++; record(); } else stats.memoHits++;   // warm: made ahead, from the cache
+      if (done.refused) throw new Error(done.refused);
+      return done;
+    }
     const t0 = performance.now();
     let r = cache ? cacheGet(key) : null;
     if (r) stats.cacheHits++;
     else {
       r = awCall('m2w_compile', reqBytes, blob);
       stats.translateMs += performance.now() - t0;
-      if (cache) {
-        stats.cacheMisses++; cache.set(key, JSON.stringify(r));
-        // the request as a template for pre-translation (gpu/metal2webgpu/scan/pretranslate.mjs): function names
-        // instead of AIR bytes, no device fields
-        const { features, limits, wgsl_language_features, math: m_, fast_math: f_, ...rest } = req;
-        cache.record?.(JSON.stringify({ ...rest, modules: req.modules.map(({ off, len, ...m }) => m) }));
-      }
+      if (cache) { stats.cacheMisses++; cache.set(key, JSON.stringify(r)); }
     }
+    record();
     if (!r.ok) {
       compiled.set(key, { refused: `shader: ${r.refusal ?? r.error}` });
       cache?.keepRefused?.(key, reqBytes, blob);
@@ -1121,7 +1134,9 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         const { key, state } = JSON.parse(line), r = cacheGet(key);
         if (!r?.ok) continue;
         warming = true;
-        const p = startPipeline(compiled.get(key) ?? objectsOf(key, r), state);
+        let c = compiled.get(key);
+        if (!c) { c = objectsOf(key, r); c.warm = true; }
+        const p = startPipeline(c, state);
         if (p.pending) all.push(p.pending);
       } catch { /* a recipe of another build: not for this one */ } finally { warming = false; }
     }
@@ -1141,18 +1156,19 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     P.variants.set(key, v);
     return v;
   }
-  function renderVariant(rs, prim) {
+  function renderVariant(rs, prim, indexed = null) {
+    const index = prim === 2 || prim === 4 ? indexed : null;
     const P = rs.pipeline;
     const binds = bindingsJson(rs.bind, P.fs ? [0, 1] : [0]);
     const fmts = rs.targets.map((t) => t.format);
-    const key = JSON.stringify([prim, binds, fmts, rs.ds?.compare, rs.ds?.write, rs.cull, rs.front]);
+    const key = JSON.stringify([prim, index, binds, fmts, rs.ds?.compare, rs.ds?.write, rs.cull, rs.front]);
     let v = P.variants.get(key);
     if (v) return v;
     const { blob, mods } = moduleBlob(P.fs ? [P.vs, P.fs] : [P.vs]);
     const c = compile({ kind: 'render', modules: mods, bindings: binds, colors: P.colors, depth_format: P.depthFormat,
       stencil_format: P.stencilFormat, sample_count: P.samples, topology_class: TOPOLOGY_CLASS[prim] ?? 3, primitive_type: prim,
       vertex_descriptor: P.vd }, blob);
-    v = { ...c, state: startPipeline(c, renderState(P.colors, { features, fmts, prim, samples: P.samples, cull: rs.cull, front: rs.front,
+    v = { ...c, state: startPipeline(c, renderState(P.colors, { features, fmts, prim, samples: P.samples, cull: rs.cull, front: rs.front, index,
       depth: rs.depth ? { format: rs.depth.format, write: !!rs.ds?.write, compare: rs.ds?.compare ?? 'always' } : null })) };
     P.variants.set(key, v);
     return v;

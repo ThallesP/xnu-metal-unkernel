@@ -95,4 +95,66 @@ enum m2w_op {
 /* stages of SET_* (Metal's argument tables) */
 enum { M2W_STAGE_VERTEX = 0, M2W_STAGE_FRAGMENT = 1, M2W_STAGE_KERNEL = 2 };
 
+/*
+ * What the guest's MTLDevice answers to -[MTLDevice SELECTOR], and what is behind it: the one table. The guest library
+ * installs these answers (add_device_methods); tests/gpu/caps.test.mjs translates the probes (functions of
+ * tests/gpu/caps.metal) and requires: answered yes <=> every probe translates, and that the built plugin answers yes to
+ * nothing that is not here. Frameworks choose shaders by these answers: a yes the translator refuses is a lost draw.
+ * C(selector, answer, probes). No probe: not a matter of shaders. "~probe": translates, but is not offered.
+ */
+#define M2W_CAPS(C) \
+	C(supportsFunctionPointers, 0, "fnTable") \
+	C(supportsFunctionPointersFromRender, 0, "fnTableFragment") \
+	C(supportsFunctionPointersFromMesh, 0, "") \
+	C(supportsDynamicLibraries, 0, "") \
+	C(supportsRenderDynamicLibraries, 0, "") \
+	C(supportsRaytracing, 0, "rays") \
+	C(supportsRaytracingFromRender, 0, "raysFragment") \
+	C(supportsMeshShaders, 0, "") \
+	C(supportsTileShaders, 0, "") \
+	C(supportsImageBlocks, 0, "") \
+	C(supportsVertexAmplification, 0, "") \
+	C(supportsPlacementSparse, 0, "") \
+	C(supportsSparseTextures, 0, "") \
+	C(isPlacementHeapSupported, 0, "") \
+	C(supportsPlacementHeaps, 0, "") \
+	C(supportsShaderBarycentricCoordinates, 0, "bary") \
+	C(areBarycentricCoordsSupported, 0, "bary") \
+	C(supportsRasterOrderGroups, 0, "rog") \
+	C(areRasterOrderGroupsSupported, 0, "rog") \
+	C(supportsProgrammableBlending, 1, "fetch") \
+	C(isFramebufferReadSupported, 1, "fetch") \
+	C(readWriteTextureSupport, 0, "rwR32f rwR32u")        /* MTLReadWriteTextureTierNone */ \
+	C(argumentBuffersSupport, 0, "arg2")                   /* Tier1, the API's least: arg1 does not translate either */ \
+	C(supportsTextureCubeArray, 0, "cubeArray") \
+	C(supportsTexture2DMultisampleArray, 0, "msArray") \
+	C(supportsTextureSwizzle, 0, "")                       /* the plugin drops the swizzle */ \
+	C(supportsDepthClipMode, 0, "")                        /* the plugin drops the mode */ \
+	C(maxViewportCount, 1, "")                             /* the plugin sets the first */ \
+	C(supportsViewportAndScissorArray, 0, "viewport") \
+	C(supportsLayeredRendering, 0, "layered") \
+	C(supportsQueryTextureLOD, 0, "lodQuery") \
+	C(supportsShaderMinLODClamp, 0, "minLod") \
+	C(supportsNonUniformThreadgroupSize, 0, "nonUniform") \
+	C(supportsAtomicFloat, 0, "atomicFloat") \
+	C(supportsQuadGroup, 0, "quadSum") \
+	C(supportsQuadReduction, 0, "quadSum") \
+	C(supportsBfloat16Buffers, 0, "bfloats") \
+	C(supportsInt64, 0, "~int64") \
+	C(supportsBaseVertexInstanceDrawing, 1, "baseVertex") \
+	C(supportsBCTextureCompression, 1, "")                 /* formats and filtering: tests/gpu/{formats,filter}.test.mjs */ \
+	C(isBCTextureCompressionSupported, 1, "") \
+	C(supports32BitFloatFiltering, 1, "") \
+	C(isFloat32FilteringSupported, 1, "") \
+	C(supports32BitMSAA, 0, "") \
+	C(isMsaa32bSupported, 0, "") \
+	C(isLargeMRTSupported, 1, "") \
+	C(isFixedLinePointFillDepthGradientSupported, 1, "") \
+	C(supportsSharedStorageTextures, 1, "") \
+	C(supportsRenderToLinearTextures, 1, "") \
+	C(supportsLinearTextureFromSharedBuffer, 1, "") \
+	C(supportsNonPrivateDepthStencilTextures, 1, "") \
+	C(supportsUnalignedVertexFetch, 1, "") \
+	C(isBuiltIn, 1, "")
+
 #endif

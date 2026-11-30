@@ -11,7 +11,7 @@ const gpu = create([]);
 const adapter = await gpu.requestAdapter();
 // the device host/gpu.mjs creates, and what its self-test says of this host's f32 arithmetic: the requests carry both
 const aw = process.env.XNU_AIRWGSL ?? new URL('../../../work/m2w/target-js/wasm32-unknown-unknown/release/airwgsl_js.wasm', import.meta.url).pathname;
-const g = await createGpu({ gpu, memory: () => new ArrayBuffer(1 << 16), airwgsl: fs.existsSync(aw) ? fs.readFileSync(aw) : null }), device = g.device, math = g.math;
+const g = await createGpu({ gpu, memory: () => new ArrayBuffer(1 << 16), airwgsl: fs.existsSync(aw) ? fs.readFileSync(aw) : null, env: process.env }), device = g.device, math = g.math;
 const limits = {};
 for (const k in adapter.limits) if (typeof adapter.limits[k] === 'number') limits[k] = adapter.limits[k];
 const features = [...device.features].sort();
