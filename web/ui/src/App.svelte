@@ -20,7 +20,8 @@
 
   let engine = $state(null);
   let loadError = $state(null);
-  let source = $state(null);          // { kind: 'disk' | 'guest', name, size? }
+  let source = $state(null);          // what booted: { kind: 'disk' | 'guest', name, size? }
+  let chosen = $state.raw(null);      // a file chosen but not booted yet: the mode can still be set
   let phase = $state('idle');
   let runState = $state('idle');
   let status = $state('');
@@ -32,7 +33,7 @@
   let confirmClear = $state(false);
   let failedAt = $state('browser');   // the step a failed boot stopped in
 
-  let screenEl, termEl, fileInput, dropEl, runEl;
+  let screenEl, termEl, dropEl, runEl;
   let term, fit;
 
   const active = $derived(runState === 'running');
@@ -92,7 +93,7 @@
     loadEngine().then(({ startXnu }) => {
       if (!alive) return;
       engine = startXnu({ screen: screenEl, term, emit, mode: () => mode });
-      if (pending) { open(pending); pending = null; } else engine.autostart();
+      if (pending) { bootNow(pending); pending = null; } else engine.autostart();
     }).catch((e) => { loadError = `The page's engine didn't load (${e.message})`; });
 
     // the clock while a boot runs; the disk's counters as the Worker updates them
@@ -107,18 +108,21 @@
     return () => { alive = false; clearInterval(tick); ro.disconnect(); window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop); term.dispose(); };
   });
 
-  let pending = null;   // a file chosen before the engine loaded
-  function open(file) {
+  // choosing only selects; Boot starts it, in the mode set by then
+  function choose(file) { if (file) { chosen = file; confirmClear = false; } }
+  let pending = null;   // a boot asked for before the engine loaded
+  function bootNow(file) {
     if (!file) return;
     if (!engine) { pending = file; return; }
-    confirmClear = false;
+    chosen = null; confirmClear = false;
     engine.bootFile(file);
   }
-  const onPick = (e) => { open(e.currentTarget.files[0]); };
-  function onDrop(e) { e.preventDefault(); dragging = false; open(e.dataTransfer.files[0]); }
+  function bootClick() { if (chosen) bootNow(chosen); else engine?.reboot(); }
+  const onPick = (e) => { choose(e.currentTarget.files[0]); e.currentTarget.value = ''; };
+  const onHook = (e) => { bootNow(e.currentTarget.files[0]); };
+  function onDrop(e) { e.preventDefault(); dragging = false; choose(e.dataTransfer.files[0]); }
   function onDragOver(e) { e.preventDefault(); dragging = true; }
   function onDragLeave(e) { if (!dropEl.contains(e.relatedTarget)) dragging = false; }
-  const reboot = () => { engine?.reboot(); };
   async function doClear() {
     confirmClear = false;
     await engine?.clear();
@@ -162,31 +166,34 @@
         options={[{ value: 'single', label: 'Shell', hint: 'single-user, seconds' }, { value: 'multi', label: 'Full boot', hint: 'all daemons, minutes' }]} />
     </div>
 
-    <div class="drop" class:over={dragging} class:has={!!source} bind:this={dropEl}
+    <div class="drop" class:over={dragging} class:has={!!(chosen || source)} bind:this={dropEl}
       ondragenter={onDragOver} ondragover={onDragOver} ondragleave={onDragLeave} ondrop={onDrop} role="group" aria-label="Disk image">
       <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 15h18"/><circle cx="17" cy="17.5" r="0.6" fill="currentColor"/>
       </svg>
-      {#if source}
-        <p class="drop-title">{source.name}{#if source.size}<span class="dim"> {fmtSize(source.size)}</span>{/if}</p>
-        <p class="drop-sub">Drop another image to switch</p>
+      {#if chosen || source}
+        {@const s = chosen || source}
+        <p class="drop-title">{s.name}{#if s.size}<span class="dim"> {fmtSize(s.size)}</span>{/if}</p>
+        <p class="drop-sub">{chosen ? 'Chosen, not booted yet' : 'Drop another image to switch'}</p>
       {:else}
         <p class="drop-title">Drop your disk image here</p>
         <p class="drop-sub">The .dmg from step 1, or a raw .img</p>
       {/if}
-      <label class="btn pick" class:btn-primary={!source} class:btn-secondary={!!source}>
+      <label class="btn pick" class:btn-primary={!chosen && !source} class:btn-secondary={!!(chosen || source)}>
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5v-2a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v1"/><path d="M2.5 5.5h11l-1 7a1 1 0 0 1-1 .9h-7a1 1 0 0 1-1-.9z"/></svg>
-        {source ? 'Choose another image…' : 'Choose disk image…'}
-        <input bind:this={fileInput} id="file" type="file" class="sr-only" onchange={onPick}
+        {chosen || source ? 'Choose another image…' : 'Choose disk image…'}
+        <input id="pick" type="file" class="sr-only" onchange={onPick}
           aria-label="Choose a macOS disk image from make-disk.sh">
       </label>
+      <!-- tests/browser: a file set here boots at once -->
+      <input id="file" type="file" hidden onchange={onHook}>
     </div>
 
     <div class="actions">
-      {#if source}
-      <button class="btn" class:btn-primary={!active} class:btn-secondary={active} type="button" onclick={reboot}>
+      {#if chosen || source}
+      <button class="btn" class:btn-primary={chosen || !active} class:btn-secondary={!chosen && active} type="button" onclick={bootClick} disabled={!engine}>
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13 2.5v3h-3"/></svg>
-        {active ? 'Restart' : 'Boot'}
+        {chosen ? 'Boot' : active ? 'Restart' : 'Boot'}
       </button>
       {/if}
       <div class="clear">

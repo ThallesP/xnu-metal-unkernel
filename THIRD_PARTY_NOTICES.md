@@ -46,8 +46,9 @@ well). The GPL-2.0 text: unkernel's `LICENSE`.
 | xterm.js | `@xterm/xterm` 5.5.0 (npm) | MIT |
 | fflate (`web/lib/fflate.mjs`: synchronous inflate of disk-image chunks) | `fflate` 0.8.2 (npm), Copyright (c) 2023 Arjun Barrett | MIT |
 | Svelte (the page's runtime, bundled into `web/assets/`) | `svelte` 5.57.3 (npm), Copyright (c) 2016- Svelte contributors | MIT |
+| clsx (used by Svelte, bundled into `web/assets/`) | `clsx` 2.1.1 (npm), Copyright (c) Luke Edwards | MIT |
 | @xterm/addon-fit (bundled into `web/assets/`) | `@xterm/addon-fit` 0.10.0 (npm) | MIT |
-| AirWgsl (`airwgsl_js.wasm`, the AIR -> WGSL translator of `?gpu=1`; its own module) | BrowserPorts/AirWgsl + `gpu/metal2webgpu/patches/airwgsl/` | AGPL-3.0-only |
+| AirWgsl (`airwgsl_js.wasm`, the AIR -> WGSL translator of `?gpu=1`; its own module) | BrowserPorts/AirWgsl + `gpu/metal2webgpu/patches/airwgsl/` | AGPL-3.0-only (linked crates: serde_json, serde_core, itoa, zmij MIT; memchr MIT or Unlicense) |
 | host/, web/, tools/ | this repository | MIT (`LICENSE`) |
 
 ## Not part of what is served

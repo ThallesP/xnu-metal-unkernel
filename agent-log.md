@@ -1541,3 +1541,14 @@ CGEventPost) or hand-made IOHIDSystem. Commits 4586825, fd48391, af426fd.
 - Tests (host load 20-60): boot + fb specs 24/24 on chromium, firefox, webkit, mobile (before the last UI fixes);
   6/6 chromium after them. input.spec fails with the IOHIDFamily kernel (it takes the events the spec expects
   queued, and the spec still has macOS key codes): same failure on the previous page. gpu/macos specs not run.
+
+## The site build ships what its footer says (UI fork, 2026-11-29 ~21:10)
+- deploy/build-site.sh builds the page (Vite into the output, web/ untouched) and gpu/airwgsl_js.wasm; the latter from
+  the tree it publishes as /source/airwgsl-js-<rev>.tar.gz (gpu/metal2webgpu/airwgsl-js/source.sh: AirWgsl at the
+  pinned commit, our patches applied, crates vendored, intrinsics.toml, build.sh, offline), paths remapped. 80 recorded
+  requests translate byte for byte as with the old module (16 refused by both). Its hash differs, so caches and packs
+  keyed by the old module do not carry over. License texts added: AGPL + NOTICE, crates, fflate, clsx, addon-fit, ours.
+- It now stops when a served module holds $HOME: xnu.wasm and xnu32.wasm do (247 strings each: the kernel build's
+  source paths; needs -ffile-prefix-map). XNU_SITE_ALLOW_PATHS=1 is for local tests only.
+- The page: choosing a file only selects it; Boot starts it (tests/browser/ui.spec.mjs). #file stays the test hook.
+- Not done: a deploy, wrangler, the Pages Function in Cloudflare's own runtime, Firefox/WebKit on these changes.
