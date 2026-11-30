@@ -32,9 +32,9 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
     // with FP16. Not: PAuth (NOPs), FlagM, SB, DPB, DIT, SVE/SME, MTE.
     ID_AA64ISAR0_EL1: (2n << 4n) | (1n << 8n) | (2n << 12n) | (1n << 16n) | (2n << 20n) | (1n << 28n) |
       (1n << 32n) | (1n << 44n) | (1n << 48n),
-    ID_AA64ISAR1_EL1: (1n << 12n) | (1n << 16n) | (2n << 20n) | (1n << 32n) | (1n << 44n) | (1n << 52n),
+    ID_AA64ISAR1_EL1: (1n << 12n) | (1n << 16n) | (2n << 20n) | (1n << 32n) | (1n << 36n) | (1n << 44n) | (1n << 52n),
     ID_AA64ISAR2_EL1: (1n << 20n) | (1n << 52n),
-    ID_AA64PFR0_EL1: 0x11n | (1n << 16n) | (1n << 20n),   // EL0/EL1 AArch64 only, FP/AdvSIMD with FP16
+    ID_AA64PFR0_EL1: 0x11n | (1n << 16n) | (1n << 20n) | (1n << 48n),   // EL0/EL1 AArch64 only, FP/AdvSIMD with FP16, DIT
     ID_AA64MMFR0_EL1: 0x5n,     // 48-bit PA
     CTR_EL0: 0x8444c004n,       // 64-byte lines (DminLine/IminLine = 4)
     DCZID_EL0: 0x4n,            // DC ZVA 64 bytes
