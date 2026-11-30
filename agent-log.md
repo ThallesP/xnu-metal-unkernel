@@ -2264,7 +2264,7 @@ after eaf2fe9 (the stack fix). No profile or kwemu counters exist for multi-user
 now. The single-user profile (21:45) says kwemu interpreter+dispatch ~45 %, kernel 21 %, JIT ~25 %, but single-user.
 Supported by the logs:
 - The crash loops are NOT off in the newest multi-user logs: cloudd, apsd, mobileactivationd, cryptexd crash
-  16-17 times each in site3/site4a (about 70 of 71 crash lines), site5-sd has 8 (3 cloudd, 2 apsd). I
+  16-17 times each in site4a (67 of 71 crash lines) and 12-16 in site3 (59 of 61), site5-sd has 8 (3 cloudd, 2 apsd). I
   cannot see from a log whether XNU_VM_PROFILE=1 was set.
 - Process ids reach 1613 in site4a and 1088 in site3 (no bound on the share that is crash churn; the crash pids
   named are ~67 and ~60).
