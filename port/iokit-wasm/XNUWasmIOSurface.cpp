@@ -1083,8 +1083,10 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		for (uint32_t i = 0; i < a->scalarOutputCount; i++) {
 			a->scalarOutput[i] = 0;
 		}
-		if (selector != 0x2b && selector != 0x2c) {
-			xnu_wasm_log("xnu-wasm: IOSurface: selector 0x%x (%u scalars, struct %u -> %u) answered with success\n",
+		static uint32_t seen[0x40];       /* calls by selector: logged at 1, 2, 4, 8... (0x21, the indexed timestamp, comes every frame) */
+		uint32_t n = selector < 0x40 ? OSIncrementAtomic((volatile SInt32 *)&seen[selector]) + 1 : 1;
+		if (selector != 0x2b && selector != 0x2c && (n & (n - 1)) == 0) {
+			xnu_wasm_log("xnu-wasm: IOSurface: selector 0x%x (%u scalars, struct %u -> %u) answered with success, call %u\n",
 			    selector, nin, a->structureInputSize, a->structureOutputSize);
 		}
 		return kIOReturnSuccess;
