@@ -1690,3 +1690,26 @@ still granted to all. Test: tools/xnu-ent/guest-test.sh KERNEL OUTDIR [BOOTARGS]
 - apsd's abort on the new base (signal 6, an ObjC exception from
   -[__NSDictionaryM setObject:forKey:]) is not od/run4.log's crash (signal 11
   in objc_release); whether it is new is open.
+
+## Kernel fork: the kwemu stack overlap qualifies 8b6a377 and 7327684; thread limit (2026-11-29, ~21:30-21:55)
+- kwemu's stack (boot-iter.sh --stack-first) starts at 0x40000 of the kernel's memory and grows down over the
+  kernel's data, which starts at 0x4000 (read from the modules of build A, its 4 GiB build and bi-crash). Data
+  has been at 0x4000 since fd6d154 (Nov 29 13:26), kwemu's stack first since dcaaa57 (Nov 28 17:29).
+- **8b6a377's and 7327684's conclusions are qualified by it.** The kernels I compared before and after both had
+  the overlap, and a rebuild moves which constants lie under that stack, so the comparisons have that confound.
+  "launchd's heap corruption was a pmap bug" is unproven; so is the single-user dyld dynamic-config result as
+  proof of it, and that the overcommit hang is the pool's size. The code facts stand (kernel-written pages
+  had no modified bit; the segment limit was reached). Retest on fixed kernels is queued.
+- Not touched by the overlap: the path-hit counts and object comparisons (bytes), and the ten kmem boots (no
+  "user mode on kwemu" line in their logs). Provisional until rerun: guests 5/5 and shell-basics on build A,
+  32-bit shell-basics, the JIT module dumps (128 and 126 modules, 0 path hits), the thread counts below.
+- kmem boots, 12377.1.9 (bi-crash), 2 GiB of RAM, two each: pools of 32768 and 56320 pages pass VM bootstrap (223
+  and 177 MiB pointer ranges, 32 K metadata); 61440 and 65536 panic in kmem_init_meta_front (167 and 159 MiB,
+  16 K). Build A (121.6) at 2048/1024 passes, twice. Single-page metadata is supported, not proven.
+- Second directory: 975 of 976 common tree objects and all 287 port objects byte-identical (the other is newvers'
+  unlinked version.c), same link order; no linked kernel, two object names (they embed the absolute path)
+  exceeded 255 bytes in that long directory. tri3.py's OBJ.cmd (e0c01df) makes names 4 bytes longer.
+- Thread limit on 121.6 at 2 GiB, single-user probe: "no memory for the fiber" panic after 820-839 threads at
+  the 1 GiB pool (twice), 1260-1279 at 512 MiB (once); difference 440 +- 20. A fiber is 128 KiB + a header = 144
+  KiB, in a 256 KiB guard-object slot, 6 of 8 slots of 2 MiB usable: 990 and 1428 (438 apart) for data ranges of 330
+  and 476 MiB. kern.num_threads is 2560. Thread counts of GUI boots are not in any log.
