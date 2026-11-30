@@ -102,11 +102,19 @@ public:
 	IOBufferMemoryDescriptor *buffer;
 	IOBufferMemoryDescriptor *sharedPage;
 	OSDictionary *values;
-	uint8_t bulk[0xa0];
 	LockResult info;             /* address/shared left 0: per task */
-	int32_t useCount;
 	bool init() APPLE_KEXT_OVERRIDE { return OSObject::init(); }
-	uint32_t *seedp() { return (uint32_t *)((uint8_t *)sharedPage->getBytesNoCopy() + 0xc); }
+	/*
+	 * The page every client maps read-only (macOS 26.6, measured: tests/darwin/probes/surfref.c):
+	 * +0x0c the seed: 0, one more at each lock for writing; +0x10 the same at the unlocks;
+	 * +0x18, +0x1c how many clients use the surface, by category (IOSurfaceIsInUse reads both as one
+	 * word, and CVPixelBufferPool gives a buffer out again when it is 0); +0x20 the generation of the
+	 * values (1, then 2 more at each change: a client whose copy has another asks again, selector 0xa);
+	 * +0x28 the size it asks with first; +0x2c 1; +0x34 (0x84 bytes) the bulk attachments: colour
+	 * primaries, transfer function, matrix (+0x6e) and others, by field (kBulkFields). Beyond: not known, 0.
+	 */
+	volatile uint32_t *shared() { return (volatile uint32_t *)sharedPage->getBytesNoCopy(); }
+	enum { kSeed = 3, kUnlocks = 4, kUses = 6, kGeneration = 8, kValuesSize = 10, kValuesShared = 11, kBulk = 0x34, kMatrix = 0x6e };
 	void free() APPLE_KEXT_OVERRIDE;
 };
 OSDefineMetaClassAndStructors(XNUWasmSurface, OSObject);
@@ -268,6 +276,14 @@ XNUWasmSurface::free()
 	OSObject::free();
 }
 
+/* the bulk attachments' fields: the bits of selector 0x1b's mask (offsets in the area) */
+static const struct { uint8_t offset, size; } kBulkFields[] = {
+	{ 0x00, 0x20 }, { 0x20, 0x10 }, { 0x30, 8 }, { 0x38, 1 }, { 0x39, 1 }, { 0x3a, 1 }, { 0x3b, 1 }, { 0x3c, 1 }, { 0x3d, 1 }, { 0x3e, 1 },
+	{ 0x3f, 1 }, { 0x40, 0x18 }, { 0x58, 4 }, { 0x5c, 8 }, { 0x64, 1 }, { 0x68, 8 }, { 0x70, 4 }, { 0x65, 1 }, { 0x66, 1 }, { 0x74, 0xc },
+	{ 0x80, 2 }, { 0x82, 2 },
+};
+
+static IOLock *gValuesLock;           /* the surfaces' values and their generations */
 static IOLock *gSurfaceLock;
 static XNUWasmSurface **gSurfaces;    /* by id; id 0 unused */
 static uint32_t gSurfaceCap, gSurfaceNext = 1, gSurfaceCount;
@@ -429,7 +445,9 @@ surface_create(OSDictionary *props)
 	}
 	bzero(s->buffer->getBytesNoCopy(), r->allocSize);
 	bzero(s->sharedPage->getBytesNoCopy(), page_size);
-	*s->seedp() = 1;
+	s->shared()[XNUWasmSurface::kGeneration] = 1;
+	s->shared()[XNUWasmSurface::kValuesSize] = 0x1000;
+	s->shared()[XNUWasmSurface::kValuesShared] = 1;
 	s->values = OSDictionary::withCapacity(4);
 	s->id = surface_insert(s);
 	r->id = s->id;
@@ -445,11 +463,23 @@ public:
 };
 OSDefineMetaClassAndStructors(IOSurfaceRoot, IOService);
 
-/* what a client holds of a surface: its mappings in the client's task and a count of references */
+/*
+ * What a client holds of a surface: its mappings in the client's task, and where
+ * IOSurface.framework is with it. The framework counts its references itself:
+ * the kernel gives a surface once ("visible"), a lookup by port while it is
+ * visible answers the address -1 (the framework takes the object it has), a
+ * lookup by id fails. The last release makes two traps, with the framework's
+ * cache lock held only for the first: 4 (no longer visible: a lookup from now on
+ * is answered anew, and counts as a holder of its own) and 5 (the memory may
+ * go). So the mappings go when every 4 has had its 5 and nothing is visible.
+ * Measured on macOS 26.6 (25G83) with tests/darwin/probes/surfref.c.
+ */
 struct SurfaceRef {
 	XNUWasmSurface *surface;
 	IOMemoryMap *map, *sharedMap;
-	uint32_t refs;
+	bool visible;
+	uint32_t releasing;          /* trap 4s that wait for their trap 5 */
+	uint32_t uses[2];            /* IOSurfaceIncrementUseCount, by category: the client counts once in the shared page */
 };
 
 class IOSurfaceRootUserClient : public IOUserClient
@@ -457,6 +487,7 @@ class IOSurfaceRootUserClient : public IOUserClient
 	OSDeclareDefaultStructors(IOSurfaceRootUserClient);
 public:
 	task_t task;
+	IOLock *lock;                /* the surfaces: the client's threads call at once, and mapping can block */
 	SurfaceRef *refs;
 	uint32_t nrefs, caprefs;
 	OSArray *eventMaps;          /* shared events' value pages mapped into the task */
@@ -473,16 +504,19 @@ public:
 	IOService *getService(void) APPLE_KEXT_OVERRIDE { return getProvider(); }
 
 	SurfaceRef *find(uint32_t id);
-	IOReturn attachSurface(XNUWasmSurface *s, LockResult *out);
-	IOReturn releaseSurface(uint32_t id);
+	/* *held: the task has it already (then nothing changed) */
+	IOReturn attachSurface(XNUWasmSurface *s, LockResult *out, bool *held);
+	void drop(SurfaceRef *r);
 
 	/* traps (IOConnectTrapN): one uniform signature */
 	IOReturn trapUseInc(void *, void *, void *, void *, void *, void *);
 	IOReturn trapUseDec(void *, void *, void *, void *, void *, void *);
 	IOReturn trapLock(void *, void *, void *, void *, void *, void *);
 	IOReturn trapUnlock(void *, void *, void *, void *, void *, void *);
+	IOReturn trapHide(void *, void *, void *, void *, void *, void *);
 	IOReturn trapRelease(void *, void *, void *, void *, void *, void *);
 	IOReturn trapSuccess(void *, void *, void *, void *, void *, void *);
+	IOReturn trapRemoveBulk(void *, void *, void *, void *, void *, void *);
 	IOReturn trapEventWait(void *, void *, void *, void *, void *, void *);
 	IOReturn trapEventSignal(void *, void *, void *, void *, void *, void *);
 	mach_vm_address_t mapEvent(XNUWasmSharedEvent *e);
@@ -511,6 +545,10 @@ IOSurfaceRootUserClient::initWithTask(task_t owningTask, void *securityID, UInt3
 		return false;
 	}
 	task = owningTask;
+	lock = IOLockAlloc();
+	if (lock == NULL) {
+		return false;
+	}
 	refs = NULL;
 	nrefs = caprefs = 0;
 	setProperty(kIOUserClientEntitlementsKey, kOSBooleanFalse);
@@ -530,14 +568,19 @@ IOSurfaceRootUserClient::find(uint32_t id)
 
 /* map s into this client's task (once) and fill the lock result */
 IOReturn
-IOSurfaceRootUserClient::attachSurface(XNUWasmSurface *s, LockResult *out)
+IOSurfaceRootUserClient::attachSurface(XNUWasmSurface *s, LockResult *out, bool *held)
 {
+	*held = false;
+	IOLockLock(lock);
 	SurfaceRef *r = find(s->id);
-	if (r == NULL) {
+	if (r && r->visible) {
+		*held = true;
+	} else if (r == NULL) {
 		if (nrefs == caprefs) {
 			uint32_t ncap = caprefs ? caprefs * 2 : 64;
 			SurfaceRef *n = IONew(SurfaceRef, ncap);
 			if (n == NULL) {
+				IOLockUnlock(lock);
 				return kIOReturnNoMemory;
 			}
 			if (refs) {
@@ -553,6 +596,7 @@ IOSurfaceRootUserClient::attachSurface(XNUWasmSurface *s, LockResult *out)
 			xnu_wasm_log("xnu-wasm: IOSurface: cannot map surface %u (%llu bytes) into the task\n", s->id, s->info.allocSize);
 			OSSafeReleaseNULL(m);
 			OSSafeReleaseNULL(sm);
+			IOLockUnlock(lock);
 			return kIOReturnNoMemory;
 		}
 		s->retain();
@@ -560,27 +604,28 @@ IOSurfaceRootUserClient::attachSurface(XNUWasmSurface *s, LockResult *out)
 		r->surface = s;
 		r->map = m;
 		r->sharedMap = sm;
-		r->refs = 0;
+		r->releasing = 0;
+		r->uses[0] = r->uses[1] = 0;
 	}
-	r->refs++;
+	r->visible = true;
 	*out = s->info;
 	out->address = r->map->getAddress();
 	out->shared = r->sharedMap->getAddress();
-	out->seed = *s->seedp();
+	out->seed = s->shared()[XNUWasmSurface::kSeed];
+	IOLockUnlock(lock);
 	return kIOReturnSuccess;
 }
 
-IOReturn
-IOSurfaceRootUserClient::releaseSurface(uint32_t id)
+/* the client's hold on a surface ends (lock held) */
+void
+IOSurfaceRootUserClient::drop(SurfaceRef *r)
 {
-	SurfaceRef *r = find(id);
-	if (r == NULL) {
-		return kIOReturnNotFound;
-	}
-	if (--r->refs) {
-		return kIOReturnSuccess;
-	}
 	XNUWasmSurface *s = r->surface;
+	for (int i = 0; i < 2; i++) {
+		if (r->uses[i]) {
+			OSDecrementAtomic((volatile SInt32 *)&s->shared()[XNUWasmSurface::kUses + i]);
+		}
+	}
 	OSSafeReleaseNULL(r->map);
 	OSSafeReleaseNULL(r->sharedMap);
 	*r = refs[--nrefs];
@@ -589,16 +634,16 @@ IOSurfaceRootUserClient::releaseSurface(uint32_t id)
 		surface_remove(s);
 	}
 	s->release();
-	return kIOReturnSuccess;
 }
 
 IOReturn
 IOSurfaceRootUserClient::clientClose(void)
 {
+	IOLockLock(lock);
 	while (nrefs) {
-		refs[0].refs = 1;
-		releaseSurface(refs[0].surface->id);
+		drop(&refs[0]);
 	}
+	IOLockUnlock(lock);
 	terminate();
 	return kIOReturnSuccess;
 }
@@ -627,6 +672,9 @@ IOSurfaceRootUserClient::free()
 	OSSafeReleaseNULL(eventMaps);
 	if (refs) {
 		IODelete(refs, SurfaceRef, caprefs);
+	}
+	if (lock) {
+		IOLockFree(lock);
 	}
 	IOUserClient::free();
 }
@@ -670,14 +718,30 @@ unserialize(const void *p, size_t len)
 	return o;
 }
 
+/* the struct output of a call, which the caller's size makes a descriptor (more than 4096 bytes) */
+static IOReturn
+out_descriptor(IOExternalMethodArguments *a, const void *p, size_t n, const void *p2, size_t n2)
+{
+	IOMemoryDescriptor *md = a->structureOutputDescriptor;
+	IOReturn ret = md->prepare();
+	if (ret != kIOReturnSuccess) {
+		return ret;
+	}
+	md->writeBytes(0, p, n);
+	if (n2) {
+		md->writeBytes(n, p2, n2);
+	}
+	md->complete();
+	a->structureOutputDescriptorSize = (uint32_t)(n + n2);
+	return kIOReturnSuccess;
+}
+
 static IOReturn
 out_lock_result(IOExternalMethodArguments *a, const LockResult *r)
 {
 	size_t n = 0x88 + (r->planeCount ? r->planeCount : 1) * sizeof(LockResultPlane);
 	if (a->structureOutputDescriptor) {
-		a->structureOutputDescriptor->writeBytes(0, r, n);
-		a->structureOutputDescriptorSize = (uint32_t)n;
-		return kIOReturnSuccess;
+		return out_descriptor(a, r, n, NULL, 0);
 	}
 	if (a->structureOutputSize < n) {
 		n = a->structureOutputSize;
@@ -703,9 +767,10 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		OSDictionary *props = OSDynamicCast(OSDictionary, o);
 		XNUWasmSurface *s = surface_create(props);
 		if (s && props) {
-			/* a creator's own keys come back from IOSurfaceCopyValue [?] */
-			if (OSObject *name = props->getObject("CreationProperties")) {
-				s->values->setObject("CreationProperties", name);
+			/* what a creator passes comes back from IOSurfaceCopyValue; its name is a value of its own */
+			s->values->setObject("CreationProperties", props);
+			if (OSObject *name = props->getObject("IOSurfaceName")) {
+				s->values->setObject("IOSurfaceName", name);
 			}
 		}
 		OSSafeReleaseNULL(o);
@@ -713,7 +778,8 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 			return kIOReturnNoMemory;
 		}
 		LockResult r;
-		IOReturn ret = attachSurface(s, &r);
+		bool held;
+		IOReturn ret = attachSurface(s, &r, &held);
 		/* the alloc reference is the table's; the client took its own */
 		STRACE("IOSurface: create %u: %llux%llu bpe %u bpr %llu fmt %08x size %llu planes %u -> %x\n", r.id,
 		    s->info.width, s->info.height, s->info.bytesPerElement, s->info.bytesPerRow, s->info.pixelFormat,
@@ -738,17 +804,24 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 			}
 		}
 		if (s == NULL) {
-			return kIOReturnNotFound;
+			return selector == 0x4 ? kIOReturnBadArgument : kIOReturnIPCError;
 		}
 		LockResult r;
-		IOReturn ret = attachSurface(s, &r);
+		bool held;
+		IOReturn ret = attachSurface(s, &r, &held);
 		s->release();
+		if (ret == kIOReturnSuccess && held) {   /* IOSurfaceClientLookup looks in its cache first */
+			if (selector == 0x4) {
+				return kIOReturnBadArgument;
+			}
+			r.address = ~0ULL;   /* IOSurfaceClientLookupFromMachPort: use the object you have for this id */
+		}
 		return ret ? ret : out_lock_result(a, &r);
 	}
 	case 0x23: {                 /* a Mach port for a surface: id, options -> port name */
 		XNUWasmSurface *s = nin ? surface_lookup((uint32_t)in[0]) : NULL;
 		if (s == NULL) {
-			return kIOReturnNotFound;
+			return kIOReturnBadArgument;
 		}
 		mach_port_name_t name = 0;
 		IOReturn ret = copyPortNameForObjectInTask(task, s, &name);
@@ -868,7 +941,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		return kIOReturnSuccess;
 	}
-	case 0x9: {                  /* set value: {u32 id, ...} then a serialized array of one dictionary at +0xc */
+	case 0x9: {                  /* set values: id, at +0xc a serialized array: [value, key] or [dictionary] -> generation */
 		OSData *d = struct_in(a);
 		if (d == NULL || d->getLength() < 0xc) {
 			OSSafeReleaseNULL(d);
@@ -878,38 +951,115 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		XNUWasmSurface *s = surface_lookup(*(const uint32_t *)p);
 		OSObject *o = unserialize(p + 0xc, d->getLength() - 0xc);
 		OSArray *arr = OSDynamicCast(OSArray, o);
-		OSDictionary *dict = arr ? OSDynamicCast(OSDictionary, arr->getObject(0)) : OSDynamicCast(OSDictionary, o);
-		if (s && dict) {
-			s->values->merge(dict);
+		OSDictionary *dict = arr && arr->getCount() == 1 ? OSDynamicCast(OSDictionary, arr->getObject(0)) : OSDynamicCast(OSDictionary, o);
+		OSString *key = arr && arr->getCount() == 2 ? OSDynamicCast(OSString, arr->getObject(1)) : NULL;
+		IOReturn ret = kIOReturnBadArgument;
+		uint32_t gen = 0;
+		if (s && (dict || key)) {
+			IOLockLock(gValuesLock);
+			if (dict) {
+				s->values->merge(dict);
+			} else {
+				s->values->setObject(key, arr->getObject(0));
+			}
+			gen = s->shared()[XNUWasmSurface::kGeneration] += 2;
+			IOLockUnlock(gValuesLock);
+			ret = kIOReturnSuccess;
 		}
 		OSSafeReleaseNULL(o);
 		OSSafeReleaseNULL(d);
+		OSSafeReleaseNULL(s);
+		if (ret == kIOReturnSuccess && a->structureOutput && a->structureOutputSize >= sizeof(gen)) {
+			bcopy(&gen, a->structureOutput, sizeof(gen));
+			a->structureOutputSize = sizeof(gen);
+		}
+		return ret;
+	}
+	case 0xb: {                  /* remove a value: id, at +0xc the key ("": all but the name and creation properties) -> generation */
+		const uint8_t *p = (const uint8_t *)a->structureInput;
+		if (a->structureInputSize < 0xd || p == NULL || strnlen((const char *)p + 0xc, a->structureInputSize - 0xc) == a->structureInputSize - 0xc) {
+			return kIOReturnBadArgument;
+		}
+		XNUWasmSurface *s = surface_lookup(*(const uint32_t *)p);
 		if (s == NULL) {
-			return kIOReturnNotFound;
+			return kIOReturnBadArgument;
+		}
+		IOLockLock(gValuesLock);
+		if (p[0xc] != 0) {
+			s->values->removeObject((const char *)p + 0xc);
+		} else {
+			OSDictionary *kept = OSDictionary::withCapacity(4);
+			static const char *const keep[] = { "CreationProperties", "IOSurfaceName" };
+			for (const char *k : keep) {
+				if (OSObject *v = s->values->getObject(k)) {
+					kept->setObject(k, v);
+				}
+			}
+			OSSafeReleaseNULL(s->values);
+			s->values = kept;
+		}
+		uint32_t gen = s->shared()[XNUWasmSurface::kGeneration] += 2;
+		IOLockUnlock(gValuesLock);
+		s->release();
+		if (a->structureOutput && a->structureOutputSize >= sizeof(gen)) {
+			bcopy(&gen, a->structureOutput, sizeof(gen));
+			a->structureOutputSize = sizeof(gen);
+		}
+		return kIOReturnSuccess;
+	}
+	case 0xa: {                  /* all values: id -> {u32 0, generation, 0} and the serialized dictionary; kIOReturnNoSpace: ask with more */
+		if (a->structureInputSize < 4) {
+			return kIOReturnBadArgument;
+		}
+		XNUWasmSurface *s = surface_lookup(*(const uint32_t *)a->structureInput);
+		if (s == NULL) {
+			return kIOReturnBadArgument;
+		}
+		OSSerialize *ser = OSSerialize::binaryWithCapacity(4096);
+		IOLockLock(gValuesLock);
+		bool ok = ser && s->values->serialize(ser);
+		uint32_t head[3] = { 0, s->shared()[XNUWasmSurface::kGeneration], 0 };
+		IOLockUnlock(gValuesLock);
+		s->release();
+		size_t len = ok ? ser->getLength() : 0, n = sizeof(head) + len;
+		size_t room = a->structureOutputDescriptor ? (size_t)a->structureOutputDescriptor->getLength() : a->structureOutputSize;
+		IOReturn ret = !ok ? kIOReturnNoMemory : n > room ? kIOReturnNoSpace : kIOReturnSuccess;
+		if (ret == kIOReturnSuccess && a->structureOutputDescriptor) {
+			ret = out_descriptor(a, head, sizeof(head), ser->text(), len);
+		} else if (ret == kIOReturnSuccess) {
+			bcopy(head, a->structureOutput, sizeof(head));
+			bcopy(ser->text(), (uint8_t *)a->structureOutput + sizeof(head), len);
+			a->structureOutputSize = (uint32_t)n;
+		}
+		OSSafeReleaseNULL(ser);
+		return ret;
+	}
+	case 0x5: {                  /* YCbCr matrix: id, matrix */
+		XNUWasmSurface *s = nin >= 2 ? surface_lookup((uint32_t)in[0]) : NULL;
+		if (s == NULL) {
+			return kIOReturnBadArgument;
+		}
+		((volatile uint8_t *)s->shared())[XNUWasmSurface::kMatrix] = (uint8_t)in[1];
+		s->release();
+		return kIOReturnSuccess;
+	}
+	case 0x1a:                   /* IOSurfaceClientCopyDataValueBytes: not implemented (this used to answer as "get bulk attachments") */
+		return kIOReturnUnsupported;
+	case 0x1b: {                 /* set bulk attachments, 0xa0 bytes: the area (0x84), its length (+0x88), a mask of fields (+0x90), id (+0x98) */
+		const uint8_t *p = (const uint8_t *)a->structureInput;
+		XNUWasmSurface *s = a->structureInputSize >= 0xa0 ? surface_lookup(*(const uint32_t *)(p + 0x98)) : NULL;
+		if (s == NULL) {
+			return kIOReturnBadArgument;
+		}
+		uint64_t mask = *(const uint64_t *)(p + 0x90);
+		for (size_t i = 0; i < sizeof(kBulkFields) / sizeof(kBulkFields[0]); i++) {
+			if (mask >> i & 1) {
+				bcopy(p + kBulkFields[i].offset, (uint8_t *)s->shared() + XNUWasmSurface::kBulk + kBulkFields[i].offset, kBulkFields[i].size);
+			}
 		}
 		s->release();
 		return kIOReturnSuccess;
 	}
-	case 0x1b: {                 /* set bulk attachments: 0xa0 bytes, id first [?] */
-		if (a->structureInputSize >= 4) {
-			XNUWasmSurface *s = surface_lookup(*(const uint32_t *)a->structureInput);
-			if (s) {
-				bcopy(a->structureInput, s->bulk, min(a->structureInputSize, sizeof(s->bulk)));
-				s->release();
-			}
-		}
-		return kIOReturnSuccess;
-	}
-	case 0x1a: {                 /* get bulk attachments */
-		XNUWasmSurface *s = nin ? surface_lookup((uint32_t)in[0]) : NULL;
-		if (s && a->structureOutput) {
-			bcopy(s->bulk, a->structureOutput, min(a->structureOutputSize, sizeof(s->bulk)));
-		}
-		OSSafeReleaseNULL(s);
-		return kIOReturnSuccess;
-	}
-	case 0xa:                    /* refresh the client's value cache: not kept here */
-		return kIOReturnUnsupported;
 	case 0xd: {                  /* connect: the root's limits, 0x28 bytes the framework keeps
 		                      * (_ioSurfaceConnectInternal; IOSurfaceClientAlignProperty,
 		                      * IOSurfaceClientGetPropertyMaximum read it) */
@@ -946,10 +1096,12 @@ static IOExternalTrap gSurfaceTraps[] = {
 	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapUseDec },     /* 1 */
 	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapLock },       /* 2 */
 	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapUnlock },     /* 3 */
-	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapRelease },    /* 4 */
+	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapHide },       /* 4 */
 	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapRelease },    /* 5 */
 	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapEventWait },  /* 6 */
 	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapEventSignal }, /* 7 */
+	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapSuccess },    /* 8: remove CoreVideo's bridged values: accepted [?] */
+	{ NULL, (IOTrap) & IOSurfaceRootUserClient::trapRemoveBulk },  /* 9 */
 };
 
 /* shared events: wait (port, value, timeout ms), signal (port, value) */
@@ -989,33 +1141,42 @@ IOSurfaceRootUserClient::getTargetAndTrapForIndex(IOService **targetP, UInt32 in
 	return &success;             /* events, transactions: accepted */
 }
 
+/* use counts (id, category 0 or 1): the framework calls at its own 0 -> 1 and 1 -> 0 */
 IOReturn
-IOSurfaceRootUserClient::trapUseInc(void *id, void *, void *, void *, void *, void *)
+IOSurfaceRootUserClient::trapUseInc(void *id, void *category, void *, void *, void *, void *)
 {
-	XNUWasmSurface *s = surface_lookup((uint32_t)(uintptr_t)id);
-	if (s == NULL) {
-		return kIOReturnNotFound;
+	uintptr_t c = (uintptr_t)category;
+	IOReturn ret = kIOReturnBadArgument;
+	IOLockLock(lock);
+	SurfaceRef *r = find((uint32_t)(uintptr_t)id);
+	if (r && c < 2) {
+		if (r->uses[c]++ == 0) {
+			OSIncrementAtomic((volatile SInt32 *)&r->surface->shared()[XNUWasmSurface::kUses + c]);
+		}
+		ret = kIOReturnSuccess;
 	}
-	s->useCount++;
-	s->release();
-	return kIOReturnSuccess;
+	IOLockUnlock(lock);
+	return ret;
 }
 
 IOReturn
-IOSurfaceRootUserClient::trapUseDec(void *id, void *, void *, void *, void *, void *)
+IOSurfaceRootUserClient::trapUseDec(void *id, void *category, void *, void *, void *, void *)
 {
-	XNUWasmSurface *s = surface_lookup((uint32_t)(uintptr_t)id);
-	if (s == NULL) {
-		return kIOReturnNotFound;
+	uintptr_t c = (uintptr_t)category;
+	IOReturn ret = kIOReturnBadArgument;
+	IOLockLock(lock);
+	SurfaceRef *r = find((uint32_t)(uintptr_t)id);
+	if (r && c < 2) {
+		if (r->uses[c] && --r->uses[c] == 0) {
+			OSDecrementAtomic((volatile SInt32 *)&r->surface->shared()[XNUWasmSurface::kUses + c]);
+		}
+		ret = kIOReturnSuccess;
 	}
-	if (s->useCount > 0) {
-		s->useCount--;
-	}
-	s->release();
-	return kIOReturnSuccess;
+	IOLockUnlock(lock);
+	return ret;
 }
 
-/* lock/unlock (id, options, &seed): unlocking a surface locked for writing changes its seed */
+/* lock/unlock (id, options, &seed): locking a surface for writing changes its seed */
 IOReturn
 IOSurfaceRootUserClient::trapLock(void *id, void *options, void *seedp, void *, void *, void *)
 {
@@ -1023,7 +1184,10 @@ IOSurfaceRootUserClient::trapLock(void *id, void *options, void *seedp, void *, 
 	if (s == NULL) {
 		return kIOReturnNotFound;
 	}
-	uint32_t seed = *s->seedp();
+	uint32_t seed = s->shared()[XNUWasmSurface::kSeed];
+	if (!((uintptr_t)options & 1)) {   /* kIOSurfaceLockReadOnly */
+		seed = OSIncrementAtomic((volatile SInt32 *)&s->shared()[XNUWasmSurface::kSeed]) + 1;
+	}
 	const void *base = (const uint8_t *)s->buffer->getBytesNoCopy() + s->info.baseOffset;
 	if (xnu_host_surface_cpu(base, s->info.allocSize, ((uintptr_t)options & 1) ? 0 : 3)) {   /* kIOSurfaceLockReadOnly */
 		while (xnu_host_surface_cpu(base, s->info.allocSize, 2)) {
@@ -1045,10 +1209,10 @@ IOSurfaceRootUserClient::trapUnlock(void *id, void *options, void *seedp, void *
 		return kIOReturnNotFound;
 	}
 	if (!((uintptr_t)options & 1)) {   /* kIOSurfaceLockReadOnly */
-		(*s->seedp())++;
+		OSIncrementAtomic((volatile SInt32 *)&s->shared()[XNUWasmSurface::kUnlocks]);
 		xnu_host_surface_cpu((const uint8_t *)s->buffer->getBytesNoCopy() + s->info.baseOffset, s->info.allocSize, 1);
 	}
-	uint32_t seed = *s->seedp();
+	uint32_t seed = s->shared()[XNUWasmSurface::kSeed];
 	s->release();
 	if (seedp) {
 		copyout(&seed, (user_addr_t)seedp, sizeof(seed));
@@ -1056,15 +1220,58 @@ IOSurfaceRootUserClient::trapUnlock(void *id, void *options, void *seedp, void *
 	return kIOReturnSuccess;
 }
 
+/* the two halves of a client's last release (see SurfaceRef) */
+IOReturn
+IOSurfaceRootUserClient::trapHide(void *id, void *, void *, void *, void *, void *)
+{
+	IOReturn ret = kIOReturnBadArgument;
+	IOLockLock(lock);
+	SurfaceRef *r = find((uint32_t)(uintptr_t)id);
+	if (r && r->visible) {
+		r->visible = false;
+		r->releasing++;
+		ret = kIOReturnSuccess;
+	}
+	IOLockUnlock(lock);
+	return ret;
+}
+
 IOReturn
 IOSurfaceRootUserClient::trapRelease(void *id, void *, void *, void *, void *, void *)
 {
-	return releaseSurface((uint32_t)(uintptr_t)id);
+	IOReturn ret = kIOReturnBadArgument;
+	IOLockLock(lock);
+	SurfaceRef *r = find((uint32_t)(uintptr_t)id);
+	if (r && r->releasing) {
+		if (--r->releasing == 0 && !r->visible) {
+			drop(r);
+		}
+		ret = kIOReturnSuccess;
+	}
+	IOLockUnlock(lock);
+	return ret;
 }
 
 IOReturn
 IOSurfaceRootUserClient::trapSuccess(void *, void *, void *, void *, void *, void *)
 {
+	return kIOReturnSuccess;
+}
+
+/* bulk attachments' fields (id, mask) go back to 0 */
+IOReturn
+IOSurfaceRootUserClient::trapRemoveBulk(void *id, void *mask, void *, void *, void *, void *)
+{
+	XNUWasmSurface *s = surface_lookup((uint32_t)(uintptr_t)id);
+	if (s == NULL) {
+		return kIOReturnBadArgument;
+	}
+	for (size_t i = 0; i < sizeof(kBulkFields) / sizeof(kBulkFields[0]); i++) {
+		if ((uintptr_t)mask >> i & 1) {
+			bzero((uint8_t *)s->shared() + XNUWasmSurface::kBulk + kBulkFields[i].offset, kBulkFields[i].size);
+		}
+	}
+	s->release();
 	return kIOReturnSuccess;
 }
 
@@ -1077,6 +1284,7 @@ xnu_wasm_iosurface_publish(IOService *parent)
 		gSurfaceTrace = (int)trace;
 	}
 	gSurfaceLock = IOLockAlloc();
+	gValuesLock = IOLockAlloc();
 	gEventLock = IOLockAlloc();
 	IOSurfaceRoot *root = OSTypeAlloc(IOSurfaceRoot);
 	if (root == NULL || !root->init() || !root->attach(parent)) {

@@ -2141,3 +2141,21 @@ crash lines of theirs. Crashes: cloudd 15 (13 before it was off), NotificationCe
 ScreenTimeAgent 15: routined, axassetsd, NotificationCenter and AmbientDisplayAgent at the same pc, _libsecinit_appsandbox's cold path.
 **cloudd**: its stream ends at "Welcome to cloudd, running on version <private>... running as user 0" with no sandbox line (log
 stream also said messages were dropped); abort: bt 0x180405978 0x10000ab18 0x1801344e4. So its sandbox error string is still not known.
+
+## 2026-11-30: the HEIC decoder's crash was our IOSurface (surface references, use counts, attachments)
+SecurityAgent's login picture: VTDecoderXPCService died (signal 11, str s0,[x3] at VCPHEVC+0x90320, KERN_INVALID_ADDRESS at a page
+start). Three bugs, each measured on macOS 26.6 (25G83) by raw calls on IOSurfaceRoot, now matched (tests/darwin/probes/surfref.c,
+58 checks, 0 wrong on this Mac and in the guest, single-user):
+1. References: a lookup by port of a surface the task holds must answer address -1 (the framework counts it itself), by id fail;
+   the last release makes trap 4 (hide) and trap 5 (drop). Ours answered with the address and released on both traps: one of two
+   references released unmapped the other's memory. Unfixed (bi-site5): decoder crashed in 3 of 3 headless decodes that reached it.
+   Fixed: 0 crashes in 4.
+2. Use counts: IOSurfaceIsInUse reads shared page +0x18/+0x1c (clients using, by category); never written, so always 0. With (1) only, the decoded
+   picture had tiles three places early. Writing them fixed the positions. The seed also starts 0 and rises at the write lock.
+3. Values and bulk attachments: 0x1b's id is at +0x98, readers use the shared page (+0x34, 22 masked fields; +0x6e the matrix);
+   0x9's [value, key], 0xa, 0xb and 0x5 were ignored or refused. Lost: the BT.601 matrix, pixels converted as BT.709.
+Decode of DefaultAerial.heic (3840x2160) on an isa-base clone without WindowServer/loginwindow, after all three: patch of 16x16 identical to libheif,
+32x32 box averages max 1, mean 0.079 (Apple's native: max 2, mean 0.505; the two Mac decoders against each other 2, 0.553).
+Not shown: the GUI boot; a decode with other formats; kwemu's NEON by lockstep (only that this picture is right). Not fixed: a surface whose last holder is a port stays in our table after the port goes
+(on this Mac it goes; measured, same before and after); trap 8 accepted without effect; 0x1a (CopyDataValueBytes) now fails, it used to answer
+other data. Also: 0xa's reply needs its descriptor prepared (the probe panicked the first version).
