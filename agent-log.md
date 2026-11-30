@@ -1980,3 +1980,41 @@ Source and browser tests, Chromium, kernel work/bi-site3, HEAD d419b50 plus this
   mach trap only if kern_invalid_debug is set (it is 0). PE_enter_debugger only
   with DB_NMI in debug= (0x8 is not it). Typing the 32-character "automatic
   NMI" string on the serial console. dtrace's dtrace_debugger glue: not followed.
+
+## Login boot 2 on bi-site3: credentials work, login waits at the install-phase screen (GUI fork, 2026-11-30 01:32-02:08)
+One boot; same kernel and host as boot 1 (1edbd24; md5 caee486c xnu / 1c1e3098 kwemu), `caffeinate -dims`
+first; 2 GiB; clone of isa-login.img (unbooted); two other boots were running (load ~10);
+host run 35.6 min (2135 s of input), disk 9 GiB at the start, 7 at the end. No sleep.
+Verified:
+- caffeinate holds: pmset shows PreventSystemSleep 1 (pid 201). Idle sleep did not recur in 35 min
+  (one run; boot 1 slept at ~7.5 min).
+- **The opendirectoryd interposer loads under the trust cache:** lsof shows od-nullsafe-lock.dylib as
+  text of pid 71 (runs = 1). It is ad-hoc signed, not in the cache.
+- **`dscl . -authonly xnu xnu` = 0** and opendirectoryd was the same pid 71 afterwards, no crash line
+  for it in the run. (Without the interposer, the A/B's two signing-on runs and the rebase fork's boot
+  crashed at a NULL os_unfair_lock: consistent with, not proof of, that difference.)
+- The screen: Apple logo + bar at 13 % (01:41:17), then 38 % (01:41:38, 01:41:30-38 the same as later);
+  no frame after 01:41:38 changed in 26 min (7 distinct frames; 13 reached run.mjs, which counts
+  repeats too). The rebase fork's live frame and the A/B run 3 had 38 % too (0.376-0.389).
+- The bar is the Installer Progress app's, at loginwindow's request: loginwindow's strings have
+  startLoginProgressWithBootInstall:addFLOProgress:, prepareForSession - needsBootInstall: %d,
+  performBootInstallWithCompletionBlock:; `Installer Progress` (pid 63) was running from the start.
+  NVRAM IASInstallPhaseList/IASCurrentInstallPhase were written at 352 s (10-byte phase) and
+  572 s (16-byte phase); the rebase fork's boot shows the same two writes at 610 s. Phase names are
+  not in the log.
+- At 38 % loginwindow (pid 108) used no CPU for the rest of the run: 2.79 s at 01:43:46 and at
+  02:07:49; Installer Progress 8.51 -> 8.57, WindowServer 2:24 -> 2:49. No SecurityAgent, no
+  Dock, no Finder by 02:07:49. coreauthd started between 01:34 and 01:43.
+Not known, and not found by this boot:
+- What loginwindow is waiting for at 38 %. It is idle, so a stack would show it.
+- Whether needsBootInstall is the cause. The image has no boot-install marker that I looked for
+  (/private/var/install/boot-install.plist, .AppleUpgrade, /Library/Updates, softwareupdate: none;
+  .AppleSetupDone is present; /usr/libexec/bootinstalld is on the image), and I have not seen
+  loginwindow's own decision line.
+- The captured log was empty for loginwindow's lines: the KEY grep (needsBootInstall, prepareForSession,
+  Boot Install, autologin) printed nothing. Whether log stream missed them (levels, private data, started
+  after loginwindow) is not known, and /tmp/ls.log was lost with the clone (my run script deletes it);
+  the per-snapshot dumps also failed after the first (unquoted wc padding broke `tail`).
+- /Users/xnu was still 0:0 at 01:34.
+Next boot: sample loginwindow's stacks (sysctl kern.wasm_ustack=$(pgrep loginwindow), -disable_aslr) once it has
+been idle at 38 % for a few minutes, and read /tmp/ls.log out with base64 before the image goes away.
