@@ -5,8 +5,12 @@
  *   XNUWasmPlatform      the platform expert. An IODTPlatformExpert: the
  *                        device tree (port/osfmk-wasm/wasm_dt.c) becomes
  *                        IOPlatformDevice nubs, /cpus included. Matched on
- *                        the root's "compatible" = "xnu-wasm" through
+ *                        the root's "compatible" (AppleVirtualPlatformARM,
+ *                        port/include/xnu_wasm_profile.h) through
  *                        gIOKernelConfigTables (iokit/KernelConfigTables.cpp).
+ *                        IODTPlatformExpert's names come from the device
+ *                        tree: hw.target = compatible[0], hw.product/model =
+ *                        "model".
  *   XNUWasmInterrupts    the interrupt controller behind XNU's
  *                        PassthruInterruptController (the CPU's IRQ line):
  *                        host devices raise interrupts here.
@@ -181,8 +185,6 @@ class XNUWasmPlatform : public IODTPlatformExpert
 public:
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
 	IOService *createNub(IORegistryEntry *from) APPLE_KEXT_OVERRIDE;
-	bool getMachineName(char *name, int maxLength) APPLE_KEXT_OVERRIDE;
-	bool getModelName(char *name, int maxLength) APPLE_KEXT_OVERRIDE;
 	int haltRestart(unsigned int type) APPLE_KEXT_OVERRIDE;
 	/* the real-time clock: the host's time of day */
 	void getUTCTimeOfDay(clock_sec_t *secs, clock_nsec_t *nsecs) APPLE_KEXT_OVERRIDE;
@@ -303,20 +305,6 @@ XNUWasmPlatform::createNub(IORegistryEntry *from)
 		OSSafeReleaseNULL(ctrls);
 	}
 	return nub;
-}
-
-bool
-XNUWasmPlatform::getMachineName(char *name, int maxLength)
-{
-	strlcpy(name, "xnu-wasm", maxLength);
-	return true;
-}
-
-bool
-XNUWasmPlatform::getModelName(char *name, int maxLength)
-{
-	strlcpy(name, "xnu-wasm", maxLength);
-	return true;
 }
 
 __attribute__((import_module("xnu_host"), import_name("utc_ns")))

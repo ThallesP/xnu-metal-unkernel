@@ -20,6 +20,12 @@ while (my $l = <$s>) {
 }
 print "F S $name\t$val\n" if defined $name;
 close $s;
+# masked OIDs (CTLFLAG_MASKED: not in sysctl -a) that identify the machine
+for my $n (qw(hw.model hw.product hw.target hw.machine kern.hv_support kern.osproductversion kern.osversion)) {
+	my $v = `sysctl -n $n 2>/dev/null`;
+	chomp $v;
+	print "F S $n\t$v\n" if $? == 0;
+}
 open(my $r, '-|', 'ioreg -l -w0 2>/dev/null') or die "ioreg: $!";
 my (%count, %seen, @stack, $cls);
 while (my $l = <$r>) {

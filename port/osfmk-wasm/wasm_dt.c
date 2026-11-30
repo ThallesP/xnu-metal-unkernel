@@ -8,6 +8,7 @@
  * value padded to 4 bytes), then its children.
  */
 #include <kern/debug.h>
+#include "../include/xnu_wasm_profile.h"   /* the machine identity */
 #include <pexpert/device_tree.h>
 #include <string.h>
 
@@ -155,15 +156,21 @@ void *
 xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint64_t rd_size,
     uint32_t *len_out)
 {
-	static const char compatible[] = "xnu-wasm\0wasm64";
+	static const char compatible[] = XNU_WASM_COMPATIBLE;   /* sizeof: the last NUL included */
 
 	dt_len = 0;
 	dt_depth = 0;
 
 	dt_begin("device-tree");
 	dt_prop("compatible", compatible, sizeof(compatible));
-	dt_str("model", "xnu-wasm");
-	dt_str("target-type", "wasm");
+	dt_str("model", XNU_WASM_MODEL);
+	dt_str("target-type", XNU_WASM_TARGET_TYPE);
+	dt_str("manufacturer", XNU_WASM_MANUFACTURER);
+	{
+		/* IOPlatformSerialNumber: a 32-byte NUL-padded string, as iBoot gives it */
+		char serial[32] = XNU_WASM_SERIAL;
+		dt_prop("serial-number", serial, sizeof(serial));
+	}
 	dt_u32("#address-cells", 2);
 	dt_u32("#size-cells", 2);
 
@@ -173,18 +180,30 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 	dt_u32("debug-enabled", 1);
 	dt_str("firmware-version", "xnu-wasm");
 	dt_str("system-firmware-version", "xnu-wasm");
+	/*
+	 * The boot volume group (kern.bootuuid, kern.apfsprebootuuid,
+	 * kern.bootobjectspath; IOKitBSDInit.cpp reads these): the profile's
+	 * synthetic UUID; there is no APFS Preboot volume behind it.
+	 */
+	dt_str("boot-uuid", XNU_WASM_BOOT_UUID);
+	dt_str("apfs-preboot-uuid", XNU_WASM_BOOT_UUID);
+	dt_str("associated-volume-group", XNU_WASM_BOOT_UUID);
+	dt_str("boot-objects-path", "/" XNU_WASM_BOOT_UUID "/boot/" XNU_WASM_BOOT_MANIFEST_HASH);
+	/* kern_mib.c's device-tree sysctls */
+	dt_u32("ephemeral-storage", XNU_WASM_EPHEMERAL);
+	dt_u32("use-recovery-securityd", 0);
 	/* the platform UUID (IOPlatformExpertDevice::generatePlatformUUID hashes
 	 * these two): without it the IOPlatformUUID resource is never published
 	 * and gethostuuid(2) with no timeout waits forever (configd did) */
-	dt_u64("unique-chip-id", 0x7861776d2d756e78ULL);
-	dt_u32("chip-id", 0x8103);
+	dt_u64("unique-chip-id", XNU_WASM_ECID);
+	dt_u32("chip-id", XNU_WASM_CHIP_ID);
 	/*
 	 * Boot security facts libimage4 (kmutil, softwareupdate, installers)
 	 * reads from here: a hash method it knows, else it panics ("non-sensical
 	 * crypto hash method"). Values describe a development, non-secure boot.
 	 */
 	dt_str("crypto-hash-method", "sha2-384");
-	dt_u32("board-id", 0);
+	dt_u32("board-id", XNU_WASM_BOARD_ID);
 	dt_u32("security-domain", 0);
 	dt_u32("certificate-production-status", 0);
 	dt_u32("effective-production-status-ap", 0);
@@ -235,11 +254,16 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 
 	/* the product description System Information / MobileGestalt read; libimage4 needs the node */
 	dt_begin("product");
-	dt_str("product-name", "xnu-wasm");
-	dt_str("product-description", "macOS in WebAssembly (xnu-wasm)");
-	dt_str("product-soc-name", "WebAssembly");
-	dt_str("unique-model", "wasm");
-	dt_str("compatible-device-fallback", "wasm");
+	dt_str("product-name", XNU_WASM_PRODUCT_NAME);
+	dt_str("product-description", XNU_WASM_PRODUCT_NAME);
+	dt_str("product-soc-name", "Apple Virtual Machine");
+	dt_str("unique-model", XNU_WASM_MODEL);
+	dt_str("compatible-device-fallback", XNU_WASM_MODEL);
+	dt_end();
+
+	/* IODTGetDefault() reads /defaults: kern.hv_vmm_present (hvg_sysctl.c) */
+	dt_begin("defaults");
+	dt_u32("vmm-present", XNU_WASM_VMM_PRESENT);
 	dt_end();
 
 	/* NVRAM variables (IODTNVRAM publishes /options); none persist yet */

@@ -21,7 +21,9 @@ for d in dirs:
     for f in os.listdir(d):
         if not f.endswith('.o'):
             continue
-        if '__port__' in f or f.startswith(('kext__', 'pthread__')) or f.endswith('__version.c.o'):  # our machine layer; kexts built in (HFS); newvers' version.c
+        if f.endswith('__src__version.c.o'):
+            continue   # newvers' version.c: port/bsd-wasm/wasm_version.c has the machine profile's
+        if '__port__' in f or f.startswith(('kext__', 'pthread__')):  # our machine layer; kexts built in (HFS)
             pass
         elif '____' in f:  # generated source: comp:/abs/path
             # the port's object dir holds only what boot-iter.sh asked for (e.g.
