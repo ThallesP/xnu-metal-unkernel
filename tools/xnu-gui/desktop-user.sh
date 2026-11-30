@@ -79,6 +79,20 @@ plutil -create xml1 "$MNT/Users/$NAME/Library/Preferences/com.apple.SetupAssista
 for k in DidSeeCloudSetup DidSeeSiriSetup DidSeePrivacy DidSeeTouchIDSetup DidSeeScreenTime DidSeeAppearanceSetup DidSeeAccessibility DidSeeActivationLock DidSeeTermsOfAddress DidSeeApplePaySetup; do
 	plutil -replace "$k" -bool true "$MNT/Users/$NAME/Library/Preferences/com.apple.SetupAssistant.plist"
 done
+# ...nor after an "upgrade": the versions it was last run for (loginwindow opens it, and waits, in every session
+# otherwise: out1, 2026-11-30), and the managed preferences an administrator skips the panes with
+SV="$MNT/System/Library/CoreServices/SystemVersion.plist"
+VER=$(plutil -extract ProductVersion raw "$SV"); BUILD=$(plutil -extract ProductBuildVersion raw "$SV")
+SA="$MNT/Users/$NAME/Library/Preferences/com.apple.SetupAssistant.plist"
+for k in Cloud Diagnostics Intelligence Siri Sync AgeRangeSelection NewFeatures StorageServices; do plutil -replace "LastSeen${k}ProductVersion" -string "$VER" "$SA"; done
+for k in LastSeenBuddyBuildVersion LastPreLoginTasksPerformedBuild PreviousBuildVersion InitialSetupBuildVersion; do plutil -replace "$k" -string "$BUILD" "$SA"; done
+for k in LastPreLoginTasksPerformedVersion PreviousSystemVersion InitialSetupProductVersion LastLaunchedMiniBuddyForStorageServicesVersion; do plutil -replace "$k" -string "$VER" "$SA"; done
+plutil -replace MiniBuddyShouldLaunchToResumeSetup -bool false "$SA"
+plutil -replace SkipFirstLoginOptimization -bool true "$SA"
+mkdir -p "$MNT/Library/Managed Preferences"
+f="$MNT/Library/Managed Preferences/com.apple.SetupAssistant.managed.plist"
+plutil -create xml1 "$f"
+for k in SkipCloudSetup SkipSiriSetup SkipPrivacySetup SkipiCloudStorageSetup SkipTrueTone SkipAppearance SkipTouchIDSetup SkipScreenTime SkipAccessibility SkipUnlockWithWatch; do plutil -replace "$k" -bool true "$f"; done
 # a VM's desktop has no idle lock: a boot's input is the host's, and a screen
 # saver or lock after 20 minutes hides what the guest does (out1, 2026-11-30:
 # desktop at 12:11:10, black with the input menu and clock at 12:11:36). Forced
