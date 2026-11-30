@@ -44,10 +44,21 @@ for ci, comp in enumerate(COMPS):
         for li, l in enumerate(open(p)):
             if l.strip():
                 rank.setdefault(l.split()[0].lstrip('./').replace('/', '__') + '.o', (ci, li))
+# Object names of generated and port sources hold the source's absolute path:
+# sort without the checkout's (and work directory's) part, so that the link
+# order, and with it the module's bytes, is the same wherever the repo is.
+ROOT_ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PREFIXES = [((os.environ.get('W') or ROOT_ + '/work').rstrip('/').replace('/', '__') + '__', '__work__'),
+            (ROOT_.replace('/', '__') + '__', '__')]
+def neutral(name):
+    for p, n in PREFIXES:
+        if p in name:
+            return name.replace(p, n, 1)
+    return name
 def order(name):
     if 'wasm_lastctor' in name:
         return (3, 0, 0)   # last static constructor (port/osfmk-wasm/wasm_lastctor.c)
     if name in rank:
         return (0,) + rank[name]
     return (1, len(COMPS), 0) if '__port__' not in name and not name.startswith(('kext__', 'pthread__')) else (1, 0, 0)
-print('\n'.join(keep[f] for f in sorted(keep, key=lambda f: (order(f), f))))
+print('\n'.join(keep[f] for f in sorted(keep, key=lambda f: (order(f), neutral(f)))))

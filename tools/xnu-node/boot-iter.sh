@@ -22,7 +22,7 @@ python3 "$ROOT/tools/xnu-node/prune_objs.py" "$OUT/port.txt" "$OUT/port/obj"
 t0=$(date +%s); python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs "$(getconf _NPROCESSORS_ONLN)" --incremental --only-wasm --obj --extra-flags="-O1 -DMOCKFS=1 ${XNU_EXTRA_CFLAGS:-}" "$OUT/port" $(cat "$OUT/port.txt") | tail -1
 # port/raw: no XNU headers (the sysreg/WFE hooks the XNU objects call)
 for f in "$ROOT"/port/raw/*.c; do
-  "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc -c "$f" \
+  "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc $(python3 "$ROOT/tools/prefix_map.py") -c "$f" \
     -o "$OUT/port/obj/raw__port__$(basename "$f").o"
 done
 python3 - "$OUT/port/results.json" <<'EOF'

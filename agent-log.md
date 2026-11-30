@@ -1552,3 +1552,36 @@ CGEventPost) or hand-made IOHIDSystem. Commits 4586825, fd48391, af426fd.
   source paths; needs -ffile-prefix-map). XNU_SITE_ALLOW_PATHS=1 is for local tests only.
 - The page: choosing a file only selects it; Boot starts it (tests/browser/ui.spec.mjs). #file stays the test hook.
 - Not done: a deploy, wrangler, the Pages Function in Cloudflare's own runtime, Firefox/WebKit on these changes.
+
+## Kernel fork: no build-machine paths in kernel builds; corrections (2026-11-29, ~21:00-21:30)
+- Built kernels held the home path 247 times, all from __FILE__ (236 work/xnu, 11 work/hfs; kwemu none).
+  tools/prefix_map.py gives -ffile-prefix-map flags (xnu/, xnugen/, hfs/, libpthread/, libdispatch/,
+  IOHIDFamily/, hidgen/, kwemu/, the repo's own files as port/..., tools/...; $HOME -> build/ as the net) to
+  every compile route: tri3.py (tree, port and kext objects), boot-iter.sh's port/raw, stub_link.sh's stubs.
+- Measured on a full private build (979 tree + 287 port files, 121.6 base 54a579a, work/bi-prefix/A):
+  tools/check_build_paths.py finds 0 hits in xnu.wasm, xnu-noasync.wasm, kwemu.wasm, kwemu64.wasm (home,
+  account and host names, any case); the assert names are now 236 xnu/... and 11 hfs/...; kern.version has no
+  build user; custom sections are name, producers ("Homebrew clang 18.1.8") and target_features. Of 2475
+  objects one had hits, newvers' version.c, which is not linked; xnu-triage-all.sh no longer compiles it.
+- A flag change now rebuilds: tri3.py --incremental keeps a hash of each object's command (OBJ.cmd) and an
+  object without a matching one is stale (checked on build A: same flags 978/979 tree and 287/287 port up to
+  date, one -D more: 0 and 0). boot-iter.sh uses that for the port objects only: each build directory
+  recompiles all of them once. The tree objects (work/triage) are taken as they are: until
+  scripts/xnu-triage-all.sh (or tri3.py --incremental over objsrc.txt) runs again, kernels keep leaking.
+- select_objs.py sorts generated and port objects without the checkout's path (same order as before here).
+- Not measured yet (builds and boots on hold): a second build from another directory compared with A,
+  single-user shell-basics, tests/guests, the JIT's modules, the 32-bit kernel (lower32.sh).
+Corrections to my earlier entries, after rereading the logs:
+- "wasm_cs_signed=1 no longer corrupts launchd (19-min run)" is not supported. That run's log covers 9
+  minutes (18:32:58-18:42:10), the last launchd line is at 18:35:29, and it then sat in the overcommit
+  livelock: 2.5 minutes of activity without the trap.
+- The launchd fix was not isolated. My runs without it varied only the EL0 timebase and the sysregs (none
+  without the swap directory or with CS_SIGNED), and the first run with it also had the deferred-reclaim change
+  (0039) in the tree. What was isolated is the single-user case: dyld's dynamic config page lost after
+  memprobe 1000 before the change, not after.
+- "memprobe 1100 MiB three times" was two runs (three verification passes), with at most 19 MiB of swap
+  seen in use; that run's final curl line has no result. The memory-pressure case has never swapped (0
+  swapouts), and 65 -> 21 s was one run each under different machine load.
+- "A pool past 4 GiB of KVA panics" is one boot with a 2 GiB pool; that 4 GiB is the reason is a guess. That
+  swapped-out segments count against the pool is from reading the code.
+- VirtualMac2,1's target type, board and chip ids and product name are from memory, not from a guest.

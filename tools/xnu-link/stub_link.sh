@@ -17,7 +17,7 @@ zig wasm-ld -mwasm64 --no-entry --export-all --no-gc-sections --allow-undefined 
 python3 "$HERE/wasm_imports.py" "$OUT/undef.wasm" --json "$OUT/imports.json" > /dev/null
 # 2. stubs
 python3 "$HERE/gen_stubs.py" "$OUT/imports.json" "$OUT/undefined.txt" "$OUT/stubs.c" "$HERE/../../port/stub-defaults.txt"
-${XNU_CC:-zig clang} -c --target=wasm64-unknown-unknown -O1 -w -o "$OUT/stubs.o" "$OUT/stubs.c"   # same LLVM as the objects (table32 vs table64)
+${XNU_CC:-zig clang} -c --target=wasm64-unknown-unknown -O1 -w $(python3 "$HERE/../prefix_map.py") -o "$OUT/stubs.o" "$OUT/stubs.c"   # same LLVM as the objects (table32 vs table64)
 # 3. the complete module. --global-base: data starts at VM_MIN_KERNEL_ADDRESS
 # (0x4000; page 0 is the NULL page); wasm-ld's default 1024 put ~15 KiB of
 # strings below it, and copyout() of them panicked ("kaddr not in kernel":

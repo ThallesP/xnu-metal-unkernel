@@ -32,7 +32,7 @@ for p in sorted(glob.glob(os.path.join(gen, 'mig', 'src', '**', '*.c'), recursiv
     print('osfmk:' + p)
 for n in ('init_sysent.c', 'syscalls.c', 'audit_kevents.c', 'systrace_args.c'):
     print('bsd:' + os.path.join(gen, 'src', 'bsd', n))
-print('libkern:' + os.path.join(gen, 'src', 'version.c'))
+# not newvers' src/version.c (build user, host and path): port/bsd-wasm/wasm_version.c is linked instead
 print('bsd:' + os.path.join(gen, 'src', 'ioconf.c'))
 for p in sorted(glob.glob(os.path.join(dvm, 'k27/iig/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/DriverKit/*.iig.cpp'))):
     print('iokit:' + p)

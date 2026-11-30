@@ -13,13 +13,16 @@ Usage: tri3.py [--jobs N] [--only-wasm] [--extra-flags "..."] OUT file.c...
 Env: XNU_SRC, XNU_GEN (dir with options/ and mig/), XNU_COMPAT (header
 force-included on the wasm side, optional).
 """
-import argparse, json, os, re, subprocess, sys
+import argparse, hashlib, json, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import prefix_map
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--jobs', type=int, default=os.cpu_count())
 ap.add_argument('--only-wasm', action='store_true')
-ap.add_argument('--incremental', action='store_true', help='with --obj: skip files whose object is newer than all its inputs')
+ap.add_argument('--incremental', action='store_true', help='with --obj: skip files whose object is newer than all its inputs and was made by the same command')
 ap.add_argument('--obj', action='store_true', help='wasm side: emit an object (-c) instead of -fsyntax-only')
 ap.add_argument('--extra-flags', default='')
 ap.add_argument('--print-cmd', action='store_true', help='print each file\'s wasm64 command line and exit')
@@ -96,7 +99,7 @@ inc += sum((['-idirafter', d] for d in os.environ.get('XNU_EXTRA_INC', '').split
 # that is only written under KASAN; without it LLVM drops the stores)
 common = ['-ferror-limit=0', '-w', '-ffreestanding', '-nostdinc', '-std=gnu2x', '-fblocks', '-fno-builtin', '-fno-common',
           '-ftrivial-auto-var-init=zero', '-fmerge-all-constants',
-          '-include', 'meta_features.h'] + a.extra_flags.split()
+          '-include', 'meta_features.h'] + prefix_map.flags() + a.extra_flags.split()   # no build-machine paths in __FILE__
 T = {'arm64': ['--target=arm64-apple-macos14', '-march=armv8.5a'],
      'wasm64': ['--target=wasm64-unknown-unknown', '-D__arm64__=1', '-D__LP64__=1', '-D__AARCH64EL__=1', '-D__APPLE__=1',
                 '-D__MACH__=1', '-D__XNU_WASM__=1', '-mbulk-memory'] + (['-include', COMPAT] if COMPAT else [])}
@@ -178,10 +181,18 @@ def objpath(f):
     return os.path.join(OUT, 'obj', f.replace(':', '__').replace('/', '__') + '.o')
 
 
+def fingerprint(f):
+    return hashlib.sha256('\0'.join(cmd(f, 'wasm64')).encode()).hexdigest()
+
+
 def up_to_date(f):
-    """--incremental: the object is newer than the source and every header in its .d file."""
+    """--incremental: the object is newer than the source and every header in
+    its .d file, and its command line (flags, include path, compiler) is the
+    one it was made with (OBJ.cmd; an object without one is rebuilt)."""
     o = objpath(f)
     try:
+        if open(o + '.cmd').read() != fingerprint(f):
+            return False
         t = os.path.getmtime(o)
         deps = open(o + '.d').read().replace('\\\n', ' ').split(':', 1)[1].split()
         return all(os.path.getmtime(d) <= t for d in deps)
@@ -243,7 +254,11 @@ def both(f):
     ar = [] if a.only_wasm else errs(ensure(f))
     if os.environ.get('TRI_DEBUG') == 'cmd':
         print(json.dumps(cmd(f, 'wasm64')), file=sys.stderr)
+    if a.obj and os.path.exists(objpath(f) + '.cmd'):
+        os.remove(objpath(f) + '.cmd')
     wp = subprocess.run(cmd(f, 'wasm64'), capture_output=True, text=True)
+    if a.obj and wp.returncode == 0:
+        open(objpath(f) + '.cmd', 'w').write(fingerprint(f))
     if os.environ.get('TRI_DEBUG'):
         print(f, 'wasm rc', wp.returncode, wp.stderr[:600], file=sys.stderr)
     return f, ar, errs(wp), wp.returncode
