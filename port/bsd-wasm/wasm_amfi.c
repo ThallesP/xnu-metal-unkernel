@@ -322,8 +322,10 @@ static struct mac_policy_ops wasm_amfi_ops = {
 	.mpo_policy_syscall = wasm_amfi_syscall,
 	.mpo_priv_grant = wasm_priv_grant,
 	/*
-	 * (CS_SIGNED for every process once seemed to corrupt launchd's heap: that
-	 * was kernel-written pages not counted as modified, fixed in wasm_pmap.c.)
+	 * (CS_SIGNED for every process once seemed to corrupt launchd's heap; the
+	 * cause is not established. Four multi-user runs with and without it are in
+	 * agent-log.md, "Signing A/B": launchd lived in all four, at most 25 min,
+	 * on a kernel whose constants kwemu's stack could overwrite.)
 	 */
 	.mpo_vnode_check_signature = wasm_vnode_check_signature,
 };

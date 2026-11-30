@@ -1731,3 +1731,53 @@ Found by: snapshot of a booted kernel vs the module's data segment.
 - work/bi-hidfix (121.6, full build): rodata PASS; entitlements 0 of 254 different from
   this Mac (20 before); guests 5/5; shell-basics.
 Any earlier result of a kernel built before this ran with damaged constants; not shown that any one of them was caused by it.
+
+## Signing A/B: four multi-user boots, and what they can show (GUI fork, 2026-11-29 20:31-21:52)
+Setup: work/isa-base.img (macos-full-gpu.img + static trust cache + /System/Volumes/VM,
+owners fixed and read back: hfs-rootown.mjs --from 501:20), a fresh clone per run,
+interleaved wasm_cs_signed = -1 (on), 0 (off), -1, 0; 2 GiB; lavapipe path; kernel
+built 18:50 (12377.1.9 base, no HID, no machine profile), host files at 9d37d12.
+**The kernel is damaged:** kwemu_layout.py reports kwemu's stack 0..0x40000, over the kernel's
+rodata, so every result below is about that kernel only. The host is newer than the
+kernel (it has HID's host side), the same in both arms.
+
+| run | cs | ended by | loginwindow | WindowServer | SecurityAgent | opendirectoryd | last frame |
+|---|---|---|---|---|---|---|---|
+| 1 | on  | script end, 1241 s | yes | runs 2, exit 0, up | at the last check | 3 crashes | black |
+| 2 | off | timeout, 1500 s    | yes | 2 aborts "Metal failed to build render pipeline" | not seen | 0 | 1 frame |
+| 3 | on  | script end, 1145 s | yes | runs 2, exit 0, up | yes, 10.0 s CPU | 1 crash | Apple logo + progress bar |
+| 4 | off | script end, 928 s  | yes | runs 2, exit 0, up | yes, 11.5 s CPU | 0 | black + arrow cursor |
+(launchd never died in any run. "runs 2, exit 0": WindowServer's first instance exits with 0
+and is relaunched in three of four runs, both arms; why is not known.)
+
+Can show:
+- loginwindow ran in all four, both arms. Its absence in boots g2-g5 is therefore
+  not caused by the trust cache or by its absence. Which of the uncontrolled factors
+  (image reused across kills, host plist edits left owned by 501:20, OS_ACTIVITY_DT_MODE)
+  did it is not isolated: the boots that lost loginwindow also lost launchd's log.
+- The "Metal failed to build render pipeline" abort happened with signing off, so
+  signing does not cause it. Once in four runs; no plugin error precedes it. The 18:51
+  WSSystemCanCompositeWithMetal abort is another failure, seen once, unexplained.
+Cannot show:
+- Whether SecurityAgent's "Unapproved caller" dialog is gone. Only the last frame of a
+  run is kept (run.mjs XNU_FB overwrites); the dialog was not in the last frame of any
+  run that drew, in either arm, and SecurityAgent may not have drawn yet (run 1: 1.3 s CPU).
+  The dialog was seen once, on 2026-11-29 18:31 (status 0x1).
+- Whether signing affects login. A pattern worth a test, not a result: opendirectoryd
+  crashed in both signing-on runs (1, 3; signal 11 in os_unfair_lock_lock(NULL) at address
+  0, the symptom tools/guest/od-nullsafe-lock.c describes as following a SUCCESSFUL password
+  check; its callers inside PlistFile.bundle are unsymbolized here) and in neither off run
+  (2 has no live WindowServer; 4 does). Run 1 also had two opendirectoryd aborts at 20:33,
+  before the first frame, from `err`: not explained. If it holds on the fixed kernel, the
+  login got as far as a successful check; the interposer (in work/isa-login.img) then matters.
+- Stability of CS_SIGNED for every process: two runs of ~20 min. The "19 minutes" I cited
+  is retracted by its author, and 9d37d12 says launchd's earlier corruption "was" fixed in
+  wasm_pmap.c: not established (comment in wasm_amfi.c corrected).
+- Any effect of load: the runs had load averages of 116 down to 3.
+Sequence in runs 1, 3 and 4 (launchd's console log): loginwindow is spawned, creates domain
+loginwindow/PID, starts UserEventAgent-LoginWindow and imklaunchagent; authd is spawned
+(ipc) 25 s (run 4), 128 s (run 1) and 130 s (run 3) after loginwindow; then SecurityAgent
+is in ps. (The guest's console log has no Dock or Finder spawn and ps never lists them.)
+The last launchd console lines (20:37, 21:22, 21:43) are
+unrelated daemons: the console log stops, so what loginwindow waits for after SecurityAgent
+is not in these logs.
