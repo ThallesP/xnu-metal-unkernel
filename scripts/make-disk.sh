@@ -381,6 +381,65 @@ if [ "$PROFILE" = full ]; then
 fi
 # ---- end desktop user ----
 
+# ---- static trust cache (docs/code-signing.md): what Preboot holds on a Mac.
+# The cdhash of every code directory of every signed Mach-O and dyld shared
+# cache file on the disk, in Apple's trust cache format (version 2, sorted);
+# the kernel loads it at boot and treats that code as platform code
+# (CS_PLATFORM_BINARY), as AMFI does. Last, so it covers everything above.
+echo "make-disk: static trust cache"
+mkdir -p "$MNT/System/Library/xnu-wasm"
+perl -MDigest::SHA=sha1,sha256,sha384 -e '
+	use strict; my ($root, $out) = @ARGV; my %tc; my $files = 0;
+	my %H = (1 => \&sha1, 2 => \&sha256, 3 => \&sha256, 4 => \&sha384);
+	sub rd { my ($fh, $off, $len) = @_; my $b = ""; seek($fh, $off, 0) or return ""; read($fh, $b, $len); $b }
+	sub cds {   # (cdhash, hash type) of each code directory in the SuperBlob at $off
+		my ($fh, $off, $size) = @_; my $b = rd($fh, $off, $size); return () if length($b) < 12;
+		my ($m, undef, $n) = unpack("N3", $b); return () if $m != 0xfade0cc0; my @r;
+		for my $i (0 .. ($n > 64 ? 64 : $n) - 1) {
+			last if 20 + 8 * $i > length($b); my ($t, $o) = unpack("N2", substr($b, 12 + 8 * $i, 8));
+			next unless $t == 0 || ($t >= 0x1000 && $t < 0x1005); next if $o + 40 > length($b);
+			my ($cm, $cl) = unpack("N2", substr($b, $o, 8)); next if $cm != 0xfade0c02 || $o + $cl > length($b);
+			my $ht = ord(substr($b, $o + 37, 1)); next unless $H{$ht};
+			push @r, [substr($H{$ht}->(substr($b, $o, $cl)), 0, 20), $ht];
+		}
+		@r;
+	}
+	sub macho {
+		my ($fh, $base) = @_; my $h = rd($fh, $base, 32); return () if length($h) < 32 || unpack("V", $h) != 0xfeedfacf;
+		my ($ncmds, $sz) = unpack("V2", substr($h, 16, 8)); my $c = rd($fh, $base + 32, $sz > 1 << 20 ? 1 << 20 : $sz); my $p = 0;
+		for (1 .. $ncmds) {
+			last if $p + 8 > length($c); my ($cmd, $cs) = unpack("V2", substr($c, $p, 8));
+			return cds($fh, $base + unpack("V", substr($c, $p + 8, 4)), unpack("V", substr($c, $p + 12, 4))) if $cmd == 0x1d && $p + 16 <= length($c);
+			last if $cs < 8; $p += $cs;
+		}
+		();
+	}
+	sub entries {
+		my ($path) = @_; open(my $fh, "<:raw", $path) or return (); my $h = rd($fh, 0, 64); return () if length($h) < 8;
+		return macho($fh, 0) if unpack("V", $h) == 0xfeedfacf;
+		my $be = unpack("N", $h);
+		if ($be == 0xcafebabe || $be == 0xcafebabf) {   # fat
+			my $n = unpack("N", substr($h, 4, 4)); return () if $n > 32; my @r;   # (Java class files share the magic)
+			my $a = rd($fh, 8, $n * ($be == 0xcafebabe ? 20 : 32));
+			for my $i (0 .. $n - 1) {
+				my $off = $be == 0xcafebabe ? unpack("N", substr($a, 20 * $i + 8, 4)) : unpack("Q>", substr($a, 32 * $i + 8, 8));
+				push @r, macho($fh, $off);
+			}
+			return @r;
+		}
+		if (substr($h, 0, 7) eq "dyld_v1") { my ($o, $s) = unpack("Q<2", substr($h, 0x28, 16)); return $s ? cds($fh, $o, $s) : () }
+		();
+	}
+	use File::Find;
+	find({ no_chdir => 1, wanted => sub { return if -l $_ || !-f _; my @e = entries($_); $files++ if @e; $tc{$_->[0]} //= $_->[1] for @e } }, $root);
+	my @k = sort keys %tc;
+	open(my $o, ">:raw", $out) or die "$out: $!";
+	print $o pack("V a16 V", 2, join("", map { chr(int(rand(256))) } 1 .. 16), scalar @k);
+	print $o pack("a20 C4", $_, $tc{$_}, 0, 0, 0) for @k;
+	printf "make-disk: trust cache: %d cdhashes from %d signed files\n", scalar @k, $files;
+' "$MNT" "$MNT/System/Library/xnu-wasm/StaticTrustCache"
+# ---- end static trust cache ----
+
 sw_vers > "$MNT/.xnu-wasm-source"
 du -sh "$MNT" | sed 's/^/make-disk: contents /'
 [ -s "$WORK/copy-errors.txt" ] && echo "make-disk: $(wc -l < "$WORK/copy-errors.txt" | tr -d ' ') files not readable as you (skipped; see below)" && head -5 "$WORK/copy-errors.txt"

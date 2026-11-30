@@ -6,8 +6,8 @@
  * deny them all instead), except the ones that make the kernel treat a
  * process as something it is not (Arcade titles get killed without a
  * subscription check); string and object queries find nothing. Trust
- * caches: an empty runtime (every query finds nothing; the shared region
- * and exec still ask). CoreEntitlements stays unset.
+ * caches: the image's static trust cache (wasm_trustcache.c); code in it is
+ * platform code. CoreEntitlements stays unset.
  */
 #include <sys/param.h>
 #include <sys/proc.h>
@@ -18,6 +18,7 @@
 #include <kern/startup.h>
 #include <security/mac_policy.h>
 #include <sys/codesign.h>
+#include <sys/ubc_internal.h>   /* struct cs_blob */
 
 static int wasm_entitlements = 1;
 static int wasm_entitlements_trace;   /* boot-arg wasm_entitlements_trace=1: log every query */
@@ -89,22 +90,17 @@ wasm_adjust_without_monitor(void *os_entitlements __unused, struct cs_blob *blob
 	return KERN_SUCCESS;
 }
 
-/* libTrustCache over an empty runtime: nothing is in a trust cache */
-static TCReturn_t
-wasm_tc_query(const TrustCacheRuntime_t *rt __unused, TCQueryType_t type __unused,
-    const uint8_t cdhash[kTCEntryHashSize] __unused, TrustCacheQueryToken_t *token __unused)
-{
-	return (TCReturn_t){ .error = kTCReturnNotFound };
-}
-
-static TCReturn_t
-wasm_tc_check_uuid(const TrustCacheRuntime_t *rt __unused, const uint8_t uuid[kUUIDSize] __unused,
-    const TrustCache_t **tc __unused)
-{
-	return (TCReturn_t){ .error = kTCReturnNotFound };
-}
-
 static amfi_t wasm_amfi;
+
+/* wasm_trustcache.c */
+extern TCReturn_t xnu_wasm_tc_query(const TrustCacheRuntime_t *, TCQueryType_t, const uint8_t[kTCEntryHashSize], TrustCacheQueryToken_t *);
+extern TCReturn_t xnu_wasm_tc_check_uuid(const TrustCacheRuntime_t *, const uint8_t[kUUIDSize], const TrustCache_t **);
+extern TCReturn_t xnu_wasm_tc_query_get_type(const TrustCacheQueryToken_t *, TCType_t *);
+extern TCReturn_t xnu_wasm_tc_query_get_hash_type(const TrustCacheQueryToken_t *, uint8_t *);
+extern TCReturn_t xnu_wasm_tc_query_get_flags(const TrustCacheQueryToken_t *, uint64_t *);
+extern TCReturn_t xnu_wasm_tc_query_get_constraint_category(const TrustCacheQueryToken_t *, uint8_t *);
+extern bool xnu_wasm_trust_cache_loaded(void);
+extern const uint8_t *xnu_wasm_trust_cache_find(const uint8_t cdhash[kTCEntryHashSize]);
 
 void
 xnu_wasm_amfi_register(void)
@@ -119,8 +115,14 @@ xnu_wasm_amfi_register(void)
 	wasm_amfi.OSEntitlements.queryEntitlementStringWithProc = wasm_query_string_proc;
 	wasm_amfi.OSEntitlements.copyEntitlementAsOSObject = wasm_copy_object;
 	wasm_amfi.OSEntitlements.copyEntitlementAsOSObjectWithProc = wasm_copy_object_proc;
-	wasm_amfi.TrustCache.query = wasm_tc_query;
-	wasm_amfi.TrustCache.checkRuntimeForUUID = wasm_tc_check_uuid;
+	/* the static trust cache (wasm_trustcache.c, docs/code-signing.md) */
+	wasm_amfi.TrustCache.version = 3;
+	wasm_amfi.TrustCache.query = xnu_wasm_tc_query;
+	wasm_amfi.TrustCache.checkRuntimeForUUID = xnu_wasm_tc_check_uuid;
+	wasm_amfi.TrustCache.queryGetTCType = xnu_wasm_tc_query_get_type;
+	wasm_amfi.TrustCache.queryGetHashType = xnu_wasm_tc_query_get_hash_type;
+	wasm_amfi.TrustCache.queryGetFlags = xnu_wasm_tc_query_get_flags;
+	wasm_amfi.TrustCache.queryGetConstraintCategory = xnu_wasm_tc_query_get_constraint_category;
 	amfi_interface_register(&wasm_amfi);
 }
 
@@ -208,14 +210,31 @@ wasm_priv_grant(kauth_cred_t cred __unused, int priv)
  * client entitlements ... Code=85", then an uncaught CKException). The DER
  * entitlements csops returns are the binary's own, from its signature.
  */
-static int wasm_cs_signed;   /* boot-arg wasm_cs_signed=1: the hook below (off by default while the launchd regression is open) */
+/*
+ * AMFI's verdict on a code signature XNU has parsed and hash-checked (its
+ * code directory and page hashes are XNU's own business): accepted code is
+ * CS_SIGNED, and code whose cdhash is in the static trust cache is platform
+ * code (CS_PLATFORM_BINARY), as on a Mac (docs/code-signing.md). The rest of
+ * AMFI's policy flags (CS_HARD, CS_KILL, CS_RESTRICT, CS_REQUIRE_LV) stay
+ * off: no process is killed over a page or a library it loads.
+ * boot-arg wasm_cs_signed: -1 (default) on when the static trust cache is
+ * loaded; 1 always; 0 never (the kernel's status then says CS_VALID only).
+ */
+static int wasm_cs_signed = -1;
 static int
 wasm_vnode_check_signature(struct vnode *vp __unused, struct label *label __unused, cpu_type_t cpu_type __unused,
-    struct cs_blob *cs_blob __unused, unsigned int *cs_flags, unsigned int *signer_type __unused, int flags __unused,
+    struct cs_blob *cs_blob, unsigned int *cs_flags, unsigned int *signer_type __unused, int flags __unused,
     unsigned int platform __unused, char **fatal_failure_desc __unused, size_t *fatal_failure_desc_len __unused)
 {
-	if (wasm_cs_signed) {
-		*cs_flags |= CS_SIGNED;
+	if (wasm_cs_signed == 0 || (wasm_cs_signed < 0 && !xnu_wasm_trust_cache_loaded())) {
+		return 0;
+	}
+	*cs_flags |= CS_SIGNED;
+	if (cs_blob != NULL && xnu_wasm_trust_cache_find(csblob_get_cdhash(cs_blob)) != NULL) {
+		*cs_flags |= CS_PLATFORM_BINARY;
+	}
+	if (cs_blob != NULL && cs_blob->csb_entitlements_blob != NULL) {
+		*cs_flags |= CS_ENTITLEMENTS_VALIDATED;
 	}
 	return 0;
 }
@@ -224,12 +243,10 @@ static struct mac_policy_ops wasm_amfi_ops = {
 	.mpo_policy_syscall = wasm_amfi_syscall,
 	.mpo_priv_grant = wasm_priv_grant,
 	/*
-	 * Disabled: with every process CS_SIGNED, launchd's heap was corrupted
-	 * ~150-180 s into a multi-user boot (libmalloc free-list check, initproc
-	 * exit panic); bisected to this hook. Kept for the fix that brings back
-	 * csops entitlements without it.
+	 * (CS_SIGNED for every process once seemed to corrupt launchd's heap: that
+	 * was kernel-written pages not counted as modified, fixed in wasm_pmap.c.)
 	 */
-	.mpo_vnode_check_signature = wasm_vnode_check_signature,   /* a no-op unless wasm_cs_signed=1 */
+	.mpo_vnode_check_signature = wasm_vnode_check_signature,
 };
 static struct mac_policy_conf wasm_amfi_conf = {
 	.mpc_name = "AMFI",
