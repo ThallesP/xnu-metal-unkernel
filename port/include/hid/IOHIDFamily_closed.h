@@ -6,9 +6,10 @@
  *
  * Evidence for each value, in order of preference:
  *   [kc]    the string is in this Mac's arm64 kernelcache (IOHIDFamily's
- *           strings; extracted with tools/xnu-hid/kc-strings.sh)
- *   [known] public knowledge of Apple's vendor usage tables (Karabiner-Elements,
- *           hidutil documentation)
+ *           strings: IM4P payload, lzfse, strings; done by hand, name matches only,
+ *           not traced to the code that uses them)
+ *   [known] recalled from public sources (Karabiner-Elements' tables); not looked
+ *           up or checked against a binary when written
  *   [name]  derived from the identifier; not found in the binaries. These only
  *           feed paths for Apple hardware or features absent from this
  *           machine (time sync, fast path, TCC-gated devices, accessories).

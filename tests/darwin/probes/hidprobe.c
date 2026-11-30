@@ -12,6 +12,7 @@
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
+#include <mach/mach.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <dirent.h>
@@ -76,6 +77,10 @@ int main(int argc, char **argv)
 			char ucs[128] = "-";
 			if (uc && CFGetTypeID(uc) == CFStringGetTypeID()) CFStringGetCString(uc, ucs, sizeof ucs, kCFStringEncodingUTF8);
 			printf("hidprobe: kernel service %s HIDServiceSupport=%s IOUserClientClass=%s\n", cls, hs == kCFBooleanTrue ? "yes" : "no", ucs);
+			io_connect_t c = 0;
+			kern_return_t kr = IOServiceOpen(sv, mach_task_self(), 'esuc', &c);   /* kIOHIDEventServiceUserClientType, as the plug-in does */
+			printf("hidprobe: IOServiceOpen('esuc') = 0x%x, connect 0x%x\n", kr, c);
+			if (kr == KERN_SUCCESS) IOServiceClose(c);
 			if (hs) CFRelease(hs);
 			if (uc) CFRelease(uc);
 			IOObjectRelease(sv);
@@ -103,9 +108,16 @@ int main(int argc, char **argv)
 		printf("hidprobe: cannot open an event system\n");
 		return 1;
 	}
-	CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, false);
-	CFArrayRef services = IOHIDEventSystemCopyServices(sys, NULL);
-	CFIndex n = services ? CFArrayGetCount(services) : 0;
+	/* discovery runs on the event system's own queue and takes a while in the guest */
+	CFArrayRef services = NULL;
+	CFIndex n = 0;
+	for (int t = 0; t < 180; t++) {
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, false);
+		if (services) CFRelease(services);
+		services = IOHIDEventSystemCopyServices(sys, NULL);
+		n = services ? CFArrayGetCount(services) : 0;
+		if (n > 0) { printf("hidprobe: services after %d s\n", t + 1); break; }
+	}
 	printf("hidprobe: %ld services\n", (long)n);
 	for (CFIndex i = 0; i < n; i++) {
 		IOHIDServiceRef s = (IOHIDServiceRef)CFArrayGetValueAtIndex(services, i);

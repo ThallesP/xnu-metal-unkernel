@@ -1457,6 +1457,18 @@ CGEventPost) or hand-made IOHIDSystem. Commits 4586825, fd48391, af426fd.
   IOHIDEventDriver -> legacy keyboard nub -> the real IOHIDSystem -> console).
   Open: hidprobe's own IOHIDEventSystem (entitled like WindowServer; IOHIDEventServicePlugin loads) lists 0
   services, so nothing reaches user-space event clients yet.
+  Corrections and cause (~21:00): hidprobe's IOServiceOpen('esuc') on
+  IOHIDEventDriver = 0xe00002c2 (kIOReturnBadArgument): newUserClient's answer when
+  initWithTask refuses the task. IOHIDFamily asks copyClientEntitlement(), which
+  ends in wasm_amfi.c's wasm_copy_object_proc: always KERN_FAILURE (only boolean
+  queries are granted), so signing the probe could not help. The real
+  IOHIDSystem's IOHIDUserClient (WindowServer's IOServiceOpen type 0) has the same
+  gate (com.apple.hid.system.server-access), so WindowServer cannot open it.
+  4586825 removed the working IOHIDSystem stand-in with no multi-user boot
+  behind it. No log shows WindowServer up, or a frame, on a kernel with IOHIDFamily;
+  scratchpad/isa/ab1.log (first frame) ran the stand-in. Two
+  user-space MIG ids in this section's work were first computed wrong (the open is
+  2862 = 0xb2e). Fix not made here (wasm_amfi.c is the GUI lead's).
 
 ## Kernel fork: one machine profile, swap under overcommit (2026-11-29, ~19:15-20:15)
 - **Machine profile** (port/include/xnu_wasm_profile.h; owner: one macOS version, a fixed
