@@ -33,6 +33,7 @@ const MAGIC = 0x4757324d;
 
 // MTLPixelFormat -> GPUTextureFormat, bytes per texel
 const FORMATS = {
+  1: ['r8unorm', 1],   // A8Unorm: AirWgsl reads it as (0, 0, 0, r)
   10: ['r8unorm', 1], 13: ['r8uint', 1], 14: ['r8sint', 1], 25: ['r16float', 2], 23: ['r16uint', 2], 30: ['rg8unorm', 2],
   53: ['r32uint', 4], 54: ['r32sint', 4], 55: ['r32float', 4], 60: ['rg16uint', 4], 65: ['rg16float', 4],
   70: ['rgba8unorm', 4], 71: ['rgba8unorm-srgb', 4], 73: ['rgba8uint', 4], 80: ['bgra8unorm', 4], 81: ['bgra8unorm-srgb', 4],
@@ -51,8 +52,23 @@ const COMPARE = ['never', 'less', 'equal', 'less-equal', 'greater', 'not-equal',
 const CULL = ['none', 'front', 'back'];
 const align = (n, a) => Math.ceil(n / a) * a;
 
+// a 64-bit FNV-1a of bytes (two 32-bit lanes), hex: cache keys (sync, unlike crypto.subtle)
+export function hash64(u8) {
+  let a = 0x811c9dc5, b = 0xcbf29ce4;
+  for (let i = 0; i < u8.length; i++) {
+    a = Math.imul(a ^ u8[i], 0x01000193) >>> 0;
+    b = Math.imul(b ^ u8[i] ^ (a >>> 13), 0x01000193) >>> 0;
+  }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+}
+
+// the translation cache's key: the translator build, the request (JSON bytes) and the AIR modules it names
+export const translationKey = (awHash, reqBytes, blob) => `${awHash}-${hash64(reqBytes)}-${hash64(blob)}-${blob.length}`;
+
+// cache: { get(key) -> string | undefined (synchronous), set(key, string) } for shader translations, persistent
+// across runs (Node: a directory, nodeShaderCache; the page: IndexedDB loaded up front, web/worker.mjs)
 export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, env = {}, onFrame = null, canvas = null, onPresent = null,
-  onPixels = null, pixelsMs = 1000 }) {
+  onPixels = null, pixelsMs = 1000, cache = null }) {
   const adapter = await gpu.requestAdapter();
   if (!adapter) throw new Error('no WebGPU adapter');
   const want = ['shader-f16', 'float32-filterable', 'bgra8unorm-storage', 'depth32float-stencil8'];
@@ -61,6 +77,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const requiredLimits = {};
   for (const k in adapter.limits) if (typeof adapter.limits[k] === 'number') requiredLimits[k] = adapter.limits[k];
   const device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
+  const wgslFeatures = [...(gpu.wgslLanguageFeatures ?? [])].sort(), deviceLimits = requiredLimits;
   const queue = device.queue;
   const trace = !!env.XNU_GPU_TRACE;
   device.addEventListener?.('uncapturederror', (e) => log(`[gpu] WebGPU error: ${e.error?.message}`));
@@ -70,6 +87,8 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
 
   // AirWgsl (JSON C ABI): metallib function lists and pipeline compiles
   let aw = null;
+  const awHash = airwgsl && !(airwgsl instanceof WebAssembly.Module) ? hash64(airwgsl) : 'module';
+  const cacheGet = (k) => { try { const v = cache.get(k); return v ? JSON.parse(v) : null; } catch { return null; } };
   if (airwgsl) {
     const inst = await WebAssembly.instantiate(airwgsl instanceof WebAssembly.Module ? airwgsl : await WebAssembly.compile(airwgsl), {});
     aw = (inst.instance ?? inst).exports;
@@ -85,7 +104,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const arenas = new Map();   // arena haddr -> { objects }
   let cur = null;             // the batch being replayed: { useBuffer, written, destroyLater }
   let chain = Promise.resolve();
-  const stats = { batches: 0, readbackBatches: 0, commands: 0, draws: 0, dispatches: 0, compiles: 0, ms: 0, upBytes: 0, downBytes: 0, waitMs: 0 };
+  const stats = { refusals: 0, memoHits: 0, cacheHits: 0, cacheMisses: 0, translateMs: 0, pipelineMs: 0, batches: 0, readbackBatches: 0, commands: 0, draws: 0, dispatches: 0, compiles: 0, ms: 0, upBytes: 0, downBytes: 0, waitMs: 0 };
   let inflight = 0;   // batches queued or waiting on a readback
   const keepScanout = !!env.XNU_GPU_SCANOUT_READBACK;
   stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0;
@@ -567,9 +586,37 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   }
   function compile(req, blob) {
     stats.compiles++;
-    req.features = [...device.features];
-    const r = awCall('m2w_compile', new TextEncoder().encode(JSON.stringify(req)), blob);
-    if (!r.ok) throw new Error(`shader: ${r.refusal ?? r.error}`);
+    req.features = [...device.features].sort();
+    req.wgsl_language_features = wgslFeatures; req.limits = deviceLimits;
+    const reqBytes = new TextEncoder().encode(JSON.stringify(req));
+    // the translation cache: AirWgsl's answer by (translator build, request incl. constants and bindings, AIR bytes)
+    const key = translationKey(awHash, reqBytes, blob);
+    // in this process: the WebGPU objects of a translation already made (frameworks create equal pipelines again)
+    const done = compiled.get(key);
+    if (done) { stats.memoHits++; if (done.refused) throw new Error(done.refused); return done; }
+    const t0 = performance.now();
+    let r = cache ? cacheGet(key) : null;
+    if (r) stats.cacheHits++;
+    else {
+      r = awCall('m2w_compile', reqBytes, blob);
+      stats.translateMs += performance.now() - t0;
+      if (cache) {
+        stats.cacheMisses++; cache.set(key, JSON.stringify(r));
+        // the request as a template for pre-translation (gpu/metal2webgpu/scan/pretranslate.mjs): function names
+        // instead of AIR bytes, no device fields
+        const { features, limits, wgsl_language_features, ...rest } = req;
+        cache.record?.(JSON.stringify({ ...rest, modules: req.modules.map(({ off, len, ...m }) => m) }));
+      }
+    }
+    if (!r.ok) {
+      compiled.set(key, { refused: `shader: ${r.refusal ?? r.error}` });
+      // the first refusals with the constants they were translated with (function-constant gaps show there)
+      if (stats.refusals++ < 20) {
+        const cs = req.modules.map((m) => `${m.function}{${(m.constants ?? []).map((c) => `${c.name ?? c.index}:${c.data_type}=${c.value.join('.')}`).join(' ')}}`);
+        log(`[gpu] refused with constants ${cs.join(' ')}`);
+      }
+      throw new Error(`shader: ${r.refusal ?? r.error}`);
+    }
     if (r.passes.some((p) => p !== 'direct')) throw new Error(`pass plan ${r.passes} not supported yet`);
     if (trace) for (const s of r.wgsl) log(`[gpu] WGSL ${s.stage}:\n${s.source}`);
     const layouts = r.layout.map((g) => device.createBindGroupLayout({ entries: g.entries.map((e) => {
@@ -586,8 +633,11 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const bgls = [];
     for (let g = 0; g <= maxGroup; g++) bgls.push(groupIndex.has(g) ? layouts[groupIndex.get(g)] : device.createBindGroupLayout({ entries: [] }));
     const modules = Object.fromEntries(r.wgsl.map((s) => [s.stage, { module: device.createShaderModule({ code: s.source }), entryPoint: s.entry_point }]));
-    return { r, bgls, layout: device.createPipelineLayout({ bindGroupLayouts: bgls }), modules };
+    const out = { r, key, bgls, layout: device.createPipelineLayout({ bindGroupLayouts: bgls }), modules };
+    compiled.set(key, out);
+    return out;
   }
+  const compiled = new Map(), pipelines = new Map();   // translation key -> WebGPU modules/layouts; + state -> pipeline
   function computeVariant(cs, tpt, nonUniform) {
     const P = cs.pipeline;
     const binds = bindingsJson(cs.bind, [2]);
@@ -597,7 +647,11 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const { blob, mods } = moduleBlob([P.fn]);
     const c = compile({ kind: 'compute', threads_per_threadgroup: tpt, non_uniform_grid: nonUniform, modules: mods, bindings: binds,
       threadgroup_memory: cs.tgmem.map((x) => x ?? 0) }, blob);
-    v = { ...c, pipeline: device.createComputePipeline({ layout: c.layout, compute: c.modules.compute }) };
+    const tp = performance.now();
+    let pipe = pipelines.get(c.key);
+    if (!pipe) { pipe = device.createComputePipeline({ layout: c.layout, compute: c.modules.compute }); pipelines.set(c.key, pipe); }
+    v = { ...c, pipeline: pipe };
+    stats.pipelineMs += performance.now() - tp;
     P.variants.set(key, v);
     return v;
   }
@@ -627,7 +681,13 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     while (targets.length && targets[targets.length - 1] === null) targets.pop();
     if (c.modules.fragment) desc.fragment = { ...c.modules.fragment, targets };
     if (rs.depth) desc.depthStencil = { format: rs.depth.format, depthWriteEnabled: !!rs.ds?.write, depthCompare: rs.ds?.compare ?? 'always' };
-    v = { ...c, pipeline: device.createRenderPipeline(desc) };
+    const tp = performance.now();
+    // the fixed-function state beyond the shaders (targets, blending, depth, topology, cull)
+    const pkey = c.key + JSON.stringify([desc.primitive, desc.multisample, desc.depthStencil, desc.fragment?.targets]);
+    let pipe = pipelines.get(pkey);
+    if (!pipe) { pipe = device.createRenderPipeline(desc); pipelines.set(pkey, pipe); }
+    v = { ...c, pipeline: pipe };
+    stats.pipelineMs += performance.now() - tp;
     P.variants.set(key, v);
     return v;
   }
@@ -871,5 +931,15 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     // the WebGPU instance must outlive its devices (Dawn's Node binding: its event processing uses it; a collected
     // instance crashed the process in InstanceBase::ProcessEvents)
     instance: gpu,
+  };
+}
+
+// a shader-translation cache in a directory, for Node (fs: node:fs): one file per key
+export function nodeShaderCache(fs, dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  return {
+    get: (k) => { try { return fs.readFileSync(`${dir}/${k}.json`, 'utf8'); } catch { return undefined; } },
+    set: (k, v) => { try { fs.writeFileSync(`${dir}/${k}.json`, v); } catch {} },
+    record: (t) => { try { fs.appendFileSync(`${dir}/requests.jsonl`, t + '\n'); } catch {} },
   };
 }

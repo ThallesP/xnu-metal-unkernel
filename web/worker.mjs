@@ -120,6 +120,27 @@ function fileDisk(file, ro) {
   return dev;
 }
 
+// The host GPU's shader-translation cache in IndexedDB: read whole before the boot (host/gpu.mjs wants synchronous
+// lookups), written back as translations come.
+async function idbShaderCache() {
+  const db = await new Promise((res, rej) => {
+    const r = indexedDB.open('xnu-wasm-gpu', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('shaders');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  const map = new Map();
+  await new Promise((res, rej) => {
+    const r = db.transaction('shaders').objectStore('shaders').openCursor();
+    r.onsuccess = () => { const c = r.result; if (!c) return res(); map.set(c.key, c.value); c.continue(); };
+    r.onerror = () => rej(r.error);
+  });
+  post({ type: 'status', text: `shader cache: ${map.size} translations` });
+  return {
+    get: (k) => map.get(k),
+    set: (k, v) => { map.set(k, v); try { db.transaction('shaders', 'readwrite').objectStore('shaders').put(v, k); } catch {} },
+  };
+}
+
 // The display (XNUWasmDisplay.cpp's scanout, BGRA with stride): frames go to
 // the page as RGBA (transferred, not copied again), at most ~30 a second. A
 // frame that comes too soon is kept and sent with the next one or when the
@@ -210,8 +231,18 @@ self.onmessage = async ({ data: m }) => {
       const { createGpu } = await import('../host/gpu.mjs');
       const aw = await fetchBytes(m.gpu.airwgslUrl).catch(() => null);
       let shown = 0, shownAt = 0;
+      const cache = await idbShaderCache().catch(() => null);
+      // a pre-translated pack (gpu/metal2webgpu/scan/pretranslate.mjs PACK.json): merged into the cache once
+      if (cache && m.gpu.cacheUrl) {
+        try {
+          const pack = await (await fetch(m.gpu.cacheUrl)).json();
+          let added = 0;
+          for (const [k, v] of Object.entries(pack)) if (!cache.get(k)) { cache.set(k, v); added++; }
+          post({ type: 'status', text: `shader cache: ${added} pre-translated added` });
+        } catch (e) { print(`[gpu] shader pack ${m.gpu.cacheUrl}: ${e.message}\n`); }
+      }
       gpu = await createGpu({ gpu: navigator.gpu, memory: () => gpuMem.buffer, airwgsl: aw, log: (t) => print(t + '\n'), env: m.env,
-        canvas: m.gpu.canvas ?? null,
+        canvas: m.gpu.canvas ?? null, cache,
         // the page counts frames (a message at most every 100 ms: the canvas itself needs none)
         onPresent: (w, h) => { shown++; const t = performance.now(); if (shown === 1 || t - shownAt > 100) { shownAt = t; post({ type: 'gpuFrame', width: w, height: h, n: shown }); } } });
       gpuStats = gpu.stats;

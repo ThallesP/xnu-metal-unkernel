@@ -1,0 +1,219 @@
+functions: 24270, refused 14052, compiled 10216, naga-rejected 2
+
+GUI libraries:
+  CoreImage: 45/2218 compiled
+  QuartzCore: 156/180 compiled
+  SkyLight: 30/31 compiled
+  CoreDisplay: 3/4 compiled
+
+Refusals, by functions blocked in GUI libraries (all libraries):
+   1784 ( 8744)  family:visible-stitchable
+         e.g. CoreImage:_ci_to_rg16_as_bgra8: [family:visible-stitchable] lowered by package S3 (decision lowering), whose rules are not registered
+    300 (  303)  family:function-tables-dynamic
+         e.g. CoreImage:ci_ubershader_combine_422__7: [family:function-tables-dynamic] the A10X has no function pointers or function tables (D1: supportsFunctionPointers, supportsFunctionPointersFromRender and supp
+     75 (   81)  compiler:non-canonical-input
+         e.g. CoreImage:_Z4atanff: [compiler:non-canonical-input] a function that is not an entry point is linked into one
+     16 (  161)  family:imageblock-tile
+         e.g. Vista:vst::splat::gs_rasterizer::pointFragmentShader_ColorAndDepthBlockSimple: [family:imageblock-tile] output !200 {!"air.imageblock_data", !"air.imageblock_data_size", i32 16, !"air.struct_type_info", !199, !"air.arg_type_align_size", i3
+      7 (   91)  compiler:texture-above-family
+         e.g. ARKit:stencil_bilinear_resample: [compiler:texture-above-family] access::read_write textures: the A10X does not support it (WebMetal device profile, getters.readWriteTextureSupport = 0)
+      5 (  317)  compiler:texture-call-form
+         e.g. FRC:reshuffleAndAddFlow: [compiler:texture-call-form] a read with a read sampler of a depth, cube or array texture for its name
+      4 (   48)  compiler:unbounded-pointer-provenance
+         e.g. Metal:findBestTemporalSplitKernel32: [compiler:unbounded-pointer-provenance] a pointer without a known region
+      2 (   89)  compiler:host-limit
+         e.g. MetalPerformanceShaders:generateNodesInit: [compiler:host-limit] Kernel stage needs 11 storage buffers; the host's maxStorageBuffersPerShaderStage is 10
+      2 (   61)  compiler:texture-dynamic-offset
+         e.g. MetalPerformanceShaders:kUpsample_1_0_2_2_9_5_4_1_16_2_1_1_1_0_0_0: [compiler:texture-dynamic-offset] a texel offset computed at run time: WGSL offsets are constant expressions
+      2 (   12)  compiler:raster-order-group
+         e.g. CoreRE:fsBreakthroughSceneResolveSDFPassVertical: [compiler:raster-order-group] a color output in a raster order group: the A10X reports none, its driver's answer for such a function is its compiler back end's 
+      1 ( 1020)  family:simdgroup-attributes
+         e.g. GESS:gemv_bfloat16_bm8_bn1_sm1_sn32_tm4_tn4_nc1_axpby1: [family:simdgroup-attributes] decision open: no lowering is registered
+      1 (  260)  compiler:texture-fetch-filtering
+         e.g. SceneKit:downsample_2x_bloom_dof: [compiler:texture-fetch-filtering] a depth texture with the clampToZero address mode
+      0 (  593)  family:ray-tracing
+         e.g. GPUToolsReplay:asvAtomicMetalIntersector_IFB_instancing_maxLevels_worldSpaceData_primitiveMotion_instanceMotion_intersectionFunctionBuffer_userData: [family:ray-tracing] the target device does not support it
+      0 (  320)  family:builtins-above-family
+         e.g. Portrait:vfx_custom_shader_hearts_shader_66::vfx_fragment: [family:builtins-above-family] the target device does not support it
+      0 (  280)  compiler:binding-location
+         e.g. MetalPerformanceShaders:reduce_mean_row_quadshuffle_rgba: [compiler:binding-location] texture argument _src has location [0, 1), which overlaps _dest's
+      0 (  276)  compiler:pointer-aggregate
+         e.g. MetalPerformanceShaders:kUpsample_4_0_2_2_5_5_2_1_32_1_1_1_1_0_0_0: [compiler:pointer-aggregate] type a struct with a pointer member
+      0 (  244)  compiler:pointer-in-memory
+         e.g. MetalPerformanceShaders:image_rg_histogram_min_max_value_global_atomics: [compiler:pointer-in-memory] a pointer stored to memory
+      0 (  204)  compiler:sync-operand
+         e.g. MetalPerformanceShaders:MPSCNNNormalization_XFast_tex2darray_tex2darray_XYNorm3x0: [compiler:sync-operand] scope Some(4): the target's front end passes 1 for MSL 3.1 barriers
+      0 (  171)  family:metadata-types
+         e.g. ShaderGraph:ND_realitykit_geometry_modifier_bitangent_geometry: [family:metadata-types] type description !83 {!"air.struct_type", i32 0, i32 0, !82, !"realitykit::geometry_modifier::geometry_data_t", null}: operand 5 is null
+      0 (  151)  compiler:argument-buffer-buffer
+         e.g. Metal:refitInstanceLeafNodeUserIDKernel: [compiler:argument-buffer-buffer] a buffer member of an argument buffer: its handle word has no offset for the binding
+      0 (   87)  family:mesh-object
+         e.g. CoreRE:vsDebugMapped: [family:mesh-object] the target device does not support it
+      0 (   75)  family:bfloat
+         e.g. Morpheus:rope_bfloat16: [family:bfloat] the target device does not support it
+      0 (   68)  family:simd-quad-functions
+         e.g. MetalPerformanceShaders:f32f32f32MatrixMultiplyVega56_32x128x32TN: [family:simd-quad-functions] the target device does not support it
+      0 (   66)  compiler:texture-filter-mode
+         e.g. DeepVideoProcessingCore:upsampleRGBToRGB: [compiler:texture-filter-mode] filter codes min 2 mag 2 mip 0: a filter with no MTLSamplerDescriptor enumerator (MSL filter::bicubic writes code 2)
+      0 (   61)  family:texture-null
+         e.g. MetalPerformanceShaders:depthwiseConvGradData_k4x4_s2x2_cFirst: [family:texture-null] decision emulation: no lowering is registered
+      0 (   61)  compiler:barrier-uniformity
+         e.g. CoreComposite:CC_DownSampleTexture1: [compiler:barrier-uniformity] WGSL's uniformity analysis cannot prove workgroupBarrier to be in uniform control flow: it depends on the built-in local_invocatio
+      0 (   52)  compiler:argument-buffer-handle
+         e.g. CoreComposite:CC_BlurFastWorldDepthGaussR4: [compiler:argument-buffer-handle] a texture or sampler member of an argument buffer: the texture lowering binds handles of entry arguments only
+      0 (   35)  compiler:entry-metadata
+         e.g. ShaderGraph:lookup_tier1_textureSlot_texturecube_half_surface: [compiler:entry-metadata] type description !76 {!"air.texture_cube_type", i32 8, i32 8, null, !75, !"sample"}: operand 0 is !"air.texture_cube_type", where the 
+      0 (   18)  refusal:clip-distances
+         e.g. VectorKit:Flyover::flyoverPolar_vertex: [refusal:clip-distances] the host lacks the clip-distances feature
+      0 (   16)  compiler:icb-layout
+         e.g. MetalTools:ICB_Inherit_None_Vertex: [compiler:icb-layout] the wire schema does not define the memory layout of an indirect command buffer, which commands encoded from a shader are written in
+      0 (   12)  compiler:texture-dynamic-handle
+         e.g. SceneKit:standard_frag: [compiler:texture-dynamic-handle] the texture operand is not one texture argument (a select or phi of textures, an array element or a null texture handle)
+      0 (   11)  compiler:texture-unfilterable
+         e.g. TextureProcessorMetal.metallib:RenderToTextureFragment_depth: [compiler:texture-unfilterable] a linear-filtering sampler with the bound format of a depth texture argument, which the host cannot filter
+      0 (   11)  family:static-init
+         e.g. MetalPerformanceShaders:ndArrayConvolution2DGradientWithWeights_float8e4m3_float8e4m3: [family:static-init] the static initializer cannot be evaluated at compile time: undefined behavior: udiv by zero (_GLOBAL__sub_I_MPSNDArrayConvolutionA14.metal
+      0 (    7)  compiler:point-size
+         e.g. VFX:sprite_fragment: [compiler:point-size] [[point_coord]] needs the points drawn as quads (plan 5.7), which needs Metal's point coverage rule (limits.toml question 5.7-point-raster
+      0 (    6)  family:rasterization-rate
+         e.g. CoreRE:vrrUnwarpKernel: [family:rasterization-rate] the target device does not support it
+      0 (    5)  family:atomic-float
+         e.g. DeepVideoProcessingCore:updateOutputFloat: [family:atomic-float] the target device does not support it
+      0 (    4)  compiler:unregistered-lowering
+         e.g. Morpheus:input_coherent: [compiler:unregistered-lowering] an air function the target's tables do not name
+      0 (    4)  compiler:texture-depth-lod
+         e.g. VFX:quad_display_depth2D: [compiler:texture-depth-lod] a depth texture sampled or compared at a computed level: WGSL samples depth textures at integer levels and compares at level 0 only
+      0 (    4)  compiler:vector-shape
+         e.g. TextureProcessorMetal.metallib:MinMaxReduction_float1: [compiler:vector-shape] type <1 x ...>
+      0 (    3)  compiler:early-fragment-tests
+         e.g. RenderBox:mask_image_fragment: [compiler:early-fragment-tests] early fragment tests with a call of air.discard_fragment: the order of the tests decides the result
+      0 (    3)  refusal:address-modes-with-mips-or-anisotropy
+         e.g. VFX:fragment_skybox_texture3d: [refusal:address-modes-with-mips-or-anisotropy] the clampToZero address mode sampled with a mipmap filter or anisotropy
+      0 (    2)  family:texture-atomic
+         e.g. MetalFX:splatAppMotionVectors: [family:texture-atomic] the target device does not support it
+      0 (    2)  naga-rejected
+         e.g. PencilKit:sixChannelBlend_fragment: error: Entry point aw_main at Fragment is invalid |    ┌─ wgsl:14:1 |    │   | 14 │ ╭ struct aw_FOut { | 15 │ │     @location(0) o0: vec4<f32>, | 16 │ │     @lo
+      0 (    2)  compiler:stage-builtin
+         e.g. CorePhotogrammetry:mRVd8UzXZlKkHblV: [compiler:stage-builtin] no direct WGSL built-in
+      0 (    2)  family:atomic-fence
+         e.g. CorePhotogrammetry:fence_wait: [family:atomic-fence] the family has no exact WGSL lowering
+      0 (    2)  family:simdgroup-matrix
+         e.g. MetalPerformanceShaders:MatrixFullyConnected_FP16_G13P: [family:simdgroup-matrix] the target device does not support it
+      0 (    2)  family:function-constants
+         e.g. SceneKit:standard_post_tessellation_vert: [family:function-constants] lowered by package S3 (decision lowering), whose rules are not registered
+      0 (    1)  compiler:vertex-position
+         e.g. Metal:progressTrackVertex: [compiler:vertex-position] the vertex function has no position output
+      0 (    1)  compiler:texture-buffer
+         e.g. CoreRE3DGSFoundation:PrecomputeDistanceAndColor: [compiler:texture-buffer] texture buffers are read through the memory model over the bound buffer, which is not implemented
+      0 (    1)  compiler:texture-binding-conflict
+         e.g. CoreRE:generatePrefilteredSpecularMapFast: [compiler:texture-binding-conflict] a cube texture both sampled (a cube view) and read or written texel by texel (a 2D array view of its faces) in one function
+      0 (    1)  refusal:vertex-stage-writes
+         e.g. CoreComposite:CC_LogVertexFunction: [refusal:vertex-stage-writes] a vertex function writes a device buffer
+      0 (    1)  compiler:integer-width
+         e.g. Vista:vst::splat::volume_data_utilities::convertSplatsKernel_V1: [compiler:integer-width] a cast
+      0 (    1)  compiler:loop-without-exit
+         e.g. MetalPerformanceShaders:MIBox_Transpose: [compiler:loop-without-exit] the loop headed by block 26 has no exit
+      0 (    1)  family:texture-lod-query
+         e.g. GESS:OffScreenRendererFS_MIPLEVEL: [family:texture-lod-query] the target device does not support it
+
+Other libraries:
+  MetalPerformanceShaders: 2050/7823
+  ShaderGraph: 0/2040
+  Espresso: 1774/1988
+  AvatarKit: 1330/1510
+  VFX: 957/1170
+  CoreRE: 173/883
+  SceneKit: 598/678
+  GPUToolsReplay: 21/599
+  CorePhotogrammetry: 207/536
+  default.metallib: 441/527
+  Portrait: 300/402
+  VectorKit: 318/343
+  GESS: 66/311
+  Morpheus: 46/311
+  DeepVideoProcessingCore: 186/242
+  Metal: 145/233
+  HDRProcessing: 178/217
+  CoreComposite: 78/182
+  CMImaging: 83/148
+  portrait_filters.metallib: 0/135
+  FRC: 84/111
+  Vista: 23/98
+  TSReading: 92/92
+  MLCompute: 74/85
+  RenderBox: 49/82
+  MetalFX: 41/76
+  MXI: 48/66
+  CoreImageKernels.ci.metallib: 0/66
+  PencilKit: 57/60
+  AccelerateGPU: 48/52
+  TextureProcessorMetal.metallib: 37/45
+  CoreRE3DGSFoundation: 26/40
+  CoreOCModules: 32/40
+  SpriteKit: 32/38
+  VideoProcessing: 12/35
+  CoreImageKernels_only.ci.metallib: 0/35
+  SiriUICore: 32/32
+  WeatherUI: 29/31
+  ImageIO: 9/27
+  PassKitUIFoundation: 24/24
+  ARKit: 20/23
+  Leonardo: 18/22
+  MediaCoreUI: 19/21
+  MetalTools: 4/21
+  StickerKit: 4/20
+  VisionKitCore: 4/20
+  Vision: 17/18
+  ImmersiveMediaSupport: 14/18
+  AppleDepth: 16/17
+  SpatialConnect: 10/15
+  IconRendering: 0/14
+  CinematicFraming: 3/13
+  SiriUI: 11/11
+  CompositorServices: 3/11
+  Tungsten: 10/10
+  WeatherMaps: 9/10
+  ActivityRingsUI: 10/10
+  VideoToolbox: 3/10
+  SetupAssistantSupportUI: 5/9
+  H16ISPServices: 7/7
+  GPUToolsCapture: 5/7
+  CMPhoto: 7/7
+  MicroLocationDaemon: 6/7
+  VisionCore: 6/6
+  ContactsUI: 4/6
+  VisualGeneration: 3/6
+  Hydra: 5/5
+  ParavirtualizedGraphics: 5/5
+  _CompositorServices_SwiftUI: 0/5
+  ChatKit: 5/5
+  PhotosensitivityProcessing: 4/4
+  AltruisticBodyPoseKit: 4/4
+  SMCT: 3/4
+  MusicUI: 4/4
+  MagnifierSupport: 3/4
+  Charts: 0/3
+  Quagga: 3/3
+  SiriSharedUI: 2/3
+  PhotoImaging: 3/3
+  NeutrinoCore: 2/2
+  CoreMediaIO: 2/2
+  TouchController: 2/2
+  PhotosUICore: 2/2
+  AdaptiveMesh: 2/2
+  HomeAccessoryControlUI: 2/2
+  TextInputUI: 2/2
+  MediaAnalysis: 2/2
+  ImagePlaygroundInternal: 0/2
+  PhotosSpatialMediaCore: 0/2
+  AppleISPEmulator: 2/2
+  TextRecognition: 1/2
+  AppleGVAHEVCFrameStatistics.metallib: 1/1
+  CookingKit: 0/1
+  ImageHarmonizationKit: 1/1
+  TextAnimationSupport: 0/1
+  GameCenterUICore: 0/1
+  GameStoreKit: 0/1
+  Contacts: 1/1
+  PixelConverter.metallib: 1/1
+  RealityFoundation: 0/1

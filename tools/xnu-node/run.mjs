@@ -181,9 +181,12 @@ if (process.env.XNU_GPU) {
   const { create, globals } = createRequire(pkg.replace(/\/?$/, '/'))('webgpu');
   Object.assign(globalThis, globals);
   const awPath = process.env.XNU_AIRWGSL ?? new URL('../../work/m2w/target-js/wasm32-unknown-unknown/release/airwgsl_js.wasm', import.meta.url).pathname;
-  const { createGpu } = await import('../../host/gpu.mjs');
+  const { createGpu, nodeShaderCache } = await import('../../host/gpu.mjs');
+  // XNU_GPU_CACHE: the shader-translation cache directory (default work/gpu-cache; 0: none)
+  const cacheDir = process.env.XNU_GPU_CACHE ?? new URL('../../work/gpu-cache', import.meta.url).pathname;
   gpu = await createGpu({ gpu: create([]), memory: () => kMem.buffer, airwgsl: fs.existsSync(awPath) ? fs.readFileSync(awPath) : null,
-    log: (m) => print(m + '\n'), env: process.env, onPixels: fbGpuPixels, pixelsMs: Number(process.env.XNU_FB_MS ?? 1000) });
+    log: (m) => print(m + '\n'), env: process.env, onPixels: fbGpuPixels, pixelsMs: Number(process.env.XNU_FB_MS ?? 1000),
+    cache: cacheDir !== '0' ? nodeShaderCache(fs, cacheDir) : null });
   process.on('exit', () => process.stdout.write(`[run.mjs] gpu: ${JSON.stringify(gpu.stats)}\n`));
 }
 const k = await createKernel({

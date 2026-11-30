@@ -212,7 +212,7 @@ function boot(msg) {
     type: 'boot',
     kernelUrl: new URL(q.get('kernel') || 'build/xnu.wasm', location.href).href,
     kwemuUrl: new URL(q.get('kwemu') || 'build/kwemu.wasm', location.href).href,
-    env, mode, input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
+    env, mode, input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas, cacheUrl: q.get('gpucache') } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
   }, gpuCanvas ? [gpuCanvas] : []);
 }
 

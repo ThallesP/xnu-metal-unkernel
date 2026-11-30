@@ -309,6 +309,19 @@ pub unsafe extern "C" fn m2w_compile(jp: *const u8, jn: usize, bp: *const u8, bn
                 host.features.insert(s.to_string());
             }
         }
+        // the device's WGSL language features and limits (host/gpu.mjs), as the coverage scan uses them
+        for f in arr(&j, "wgsl_language_features") {
+            if let Some(s) = f.as_str() {
+                host.wgsl_language_features.insert(s.to_string());
+            }
+        }
+        if let Some(l) = j.get("limits").and_then(Value::as_object) {
+            for (k, v) in l {
+                if let Some(n) = v.as_u64() {
+                    host.limits.insert(k.clone(), n);
+                }
+            }
+        }
         match compile(&modules, &desc, &host) {
             Ok(c) => Ok(json!({
                 "ok": true,

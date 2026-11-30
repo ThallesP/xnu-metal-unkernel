@@ -1,0 +1,291 @@
+diff --git a/examples/wgsl_gate.rs b/examples/wgsl_gate.rs
+index 0f1bf9f..17b2645 100644
+--- a/examples/wgsl_gate.rs
++++ b/examples/wgsl_gate.rs
+@@ -187,8 +187,26 @@ fn lower(decoded: &Result<airwgsl::air::AirModule, airwgsl::Refusal>, function:
+         Ok(i) => i,
+         Err(r) => return refused(&r),
+     };
++    // (xnu-wasm) AW_FEATURES / AW_WGSL_FEATURES / AW_LIMITS (k=v): the host device's caps (gpu/metal2webgpu/scan)
+     let mut host = HostCaps::default();
+-    host.features.insert("shader-f16".into());
++    match std::env::var("AW_FEATURES") {
++        Ok(v) => host.features.extend(v.split(',').filter(|s| !s.is_empty()).map(String::from)),
++        Err(_) => {
++            host.features.insert("shader-f16".into());
++        }
++    }
++    if let Ok(v) = std::env::var("AW_WGSL_FEATURES") {
++        host.wgsl_language_features.extend(v.split(',').filter(|s| !s.is_empty()).map(String::from));
++    }
++    if let Ok(v) = std::env::var("AW_LIMITS") {
++        for kv in v.split(',') {
++            if let Some((k, n)) = kv.split_once('=') {
++                if let Ok(n) = n.parse() {
++                    host.limits.insert(k.to_string(), n);
++                }
++            }
++        }
++    }
+     match wgsl::compile_entry(&inp, &host, rules, [64, 1, 1], &[4096; 31]) {
+         Ok((src, _)) => match naga_check(&src) {
+             Ok(()) => Outcome {
+diff --git a/src/mem/mod.rs b/src/mem/mod.rs
+index 24bd6a1..c7cbd1a 100644
+--- a/src/mem/mod.rs
++++ b/src/mem/mod.rs
+@@ -332,6 +332,12 @@ impl Memory {
+                             }
+                         }
+                         Op::Freeze { value } => add(self.lookup(m, *value), self.is_unbounded(m, *value)),
++                        // (xnu-wasm) macOS 26's read sampler: a handle no memory access goes through
++                        Op::Call { callee: Value::Global(GlobalId::Function(c)), .. }
++                            if is_ptr && m.functions[*c as usize].common.name == "air.get_read_sampler" =>
++                        {
++                            add(Some(BTreeSet::from([NULL])), false)
++                        }
+                         _ if is_ptr => unbounded = true,
+                         _ => {}
+                     }
+diff --git a/src/stage/builtins.rs b/src/stage/builtins.rs
+index b737802..82c57c1 100644
+--- a/src/stage/builtins.rs
++++ b/src/stage/builtins.rs
+@@ -89,6 +89,23 @@ pub fn kernel_position(cx: &mut dyn StageCx, arg: u32, record: &Argument) -> R<S
+     Ok(format!("vec{}<u32>({})", n, lanes.join(", ")))
+ }
+ 
++/// `[[point_coord]]` in a pipeline variant that draws no points: Metal defines it only inside a point (MSL 5.2.3.4),
++/// so a fragment function shared by point and non-point draws (QuartzCore's) reads a value of no meaning there; it
++/// gets the point's centre, (0.5, 0.5). Variants that draw points still need the point expansion (refused).
++/// (xnu-wasm patch.)
++pub fn point_coord_value(cx: &mut dyn StageCx, arg: u32) -> R<String> {
++    if draws_points(cx) {
++        return Err(point_coord(cx));
++    }
++    let m = cx.module();
++    let t = m.functions[cx.function()].args[arg as usize].ty;
++    let carrier = crate::wgsl::types::Types::new().carrier(&m.types, t)?;
++    if carrier.starts_with("vec2<f32>") || carrier.starts_with("vec2<f16>") {
++        return Ok(format!("{}(0.5)", carrier));
++    }
++    Err(point_coord(cx))
++}
++
+ /// The refusal for `[[point_coord]]`: the position inside a point needs the point expansion.
+ pub fn point_coord(cx: &mut dyn StageCx) -> Refusal {
+     tracked::refuse(
+diff --git a/src/stage/mod.rs b/src/stage/mod.rs
+index 5b57874..a12c913 100644
+--- a/src/stage/mod.rs
++++ b/src/stage/mod.rs
+@@ -121,7 +121,7 @@ impl StageRule for Stage {
+                 builtins::kernel_position(cx, arg, record)
+             }
+             "air.sample_mask_in" => fragment::sample_mask_in(cx, arg),
+-            "air.point_coord" => Err(builtins::point_coord(cx)),
++            "air.point_coord" => builtins::point_coord_value(cx, arg),
+             other => unreachable!("{} is not claimed", other),
+         }
+     }
+diff --git a/src/tex/lower.rs b/src/tex/lower.rs
+index 00176e3..2224fb4 100644
+--- a/src/tex/lower.rs
++++ b/src/tex/lower.rs
+@@ -433,10 +433,22 @@ fn result(cx: &mut dyn RuleCx, call: &CallSite<'_>, value: String) -> R<String>
+ fn read(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<String> {
+     let c = call.name;
+     let mut o = Operands { args: call.args, k: 1, construct: c };
++    // (xnu-wasm) macOS 26's form (texture, read sampler, coordinates, offset, level, access): two more operands than
++    // the older (texture, [depth flag,] coordinates, [face,] [slice,] level, access); the read sampler
++    // (air.get_read_sampler) carries no state and the offset is added to the coordinates
++    let older = 1 + n.depth as usize + 1 + (n.dim == Dim::Cube) as usize + n.dim.arrayed() as usize + 2;
++    let sampler_form = call.args.len() == older + 2;
++    if sampler_form {
++        if n.depth || n.dim == Dim::Cube || n.dim.arrayed() {
++            return Err(call_form(c, "a read with a read sampler of a depth, cube or array texture"));
++        }
++        o.next()?;
++    }
+     if n.depth {
+         depth_flag(cx, c, o.next()?)?;
+     }
+     let coord = o.next()?;
++    let read_offset = if sampler_form { Some(o.next()?) } else { None };
+     let face = if n.dim == Dim::Cube { Some(o.next()?) } else { None };
+     let slice = if n.dim.arrayed() { Some(o.next()?) } else { None };
+     let lod_or_sample = o.next()?;
+@@ -453,7 +465,12 @@ fn read(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<String
+     }
+     let v = bind(cx, n, t, c)?;
+     let p = cx.fresh();
+-    let coord_e = cx.operand(coord)?;
++    let mut coord_e = cx.operand(coord)?;
++    if let Some(ro) = read_offset {
++        // the offset vector: a constant zero (the only form the front end writes so far) or added lane by lane
++        let oe = cx.operand(ro)?;
++        coord_e = format!("({} + {})", coord_e, oe);
++    }
+     let coords = match n.dim {
+         Dim::D1 | Dim::D1Array => format!("vec2<u32>({}, 0u)", coord_e),
+         _ => coord_e,
+@@ -869,6 +886,12 @@ fn path(t: &Tex, n: &Name, s: &Smp, gather: bool, c: &str) -> R<Path> {
+     if matches!(n.dim, Dim::Cube | Dim::CubeArray) {
+         return Err(refuse("texture-fetch-filtering", c, format!("a cube texture with {}", why)));
+     }
++    // (xnu-wasm) float 2D textures: linear filtering and mipmaps by fetches (fetch_sample: a bilinear blend of four
++    // texels at the nearest level; Metal states no filter-weight precision either), instead of a refusal
++    let fetch_filtered = !integer && !integer_shim(t) && matches!(n.dim, Dim::D2 | Dim::D2Array);
++    if !gather && fetch_filtered {
++        return Ok(Path::Fetch(d));
++    }
+     if !gather {
+         if d.mip_filter != 0 || d.max_anisotropy > 1 {
+             return Err(tracked::refuse_row(
+@@ -924,15 +947,19 @@ fn fetch_sample(
+     coord: &str,
+     slice: Option<String>,
+     off: &Option<Vec<i32>>,
++    level: &str,
+ ) -> R<String> {
+     cx.module_item("aw_tex_mirror", MIRROR.into());
++    if (d.min_filter != 0 || d.mag_filter != 0) && matches!(n.dim, Dim::D2 | Dim::D2Array) {
++        return fetch_linear(cx, t, n, v, d, coord, slice, off, level);
++    }
+     let p = cx.fresh();
+     let lanes = axes(n.dim);
+     let dims = match n.dim {
+         Dim::D1 | Dim::D1Array | Dim::D2 | Dim::D2Array => "vec2<i32>",
+         _ => "vec3<i32>",
+     };
+-    cx.line(format!("let {}_n = {}(textureDimensions({}, 0u));", p, dims, v));
++    cx.line(format!("let {}_n = {}(textureDimensions({}, {}));", p, dims, v, level));
+     // 1D coordinates arrive as (x, 0.5) on the stored row; only x is addressed.
+     let cvec = coord.to_string();
+     let scale = if d.normalized_coordinates {
+@@ -960,13 +987,58 @@ fn fetch_sample(
+     };
+     cx.line(format!("var {}_r = {};", p, default_bits(t, n.elem)));
+     cx.line(format!("if ({}) {{", inside));
+-    cx.line(format!("let {}_t = textureLoad({}, {}{}, 0);", p, v, cvec_i, layer));
++    cx.line(format!("let {}_t = textureLoad({}, {}{}, {});", p, v, cvec_i, layer, level));
+     let bits = texel_bits(cx, t, &format!("{}_t", p), n.elem)?;
+     cx.line(format!("{}_r = {};", p, bits));
+     cx.line("}".into());
+     Ok(format!("{}_r", p))
+ }
+ 
++/// (xnu-wasm) A linearly filtered sample of a float 2D texture by fetches: the four texels around the sample point at
++/// `level`, each under the sampler's address modes (clampToZero: zero outside), blended bilinearly in f32.
++#[allow(clippy::too_many_arguments)]
++fn fetch_linear(
++    cx: &mut dyn RuleCx,
++    t: &Tex,
++    n: &Name,
++    v: &str,
++    d: &SamplerSlot,
++    coord: &str,
++    slice: Option<String>,
++    off: &Option<Vec<i32>>,
++    level: &str,
++) -> R<String> {
++    let p = cx.fresh();
++    cx.line(format!("let {}_n = vec2<i32>(textureDimensions({}, {}));", p, v, level));
++    let scale = if d.normalized_coordinates { format!(" * vec2<f32>({}_n)", p) } else { String::new() };
++    cx.line(format!("let {}_u = {}{} - vec2<f32>(0.5);", p, coord, scale));
++    cx.line(format!("let {}_b = floor({}_u);", p, p));
++    cx.line(format!("let {}_f = {}_u - {}_b;", p, p, p));
++    let layer = match &slice {
++        Some(s) => format!(", min({}, textureNumLayers({}) - 1u)", s, v),
++        None => String::new(),
++    };
++    let mut taps = Vec::new();
++    for (k, (dx, dy)) in [(0, 0), (1, 0), (0, 1), (1, 1)].iter().enumerate() {
++        let ox = off.as_ref().map(|v| v[0]).unwrap_or(0) + dx;
++        let oy = off.as_ref().map(|v| v[1]).unwrap_or(0) + dy;
++        let ix = wrap(&format!("{}_b.x", p), ox, &format!("{}_n.x", p), d.address_modes[0]);
++        let iy = wrap(&format!("{}_b.y", p), oy, &format!("{}_n.y", p), d.address_modes[1]);
++        cx.line(format!("let {}_x{} = {};", p, k, ix));
++        cx.line(format!("let {}_y{} = {};", p, k, iy));
++        cx.line(format!(
++            "let {p}_t{k} = select(vec4<f32>(0.0), vec4<f32>(textureLoad({v}, vec2<i32>(max({p}_x{k}, 0), max({p}_y{k}, 0)){layer}, {level})), {p}_x{k} >= 0 && {p}_y{k} >= 0);",
++            p = p, k = k, v = v, layer = layer, level = level
++        ));
++        taps.push(format!("{}_t{}", p, k));
++    }
++    cx.line(format!(
++        "let {p}_t = mix(mix({a}, {b}, {p}_f.x), mix({c}, {e}, {p}_f.x), {p}_f.y);",
++        p = p, a = taps[0], b = taps[1], c = taps[2], e = taps[3]
++    ));
++    texel_bits(cx, t, &format!("{}_t", p), n.elem)
++}
++
+ /// The WGSL coordinates of a sample: f32 vectors from the operand's bits; 1D textures sample the middle of their one
+ /// row.
+ fn coords(cx: &mut dyn RuleCx, n: &Name, v: Value) -> R<String> {
+@@ -1041,7 +1113,15 @@ fn sample(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<Stri
+         None => None,
+     };
+     if let Path::Fetch(d) = path {
+-        let bits = fetch_sample(cx, t, n, &v, &d, &coord_e, slice_e, &off)?;
++        // the level fetched: an explicit level(), rounded and clamped (nearest mip), else level 0
++        let level = match lod {
++            Lod::Level(l) if d.mip_filter != 0 => {
++                let e = cx.operand(l)?;
++                format!("u32(clamp(round(bitcast<f32>({})), 0.0, f32(textureNumLevels({}) - 1u)))", e, v)
++            }
++            _ => "0u".to_string(),
++        };
++        let bits = fetch_sample(cx, t, n, &v, &d, &coord_e, slice_e, &off, &level)?;
+         let sw = swizzle(cx, t);
+         let out = apply_swizzle(&bits, sw, n.elem);
+         return result(cx, call, out);
+diff --git a/src/tex/mod.rs b/src/tex/mod.rs
+index 15c63ad..1d884f1 100644
+--- a/src/tex/mod.rs
++++ b/src/tex/mod.rs
+@@ -82,6 +82,10 @@ pub struct Textures;
+ 
+ impl CallRule for Textures {
+     fn handles(&self, name: &str) -> bool {
++        // (xnu-wasm) macOS 26's reads name a "read sampler" (air.read_texture_* operand 1); it stands for no state
++        if name == "air.get_read_sampler" {
++            return true;
++        }
+         let Some(n) = parse(name) else { return false };
+         let family = tracked::family_of(name);
+         match n.op {
+@@ -95,6 +99,9 @@ impl CallRule for Textures {
+     }
+ 
+     fn lower(&self, cx: &mut dyn RuleCx, call: &CallSite<'_>) -> R<Option<String>> {
++        if call.name == "air.get_read_sampler" {
++            return Ok(Some("0u".into()));
++        }
+         let name = parse(call.name).expect("handles() parsed the name");
+         lower::lower(cx, call, &name)
+     }
+diff --git a/src/wgsl/io.rs b/src/wgsl/io.rs
+index 25d0faf..d019d29 100644
+--- a/src/wgsl/io.rs
++++ b/src/wgsl/io.rs
+@@ -523,11 +523,14 @@ pub fn lower(cx: &Ctx, layout: &mut Layout) -> Result<Interface, Refusal> {
+                 Some(true) => {}
+                 Some(false) if unused => continue,
+                 Some(false) => {
+-                    return Err(unresolved(
+-                        cx,
+-                        kind,
+-                        "the function uses an argument its function-constant predicate removes",
+-                    ));
++                    // Metal removes the argument from the specialized function, and the canonical function's uses of
++                    // it sit behind the same predicate (dead code once specialized; Metal refuses a live use): bind
++                    // the zero value, as no input (xnu-wasm: QuartzCore's fixed_frag_* fragment functions).
++                    let z = super::types::Types::new().zero(&m.types, a.ty).map_err(|_| {
++                        unresolved(cx, kind, "the function uses an argument its function-constant predicate removes")
++                    })?;
++                    it.prologue.push(format!("let {} = {};", name, z));
++                    continue;
+                 }
+                 None if unused => {}
+                 None => {

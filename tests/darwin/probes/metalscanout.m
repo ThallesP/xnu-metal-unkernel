@@ -91,6 +91,13 @@ int main(int argc, char **argv) {
 		id<MTLRenderPipelineState> ps = [dev newRenderPipelineStateWithDescriptor:pd error:&e];
 		if (!ps) { printf("metalscanout: pipeline: %s\n", e.description.UTF8String); return 1; }
 		printf("metalscanout: device %s, pipeline %.1f ms\n", dev.name.UTF8String, now_ms() - t0);
+		{   /* a Metal method the plugin lacks: a logged no-op (m2w_guest.c), not an exception */
+			id<MTLCommandBuffer> cb0 = [q commandBuffer];
+			id<MTLComputeCommandEncoder> ce = [cb0 computeCommandEncoder];
+			[(id)ce performSelector:NSSelectorFromString(@"setImageblockWidth:height:") withObject:nil withObject:nil];
+			[ce endEncoding];
+			printf("metalscanout: unimplemented selector survived\n");
+		}
 
 		IOSurfaceRef surf[2];
 		id<MTLTexture> tex[2];

@@ -67,7 +67,8 @@ typedef void (*NotifyFn)(void *ctx, uint64_t value);
 static __thread char g_err[256];
 static void err(const char *fmt, ...) {
 	va_list ap; va_start(ap, fmt); vsnprintf(g_err, sizeof(g_err), fmt, ap); va_end(ap);
-	if (getenv("XNU_M2W_TRACE")) fprintf(stderr, "m2w: %s\n", g_err);
+	static int reported;
+	if (getenv("XNU_M2W_TRACE") || reported++ < 100) fprintf(stderr, "m2w: %s\n", g_err);
 }
 static int tracing(void) { static int t = -1; if (t < 0) t = getenv("XNU_M2W_TRACE") != NULL; return t; }
 EXPORT const char *xm2v_last_error(void) { return g_err[0] ? g_err : NULL; }
@@ -279,8 +280,10 @@ EXPORT size_t xm2v_device_name(const Dev *d, char *out, size_t size) {
 EXPORT uint64_t xm2v_device_max_buffer_length(const Dev *d) { (void)d; return g_arena_size / 2; }
 EXPORT bool xm2v_device_max_threads_per_threadgroup(const Dev *d, uint64_t out[3]) { (void)d; out[0] = 256; out[1] = 256; out[2] = 64; return true; }
 EXPORT bool xm2v_device_supports_family(const Dev *d, int64_t f) {
-	(void)d;   /* Apple1-7, Common1-3, Mac2: what WebGPU's core features cover */
-	return (f >= 1001 && f <= 1007) || (f >= 3001 && f <= 3003) || f == 2002;
+	/* what the host's translator implements (AirWgsl's device profile is an A10X: Apple3), so frameworks choose
+	 * paths it can lower: claiming Apple4+ made QuartzCore use imageblock (tile memory) blur kernels, refused */
+	(void)d;
+	return (f >= 1001 && f <= 1003) || (f >= 3001 && f <= 3003) || f == 2002;
 }
 
 /* ---- buffers ---- */
@@ -705,6 +708,43 @@ static uint32_t m2w_shared_event_port(id self, SEL cmd) {
 	pthread_mutex_unlock(&e->m);
 	return kev ? ((uint32_t (*)(id, SEL))objc_msgSend)(kev, sel_registerName("eventPort")) : 0;
 }
+/* -[MTLDevice newComputePipelineStateWithDescriptor:error:] (CA's get_compute_pipeline): the plugin has only the
+ * options:reflection: form; Metal's base class sends this one to [self compiler], nil here, so it returned nil
+ * ("Metal failed to build compute pipeline", WindowServer's variable blur) */
+static id m2w_compute_pso_desc(id self, SEL cmd, id desc, id *error) {
+	(void)cmd;
+	return ((id (*)(id, SEL, id, uint64_t, id *, id *))objc_msgSend)(self,
+	    sel_registerName("newComputePipelineStateWithDescriptor:options:reflection:error:"), desc, 0, NULL, error);
+}
+/*
+ * Metal methods XnuCpuMetal's classes lack (-[XcmComputeEncoder setImageblockWidth:height:] killed WindowServer;
+ * Metal's own classes answer each): a logged no-op returning zero, through the forwarding machinery, instead of an
+ * exception. Each selector is logged once ("m2w: unimplemented"), the list of what to implement next.
+ */
+static id m2w_sig_for(id self, SEL cmd, SEL sel) {
+	Class sup = class_getSuperclass(object_getClass(self));
+	while (sup && class_getMethodImplementation(sup, cmd) == (IMP)m2w_sig_for) sup = class_getSuperclass(sup);
+	id sig = sup ? ((id (*)(id, SEL, SEL))class_getMethodImplementation(sup, cmd))(self, cmd, sel) : nil;
+	if (sig) return sig;
+	/* a void method of up to six object-sized arguments: extra register arguments are simply not read */
+	return ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSMethodSignature"),
+	    sel_registerName("signatureWithObjCTypes:"), "v@:@@@@@@");
+}
+static void m2w_forward(id self, SEL cmd, id inv) {
+	(void)cmd;
+	SEL sel = ((SEL (*)(id, SEL))objc_msgSend)(inv, sel_registerName("selector"));
+	static char seen[64][96]; static int nseen;
+	char key[96]; snprintf(key, sizeof key, "%s %s", class_getName(object_getClass(self)), sel_getName(sel));
+	for (int i = 0; i < nseen; i++) if (!strcmp(seen[i], key)) return;
+	if (nseen < 64) snprintf(seen[nseen++], sizeof seen[0], "%s", key);
+	fprintf(stderr, "m2w: unimplemented -[%s] (a no-op returning 0)\n", key);
+}
+static void add_catch_all(const char *name) {
+	Class c = objc_getClass(name);
+	if (!c) return;
+	class_addMethod(c, sel_registerName("methodSignatureForSelector:"), (IMP)m2w_sig_for, "@24@0:8:16");
+	class_addMethod(c, sel_registerName("forwardInvocation:"), (IMP)m2w_forward, "v24@0:8@16");
+}
 static void add_device_methods(void) {
 	static bool done;
 	if (done) return;
@@ -712,8 +752,13 @@ static void add_device_methods(void) {
 	Class dc = objc_getClass("XcmBackendDevice");
 	if (!dc) return;
 	class_addMethod(dc, sel_registerName("newSharedEventWithMachPort:"), (IMP)m2w_new_shared_event_with_port, "@20@0:8I16");
+	class_addMethod(dc, sel_registerName("newComputePipelineStateWithDescriptor:error:"), (IMP)m2w_compute_pso_desc, "@32@0:8@16^@24");
 	Class sc = objc_getClass("XcmSharedEvent");
 	if (sc) class_addMethod(sc, sel_registerName("eventPort"), (IMP)m2w_shared_event_port, "I16@0:8");
+	static const char *classes[] = { "XcmBackendDevice", "XcmObject", "XcmCommandBuffer", "XcmComputeEncoder", "XcmRenderEncoder",
+		"XcmBlitEncoder", "XcmTexture", "XcmBuffer", "XcmLibrary", "XcmFunction", "XcmQueue", "XcmSharedEvent", "XcmEvent",
+		"XcmRenderPipeline", "XcmComputePipeline", "XcmSampler", "XcmDepthStencil", "XcmHeap", "XcmFence", "XcmArgumentEncoder" };
+	for (size_t i = 0; i < sizeof classes / sizeof classes[0]; i++) add_catch_all(classes[i]);
 	done = true;
 }
 EXPORT bool xm2v_shared_event_notify(const struct SharedEv *e, uint64_t v, NotifyFn fn, void *ctx) {
