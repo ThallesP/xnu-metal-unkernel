@@ -9,8 +9,9 @@ BUILD_DIR: boot-iter.sh's output (default work/bi). The disk image:
 XNU_MACOS_IMG (default work/macos-cli.img; every case is skipped without it).
 Cases needing the network (--net) reach the internet through this machine.
 """
+import atexit
 import glob
-import os, subprocess, sys, time
+import os, secrets, shutil, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,22 +49,68 @@ CASES = {
     'postgres': ('postgres.txt', True, ['Success. You can now start', 'server started',
                                         'row: 2 PostgreSQL 19', 'row: 100000 5000050000', 'row: ']),
 }
-# cases that run on a throwaway clone (cp -c) of the image: they write a lot
-CLONE = {'postgres', 'net-multi-user', 'memory-pressure'}
+# Every case boots a throwaway copy-on-write clone of its image that this run made: a boot
+# writes to its disk even when its script does not, and the image is shared by every session.
+# boot() refuses any other image. A run removes the clones it made, and nothing else.
+made_here = set()
+
+
+def clone_image(src):
+    """A new file next to src's directory, cloned (cp -c) from src, registered as ours."""
+    free = shutil.disk_usage(os.path.dirname(os.path.realpath(src))).free
+    if free < 4 << 30:
+        raise OSError(f'{free >> 30} GB free: not cloning {src} (4 GB needed)')
+    while True:
+        dst = os.path.join(ROOT, 'work', f'macos-run-{os.getpid()}-{secrets.token_hex(4)}.img')
+        if not os.path.lexists(dst):
+            break
+    made_here.add(dst)   # the name is new and ours: a copy that fails half-way is removed too
+    subprocess.run(['cp', '-c', src, dst] if sys.platform == 'darwin' else ['cp', '--reflink=auto', src, dst], check=True)
+    return dst
+
+
+# generated inputs (and the probe built for one) live in a directory of this run's own, so that
+# runs side by side cannot read or overwrite each other's
+_run_dir = None
+
+
+def run_dir():
+    global _run_dir
+    if _run_dir is None:
+        _run_dir = tempfile.mkdtemp(prefix='xnu-macos-run-')
+        atexit.register(shutil.rmtree, _run_dir, ignore_errors=True)
+    return _run_dir
+
+
+def drop_clone(path):
+    if path in made_here and os.path.exists(path):
+        os.remove(path)
+        made_here.discard(path)
+
+
+atexit.register(lambda: [drop_clone(p) for p in list(made_here)])
+
+
+def boot(cmd_head, image, rest):
+    if image not in made_here:
+        raise RuntimeError(f'refusing to boot {image}: this run did not clone it')
+    return cmd_head + ['--disk', image] + rest
+
+
 DMG = os.environ.get('XNU_MACOS_DMG', os.path.join(ROOT, 'work', 'macos-cli.dmg'))
-MU_IMG = os.path.join(ROOT, 'work', 'macos-mu.img')
 # cases run only when named
 OPT_IN = {'postgres', 'net-multi-user'}
 
 
 def prepare_multi_user():
-    """A fresh multi-user image (each boot writes to it; macOS must mount it unbooted to add the stand-ins)."""
-    if os.path.exists(MU_IMG):
-        os.remove(MU_IMG)
+    """A fresh multi-user image (each boot writes to it; macOS must mount it unbooted to add the stand-ins): ours alone."""
+    img = os.path.join(ROOT, 'work', f'macos-mu-{os.getpid()}-{secrets.token_hex(4)}.img')
+    made_here.add(img)   # before the tools create it, so that a failure still removes it
     tools = os.path.join(ROOT, 'tools', 'xnu-node')
-    for c in (['node', os.path.join(tools, 'udif-expand.mjs'), DMG, MU_IMG], ['bash', os.path.join(tools, 'multiuser-standins.sh'), MU_IMG],
-              ['node', os.path.join(tools, 'hfs-rootown.mjs'), MU_IMG]):
+    for c in (['node', os.path.join(tools, 'udif-expand.mjs'), DMG, img], ['bash', os.path.join(tools, 'multiuser-standins.sh'), img],
+              ['node', os.path.join(tools, 'hfs-rootown.mjs'), img]):
         subprocess.run(c, check=True, capture_output=True)
+    return img
 
 
 def net_multi_user_input():
@@ -75,7 +122,7 @@ def net_multi_user_input():
     inject = subprocess.run(['bash', os.path.join(ROOT, 'tools', 'xnu-node', 'inject-lines.sh')] + mds,
                             check=True, capture_output=True, text=True).stdout
     cleanup = next(l for l in open(os.path.join(ROOT, 'web', 'multiuser-prep.sh')) if l.startswith('mkdir -p /System/Library/LaunchDaemons-missing'))
-    path = os.path.join(ROOT, 'work', 'net-multi-user.input')
+    path = os.path.join(run_dir(), 'net-multi-user.input')
     with open(path, 'w') as f:
         f.write('mount -uw /\n' + cleanup + inject + open(os.path.join(HERE, 'net-multi-user.txt')).read())
     return path
@@ -83,15 +130,14 @@ def net_multi_user_input():
 
 def memory_pressure_input():
     """memprobe (tests/darwin/probes/memprobe.c) built here and typed in, then the case's lines."""
-    import tempfile
-    d = tempfile.mkdtemp()
+    d = os.path.join(run_dir(), 'memprobe')
     exe = os.path.join(d, 'usr', 'local', 'bin', 'memprobe')
     os.makedirs(os.path.dirname(exe))
     subprocess.run(['cc', '-arch', 'arm64e', '-O1', '-o', exe, os.path.join(ROOT, 'tests', 'darwin', 'probes', 'memprobe.c')], check=True)
     subprocess.run(['codesign', '-s', '-', '-f', exe], check=True, capture_output=True)
     tar = subprocess.run(['tar', '-czf', '-', '--no-mac-metadata', '-C', d, 'usr'], check=True, capture_output=True).stdout
     b64 = subprocess.run(['base64', '-b', '72'], input=tar, check=True, capture_output=True).stdout.decode().split()
-    path = os.path.join(ROOT, 'work', 'memory-pressure.input')
+    path = os.path.join(run_dir(), 'memory-pressure.input')
     with open(path, 'w') as f:
         f.write('mount -uw /\nrm -f /tmp/inject.b64\n' + ''.join(f'echo {l} >> /tmp/inject.b64\n' for l in b64) +
                 'base64 -D -i /tmp/inject.b64 | tar -xzf - -C / && echo injected\n' + open(os.path.join(HERE, 'memory-pressure.txt')).read())
@@ -101,25 +147,18 @@ def memory_pressure_input():
 def run(build, name):
     script, net, want = CASES[name]
     t = time.time()
-    img = DEV_IMG if name == 'dev' else IMG
+    base = DEV_IMG if name == 'dev' else IMG
     mu = name == 'multi-user'
-    if mu:
-        if not os.path.exists(DMG) or sys.platform != 'darwin':
-            return name, ['SKIP: needs ' + DMG + ' and macOS (hdiutil)'], 0, ''
-        prepare_multi_user()
-        img = MU_IMG
-    if not os.path.exists(img):
-        return name, ['SKIP: no ' + img], 0, ''
-    clone = None
-    if name in CLONE:
-        clone = os.path.join(ROOT, 'work', f'macos-{name}.img')
-        if os.path.exists(clone):
-            os.remove(clone)
-        subprocess.run(['cp', '-c', img, clone], check=True)
-        img = clone
-    cmd = ['node', os.path.join(ROOT, 'tools', 'xnu-node', 'run.mjs'), os.path.join(build, 'xnu.wasm'), '--boot',
-           '--disk', img, '--input', net_multi_user_input() if name == 'net-multi-user' else memory_pressure_input() if name == 'memory-pressure'
-           else os.path.join(HERE, script)] + (['--net'] if net else [])
+    if mu and (not os.path.exists(DMG) or sys.platform != 'darwin'):
+        return name, ['SKIP: needs ' + DMG + ' and macOS (hdiutil)'], 0, ''
+    if not mu and not os.path.exists(base):
+        return name, ['SKIP: no ' + base], 0, ''
+    if shutil.disk_usage(os.path.join(ROOT, 'work')).free < 4 << 30:
+        return name, ['SKIP: under 4 GB free'], 0, ''
+    img = prepare_multi_user() if mu else clone_image(base)
+    cmd = boot(['node', os.path.join(ROOT, 'tools', 'xnu-node', 'run.mjs'), os.path.join(build, 'xnu.wasm'), '--boot'], img,
+          ['--input', net_multi_user_input() if name == 'net-multi-user' else memory_pressure_input() if name == 'memory-pressure'
+           else os.path.join(HERE, script)] + (['--net'] if net else []))
     env = dict(os.environ, XNU_BOOTARGS=('' if mu else '-s ') + os.environ.get('XNU_BOOTARGS', ''),
                XNU_TIMEOUT=os.environ.get('XNU_TIMEOUT', '600' if mu or name == 'net-multi-user' else '300'))
     if mu:
@@ -127,8 +166,7 @@ def run(build, name):
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=900)
     finally:
-        if clone:
-            os.remove(clone)
+        drop_clone(img)
     out = (p.stdout + p.stderr).replace('\r', '')
     at, problems = 0, []
     for w in want:
@@ -154,16 +192,17 @@ def main():
         return
     logdir = os.path.join(build, 'macos-logs')
     os.makedirs(logdir, exist_ok=True)
-    fails = 0
-    for name in names:   # one at a time: each boots the same disk image read-write
+    fails = skips = 0
+    for name in names:   # one at a time
         name, problems, dt, out = run(build, name)
         if problems and problems[0].startswith('SKIP'):
             print(f'SKIP {name}: {problems[0][6:]}')
+            skips += 1
             continue
         open(os.path.join(logdir, name + '.log'), 'w').write(out)
         fails += bool(problems)
         print(f"{'FAIL' if problems else 'PASS'} {name} ({dt:.0f}s)" + ''.join(f'\n    {p}' for p in problems))
-    print(f'{len(names) - fails}/{len(names)} passed; logs in {logdir}')
+    print(f'{len(names) - fails - skips}/{len(names)} passed' + (f', {skips} skipped' if skips else '') + f'; logs in {logdir}')
     sys.exit(1 if fails else 0)
 
 
