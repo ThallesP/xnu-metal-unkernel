@@ -1,0 +1,26 @@
+diff --git a/IOHIDFamily/IOHIDEvent.cpp b/IOHIDFamily/IOHIDEvent.cpp
+index 4deb0a0..6016cde 100644
+--- a/IOHIDFamily/IOHIDEvent.cpp
++++ b/IOHIDFamily/IOHIDEvent.cpp
+@@ -38,6 +38,21 @@
+ 
+ #include "ev_keymap.h"
+ 
++/*
++ * xnu-wasm: CAST_FIXED_TO_DOUBLE yields the value as a double, value / 65536.0.
++ * The events' fields that are IOFixed (this tree's macOS 26 layout,
++ * IOHIDEventStructDefs.h) would be assigned the truncated fraction, 0 for a
++ * pointer's 0..1 position. The destination's type chooses here: an IOFixed
++ * field gets the value, a double field the quotient.
++ */
++struct HIDFixedCast {
++    IOFixed v;
++    operator IOFixed() const { return v; }
++    operator double() const { return v == kIOFixedNaN ? NAN : v / 65536.0; }
++};
++#undef CAST_FIXED_TO_DOUBLE
++#define CAST_FIXED_TO_DOUBLE(value) (HIDFixedCast{ (IOFixed)(value) })
++
+ #define EXTERNAL ((unsigned int) -1)
+ 
+ #define super OSObject
