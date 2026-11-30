@@ -37,7 +37,7 @@ if len(imgs) == 2:
     (w, h, a), (_, _, b) = imgs['before'], imgs['after']
     print('changed between them: ' + box([(x, y) for y in range(h) for x in range(w) if a[y][x] != b[y][x]]))
 for x in L:
-    if re.search(r'display: (first frame|surfaces of format|surface .* has pixel format)|stub:|panic|^HL |^WS |\[fibers\]|crash: pid \d+ \((WindowServer|loginwindow)', x): print(x[:230])
+    if re.search(r'Sleep Reason|Enter Sleep|^PM |SystemCapabilityChange: (?!will 0xf->0xf|did 0xf->0xf)|display: (first frame|surfaces of format|surface .* has pixel format)|stub:|panic|^HL |^WS |\[fibers\]|crash: pid \d+ \((WindowServer|loginwindow)', x): print(x[:230])
 if not any(x.startswith('hi-end') for x in L):
     print('NOT FINISHED: the last mark is ' + next((x for x in reversed(L) if re.match(r'hi-\w+$', x)), 'none')); sys.exit(3)
 
@@ -54,8 +54,9 @@ def counts(tag):
     return r
 
 
+# the kernel leaves EnqueueEventCount out while it is 0 (serializeDebugState)
 u1, u2 = counts('U1'), counts('U2'); print('HID event service clients before:', u1, 'after:', u2)
 ws = any('WindowServer' in c for c in u2.get('creators', []))
-grew = sum(u2.get('counts', [])) > sum(u1.get('counts', []))
+print('(a client without a count has 0)'); grew = sum(u2.get('counts', [])) > sum(u1.get('counts', []))
 print('VERDICT:', 'WindowServer holds the event service' if ws else 'WindowServer does NOT hold the event service', 'and' if ws == grew else 'but', 'the queued-event count ' + ('grew' if grew else 'did not grow'))
 sys.exit(0 if ws and grew else 1)

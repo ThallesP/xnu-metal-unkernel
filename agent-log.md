@@ -1860,3 +1860,19 @@ Darwin 25.6.0 with IOHIDFamily and VirtualMac2,1; kwemu_layout.py passes.
 Next: keep the guest from sleeping in a login boot without a kernel change (`caffeinate -dims &` as the
 first input line, or pmset -a sleep 0 in the image), then repeat. For the kernel: idle sleep of a
 machine with nobody at it should return from ml_arm_sleep (or not be offered), not trap.
+
+## Input reaches WindowServer's HID queue (2026-11-30, ~01:10-01:32)
+work/bi-site3 (1edbd24, with 90ad2d3), clones of isa-base.img, one boot each:
+- scratchpad hid/in2: no input measured. The guest went to Idle Sleep (powerd, no power source) and trapped in
+  ml_arm_sleep (the port has no sleep). "Sleep Reason: Idle Sleep" is in the two boots where the HID client works
+  (this, gui1) and in none of ten others; why is not shown. WindowServer had exited 0 after 76 s, before the sleep.
+- scratchpad hid/in3: kept awake (caffeinate; pmset changed nothing), run.mjs and host/ from a private copy with
+  the fiber hook. IOHIDEventServiceUserClient's creator is "pid 196, WindowServer"; its
+  EnqueueEventCount went from absent (0) to 50, the number injected (41 pointer, 6 key, 2 button, 1 wheel).
+  Not shown: that WindowServer acted on them. No cursor in the last frame, an Apple logo with a progress
+  bar (drawn at 01:29:20, about when injection began; nothing was drawn after). The image is byte-identical to
+  isa/ab3.png, a BGRA boot: the half-float conversion (90ad2d3) gives the same picture.
+  WindowServer: runs = 2, last exit 0 (the first exited after 53 s, cause not found).
+  `hidutil list` and the before/after frames did not run: input-boot.sh used $!, which interactive bash expands (fixed).
+- [fibers] (one boot, lower bounds): 576 threads, 153 tasks, 148 processes at peak; 96,748 saved stacks,
+  largest 18,084 bytes, least room left 112,988; c_segments 1911, free pages down to 2129; thread_max 2560.

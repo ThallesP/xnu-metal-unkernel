@@ -6,6 +6,8 @@
 # path, three keys, a click and a wheel notch; `hidutil list`; WindowServer's
 # launchd state; the display before and after. INPUT_HOST=DIR: run.mjs and host/
 # from a private copy (the fiber-stats hook), e.g. with XNU_FIBER_STATS=30.
+# The guest is kept awake (caffeinate; pmset did not change the settings): powerd's defaults put it to sleep after a
+# minute idle, and the port has no sleep (a boot on 2026-11-30 trapped in ml_arm_sleep).
 # INPUT_WAIT (420): guest seconds before the first look. INPUT_MIN_GIB (6).
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../../.." && pwd); K=$1; IMG=$2; O=$3; T=${INPUT_HOST:-$R}
@@ -15,10 +17,12 @@ for f in "$K/xnu.wasm" "$K/kwemu.wasm" "$IMG" "$T/tools/xnu-node/run.mjs"; do [ 
 python3 "$R/tools/xnu-link/kwemu_layout.py" "$K/xnu.wasm" "$K/kwemu.wasm" || exit 2
 rm -rf "$O"; mkdir -p "$O"
 cat > "$O/in.txt" <<IN
-echo hi-start
+set +H; echo hi-start
+pmset -a sleep 0 displaysleep 0 disksleep 0; (caffeinate -dimsu &); sleep 1; pmset -g custom | grep -iE " sleep|displaysleep" | sed 's/^/PM /'; echo hi-awake
 sleep ${INPUT_WAIT:-420}; ps axo pid,stat,time,comm > /tmp/p1; grep -E "WindowServer|loginwindow|SecurityA" /tmp/p1; echo hi-ps1
 ioreg -r -c IOHIDEventServiceUserClient -l -w0 > /tmp/u1; grep -oE '"IOUserClientCreator" = "[^"]*"|"EnqueueEventCount"=[0-9]*' /tmp/u1 | sed 's/^/U1 /'; echo hi-u1
-(hidutil list > /tmp/hl 2>&1 & p=\$!; sleep 60; kill \$p 2>/dev/null); grep -i host /tmp/hl | cut -c1-150 | sed 's/^/HL /'; wc -l /tmp/hl; echo hi-hl
+hidutil list > /tmp/hl 2>&1 &
+sleep 60; kill %1 2>/dev/null; grep -i host /tmp/hl | cut -c1-150 | sed 's/^/HL /'; wc -l /tmp/hl; echo hi-hl
 echo hi-"go"; sleep 90; echo hi-after
 ioreg -r -c IOHIDEventServiceUserClient -l -w0 > /tmp/u2; grep -oE '"IOUserClientCreator" = "[^"]*"|"EnqueueEventCount"=[0-9]*' /tmp/u2 | sed 's/^/U2 /'; echo hi-u2
 launchctl print system/com.apple.WindowServer > /tmp/w; grep -E "runs =|last exit" /tmp/w | sed 's/^/WS /'; echo hi-ws
