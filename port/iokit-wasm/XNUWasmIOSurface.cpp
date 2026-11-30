@@ -70,7 +70,7 @@ static_assert(sizeof(LockResultPlane) == 0x98, "plane");
 struct LockResult {
 	uint64_t address;            /* +0x00 user address of the mapping */
 	uint64_t shared;             /* +0x08 user address of the shared-state page */
-	uint64_t _r10;
+	uint64_t timestamps;         /* +0x10 user address of 5 timestamps and the detach mode code (client +0x80) */
 	uint32_t id;                 /* +0x18 */
 	uint32_t _r1c;
 	uint64_t allocSize;          /* +0x20 */
@@ -114,7 +114,9 @@ public:
 	 * primaries, transfer function, matrix (+0x6e) and others, by field (kBulkFields). Beyond: not known, 0.
 	 */
 	volatile uint32_t *shared() { return (volatile uint32_t *)sharedPage->getBytesNoCopy(); }
-	enum { kSeed = 3, kUnlocks = 4, kUses = 6, kGeneration = 8, kValuesSize = 10, kValuesShared = 11, kBulk = 0x34, kMatrix = 0x6e };
+	enum { kSeed = 3, kUnlocks = 4, kUses = 6, kGeneration = 8, kValuesSize = 10, kValuesShared = 11, kBulk = 0x34, kMatrix = 0x6e,
+		kTimestamps = 0x800 };   /* ours, in the same page: u64 [5] (IOSurfaceClientGetIndexedTimestamp), +0x28 the detach mode code */
+	volatile uint64_t *timestamps() { return (volatile uint64_t *)((uint8_t *)sharedPage->getBytesNoCopy() + kTimestamps); }
 	void free() APPLE_KEXT_OVERRIDE;
 };
 OSDefineMetaClassAndStructors(XNUWasmSurface, OSObject);
@@ -611,6 +613,7 @@ IOSurfaceRootUserClient::attachSurface(XNUWasmSurface *s, LockResult *out, bool 
 	*out = s->info;
 	out->address = r->map->getAddress();
 	out->shared = r->sharedMap->getAddress();
+	out->timestamps = out->shared + XNUWasmSurface::kTimestamps;
 	out->seed = s->shared()[XNUWasmSurface::kSeed];
 	IOLockUnlock(lock);
 	return kIOReturnSuccess;
@@ -1043,6 +1046,27 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		s->release();
 		return kIOReturnSuccess;
 	}
+	case 0x21: {                 /* set an indexed timestamp: id, index (0-4), value (each client's GetIndexedTimestamp reads the page) */
+		XNUWasmSurface *s = nin >= 3 && in[1] <= 4 ? surface_lookup((uint32_t)in[0]) : NULL;
+		if (s == NULL) {
+			return kIOReturnBadArgument;
+		}
+		s->timestamps()[in[1]] = in[2];
+		s->release();
+		return kIOReturnSuccess;
+	}
+	case 0x2d: {                 /* set the detach mode code: id, code, mask, time (InitDetachModeCode: of timestamp 2; Set: 0) */
+		XNUWasmSurface *s = nin >= 4 ? surface_lookup((uint32_t)in[0]) : NULL;
+		if (s == NULL) {
+			return kIOReturnBadArgument;
+		}
+		s->timestamps()[5] = (s->timestamps()[5] & ~in[2]) | (in[1] & in[2]);
+		if (in[3]) {
+			s->timestamps()[2] = in[3];
+		}
+		s->release();
+		return kIOReturnSuccess;
+	}
 	case 0x1a:                   /* IOSurfaceClientCopyDataValueBytes: not implemented (this used to answer as "get bulk attachments") */
 		return kIOReturnUnsupported;
 	case 0x1b: {                 /* set bulk attachments, 0xa0 bytes: the area (0x84), its length (+0x88), a mask of fields (+0x90), id (+0x98) */
@@ -1077,19 +1101,32 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		return kIOReturnSuccess;
 	}
-	default:
-		/* connect (0xd, 0x2c, 0x2b), remove value (0xb), ownership, timestamps, purgeable,
-		 * shared events...: accepted; scalar outputs zero */
+	default: {
+		/*
+		 * Accepted without doing anything, scalar outputs zero: connect's second half (0x2b, 0x2c), surface
+		 * notifications (0x11, 0x12: never sent), log, purgeable, ownership (and identity), tiled, compressed
+		 * tile use, image origin, shared event listener removal, CoreVideo's bridged keys. Any other call
+		 * answers unsupported: one answered with success and nothing written made WindowServer read NULL.
+		 */
+		static const uint8_t accepted[] = { 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x1f, 0x29, 0x2b, 0x2c, 0x2e, 0x2f, 0x39 };
+		bool ok = false;
+		for (size_t i = 0; i < sizeof(accepted); i++) {
+			ok |= accepted[i] == selector;
+		}
 		for (uint32_t i = 0; i < a->scalarOutputCount; i++) {
 			a->scalarOutput[i] = 0;
 		}
-		static uint32_t seen[0x40];       /* calls by selector: logged at 1, 2, 4, 8... (0x21, the indexed timestamp, comes every frame) */
+		static uint32_t seen[0x40];       /* calls by selector: logged at 1, 2, 4, 8... */
 		uint32_t n = selector < 0x40 ? OSIncrementAtomic((volatile SInt32 *)&seen[selector]) + 1 : 1;
 		if (selector != 0x2b && selector != 0x2c && (n & (n - 1)) == 0) {
-			xnu_wasm_log("xnu-wasm: IOSurface: selector 0x%x (%u scalars, struct %u -> %u) answered with success, call %u\n",
-			    selector, nin, a->structureInputSize, a->structureOutputSize);
+			xnu_wasm_log("xnu-wasm: IOSurface: selector 0x%x (%u scalars, struct %u -> %u) answered %s, call %u\n",
+			    selector, nin, a->structureInputSize, a->structureOutputSize, ok ? "with success" : "unsupported", n);
+		}
+		if (!ok) {
+			return kIOReturnUnsupported;
 		}
 		return kIOReturnSuccess;
+	}
 	}
 }
 
