@@ -3,7 +3,8 @@
  * its own IOHIDEventSystem (what WindowServer does: IOKit.framework's event
  * system, its service plug-ins from /System/Library/HIDPlugins, matched to the
  * kernel's IOHIDEventService objects) and prints the services it finds and
- * every event they deliver.
+ * every event they deliver. It needs WindowServer's HID entitlements (hidprobe.entitlements:
+ * IOHIDEventServiceUserClient refuses tasks without com.apple.hid.system.user-access-service).
  *   clang -arch arm64e -o hidprobe hidprobe.c -framework IOKit -framework CoreFoundation
  *   hidprobe [seconds]
  * Lines: "hidprobe: service ..." per service, "hidprobe: event T type ..." per
@@ -85,6 +86,18 @@ int main(int argc, char **argv)
 	struct dirent *de;
 	while (d && (de = readdir(d))) if (de->d_name[0] != '.') printf("hidprobe: plug-in %s\n", de->d_name);
 	if (d) closedir(d); else printf("hidprobe: no /System/Library/HIDPlugins/ServicePlugins\n");
+	/* the plug-in that talks to kernel event services: does it load here? */
+	CFURLRef pu = CFURLCreateWithFileSystemPath(NULL, CFSTR("/System/Library/HIDPlugins/ServicePlugins/IOHIDEventServicePlugin.plugin"), kCFURLPOSIXPathStyle, true);
+	CFBundleRef pb = pu ? CFBundleCreate(NULL, pu) : NULL;
+	CFErrorRef perr = NULL;
+	if (pb && CFBundleLoadExecutableAndReturnError(pb, &perr)) {
+		printf("hidprobe: IOHIDEventServicePlugin loads\n");
+	} else {
+		char eb[512] = "?";
+		CFStringRef d = perr ? CFErrorCopyDescription(perr) : NULL;
+		if (d) { CFStringGetCString(d, eb, sizeof eb, kCFStringEncodingUTF8); CFRelease(d); }
+		printf("hidprobe: IOHIDEventServicePlugin does not load: %s\n", pb ? eb : "no bundle");
+	}
 	IOHIDEventSystemRef sys = IOHIDEventSystemCreate(kCFAllocatorDefault);
 	if (!sys || !IOHIDEventSystemOpen(sys, callback, NULL, NULL, NULL)) {
 		printf("hidprobe: cannot open an event system\n");

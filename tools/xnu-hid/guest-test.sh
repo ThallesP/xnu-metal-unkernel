@@ -11,7 +11,7 @@ S=${HID_KEEP:-$(mktemp -d "${TMPDIR:-/tmp}/hidtest.XXXXXX")}; mkdir -p "$S"; [ -
 N=${NODE:-$HOME/.nvm/versions/node/v24.22.1/bin/node}
 mkdir -p "$S/inj/usr/local/bin"
 clang -arch arm64e -O1 -o "$S/inj/usr/local/bin/hidprobe" "$R/tests/darwin/probes/hidprobe.c" -framework IOKit -framework CoreFoundation
-codesign -s - -f "$S/inj/usr/local/bin/hidprobe" 2>/dev/null
+codesign -s - -f --entitlements "$R/tests/darwin/probes/hidprobe.entitlements" "$S/inj/usr/local/bin/hidprobe"
 {
 	printf '%s\n' "mount -uw /"
 	(cd "$S/inj" && tar -czf - usr | base64 -b 72 | sed "s|^|echo |; s|\$| >> /tmp/inject.b64|")

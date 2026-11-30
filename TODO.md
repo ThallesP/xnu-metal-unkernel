@@ -42,8 +42,12 @@ History and how-tos: agent-log.md (read its last sections first).
 - [ ] Dock, Finder, menu bar, Terminal.app; then the frames in the page (canvas works).
 
 ## 2. Input
-- [ ] Keyboard and mouse: IOHIDEventService stand-in (XNUWasmInput.cpp, in progress),
-      host events from the page (web/keymap.mjs), hidd/WindowServer consume them.
+- [x] Apple's IOHIDFamily built into the kernel (tools/xnu-hid); the host's keyboard and
+      pointer are a HID device (port/hid-wasm); page keys are HID usages (web/keymap.mjs).
+      Event wire format verified against this Mac (tools/xnu-hid/check-layout.sh).
+- [ ] An IOHIDEventSystem in user space sees the kernel's event services (hidprobe finds
+      0 so far; keys already reach the BSD console via the real IOHIDSystem); then
+      WindowServer's cursor/keys; then drop tools/guest/xnu-inputd + its make-disk block.
 
 ## 3. Performance (make it usable)
 - [x] Guest clock (user CNTVCT from the host counter; user timebase via trap).
