@@ -2483,8 +2483,8 @@ API's least), texture cube arrays, non-uniform threadgroups, texture swizzle and
 16 viewports (one is set), 32-bit MSAA, placement heaps, supportsFeatureSet: yes to any number. Contradictions settled:
 supports32BitFloatFiltering and supportsBCTextureCompression are yes like their SPI twins. No answer can say no to these, still missing: argument
 buffers (Tier1), [[primitive_id]], SIMD-group functions, clip distances, more than 10 storage buffers in a stage.
-Pack: the caps were right (pack-login5 serves 14 of 14 of out2's requests). out7 asked for other things: 71 requests with constants never recorded, 5
-functions never recorded, 49 with other bindings or targets. Also: hits of pipelines warmed from the pack counted as memoHits (so "0 hits" was 0 to 17 of
+Pack: the caps were right (pack-login5 serves 14 of 14 of out2's requests). out7's 127 misses asked for other things than the lists I take the
+pack to be from (reqs5 and out2's): 76 with functions or constants not in them (at least 5 for the function), 49 with other bindings or targets, 2 the same. Also: hits of pipelines warmed from the pack counted as memoHits (so "0 hits" was 0 to 17 of
 144), requests.jsonl held misses only, and slots were in the order of the calls (127 requests are 112). Fixed: slot order, counting, recording of every
 request, RenderBox's library, caps asked of the device (work/m2w/hostcaps.json is stale and serves nothing). Offline: pretranslate.mjs --check REQUESTS PACK.
 A pack of out7's own requests serves 110 of 112 of them (2 functions are not on this Mac); the old list serves 3.
