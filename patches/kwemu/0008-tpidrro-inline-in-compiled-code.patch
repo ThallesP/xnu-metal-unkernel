@@ -1,0 +1,85 @@
+diff --git a/src/a64/jit/emit.zig b/src/a64/jit/emit.zig
+index bac6d2d..8a42098 100644
+--- a/src/a64/jit/emit.zig
++++ b/src/a64/jit/emit.zig
+@@ -453,6 +453,10 @@ fn genGeneric(r: std.Random, out: []u32, pc: u64) usize {
+     const ex: u32 = 20 + r.uintLessThan(u32, 4); // x20..x22 aligned data, x23 unmapped
+     // The words that end a program (faults, ILLEGAL) are rarer.
+     const sel = r.uintLessThan(u32, 64);
++    if (sel == 63) { // mrs xD, tpidrro_el0
++        out[0] = 0xd53b_d060 | (if (r.uintLessThan(u32, 8) == 0) 31 else d);
++        return 1;
++    }
+     out[0] = switch (if (sel < 24) sel else sel % 22) {
+         0 => 0x9e67_0000 | (n << 5) | vd, // fmov dN, xN
+         1 => 0x9e66_0000 | (vn << 5) | d, // fmov xD, dN
+diff --git a/src/a64/jit/generic.zig b/src/a64/jit/generic.zig
+index 54d2b22..4263127 100644
+--- a/src/a64/jit/generic.zig
++++ b/src/a64/jit/generic.zig
+@@ -30,10 +30,13 @@ const cm = @import("common.zig");
+ const alu = @import("alu.zig");
+ const fa = @import("../fparith.zig");
+ const opexec = @import("../opexec.zig");
++const a64_state = @import("../state.zig");
++const Cpu = @import("../../emu/kwemu.zig").Cpu;
+ const Use = jit.Use;
+ const Emit = jit.Emit;
+ const At = jit.At;
+ const W = jc.W;
++const tpidrro_off = jc.priv_off + @offsetOf(@FieldType(Cpu, "priv"), "a64") + @offsetOf(a64_state.Priv, "tpidrro");
+ 
+ pub const Kind = enum(u8) {
+     /// Xd = (Vn's 64-bit half h) & mask (FMOV Wd/Xd from Sn/Dn/Vn.D[1], UMOV)
+@@ -54,6 +57,9 @@ pub const Kind = enum(u8) {
+     mrs_nzcv,
+     /// Xt = the constant k (MRS DCZID_EL0, CTR_EL0, CNTFRQ_EL0)
+     mrs_k,
++    /// Xt = the u64 at cpu + k (MRS TPIDRRO_EL0: a64.tpidrro, Darwin's thread
++    /// pointer; EL0 cannot write it, kw_set_tpidrro does between runs)
++    mrs_cpu,
+     /// NZCV = compare of Sn/Dn with Sm/Dm or +0 (FCMP, FCMPE)
+     fcmp,
+     /// Sd/Dd = Sn/Dn op Sm/Dm (FMUL, FDIV, FADD, FSUB: op 0..3; h: double)
+@@ -127,6 +133,7 @@ pub fn decode(raw: u32) ?Fast {
+         0xd53b_4420 => return .{ .kind = .mrs_fp, .d = d, .h = 1 }, // FPSR
+         0xd53b_4200 => return .{ .kind = .mrs_nzcv, .d = d },
+         0xd53b_00e0 => return .{ .kind = .mrs_k, .d = d, .k = branch.dczid },
++        0xd53b_d060 => return .{ .kind = .mrs_cpu, .d = d, .k = tpidrro_off },
+         else => {},
+     }
+     // AdvSIMD modified immediate: MOVI, MVNI (not ORR/BIC, not FMOV half)
+@@ -253,7 +260,7 @@ pub fn usage(f: Fast) Use {
+         .movi => cm.wr(vlo(f.d)),
+         .logic => cm.rd(vlo(f.n)).with(cm.rd(vlo(f.m))).with(cm.wr(vlo(f.d))),
+         .dup => cm.rd(xs(f.n)).with(cm.wr(vlo(f.d))),
+-        .mrs_fp, .mrs_k => cm.wr(xs(f.d)),
++        .mrs_fp, .mrs_k, .mrs_cpu => cm.wr(xs(f.d)),
+         .mrs_nzcv => cm.wr(xs(f.d)).with(.{ .flags_read = true }),
+         .fcmp => cm.rd(vlo(f.n)).with(if (f.zero) .{} else cm.rd(vlo(f.m))).with(.{ .flags_write = true }),
+         .farith, .fminmax => cm.rd(vlo(f.n)).with(cm.rd(vlo(f.m))).with(cm.wr(vlo(f.d))),
+@@ -399,6 +406,12 @@ pub fn emit(e: *Emit, f: Fast, at: At) void {
+             e.k64(f.k);
+             cm.set(e, xs(f.d));
+         },
++        .mrs_cpu => {
++            e.get(jc.l_cpu);
++            e.addr();
++            e.mem(W.i64_load, 3, f.k);
++            cm.set(e, xs(f.d));
++        },
+         .fcmp => {
+             const dbl = f.h == 1;
+             // NaN operands (FPSR.IOC, unordered) and FPCR.FZ (denormal
+diff --git a/src/a64/jit/kindtest.zig b/src/a64/jit/kindtest.zig
+index be0cc86..0942d62 100644
+--- a/src/a64/jit/kindtest.zig
++++ b/src/a64/jit/kindtest.zig
+@@ -132,6 +132,7 @@ const Pair = struct {
+     fn init(gpa: std.mem.Allocator) !Pair {
+         var p: Pair = .{ .m = .{ try Machine.init(gpa), try Machine.init(gpa) } };
+         for (&p.m, 0..) |*m, j| {
++            m.cpu.priv.a64.tpidrro = 0x1122_3344_5566_7788; // TPIDRRO_EL0: what MRS reads, the same on both
+             for (0..2) |k| {
+                 p.code[j][k] = m.frame();
+                 m.map(code_va + k * 4096, p.code[j][k], R | X);

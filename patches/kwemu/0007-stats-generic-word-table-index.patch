@@ -1,0 +1,13 @@
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 012c481..650dcd2 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -216,7 +216,7 @@ pub fn countGenWord(cpu: *Cpu, raw: u32, from_jit: bool) void {
+     if (!stats_on) return;
+     const t = &cpu.priv.stats.jit.gen_words;
+     const key = @as(u64, raw & 0xffff_fc00) | 1 << 32;
+-    var i: usize = @intCast(((raw >> 10) *% 0x9e37_79b1) >> 23);
++    var i: usize = @intCast(((raw >> 10) *% 0x9e37_79b1) >> 24);
+     var probes: usize = 0;
+     while (true) : (probes += 1) {
+         if (probes == 16) {

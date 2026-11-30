@@ -74,6 +74,8 @@ History and how-tos: agent-log.md (read its last sections first).
 - [ ] Multi-user load: the guest is CPU-bound, 25-30 % of user instructions interpreted
       (agent-log perf section; XNU_KW_STATS=1). Open: boot-to-loginwindow budget, an A/B of
       the launchd overrides (XNU_VM_PROFILE=1, off: one boot was slower), kwemu cache sizes.
+      patches/kwemu 0007-0009 (threshold 2^18, TPIDRRO inline) wait to be applied to
+      work/unkernel and re-measured in multi-user.
 - [ ] SMP: one CPU now (kwemu supports several; one Worker per CPU).
 
 ## 4. Networking in multi-user

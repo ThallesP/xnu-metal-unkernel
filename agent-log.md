@@ -1561,6 +1561,8 @@ average (10 cores) is in [] next to each number; wall time is not comparable acr
 New counters: `XNU_KW_STATS=1` prints at exit host CPU time, real sleeps, virtual-clock
 skips, and (kwemu built `-Dkwemu-stats=true`, `KWEMU_O=` for boot-iter.sh) interpreted/
 compiled instructions, decodes, page walks and why code ran outside the JIT.
+(Every multi-user number in this section predates eaf2fe9: kwemu's stack lay over kernel
+constants then, so none of them supports a speed claim.)
 Established (each seen in every run it applies to):
 - **The guest is CPU-bound, not waiting**: 0.0 s of real-time sleep in four multi-user runs
   (86-1200 s), virtual-clock skips 26-30 s in each. The "load ~80" is real runnable threads on one CPU:
@@ -2159,3 +2161,40 @@ Decode of DefaultAerial.heic (3840x2160) on an isa-base clone without WindowServ
 Not shown: the GUI boot; a decode with other formats; kwemu's NEON by lockstep (only that this picture is right). Not fixed: a surface whose last holder is a port stays in our table after the port goes
 (on this Mac it goes; measured, same before and after); trap 8 accepted without effect; 0x1a (CopyDataValueBytes) now fails, it used to answer
 other data. Also: 0xa's reply needs its descriptor prepared (the probe panicked the first version).
+
+## kwemu: JIT threshold 2^18, TPIDRRO inline, dispatch study (perf fork, 2026-11-30 ~01:00-08:00)
+Method: private tree work/kwemu-perf (= upstream + 0001-0006, checked by tree hash); kernels
+from work/bi-hidfix (the fixed stack); single-user boots of work/macos-cli.img read-only
+(its mtime is unchanged, 21:43:48, after all of them); ABBA; plain (not stats) kwemu; `time -l`
+instructions and cycles next to CPU and wall time; load noted per run. Three workloads:
+proc (25 commands x 6: process churn), mix (shell commands, plutil, find, tar), cpu
+(perl/awk/md5/gzip). kwemu_layout.py (eaf2fe9) and a check of mine pass for every link.
+Established on these workloads, base against 0007-0009 (6 runs a side, load 5.3-9.5, median, ranges
+separate unless "~"):
+- proc: wall 13.1 -> 12.0 s (-8 %), CPU -23 %, cycles -22 %, instructions -14 %.
+- mix: CPU -23 %, cycles -17 %, instructions -6 %, wall ~ (-19 %, ranges overlap).
+- cpu: ~ everywhere (CPU -3 %).
+Where it comes from: the threshold, 2^17 -> 2^18 (alone, 4 runs a side: proc CPU -19 %, instructions
+-13 %; mix cycles -9 %; wall ~). Fewer modules: 1549 -> 575 in proc. Each extra module
+costs V8 about 40 M host instructions (helper threads included, 2^15 test). It does NOT raise JIT
+coverage: interpreted share goes UP (proc 30 -> 36 %, mix 23 -> 30 %, cpu 1.0 -> 1.3 %, one
+stats run each, the base ones on an older kernel). TPIDRRO (0008) alone: instructions -2 % on cpu (separate),
+everything else ~.
+Negative results: 2^15 (4 a side): CPU +57 % mix, +64 % proc; wall ~. 2^19 against 2^18: proc ~,
+cpu/mix CPU -4..-5 % (4 a side), proc instructions +1.5 %; not taken. 16 KiB data-TLB
+fill-ahead: ~ everywhere, dropped. Block-table hash with pc bits >= 29: conflicts unchanged
+(1.40 -> 1.44 M evictions), dropped: they are capacity. JS crossings of kw_run: 0.5 % at most, so a wasm
+trampoline was not built.
+Why code is interpreted: nothing is refused (never/hb_static/tail_static ~ 0 in all single-user runs);
+it is blocks counting down to the threshold (95-98 %), and 60 % of proc's block decodes are block-table
+replacements. A larger table or arena needs KW_CPU_SIZE (kernel side) and upstream
+measured that as no gain; not tried here.
+Correctness, all equal to base: `zig build test` with the 20000-program fuzz 192/202 (7 skipped, the 3
+failures 0003-0005 bring), wasm+JIT units 138/138 (SIMD and not), kwemu-harness native/--ref/--lockstep
+on pactest, ldapr, dot, ldapur, tbi, fnbench and the Darwin hello. Mutations of TPIDRRO are caught.
+NOT covered: the guest probe ran on base, tls and tlb (262/262 classes) but not on the exact combined
+tree (no image clones allowed): it differs from tls by the threshold constant. No multi-user, GUI, browser, memory32
+or other-machine run. Not applied to work/unkernel: the shared builds change when
+someone applies 0007-0009 there (setup.sh picks them up).
+Also found: upstream's stats-build generic-word table indexed past its end (9-bit hash, 256
+entries: reads, could write, into the read TLB; stats builds only, 0007).
