@@ -118,6 +118,7 @@ extern void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);   /* wasm_
 #define CHECK_NO_PROC    3            /* what a Mac answers for a process that is not there */
 
 /* a compiled profile: byte 4 is the number of operations, 198 in the 174 profiles of macOS 26.6 that compiled on a Mac (byte 5: 0 or 1, not part of it) */
+#define PROFILE_NAME     255            /* with the NUL, as on a Mac (255 characters: ENAMETOOLONG) */
 #define PROFILE_HEADER   16
 #define PROFILE_OPS      198
 #define PROFILE_MAX      (4u << 20)
@@ -478,7 +479,7 @@ sbx_apply(proc_t p, user_addr_t arg, bool named)
 {
 	uint64_t a[4] = { 0 };
 	uint8_t head[PROFILE_HEADER];
-	char name[64];
+	char name[PROFILE_NAME];
 	size_t got = 0;
 	char *path = NULL;
 	int error = copyin(arg, a, named ? 3 * sizeof(a[0]) : sizeof(a));
@@ -487,6 +488,7 @@ sbx_apply(proc_t p, user_addr_t arg, bool named)
 	}
 	user_addr_t container = named ? a[1] : a[2];
 	if (named) {
+		/* can be a .sb file's path (SBX_BUILTIN_QUERY) */
 		error = copyinstr(a[0], name, sizeof(name), &got);
 		if (!error && name[0] == '\0') {
 			error = EINVAL;
@@ -743,7 +745,16 @@ wasm_sandbox_syscall(struct proc *p, int call, user_addr_t arg)
 		return sbx_protected_container(arg);
 	/* accepted, nothing done: their argument words are inputs only (libsystem_sandbox's and sandboxd's code) */
 	case SBX_PASSTHROUGH_ACCESS:    /* {fd, operation} */
-	case SBX_BUILTIN_QUERY:         /* {name}: 0 says "built in", and call 1 then takes any name (a Mac: not, for those tried) */
+	/*
+	 * {name}: 0 says "built in", of any name, on purpose. libsandbox's
+	 * sandbox_compile_named() (sandbox_init by name) then does not compile the
+	 * profile but gives call 1 the name or the .sb file's path. What a
+	 * profile says is not used here, so compiling it would be time in every
+	 * daemon's start and one more way to fail. A Mac says yes to six names
+	 * (no-network, ..., com.apple.sandboxd) and ENOENT to the 511 profiles
+	 * in /System/Library/Sandbox.
+	 */
+	case SBX_BUILTIN_QUERY:
 	case SBX_SET_PATTERN:           /* sandboxd: {which, bytes, length} */
 	case SBX_DAEMON_READY:          /* sandboxd: no argument (what it does on a Mac is not known) */
 	case SBX_BASTION_PROFILE:       /* {bytes, length, 0, 0}; all 0 removes it */
