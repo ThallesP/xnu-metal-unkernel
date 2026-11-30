@@ -24,8 +24,9 @@
  *
  * Calls that hand something back answer as Sandbox.kext does; a call that
  * succeeded without writing its result left the caller reading its own
- * stack, so those not served refuse (ENOTSUP). The rest that write nothing
- * still succeed with nothing done (and say so once). The numbers, argument
+ * stack, so those not served refuse (ENOTSUP), and so does every number not
+ * listed in wasm_sandbox_syscall, as on a Mac. The ones that are accepted with
+ * nothing done (and say so once) take inputs only. The numbers, argument
  * words and limits come from libsystem_sandbox's code and from what the calls
  * do on a Mac (macOS 26.6): tests/darwin/probes/sbxprobe.c, sbxstate.c.
  *
@@ -71,8 +72,6 @@ extern void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);   /* wasm_
 #define SBX_APPLY_NAME           1
 #define SBX_CHECK                2
 #define SBX_CONTAINER_PATH       4
-#define SBX_CHECK_BULK           21
-#define SBX_MESSAGE_FILTER       52
 #define SBX_CONTAINER_EXPECTED   67
 #define SBX_EXTENSION_ISSUE      5
 #define SBX_EXTENSION_CONSUME    6
@@ -82,6 +81,14 @@ extern void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);   /* wasm_
 #define SBX_PROC_NAME            51
 #define SBX_PROTECTED_CONTAINER  77
 #define SBX_EXTENSION_LAST       80
+#define SBX_PASSTHROUGH_ACCESS   12
+#define SBX_BUILTIN_QUERY        22
+#define SBX_SET_PATTERN          31
+#define SBX_DAEMON_READY         40
+#define SBX_BASTION_PROFILE      68
+#define SBX_REGISTER_CONTAINER   75
+#define SBX_ROOT_TRANSLATION     82
+#define SBX_STORAGE_CLASS        261
 
 #define EXT_FILE     0
 #define EXT_MACH     1
@@ -716,10 +723,6 @@ wasm_sandbox_syscall(struct proc *p, int call, user_addr_t arg)
 		return sbx_check(arg);
 	case SBX_CONTAINER_EXPECTED:
 		return sbx_container_expected(arg);
-	case SBX_CHECK_BULK:
-	case SBX_MESSAGE_FILTER:   /* they write results: no answer is better than a silent one */
-		xnu_wasm_unimpl("__mac_syscall(Sandbox, %d) (ENOTSUP)", call);
-		return ENOTSUP;
 	case SBX_EXTENSION_ISSUE:
 		return ext_issue(arg);
 	case SBX_EXTENSION_CONSUME:
@@ -738,9 +741,22 @@ wasm_sandbox_syscall(struct proc *p, int call, user_addr_t arg)
 		return sbx_reference_release(arg);
 	case SBX_PROTECTED_CONTAINER:
 		return sbx_protected_container(arg);
+	/* accepted, nothing done: their argument words are inputs only (libsystem_sandbox's and sandboxd's code) */
+	case SBX_PASSTHROUGH_ACCESS:    /* {fd, operation} */
+	case SBX_BUILTIN_QUERY:         /* {name}: 0 says "built in", and call 1 then takes any name (a Mac: not, for those tried) */
+	case SBX_SET_PATTERN:           /* sandboxd: {which, bytes, length} */
+	case SBX_DAEMON_READY:          /* sandboxd: no argument (what it does on a Mac is not known) */
+	case SBX_BASTION_PROFILE:       /* {bytes, length, 0, 0}; all 0 removes it */
+	case SBX_REGISTER_CONTAINER:    /* {fd} */
+	case SBX_ROOT_TRANSLATION:      /* no argument */
+	case SBX_STORAGE_CLASS:         /* {fd, class name} */
+		xnu_wasm_unimpl("__mac_syscall(Sandbox, %d) (0, nothing done)", call);
+		return 0;
+	/* everything else, with or without results (bulk check, message filters, sandboxd's queues), is not served */
+	default:
+		xnu_wasm_unimpl("__mac_syscall(Sandbox, %d) (ENOTSUP)", call);
+		return ENOTSUP;
 	}
-	xnu_wasm_unimpl("__mac_syscall(Sandbox, %d) (0, nothing done)", call);
-	return 0;
 }
 
 /* ---- fork, exec, exit ---- */
