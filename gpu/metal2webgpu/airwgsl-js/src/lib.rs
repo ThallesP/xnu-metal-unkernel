@@ -3,6 +3,8 @@
 //!   m2w_alloc(n) -> ptr, m2w_free(ptr, n)
 //!   m2w_metallib(ptr, len) -> result   [{name, type (MTLFunctionType), off, len}] (module ranges in the metallib)
 //!   m2w_compile(json, jlen, blob, blen) -> result
+//!   m2w_probe(), m2w_probe_result(ptr, len)   the self-test of the host's f32 arithmetic ("math", "fast_math" in requests)
+//!   m2w_source()                              what the module is built from
 //!   m2w_result_ptr(), m2w_result_len()  the last result's UTF-8 JSON
 //!
 //! The compile request names modules as ranges of `blob` (the host concatenates the metallib modules a pipeline
@@ -11,6 +13,7 @@
 use std::sync::Arc;
 
 use airwgsl::api::*;
+use airwgsl::num::{NativeRounding, Rounding, selftest};
 use serde_json::{Value, json};
 
 static mut RESULT: Vec<u8> = Vec::new();
@@ -310,6 +313,35 @@ fn source_json(s: &BindingSource) -> Value {
     }
 }
 
+/// The self-test of a host's f32 `+ - *` and `fma` (AirWgsl's num::selftest): its WGSL and input words.
+#[unsafe(no_mangle)]
+pub extern "C" fn m2w_probe() -> u32 {
+    let c = selftest::cases();
+    set_result(json!({"wgsl": selftest::probe_wgsl(), "cases": c.len(), "input": selftest::probe_input(&c)}))
+}
+/// Its verdict on the device's results (one u32 per case): {math: "native+fma" | "native" | null, evidence}.
+/// # Safety
+/// `p`/`n` point at readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn m2w_probe_result(p: *const u8, n: usize) -> u32 {
+    let got: Vec<u32> = slice(p, n).chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    let c = selftest::cases();
+    let r = selftest::evaluate(&c, &got);
+    let v = if got.len() == c.len() { r.native_rounding() } else { None };
+    set_result(json!({"math": v.as_ref().map(|v| if v.fused_fma() { "native+fma" } else { "native" }),
+        "evidence": v.map_or_else(|| format!("add/sub {:?} mul {:?} fma {:?}", r.add_sub, r.mul, r.fma), |v| v.evidence().to_string())}))
+}
+
+/// The indentation is half of a big function's text.
+fn dedent(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for l in s.lines() {
+        out.push_str(l.trim_start());
+        out.push('\n');
+    }
+    out
+}
+
 /// # Safety
 /// `jp`/`jn` and `bp`/`bn` point at readable bytes.
 #[unsafe(no_mangle)]
@@ -336,12 +368,21 @@ pub unsafe extern "C" fn m2w_compile(jp: *const u8, jn: usize, bp: *const u8, bn
                 }
             }
         }
-        match compile(&modules, &desc, &host) {
+        // what the host's self-test (m2w_probe) showed of its f32 arithmetic; without it, or before: soft float
+        let rounding = match j.get("math").and_then(Value::as_str) {
+            Some("native") => Rounding::Native(NativeRounding::admitted(false, "host")),
+            Some("native+fma") => Rounding::Native(NativeRounding::admitted(true, "host")),
+            _ => Rounding::SoftFloat,
+        };
+        if !matches!(rounding, Rounding::SoftFloat) && j.get("fast_math").and_then(Value::as_bool) == Some(true) {
+            host.features.insert(airwgsl::num::HOST_FAST_MATH.to_string());
+        }
+        match airwgsl::wgsl::compile_rounding(&modules, &desc, &host, &rounding) {
             Ok(c) => Ok(json!({
                 "ok": true,
                 "wgsl": c.wgsl.iter().map(|s| json!({"stage": match s.stage { ShaderStage::Vertex => "vertex",
                     ShaderStage::Fragment => "fragment", ShaderStage::Compute => "compute" },
-                    "entry_point": s.entry_point, "source": s.source})).collect::<Vec<_>>(),
+                    "entry_point": s.entry_point, "source": dedent(&s.source)})).collect::<Vec<_>>(),
                 "layout": c.layout.groups.iter().map(|g| json!({"group": g.group,
                     "entries": g.entries.iter().map(|e| json!({"binding": e.binding, "visibility": e.visibility.0,
                         "resource": resource_json(&e.resource), "source": source_json(&e.source)})).collect::<Vec<_>>()}))

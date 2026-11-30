@@ -2273,3 +2273,38 @@ Supported by the logs:
   the ~40 M host instructions per module seen in single-user (2^15 ABBA), 64.8 k modules are ~2.6 T
   instructions, so 0009 could matter more in multi-user than in the churn workload. It needs the A/B the coordinator
   planned (same kernel and image, quiet machine).
+
+## The pipeline that stopped the guest for minutes (browser/GPU fork, 2026-11-30 ~08:00-09:00; no boot)
+**What it was**: QuartzCore's fixed_frag_lph_cpf with fc_generic=1: one function for every layer kind, its parameters in buffers; 25 constants do
+not reduce it. The IR has about 20,000 instructions (371 texture samples, the same number in the WGSL: nothing is
+duplicated or unrolled). AirWgsl wrote each f32 add, sub and mul as a call of an integer soft-float library (its default,
+Rounding::SoftFloat), and half conversions too; half of the text was indentation. The Mac's own Metal takes 0.4 s for it (it may hold parts ready).
+**Numbers** (pipeline + module, content new to Metal, load 4-8; 64-bit Dawn under Node and Chromium 159):
+| | WGSL | Dawn | Chromium |
+|---|---|---|---|
+| before | 4.45 MB | 95 s | 87.7 s |
+| native + - * and host fast math | 2.41 MB | 9.5 s | 10.9 s |
+| 71 specialized pipelines, all, before | 2.06 MB | 4.8 s (max 2.3) | |
+| after | 1.70 MB | 1.8-2.0 s (max 0.27) | |
+| the same from the pack, at the start (69) | | 0.58 s, then 0.04 s | 0.93 s |
+The longest gap in the host's thread: 6 ms in the warm-up, 0.87 s for parsing the generic function.
+**Changes**: patches/airwgsl/airwgsl-zz-host-math.patch (AirWgsl's Rounding::Native, admitted by its own self-test on the device; a
+fast-math policy for the functions and half conversions), dedent, m2w_probe; host/gpu.mjs: self-test, asynchronous pipelines, recipes and warm-up; pretranslate writes
+recipes and leaves the generic function out (XNU_PACK_GENERIC=1 keeps it). Default module rebuilt: source 21754753259e9542, sha256
+9d630dd62c7be5f39d5885e797738e52bb8de34ebe5a5f4243b5ab12163b9c83. Translation caches of older modules do not apply.
+Tests: shaders + present-format 43/43 with fast math and with XNU_GPU_MATH=exact (7 new ones of arithmetic against Metal,
+one that the doorbell returns before the pipeline, one of the warm-up), replay 4/4, present.spec in Chromium,
+AirWgsl's num tests 8/8. bitcast<vec2<f16>> would have been faster (7.6 s) but naga refuses it, so not used.
+**Why QuartzCore asks for it** (its code, 25G83): MetalContext::draw takes the generic pipeline while the specialized one compiles, unless
+ca_debug_options[89], which init_debug reads with getenv from CA_DISABLE_GENERIC_SHADERS (90 is CA_FORCE_GENERIC_SHADERS). Framebuffer fetch is
+decided by -[MTLDevice isFramebufferReadSupported], to which our plugin answers YES (not by the GPU family, as I wrote before).
+stage-host-backend.sh now sets the variable in WindowServer's launchd job (the plist edit run on a copy; not in a guest). isFramebufferReadSupported is left as it is.
+**The pack's coverage**: what runs asked for, nothing else. 93 distinct requests, 19 of them generic; of the 74 others 69 translate here
+(all of QuartzCore and SkyLight) and 5 have functions not on this Mac by name (3 CoreImage kernels made at run time, 2 probe shaders). All are WindowServer's, but for iconservicesagent's
+3. Nothing was recorded of SecurityAgent or Dock: SecurityAgent opened no GPU in either boot, Dock did not start. A specialized
+pipeline not in the pack costs its 28 ms on average (0.27 s at most), in the background. RenderBox (SwiftUI) is another matter: of its 82 functions 50 compile.
+**CoreImage, scope**: ci_stdlib (228) and ci_filters (612) hold only visible stitchable functions (TYPE 5); in none is HASH the SHA-256 of its module. Letting
+type 5 through the check is one line and not enough: the 3 kernels iconservicesagent dropped (12 dispatches) are refused for
+air.linked_constants_signature with air.stitching_modules_signature, and their library lacks _lanczosDownH/_lanczosDownV. Either the kernels' AIR is whole
+and the metadata can be ignored (to be read from a saved metallib of the next boot: not kept so far), or the host has to link
+stitched graphs (newLibraryWithStitchedDescriptor), which AirWgsl does not do. Not estimated further without that metallib.

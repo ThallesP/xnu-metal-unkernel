@@ -25,6 +25,14 @@ mkdir -p "$MNT/Library/GPUBundles" "$MNT/usr/local/bin"
 rm -rf "$MNT/Library/GPUBundles/XnuCpuMetal.bundle"
 cp -R "$B" "$MNT/Library/GPUBundles/"
 for f in "$@"; do cp "$f" "$MNT/usr/local/bin/"; done
+# QuartzCore draws with one generic 4 MB fragment function until a specialized pipeline is there: minutes of compiling
+# on WebGPU for a stopgap. Its own switch (QuartzCore init_debug reads it with getenv) turns that off.
+WS="$MNT/System/Library/LaunchDaemons/com.apple.WindowServer.plist"
+if [ -f "$WS" ]; then
+	/usr/libexec/PlistBuddy -c 'Add :EnvironmentVariables dict' "$WS" 2>/dev/null || true
+	/usr/libexec/PlistBuddy -c 'Delete :EnvironmentVariables:CA_DISABLE_GENERIC_SHADERS' "$WS" 2>/dev/null || true
+	/usr/libexec/PlistBuddy -c 'Add :EnvironmentVariables:CA_DISABLE_GENERIC_SHADERS string 1' "$WS"
+fi
 hdiutil detach "$MNT" -quiet
 node "$REPO/tools/xnu-node/hfs-rootown.mjs" "$IMG" --from "$(id -u):$(id -g)" | tail -1
 echo "stage-host-backend: $IMG: XnuCpuMetal.bundle (host GPU backend)"

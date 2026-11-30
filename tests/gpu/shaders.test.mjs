@@ -28,7 +28,7 @@ const levels = [8, 4, 2, 1].map((w, k) => Uint8Array.from({ length: w * w * 4 },
 fs.writeFileSync(path.join(dir, 't.raw'), Buffer.concat(levels));
 
 const NEAR = 0, LIN = 1, MIP = { none: 0, near: 1, lin: 2 }, EDGE = 0, REPEAT = 2, ZERO = 4;   // MTLSamplerDescriptor's numbers
-//    function, min, mag, mip, address, normalized coordinates, largest difference allowed (of 1.0; null: known to differ)
+//    function, min, mag, mip, address, normalized coordinates, largest difference allowed (of 1.0, or of a larger value; null: known to differ)
 const CASES = [
   ['pc', NEAR, NEAR, 0, EDGE, 1, 0], ['pch', NEAR, NEAR, 0, EDGE, 1, 0],
   ['norm', LIN, LIN, MIP.none, EDGE, 1, 1 / 200], ['norm', LIN, LIN, MIP.none, REPEAT, 1, 1 / 200], ['norm', NEAR, NEAR, MIP.none, ZERO, 1, 0],
@@ -37,6 +37,7 @@ const CASES = [
   ['half4t', LIN, LIN, MIP.none, ZERO, 1, 1 / 200], ['rd', NEAR, NEAR, 0, EDGE, 1, 0],
   ['lvl0', LIN, LIN, MIP.lin, ZERO, 1, 1 / 200], ['lvl1', LIN, LIN, MIP.near, ZERO, 1, 1 / 200], ['lvl1', LIN, LIN, MIP.lin, EDGE, 1, 1 / 200],
   ['cpixel', NEAR, NEAR, 0, EDGE, 1, 1 / 200], ['crepeat', NEAR, NEAR, 0, EDGE, 1, 1 / 200],
+  ...['ma', 'mp', 'mn', 'mt', 'mh', 'mc', 'md'].map((f) => [f, NEAR, NEAR, 0, EDGE, 1, 1 / 200]),
   ['lvlh', LIN, LIN, MIP.lin, ZERO, 1, null],      // between levels: the fetch path takes the nearest one
   ['mini', LIN, LIN, MIP.lin, ZERO, 1, null],      // an implicit level: the fetch path takes level 0
 ];
@@ -46,7 +47,9 @@ const mem = new ArrayBuffer(64 << 20), dv = new DataView(mem), u8 = new Uint8Arr
 dv.setUint32(A, 0x4757324d, true); dv.setUint32(A + 4, 1, true);
 let heap = A + 4096, seq = 0n, ids = 100;
 const alloc = (n) => { const p = heap; heap += Math.ceil(n / 256) * 256; return p; };
-const g = await createGpu({ gpu: create([]), memory: () => mem, airwgsl, log: (s) => logs.push(s) });
+const stored = new Map(), recipes = [];   // the caches of a run: translations and pipelines
+const cache = { get: (k) => stored.get(k), set: (k, v) => stored.set(k, v), recipes: () => recipes, recordPipeline: (t) => recipes.push(t) };
+const g = await createGpu({ gpu: create([]), memory: () => mem, airwgsl, log: (s) => logs.push(s), env: process.env, cache });
 const u64 = (x) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(x)); return b; };
 const f64 = (x) => { const b = Buffer.alloc(8); b.writeDoubleLE(x); return b; };
 const f32 = (x) => { const b = Buffer.alloc(8); b.writeFloatLE(x); return b; };   // a float has an 8-byte word (m2w_guest.c putf)
@@ -73,7 +76,7 @@ for (const [k, [fn, mn, mg, mp, ad, nc, tol]] of CASES.entries()) {
       [7, t, 0, 0, 0, 16, 16, 1, 0, 0, 256, 0, out]);
     const a = new Float32Array(want.buffer.slice(want.byteOffset + k * 4096, want.byteOffset + (k + 1) * 4096)), b = new Float32Array(mem.slice(out, out + 4096));
     let worst = 0, at = 0;
-    for (let i = 0; i < 1024; i++) { const d = Math.abs(a[i] - b[i]); if (!(d <= worst)) { worst = d; at = i; } }
+    for (let i = 0; i < 1024; i++) { const d = Math.abs(a[i] - b[i]) / Math.max(1, Math.abs(a[i])); if (!(d <= worst)) { worst = d; at = i; } }
     const say = `largest difference ${worst.toFixed(4)} at pixel ${(at >> 2) % 16},${at >> 6} channel ${at & 3}: Metal ${a[at]}, host ${b[at]}`;
     if (tol === null) assert.ok(worst > 1 / 200, `no longer differs (${say}): move it up`);
     else assert.ok(worst <= tol, say);
@@ -156,4 +159,33 @@ test('what went wrong is reported for the process it was in; identical libraries
   assert.ok(rep.some((l) => /problem x1: WebGPU error/.test(l)) && rep.some((l) => /outside an encoder/.test(l)), rep.join('\n'));
   assert.ok(rep.filter((l) => /report: \S/.test(l) && !l.includes('77 Other') && l.includes('batches')).every((l) => /"droppedBatches":0\b/.test(l)), rep.join('\n'));
   assert.ok(logs.slice(n).some((l) => l.startsWith('[gpu] 77 Other (uid 0): WebGPU error')), logs.slice(n).join('\n'));
+});
+
+test('the host\'s arithmetic passed the self-test (or XNU_GPU_MATH=exact asks for soft float)', () => {
+  const l = logs.filter((x) => x.includes('host arithmetic'));
+  if (process.env.XNU_GPU_MATH === 'exact') assert.deepEqual(l, []);
+  else assert.match(l[0] ?? 'nothing said', /host arithmetic: native/);
+});
+test('a new pipeline is compiled in the background: the doorbell does not wait, batches stay in order', async () => {
+  const [f, p, t] = [ids++, ids++, ids++], out = [alloc(4096), alloc(4096)], color = [70, 0, 0, 0, 1, 0, 1, 0, 15], none = [0, 0, 0, 0, 1, 0, 1, 0, 15];
+  const enc = (...cmds) => { const b = Buffer.concat(cmds.map(([op, ...x]) => { const body = Buffer.concat(x.map((y) => (Buffer.isBuffer(y) ? y : u64(y)))), h = Buffer.alloc(8); h.writeUInt32LE(op, 0); h.writeUInt32LE(8 + body.length, 4); return Buffer.concat([h, body]); })); return [BigInt(put(b)), BigInt(b.length)]; };
+  // (the constant in a new function name's stead: a pipeline not made before, its format is new to this function)
+  const a = enc([10, f, 1, str('mp'), 0], [3, t, 2, 70, 16, 16, 1, 1, 1, 1, 4, 0, 0], [12, p, 2, f, 1, ...color, ...Array(7).fill(none).flat(), 0, 0, 1, 0, 0],
+    [20, 1, t, 0, 0, 2, 1, f64(0), f64(0), f64(0), f64(0), 0, 0, 0, f64(1)], [21, p], [24, 1, 0, 3], [28, 3, 0, 3, 1, 0], [30], [7, t, 0, 0, 0, 16, 16, 1, 0, 0, 256, 0, out[0]]);
+  const b = enc([20, 1, t, 0, 0, 2, 1, f64(1), f64(0), f64(0), f64(1), 0, 0, 0, f64(1)], [30], [7, t, 0, 0, 0, 16, 16, 1, 0, 0, 256, 0, out[1]]);
+  const waits = g.stats.pipelineWaits, s0 = seq;
+  g.submit(...a, BigInt(A), ++seq); g.submit(...b, BigInt(A), ++seq);
+  assert.ok(dv.getBigUint64(A + 16, true) <= s0 && g.busy(), 'the submit waited for the pipeline');
+  await g.idle();
+  assert.equal(dv.getBigUint64(A + 16, true), seq);
+  assert.equal(g.stats.pipelineWaits, waits + 1);
+  assert.ok(u8.subarray(out[0], out[0] + 64).some((x) => x && x !== 255), 'the first batch drew');
+  assert.deepEqual([...u8.subarray(out[1], out[1] + 4)], [255, 0, 0, 255]);
+});
+test('a second run makes its pipelines ahead, from the first one\'s cache', async () => {
+  const mem2 = new ArrayBuffer(1 << 20);
+  const h = await createGpu({ gpu: create([]), memory: () => mem2, airwgsl, log: () => {}, env: process.env, cache });
+  await h.warmed;
+  assert.equal(h.stats.warmed, new Set(recipes).size);
+  assert.ok(h.stats.warmed > 20 && h.stats.pipelines === h.stats.warmed, JSON.stringify(h.stats));
 });

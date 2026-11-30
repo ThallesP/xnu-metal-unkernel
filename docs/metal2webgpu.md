@@ -106,6 +106,21 @@ under WindowServer (2 of 166 draws of the login boot): host/gpu.mjs draws such a
 pipeline one primitive at a time, each from a copy of the target (AirWgsl's
 PerPrimitive pass plan; its overlap prover is not used).
 
+Arithmetic: at start the host runs AirWgsl's self-test of f32 `+ - *` and `fma` on
+the device (8 ms). Passed, fast-math AIR uses WGSL's own operations and the host's
+powr, sqrt, exp, sin... (requests carry `math`, `fast_math`); else, or with
+`XNU_GPU_MATH=exact`, every one is an integer soft-float call, exact and slow: the
+same function compiled in 95 s instead of 9.5 s. tests/gpu/shaders.test.mjs compares
+both with the Mac's Metal.
+
+Pipelines compile in the background (createRenderPipelineAsync); a batch that needs
+one waits, with those after it, and the guest goes on. Each is written down
+(`pipelines.jsonl`, or `pipeline:` entries of the page's cache or a pack) and made
+at the start of the next run (`warm`).
+
+QuartzCore draws with a generic function (2.4 MB of WGSL) until a specialized
+pipeline exists; stage-host-backend.sh gives WindowServer CA_DISABLE_GENERIC_SHADERS.
+
 Textures over guest memory (buffers' linear textures, IOSurfaces) are uploaded
 at the first use in each batch, sampled ones included, and what a shader or a
 render pass writes to them goes back to the memory.

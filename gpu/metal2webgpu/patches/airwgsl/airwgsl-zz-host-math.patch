@@ -1,0 +1,173 @@
+diff --git a/src/num/lower.rs b/src/num/lower.rs
+index abdbe67..0189175 100644
+--- a/src/num/lower.rs
++++ b/src/num/lower.rs
+@@ -151,6 +151,10 @@ fn check_lanes(c: &Ctx, ty: Ty, tys: &[Ty]) -> R<()> {
+ 
+ // Floating point ---------------------------------------------------------------------------------------------------
+ 
++/// Fast-math rows whose polyfill exists for accuracy, given to the host under [`super::HOST_FAST_MATH`].
++const HOST_FAST_ROWS: &[&str] =
++    &["recip", "exp", "exp2", "exp10", "log2", "log10", "powr", "sqrt", "sin", "cos", "sincos", "fmedian3", "reflect", "atan", "atan2", "pow"];
++
+ /// How one floating-point lane is computed.
+ enum FloatImpl {
+     /// A library function over the carriers.
+@@ -182,6 +186,9 @@ fn decide(c: &Ctx, row: &'static str, scalar: Scalar, fast: bool) -> R<(Rule, bo
+             {
+                 return Ok((Rule { row: Some(r.id), column, how: How::NativeRne }, true));
+             }
++            if c.target.host_fast_math() && HOST_FAST_ROWS.contains(&r.id) {
++                return Ok((Rule { row: Some(r.id), column, how: How::Native }, true));
++            }
+             Ok((Rule { row: Some(r.id), column, how: How::SoftFloat }, false))
+         }
+         Decision::Refusal => {
+@@ -355,7 +362,11 @@ fn lower_math(c: &mut Ctx, f: &MathFn, fast_name: bool, b: &[String], tys: &[Ty]
+     let (rule, native) = decide(c, f.row, ty.scalar, fast)?;
+     let ops: Vec<(&str, Ty)> = b.iter().map(String::as_str).zip(tys.iter().copied()).collect();
+     let int_ops: Vec<usize> = f.int_op.into_iter().collect();
+-    let pattern = if rule.how == How::NativeRne { rne_native(f.stem).unwrap_or(f.native) } else { f.native };
++    // MSL's pow takes a negative base (with an integer exponent), WGSL's does not.
++    let host_pow = native && f.stem == "pow" && ty.scalar == Scalar::F32;
++    let pattern = if host_pow {
++        "(pow(abs({0}), {1}) * select(1.0, -1.0, {0} < 0.0 && fract({1} * 0.5) != 0.0))"
++    } else if rule.how == How::NativeRne { rne_native(f.stem).unwrap_or(f.native) } else { f.native };
+     let imp = if native && !pattern.is_empty() {
+         FloatImpl::Native(pattern)
+     } else {
+@@ -528,8 +539,27 @@ fn lower_inst(
+             if ty.scalar == Scalar::F16 {
+                 c.need("nm_f16_to_f32")?;
+             }
+-            // Comparisons are exact on the bits in every mode: WGSL may flush subnormal operands (15.7.2).
+             let rty = Ty::vector(Scalar::I1, ty.lanes);
++            if c.target.host_fast_math() && flags.finite_only() && !matches!(p, FPred::False | FPred::True | FPred::Ord | FPred::Uno) {
++                let half = ty.scalar == Scalar::F16;
++                if half {
++                    c.need("nm_hc")?;
++                }
++                let op = match p {
++                    FPred::Oeq | FPred::Ueq => "==",
++                    FPred::One | FPred::Une => "!=",
++                    FPred::Olt | FPred::Ult => "<",
++                    FPred::Ole | FPred::Ule => "<=",
++                    FPred::Ogt | FPred::Ugt => ">",
++                    _ => ">=",
++                };
++                let cv = |v: &str| if half { format!("nm_hc({})", v) } else { format!("bitcast<f32>({})", v) };
++                return Ok(out(
++                    per_lane(rty, &[(&b[0], ty), (&b[1], ty)], |a| format!("({} {} {})", cv(&a[0]), op, cv(&a[1]))),
++                    Rule { row: None, column: Column::FastF32, how: How::Native },
++                ));
++            }
++            // Comparisons are exact on the bits in every mode: WGSL may flush subnormal operands (15.7.2).
+             Ok(out(per_lane(rty, &[(&b[0], ty), (&b[1], ty)], |a| fcmp_lane(ty.scalar, p, &a[0], &a[1])), exact()))
+         }
+         Inst::FPToSI | Inst::FPToUI | Inst::SIToFP | Inst::UIToFP | Inst::FPTrunc | Inst::FPExt => {
+@@ -574,6 +604,14 @@ fn convert_lane(c: &mut Ctx, dk: char, d: Scalar, sk: char, s: Scalar, v: &str)
+     }
+     Ok(match (dk, d, sk, s) {
+         ('f', F32, 'f', F32) | ('f', F16, 'f', F16) => v.to_string(),
++        ('f', F16, 'f', F32) if c.target.host_fast_math() => {
++            c.need("nm_hd")?;
++            format!("nm_hd(bitcast<f32>({}))", v)
++        }
++        ('f', F32, 'f', F16) if c.target.host_fast_math() => {
++            c.need("nm_hc")?;
++            format!("bitcast<u32>(nm_hc({}))", v)
++        }
+         ('f', F16, 'f', F32) => {
+             c.need("nm_f32_to_f16")?;
+             format!("nm_f32_to_f16({})", v)
+diff --git a/src/num/mod.rs b/src/num/mod.rs
+index 86ca11f..749ea85 100644
+--- a/src/num/mod.rs
++++ b/src/num/mod.rs
+@@ -188,8 +188,20 @@ impl NativeRounding {
+     pub fn evidence(&self) -> &str {
+         &self.evidence
+     }
++
++    /// An executor's word that the self-test passed on its device ([`selftest::probe_wgsl`], [`selftest::evaluate`];
++    /// the module that translates need not be the one that measured: pre-translation, a cache).
++    pub fn admitted(fused_fma: bool, evidence: &str) -> NativeRounding {
++        NativeRounding { fused_fma, evidence: evidence.to_string() }
++    }
+ }
+ 
++/// The pseudo-feature ([`HostCaps::features`]) with which an executor asks for the host's own fast math under
++/// [`Rounding::Native`]: fast-math rows that are polyfills for accuracy (powr, sqrt, exp...), fast comparisons and
++/// half conversions use WGSL's operations, whose accuracy WGSL bounds less tightly than MSL. Metal's fast functions
++/// are these operations on a Metal host.
++pub const HOST_FAST_MATH: &str = "x-host-fast-math";
++
+ /// What the lowering targets: the rounding policy and the device's features (`shader-f16`).
+ #[derive(Clone, Copy, Debug)]
+ pub struct Target<'a> {
+@@ -198,6 +210,10 @@ pub struct Target<'a> {
+ }
+ 
+ impl Target<'_> {
++    pub fn host_fast_math(&self) -> bool {
++        matches!(self.rounding, Rounding::Native(_)) && self.host.features.contains(HOST_FAST_MATH)
++    }
++
+     pub fn has_f16(&self) -> bool {
+         self.host.features.contains("shader-f16")
+     }
+diff --git a/src/num/wgsl/half.wgsl b/src/num/wgsl/half.wgsl
+index 22b2e61..d4434f6 100644
+--- a/src/num/wgsl/half.wgsl
++++ b/src/num/wgsl/half.wgsl
+@@ -21,3 +21,12 @@ fn nm_hw(x: u32) -> f32 {
+ fn nm_hn(v: f32) -> u32 {
+     return nm_f32_to_f16(bitcast<u32>(v));
+ }
++
++// The host's own conversions (HOST_FAST_MATH).
++fn nm_hc(x: u32) -> f32 {
++    return unpack2x16float(x).x;
++}
++
++fn nm_hd(v: f32) -> u32 {
++    return pack2x16float(vec2<f32>(v, 0.0)) & 0xffffu;
++}
+diff --git a/src/tex/lower.rs b/src/tex/lower.rs
+index 2224fb4..f73d057 100644
+--- a/src/tex/lower.rs
++++ b/src/tex/lower.rs
+@@ -327,6 +327,17 @@ fn apply_swizzle(v: &str, sw: Option<[u8; 4]>, e: Elem) -> String {
+ /// A vec4 of f32 texel values as result-element bits.
+ fn float_bits(cx: &mut dyn RuleCx, v: &str, e: Elem) -> R<String> {
+     Ok(match e {
++        Elem::F16 if cx.host().features.contains(crate::num::HOST_FAST_MATH) => {
++            cx.module_item(
++                "aw_tex_f16x4",
++                "// binary32 texel values to binary16 bits, by the host's own conversion (HOST_FAST_MATH).\n\
++                 fn aw_tex_f16x4(v: vec4<f32>) -> vec4<u32> {\n    let a = pack2x16float(v.xy);\n    \
++                 let b = pack2x16float(v.zw);\n    \
++                 return vec4<u32>(a & 0xffffu, a >> 16u, b & 0xffffu, b >> 16u);\n}\n"
++                    .into(),
++            );
++            format!("aw_tex_f16x4({})", v)
++        }
+         Elem::F16 => {
+             cx.prelude("nm_f32_to_f16")?;
+             cx.module_item(
+diff --git a/src/wgsl/mod.rs b/src/wgsl/mod.rs
+index 3f64b60..d23b652 100644
+--- a/src/wgsl/mod.rs
++++ b/src/wgsl/mod.rs
+@@ -51,6 +51,11 @@ type R<T> = Result<T, Refusal>;
+ /// The entry function's name in every generated module.
+ pub const ENTRY_POINT: &str = "aw_main";
+ 
++/// Compile with the registered rules and the given rounding policy.
++pub fn compile_rounding(stage_modules: &[AirModule], desc: &PipelineDesc, host: &HostCaps, rounding: &Rounding) -> R<Compiled> {
++    compile_with(stage_modules, desc, host, &hooks::registered(), rounding)
++}
++
+ /// Compile with the registered rules ([`hooks::registered`]) and the exact rounding policy.
+ pub fn compile(stage_modules: &[AirModule], desc: &PipelineDesc, host: &HostCaps) -> R<Compiled> {
+     compile_with(stage_modules, desc, host, &hooks::registered(), &Rounding::SoftFloat)

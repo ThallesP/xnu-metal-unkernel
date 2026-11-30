@@ -28,3 +28,12 @@ kernel void wr(texture2d<float, access::write> t [[texture(0)]], uint2 p [[threa
 vertex V vs3(uint n [[vertex_id]]) { uint i = n % 3; V o; o.p = float4(float(i & 1) * 4 - 1, float(i >> 1) * 4 - 1, 0, 1); o.uv = 0; return o; }
 vertex V vsq(uint i [[vertex_id]], constant float2 *v [[buffer(0)]]) { V o; o.p = float4(v[i], 0, 1); o.uv = 0; return o; }
 fragment float4 fetch(V in [[stage_in]], float4 c [[color(0)]]) { return c * 0.5 + float4(0.5, 0.25, 0.125, 0.5); }
+// arithmetic, as the host does it (host/gpu.mjs's self-test admits its f32) against Metal's: u, v run over 0.25 to 2.5
+#define UV float u = in.uv.x * 3 + 0.25, v = in.uv.y * 3 + 0.25
+fragment float4 ma(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { UV; return float4(u * v + 0.5, (u - v) / (u + v), fract(u * 3.7) , fma(u, v, 0.25)) * (t.get_width() ? 1 : 0); }
+fragment float4 mp(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { UV; return float4(powr(u, v), sqrt(u), exp2(u - v), log2(v)) * (t.get_width() ? 1 : 0); }
+fragment float4 mn(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { UV; return float4(pow(-u, 2.0), pow(-u, 3.0), pow(u, v), exp(-u)) * (t.get_width() ? 1 : 0); }
+fragment float4 mt(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { UV; return float4(sin(u * 5), cos(v * 5), atan2(u - 1, v - 1), rsqrt(u)) * (t.get_width() ? 1 : 0); }
+fragment float4 mh(V in [[stage_in]], texture2d<half> t [[texture(0)]]) { UV; half a = half(u), b = half(v); half4 r = half4(a * b + 0.5h, sqrt(a), a / b, powr(a, b)); r.xy = t.read(uint2(in.p.xy) % 8).xy * r.xy + r.zw; return float4(r); }
+fragment float4 mc(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { UV; return float4(u < v, u >= 1, half(u) > half(v), select(u, v, u != v)) * (t.get_width() ? 1 : 0); }
+fragment float4 md(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { UV; float3 n = normalize(float3(u, v, 1)); return float4(dot(n, float3(0.3, 0.6, 0.1)), length(float2(u, v)), smoothstep(0.5, 2, u), mix(u, v, 0.3)) * (t.get_width() ? 1 : 0); }

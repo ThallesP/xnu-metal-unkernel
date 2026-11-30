@@ -35,11 +35,14 @@ History and how-tos: agent-log.md (read its last sections first).
       refused or dropped and no frame was compared with lavapipe. The login boot of 2026-11-30 was black: textures
       over guest memory were never uploaded for sampling, and 2 draws fetched the framebuffer; both fixed
       (the next boot shows the logo and the progress bar, 193 draws, 0 dropped; agent-log). Not seen: anything after them.
-- [ ] Host GPU: a WebGPU pipeline from 4.4 MB of WGSL (QuartzCore's generic fragment function with framebuffer fetch)
-      took 95-186 s the first time and stops the whole guest meanwhile (1.1 s once the host's Metal has it cached).
-      Compile before boot or asynchronously, or make the WGSL smaller.
-- [ ] CoreImage's ci_stdlib and ci_filters metallibs: AirWgsl refuses the files ("HASH is not the SHA-256 of its
-      module"); iconservicesagent drops 12 dispatches (these and stitching_modules_signature).
+- [x] Host GPU: the 95-186 s pipeline (QuartzCore's generic function): 9.5 s with the host's own f32 arithmetic, compiled
+      in the background, and not needed with CA_DISABLE_GENERIC_SHADERS (stage-host-backend.sh). Not yet in a boot.
+- [ ] Host GPU: isFramebufferReadSupported (our plugin says yes) makes QuartzCore fetch the framebuffer, not the GPU
+      family; saying no is untried. RenderBox: 32 of 82 functions refused, SwiftUI processes will meet them.
+- [ ] ?gpucache pack at make-disk time: hostcaps.mjs + pretranslate.mjs from recorded requests (69: 1.9 MB), in no disk yet.
+- [ ] CoreImage's ci_stdlib and ci_filters metallibs: all 840 functions are visible stitchable ones, whose HASH is not the
+      module's SHA-256 (AirWgsl's check is for the others); iconservicesagent's 12 dropped dispatches are 3 kernels with
+      air.stitching_modules_signature metadata. Scope in agent-log.
 - [ ] lavapipe path: a prefilled Mesa shader cache at make-disk time (12 s -> 1 s for 6 shaders; must be writable by
       each user; agent-log), and its Metal plugin's missing completionHandler: pipeline forms.
 - [ ] Login after SecurityAgent: securityd waits for com.apple.applekeystored, whose stand-in (make-disk: /usr/bin/true)

@@ -176,6 +176,8 @@ async function idbShaderCache() {
   post({ type: 'status', text: `shader cache: ${map.size} translations` });
   return {
     get: (k) => map.get(k),
+    recipes: () => [...map.keys()].filter((k) => k.startsWith('pipeline:')).map((k) => k.slice(9)),   // the WebGPU pipelines to make ahead
+    recordPipeline(t) { this.set('pipeline:' + t, '1'); },
     set: (k, v) => { map.set(k, v); try { db.transaction('shaders', 'readwrite').objectStore('shaders').put(v, k); } catch {} },
   };
 }

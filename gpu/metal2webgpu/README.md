@@ -11,6 +11,7 @@ License of this directory's code: MIT OR Apache-2.0, except
     W=$PWD/work/m2w; mkdir -p $W && git clone --depth 1 https://github.com/BrowserPorts/AirWgsl $W/AirWgsl
     (cd $W/AirWgsl && git apply ../../../gpu/metal2webgpu/patches/airwgsl/airwgsl-macos26.patch)
     (cd $W/AirWgsl && git apply ../../../gpu/metal2webgpu/patches/airwgsl/airwgsl-xnu-wasm-gaps.patch)   # QuartzCore's shaders
+    (cd $W/AirWgsl && git apply ../../../gpu/metal2webgpu/patches/airwgsl/airwgsl-zz-host-math.patch)   # the host's own fast math (a host that passes the rounding self-test)
     cp gpu/metal2webgpu/tools/m2w_extract.rs $W/AirWgsl/examples/
     python3 gpu/metal2webgpu/tools/intrinsics_table.py $W/AirWgsl/tables/gen/families.toml > $W/intrinsics-stub.toml
     export CARGO_TARGET_DIR=$W/target

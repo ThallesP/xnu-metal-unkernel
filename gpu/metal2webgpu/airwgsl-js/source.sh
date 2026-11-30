@@ -15,7 +15,7 @@ mkdir -p "$TREE/work/m2w/AirWgsl" "$TREE/gpu/metal2webgpu/airwgsl-js" "$TREE/gpu
 TREE=$(cd "$TREE" && pwd)
 git -C "$M2W/AirWgsl" archive "$AIRWGSL_REV" | tar -x -C "$TREE/work/m2w/AirWgsl"
 cp -R "$ROOT/gpu/metal2webgpu/patches/airwgsl" "$TREE/gpu/metal2webgpu/patches/"
-for p in airwgsl-macos26 airwgsl-xnu-wasm-gaps; do   # README.md's order
+for p in airwgsl-macos26 airwgsl-xnu-wasm-gaps airwgsl-zz-host-math; do   # README.md's order
   patch -p1 -s -d "$TREE/work/m2w/AirWgsl" < "$TREE/gpu/metal2webgpu/patches/airwgsl/$p.patch"
 done
 cp "$M2W/intrinsics.toml" "$TREE/work/m2w/intrinsics.toml"   # the table AirWgsl's build.rs wants: air.* names and their families

@@ -5,7 +5,7 @@
 //   node gpu/metal2webgpu/scan/pretranslate.mjs REQUESTS.jsonl CACHE_DIR [PACK.json]
 //   (XNU_AIRWGSL: the wasm; XNU_HOSTCAPS: work/m2w/hostcaps.json; XNU_METALLIBS: a list file, default the GUI's)
 import fs from 'node:fs';
-import { hash64, translationKey, nodeShaderCache } from '../../../host/gpu.mjs';
+import { hash64, translationKey, nodeShaderCache, renderState } from '../../../host/gpu.mjs';
 import { checkModule } from '../airwgsl-js/source-id.mjs';
 
 const [reqFile, dir, pack] = process.argv.slice(2);
@@ -43,8 +43,11 @@ let n = 0, done = 0, refused = 0, missing = 0, hits = 0;
 const t0 = performance.now();
 for (const line of fs.readFileSync(reqFile, 'utf8').split('\n')) {
   if (!line.trim() || seen.has(line)) continue;
-  seen.add(line); n++;
+  seen.add(line);
   const req = JSON.parse(line);
+  // QuartzCore's generic function (2.4 MB of WGSL each): WindowServer is told not to use it (stage-host-backend.sh)
+  if (!process.env.XNU_PACK_GENERIC && req.modules.some((m) => m.constants?.some((c) => c.name === 'fc_generic' && c.value[0]))) continue;
+  n++;
   const fns = req.modules.map((m) => ({ ...m, at: where.get(m.function) }));
   if (fns.some((f) => !f.at)) { missing++; continue; }
   const parts = fns.map((f) => f.at.bytes.subarray(f.at.off, f.at.off + f.at.len));
@@ -53,12 +56,20 @@ for (const line of fs.readFileSync(reqFile, 'utf8').split('\n')) {
   // the module records exactly as host/gpu.mjs moduleBlob builds them (the key hashes the JSON text)
   req.modules = fns.map((f, i) => { const m = { off: at, len: parts[i].length, function: f.function, function_type: f.at.type, constants: f.constants ?? [] }; blob.set(parts[i], at); at += parts[i].length; return m; });
   req.features = caps.features; req.wgsl_language_features = caps.wgsl_language_features; req.limits = caps.limits;
+  if (caps.math) { req.math = caps.math; req.fast_math = true; }
   const reqBytes = new TextEncoder().encode(JSON.stringify(req));
   const key = translationKey(awHash, reqBytes, blob);
   let v = cache.get(key);
   if (v) hits++;
   else { const r = awCall('m2w_compile', reqBytes, blob); v = JSON.stringify(r); cache.set(key, v); if (!r.ok) refused++; }
   if (pack) packed[key] = v;
+  // the WebGPU pipeline the first draw will want, made ahead by the host (host/gpu.mjs warm): the state QuartzCore and
+  // SkyLight draw with (no depth test, no culling)
+  if (req.kind === 'render' && !req.depth_format && JSON.parse(v).ok) {
+    const recipe = JSON.stringify({ key, state: renderState(req.colors, { prim: req.primitive_type, samples: req.sample_count, cull: 'none', front: 'cw', depth: null }) });
+    cache.recordPipeline(recipe);
+    if (pack) packed[`pipeline:${recipe}`] = '1';
+  }
   done++;
 }
 if (pack) fs.writeFileSync(pack, JSON.stringify(packed));
