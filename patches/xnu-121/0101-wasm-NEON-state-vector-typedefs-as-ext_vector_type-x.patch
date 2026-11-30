@@ -1,0 +1,32 @@
+From 5926d7ace79511a312d448bdaa2f2fb3a2057fe9 Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Sun, 29 Nov 2026 18:45:37 -0500
+Subject: [PATCH] wasm: NEON state vector typedefs as ext_vector_type
+ (xnu-12377.121 uses neon_vector_type)
+
+---
+ osfmk/mach/arm/thread_status.h | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/osfmk/mach/arm/thread_status.h b/osfmk/mach/arm/thread_status.h
+index 99971b0..f221617 100644
+--- a/osfmk/mach/arm/thread_status.h
++++ b/osfmk/mach/arm/thread_status.h
+@@ -1053,8 +1053,14 @@ typedef struct arm_debug_aggregate_state arm_debug_state_t;
+  * NEON context
+  */
+ typedef __uint128_t uint128_t;
++#if defined(__wasm__)
++/* wasm: no NEON target; ext_vector_type has the same layout (xnu-12377.1.9 used it) */
++typedef uint64_t uint64x2_t __attribute__((ext_vector_type(2)));
++typedef uint32_t uint32x4_t __attribute__((ext_vector_type(4)));
++#else
+ typedef uint64_t uint64x2_t __attribute__((neon_vector_type(2)));
+ typedef uint32_t uint32x4_t __attribute__((neon_vector_type(4)));
++#endif
+ 
+ struct arm_neon_saved_state32 {
+ 	union {
+-- 
+2.56.1
+

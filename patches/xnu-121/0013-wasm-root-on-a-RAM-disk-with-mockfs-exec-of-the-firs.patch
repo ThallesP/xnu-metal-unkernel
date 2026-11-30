@@ -1,0 +1,249 @@
+From 000993ce98a48539f48d0794863f890f0dcbb824 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 17:28:45 -0800
+Subject: [PATCH] wasm: root on a RAM disk with mockfs, exec of the first
+ arm64e program
+
+mockfs: fix the fsnode allocation (pointer typedef), read through the memory
+device instead of the 16K-page-broken physical shortcut. IOService: no
+IOStorageFamily classes. cpuid: report arm64e (the user-mode emulator has
+FEAT_PAuth). speculation guards accept lower-case conditions. Calls through
+casted function pointers: thread calls, strategy routines, vn_default_error.
+cpu_in_cksum: the generic C mbuf checksum. dtrace: off when never
+initialized. load_init_program: optional console fds for init.
+---
+ bsd/dev/dtrace/dtrace.c           |  7 +++++++
+ bsd/kern/kern_exec.c              |  6 ++++++
+ bsd/miscfs/mockfs/mockfs_fsnode.c |  4 ++--
+ bsd/miscfs/mockfs/mockfs_vfsops.c |  6 ++++++
+ bsd/miscfs/specfs/spec_vnops.c    |  6 ++++++
+ bsd/netinet/cpu_in_cksum_gen.c    |  2 +-
+ bsd/sys/vnode.h                   |  4 ++++
+ bsd/vfs/vfs_init.c                |  4 ++++
+ iokit/Kernel/IOService.cpp        | 14 ++++++++++++++
+ osfmk/arm/cpuid.c                 |  4 +++-
+ osfmk/arm64/speculation.h         |  2 +-
+ osfmk/kern/thread_call.c          |  7 +++++++
+ 12 files changed, 61 insertions(+), 5 deletions(-)
+
+diff --git a/bsd/dev/dtrace/dtrace.c b/bsd/dev/dtrace/dtrace.c
+index ca7893a..b5b1beb 100644
+--- a/bsd/dev/dtrace/dtrace.c
++++ b/bsd/dev/dtrace/dtrace.c
+@@ -19434,6 +19434,13 @@ dtrace_init( void )
+ void
+ dtrace_postinit(void)
+ {
++#if defined(__XNU_WASM__)
++	/* nothing calls dtrace_init() on this machine (no providers): stay off */
++	if (dtrace_strings == NULL) {
++		printf("dtrace: not initialized, disabled\n");
++		return;
++	}
++#endif
+ 	/*
+ 	 * Called from bsd_init after all provider's *_init() routines have been
+ 	 * run. That way, anonymous DOF enabled under dtrace_attach() is safe
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 2467b24..ebddd1f 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8073,6 +8073,12 @@ load_init_program(proc_t p)
+ 	vm_map_t map = current_map();
+ 	mach_vm_offset_t scratch_addr = 0;
+ 	mach_vm_size_t map_page_size = vm_map_page_size(map);
++#if defined(__XNU_WASM__)
++	{
++		extern void xnu_wasm_init_console(void);
++		xnu_wasm_init_console();        /* boot-arg wasm_init_console=1 */
++	}
++#endif
+ 
+ #if DEVELOPMENT || DEBUG
+ 	/* Use the opportunity to initialize exec's debug log stream */
+diff --git a/bsd/miscfs/mockfs/mockfs_fsnode.c b/bsd/miscfs/mockfs/mockfs_fsnode.c
+index e000126..88f96bb 100644
+--- a/bsd/miscfs/mockfs/mockfs_fsnode.c
++++ b/bsd/miscfs/mockfs/mockfs_fsnode.c
+@@ -85,7 +85,7 @@ mockfs_fsnode_create(mount_t mp, uint8_t type, mockfs_fsnode_t * fsnpp)
+ 		goto done;
+ 	}
+ 
+-	*fsnpp = kalloc_type(mockfs_fsnode_t, Z_WAITOK | Z_ZERO | Z_NOFAIL);
++	*fsnpp = kalloc_type(struct mockfs_fsnode, Z_WAITOK | Z_ZERO | Z_NOFAIL);   /* was the pointer typedef */
+ 	(*fsnpp)->size = new_size;
+ 	(*fsnpp)->type = type;
+ 	(*fsnpp)->mnt = mp;
+@@ -154,7 +154,7 @@ mockfs_fsnode_destroy(mockfs_fsnode_t fsnp)
+ 		}
+ 	}
+ 
+-	kfree_type(mockfs_fsnode_t, fsnp);
++	kfree_type(struct mockfs_fsnode, fsnp);
+ done:
+ 	return rvalue;
+ }
+diff --git a/bsd/miscfs/mockfs/mockfs_vfsops.c b/bsd/miscfs/mockfs/mockfs_vfsops.c
+index 325bb06..2a0f8c2 100644
+--- a/bsd/miscfs/mockfs/mockfs_vfsops.c
++++ b/bsd/miscfs/mockfs/mockfs_vfsops.c
+@@ -109,6 +109,12 @@ mockfs_mountroot(mount_t mp, vnode_t rvp, __unused vfs_context_t ctx)
+ 		}
+ 	}
+ 
++#if defined(__XNU_WASM__)
++	/* The memory-backed shortcut maps mi_base (4 KiB units) << PAGE_SHIFT as a
++	 * physical address: wrong with 16 KiB pages, and a virtual memdev besides.
++	 * Read through the device instead (cluster_pagein -> memdev strategy). */
++	mockfs_mount_data->mockfs_memory_backed = FALSE;
++#endif
+ 	lck_mtx_init(&mockfs_mount_data->mockfs_mnt_mtx, &mockfs_mtx_grp, LCK_ATTR_NULL);
+ 
+ 	/*
+diff --git a/bsd/miscfs/specfs/spec_vnops.c b/bsd/miscfs/specfs/spec_vnops.c
+index cff3a9a..ed34e47 100644
+--- a/bsd/miscfs/specfs/spec_vnops.c
++++ b/bsd/miscfs/specfs/spec_vnops.c
+@@ -2806,7 +2806,13 @@ spec_strategy(struct vnop_strategy_args *ap)
+ 
+ 	typedef int strategy_fcn_ret_t(struct buf *bp);
+ 
++#if defined(__XNU_WASM__)
++	/* most strategy routines return void: call each through its real type */
++	extern int xnu_wasm_call1_int(void *fn, void *a);
++	strategy_ret = xnu_wasm_call1_int((void *)bdevsw[major(bdev)].d_strategy, bp);
++#else
+ 	strategy_ret = (*(strategy_fcn_ret_t*)bdevsw[major(bdev)].d_strategy)(bp);
++#endif
+ 
+ #pragma clang diagnostic pop
+ 
+diff --git a/bsd/netinet/cpu_in_cksum_gen.c b/bsd/netinet/cpu_in_cksum_gen.c
+index 0292bcf..6f6af0f 100644
+--- a/bsd/netinet/cpu_in_cksum_gen.c
++++ b/bsd/netinet/cpu_in_cksum_gen.c
+@@ -192,7 +192,7 @@ os_cpu_in_cksum(const void *__sized_by(len) data, uint32_t len, uint32_t initial
+ 	return os_cpu_in_cksum_mbuf(&m, len, 0, initial_sum);
+ }
+ 
+-#if defined(__i386__) || defined(__x86_64__)
++#if defined(__i386__) || defined(__x86_64__) || defined(__XNU_WASM__)   /* wasm: no arm64 cpu_in_cksum.s */
+ 
+ /*
+  * Checksum routine for Internet Protocol family headers (Portable Version).
+diff --git a/bsd/sys/vnode.h b/bsd/sys/vnode.h
+index 3fc8b1e..521446b 100644
+--- a/bsd/sys/vnode.h
++++ b/bsd/sys/vnode.h
+@@ -890,7 +890,11 @@ struct vnodeopv_desc {
+  *  @abstract Default vnode operation to fill unsupported slots in vnode operation vectors.
+  *  @return ENOTSUP
+  */
++#if defined(__XNU_WASM__)
++int vn_default_error(void *ap);
++#else
+ int vn_default_error(void);
++#endif
+ 
+ /*
+  * A generic structure.
+diff --git a/bsd/vfs/vfs_init.c b/bsd/vfs/vfs_init.c
+index 60abb99..1b65d33 100644
+--- a/bsd/vfs/vfs_init.c
++++ b/bsd/vfs/vfs_init.c
+@@ -133,7 +133,11 @@ typedef int (*PFIvp)(void *);
+  * A generic "default" routine that just returns an error.
+  */
+ int
++#if defined(__XNU_WASM__)
++vn_default_error(__unused void *ap)     /* called through VOPFUNC: wasm checks the type */
++#else
+ vn_default_error(void)
++#endif
+ {
+ 	return ENOTSUP;
+ }
+diff --git a/iokit/Kernel/IOService.cpp b/iokit/Kernel/IOService.cpp
+index 6824ed8..4ea581a 100644
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -5396,7 +5396,13 @@ IOService::publishHiddenMedia(IOService * parent)
+ 	bool                wasHiding;
+ 
+ 	iomediaClass = OSMetaClass::getMetaClassWithName(gIOMediaKey);
++#if defined(__XNU_WASM__)
++	if (iomediaClass == NULL) {     /* no IOStorageFamily: nothing can be hidden */
++		return;
++	}
++#else
+ 	assert(iomediaClass);
++#endif
+ 
+ 	LOCKWRITENOTIFY();
+ 	wasHiding = gIOServiceHideIOMedia;
+@@ -5449,7 +5455,15 @@ IOService::setRootMedia(IOService * root)
+ 	bool unhide;
+ 
+ 	ioblockstoragedriverClass = OSMetaClass::getMetaClassWithName(gIOBlockStorageDriverKey);
++#if defined(__XNU_WASM__)
++	/* no IOStorageFamily kext: no block storage driver class, so the root
++	 * (a memory device) has none either */
++	if (ioblockstoragedriverClass == NULL) {
++		root = NULL;
++	}
++#else
+ 	assert(ioblockstoragedriverClass);
++#endif
+ 
+ 	while (root) {
+ 		if (root->metaCast(ioblockstoragedriverClass)) {
+diff --git a/osfmk/arm/cpuid.c b/osfmk/arm/cpuid.c
+index 2b838e7..7ac5298 100644
+--- a/osfmk/arm/cpuid.c
++++ b/osfmk/arm/cpuid.c
+@@ -89,7 +89,9 @@ do_cpuid(void)
+ 	cpuid_cpu_info.value = machine_read_midr();
+ #if (__ARM_ARCH__ == 8)
+ 
+-#if defined(HAS_APPLE_PAC)
++#if defined(HAS_APPLE_PAC) || defined(__XNU_WASM__)
++	/* wasm: the kernel itself has no pointer authentication, but user code
++	 * runs on an emulator that implements FEAT_PAuth: an arm64e CPU */
+ 	cpuid_cpu_info.arm_info.arm_arch = CPU_ARCH_ARMv8E;
+ #else /* defined(HAS_APPLE_PAC) */
+ 	cpuid_cpu_info.arm_info.arm_arch = CPU_ARCH_ARMv8;
+diff --git a/osfmk/arm64/speculation.h b/osfmk/arm64/speculation.h
+index 495d3a7..589bd7a 100644
+--- a/osfmk/arm64/speculation.h
++++ b/osfmk/arm64/speculation.h
+@@ -72,7 +72,7 @@ __xnu_wasm_cond(const char *cc, uint64_t a, uint64_t b, bool w)
+ 		a = (uint32_t)a; b = (uint32_t)b;
+ 	}
+ 	int64_t sa = w ? (int32_t)a : (int64_t)a, sb = w ? (int32_t)b : (int64_t)b;
+-	switch ((cc[0] << 8) | cc[1]) {
++	switch (((cc[0] & ~0x20) << 8) | (cc[1] & ~0x20)) {      /* "eq" or "EQ" */
+ 	case ('E' << 8) | 'Q': return a == b;
+ 	case ('N' << 8) | 'E': return a != b;
+ 	case ('H' << 8) | 'S': case ('C' << 8) | 'S': return a >= b;
+diff --git a/osfmk/kern/thread_call.c b/osfmk/kern/thread_call.c
+index c65772c..f4fc050 100644
+--- a/osfmk/kern/thread_call.c
++++ b/osfmk/kern/thread_call.c
+@@ -1690,7 +1690,14 @@ thread_call_invoke(thread_call_func_t func,
+ 	    (unsigned) (tc_ttd & 0xFFFFFFFF), is_delayed, call);
+ #endif
+ 
++#if defined(__XNU_WASM__)
++	/* callers register functions of other shapes through casts; call each
++	 * with the arguments it takes (port/osfmk-wasm/wasm_cswitch.c) */
++	extern void xnu_wasm_call_handler4(void *fn, void *a, void *b, void *c, int d);
++	xnu_wasm_call_handler4((void *)func, param0, param1, NULL, 0);
++#else
+ 	(*func)(param0, param1);
++#endif
+ 
+ #if CONFIG_DTRACE
+ 	DTRACE_TMR6(thread_callout__end, thread_call_func_t, func, int, 0, int, (tc_ttd >> 32),
+-- 
+2.56.1
+

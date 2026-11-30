@@ -215,7 +215,7 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 	dt_u32("nvram-current-bank", 0);
 	dt_prop("nvram-proxy-data", nvram_image(), NVRAM_SIZE);
 	{
-		uint8_t seed[64];   /* PE_get_random_seed(): seeds early_random's DRBG */
+		uint8_t seed[256];  /* PE_get_random_seed(): early_random takes 4 * SEED_SIZE (xnu-12377.121; 12377.1.9 read 64) */
 		xnu_host_random_bytes(seed, sizeof(seed));
 		dt_prop("random-seed", seed, sizeof(seed));
 	}

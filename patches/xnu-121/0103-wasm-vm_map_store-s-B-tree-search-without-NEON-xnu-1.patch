@@ -1,0 +1,26 @@
+From d6d34efb2b6f43a154d61783f48506e132fbf7eb Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Sun, 29 Nov 2026 18:51:49 -0500
+Subject: [PATCH] wasm: vm_map_store's B-tree search without NEON
+ (xnu-12377.121's new map store)
+
+---
+ osfmk/vm/vm_map_store.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/osfmk/vm/vm_map_store.c b/osfmk/vm/vm_map_store.c
+index a55d833..5cb84c4 100644
+--- a/osfmk/vm/vm_map_store.c
++++ b/osfmk/vm/vm_map_store.c
+@@ -36,7 +36,7 @@
+ #include <vm/vm_kern_internal.h>
+ #include <vm/vm_map_lock_internal.h>
+ #include <libkern/crypto/rand.h>
+-#if __arm64__
++#if __arm64__ && !defined(__wasm__)   /* wasm: no NEON; the scalar B-tree search */
+ #include <arm_neon.h>
+ #define VMS_USE_NEON            1
+ #else
+-- 
+2.56.1
+

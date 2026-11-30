@@ -192,6 +192,9 @@ xnu_wasm_start(void)
 	}
 	cpu_data_init(&BootCpuData);
 	ml_parse_cpu_topology();
+#if defined(XNU_WASM_BASE_121)
+#define master_cpu boot_cpu_id   /* renamed in xnu-12377.121 */
+#endif
 	master_cpu = ml_get_boot_cpu_number();
 	BootCpuData.cpu_number = (unsigned short)master_cpu;
 	BootCpuData.intstack_top = (vm_offset_t)&wasm_intstack[INTSTACK_SIZE];

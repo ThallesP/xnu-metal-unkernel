@@ -58,7 +58,11 @@ int allow_stack_exec = 0;       /* no apps may execute from the stack */
 const unsigned int arm_hardware_page_size = ARM_PGBYTES;
 
 extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
+#if defined(XNU_WASM_BASE_121)
+extern struct ledger_template task_ledger_template;   /* xnu-12377.121: a static template */
+#else
 extern ledger_template_t task_ledger_template;
+#endif
 
 /* the CPU emulator's TLB and address space (wasm_user.c: kw_flush_tlb_range / kw_set_pgd) */
 extern void xnu_wasm_user_tlb_flush(uint64_t root, uint64_t start, uint64_t end);
@@ -1619,7 +1623,11 @@ pmap_test_text_corruption(__unused pmap_paddr_t pa)
 ledger_t
 pmap_ledger_alloc(void)
 {
+#if defined(XNU_WASM_BASE_121)
+	return ledger_instantiate(&task_ledger_template);
+#else
 	return ledger_instantiate(task_ledger_template, LEDGER_CREATE_ACTIVE_ENTRIES);
+#endif
 }
 
 void

@@ -1,0 +1,122 @@
+From 830a086c68dd1bd64984afc6b005066536d93f82 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 16:12:57 -0800
+Subject: [PATCH] wasm: trust caches without AMFI/Image4, built-in platform
+ personality, idle without an interrupt stack
+
+kern_trustcache.c: no AppleImage4/AMFI kext, so no trust caches.
+KernelConfigTables.cpp: the wasm platform expert (port/iokit-wasm) matches
+the root.
+pcb.c: machine_thread_on_core_allow_invalid reads the thread directly.
+cpu.c, machine_cpu.h: cpu_idle()/cpu_idle_exit() return to Idle_context().
+---
+ bsd/kern/kern_trustcache.c   |  8 ++++++++
+ iokit/KernelConfigTables.cpp |  9 +++++++++
+ osfmk/arm/machine_cpu.h      |  4 ++++
+ osfmk/arm64/cpu.c            | 10 ++++++++++
+ osfmk/arm64/pcb.c            |  8 ++++++++
+ 5 files changed, 39 insertions(+)
+
+diff --git a/bsd/kern/kern_trustcache.c b/bsd/kern/kern_trustcache.c
+index 4b1e8a9..0087f50 100644
+--- a/bsd/kern/kern_trustcache.c
++++ b/bsd/kern/kern_trustcache.c
+@@ -579,6 +579,14 @@ trust_cache_runtime_init(void)
+ 	allow_legacy_caches = true;
+ #endif
+ 
++#if defined(__XNU_WASM__)
++	/* No AppleImage4 or AMFI kext (closed source): no trust caches. Code
++	 * signature policy is the port's (port/osfmk-wasm). */
++	if (img4if == NULL || amfi == NULL) {
++		printf("trust cache runtime: no image4/AMFI interface, no trust caches\n");
++		return;
++	}
++#endif
+ 	/* Image4 interface needs to be available */
+ 	if (img4if == NULL) {
+ 		panic("image4 interface not available");
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index 559a9db..2aa5a74 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -34,6 +34,15 @@
+ 
+ const char * gIOKernelConfigTables =
+     "("
++#if defined(__XNU_WASM__)
++    /* the wasm machine's platform drivers are built in (port/iokit-wasm) */
++    "   {"
++    "     'IOClass'         = XNUWasmPlatform;"
++    "     'IOProviderClass' = IOPlatformExpertDevice;"
++    "     'IONameMatch'     = \"xnu-wasm\";"
++    "     'IOProbeScore'    = 1000:32;"
++    "   },"
++#endif
+     "   {"
+     "     'IOClass'         = IOPanicPlatform;"
+     "     'IOProviderClass' = IOPlatformExpertDevice;"
+diff --git a/osfmk/arm/machine_cpu.h b/osfmk/arm/machine_cpu.h
+index 757c59f..253828c 100644
+--- a/osfmk/arm/machine_cpu.h
++++ b/osfmk/arm/machine_cpu.h
+@@ -44,7 +44,11 @@ extern void cpu_signal_handler_internal(boolean_t disable_signal);
+ extern void cpu_doshutdown(void (*doshutdown)(processor_t), processor_t processor);
+ 
+ extern void cpu_idle(void);
++#if defined(__XNU_WASM__)
++extern void cpu_idle_exit(boolean_t from_reset);    /* returns to Idle_context() (osfmk/arm64/cpu.c) */
++#else
+ extern void cpu_idle_exit(boolean_t from_reset) __attribute__((noreturn));
++#endif
+ extern void cpu_idle_tickle(void);
+ extern void cpu_set_perfcontrol_timer(uint64_t now, uint64_t timeout_ticks);
+ 
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+index 53f9ce5..a8c4a02 100644
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -477,7 +477,17 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
+  *	Routine:	cpu_idle
+  *	Function:
+  */
++#if defined(__XNU_WASM__)
++/*
++ * wasm: Idle_context() (port/osfmk-wasm/wasm_cswitch.c) calls cpu_idle() on
++ * the idle thread's own stack, and "loading the idle context" is returning to
++ * it: there is no interrupt stack to switch to and back from.
++ */
++#define Idle_load_context() return
++void
++#else
+ void __attribute__((noreturn))
++#endif
+ cpu_idle(void)
+ {
+ 	cpu_data_t     *cpu_data_ptr = getCpuDatap();
+diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
+index 74c94e1..e8af1b2 100644
+--- a/osfmk/arm64/pcb.c
++++ b/osfmk/arm64/pcb.c
+@@ -563,10 +563,18 @@ machine_thread_on_core_allow_invalid(thread_t thread)
+ 		return false;
+ 	}
+ 	thread_require(thread);
++#if defined(__XNU_WASM__)
++	/* linear memory never faults: read the (sequestered) thread directly,
++	 * whatever address space the current thread's copyio would pick */
++	(void)_copyin_fn;
++	addr = (uint64_t)__atomic_load_n(&thread->machine.CpuDatap, __ATOMIC_RELAXED);
++	return addr != 0;
++#else
+ 	if (_copyin_fn((void *)&thread->machine.CpuDatap, &addr) == 0) {
+ 		return addr != 0;
+ 	}
+ 	return false;
++#endif
+ 
+ #undef _copyin_fn
+ }
+-- 
+2.56.1
+

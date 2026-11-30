@@ -1,0 +1,160 @@
+From d6d64fad8291621cbaf16f808ce632f92ecf8d0a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 12:18:22 -0800
+Subject: [PATCH] wasm: no-asm trap pinning, host traps, no-op SDT probes, C
+ speculation guards
+
+---
+ osfmk/arm/trap.h          | 13 ++++++++++++-
+ osfmk/arm64/speculation.h | 38 ++++++++++++++++++++++++++++++++++++++
+ osfmk/mach/arm/sdt_isa.h  | 12 +++++++++++-
+ osfmk/machine/trap.h      |  6 ++++++
+ 4 files changed, 67 insertions(+), 2 deletions(-)
+
+diff --git a/osfmk/arm/trap.h b/osfmk/arm/trap.h
+index 90673c5..7548ee7 100644
+--- a/osfmk/arm/trap.h
++++ b/osfmk/arm/trap.h
+@@ -96,10 +96,21 @@
+ #define ML_TRAP_REGISTER_3      "r1"
+ #endif
+ 
++#if defined(__XNU_WASM__)
++extern void __xnu_wasm_trap(unsigned int code, int fatal);
++#define ml_recoverable_trap(code) __xnu_wasm_trap((code), 0)
++#define ml_fatal_trap(code) ({ \
++	__xnu_wasm_trap((code), 1); \
++	__builtin_unreachable(); \
++})
++#else /* !__XNU_WASM__ */
+ #define ml_recoverable_trap(code) \
+ 	__asm__ volatile ("brk #%0" : : "i"(code))
++#endif /* !__XNU_WASM__ */
+ 
+-#if __has_builtin(__builtin_arm_trap)
++#if defined(__XNU_WASM__)
++/* ml_fatal_trap above */
++#elif __has_builtin(__builtin_arm_trap)
+ #define ml_fatal_trap(code) ({ \
+ 	__builtin_arm_trap(code); \
+ 	__builtin_unreachable(); \
+diff --git a/osfmk/arm64/speculation.h b/osfmk/arm64/speculation.h
+index 36889ad..495d3a7 100644
+--- a/osfmk/arm64/speculation.h
++++ b/osfmk/arm64/speculation.h
+@@ -63,6 +63,38 @@
+  * 64-bit operands, pass an empty string. For 32-bit operands, pass "w"
+  * cs_prefix: The ASM prefix for the registers in the select instruction.
+  */
++#if defined(__XNU_WASM__)
++/* wasm: no speculative execution to fence; same results in plain C. */
++static inline bool
++__xnu_wasm_cond(const char *cc, uint64_t a, uint64_t b, bool w)
++{
++	if (w) {
++		a = (uint32_t)a; b = (uint32_t)b;
++	}
++	int64_t sa = w ? (int32_t)a : (int64_t)a, sb = w ? (int32_t)b : (int64_t)b;
++	switch ((cc[0] << 8) | cc[1]) {
++	case ('E' << 8) | 'Q': return a == b;
++	case ('N' << 8) | 'E': return a != b;
++	case ('H' << 8) | 'S': case ('C' << 8) | 'S': return a >= b;
++	case ('L' << 8) | 'O': case ('C' << 8) | 'C': return a < b;
++	case ('H' << 8) | 'I': return a > b;
++	case ('L' << 8) | 'S': return a <= b;
++	case ('G' << 8) | 'E': return sa >= sb;
++	case ('L' << 8) | 'T': return sa < sb;
++	case ('G' << 8) | 'T': return sa > sb;
++	case ('L' << 8) | 'E': return sa <= sb;
++	default: __builtin_trap();
++	}
++}
++#define SPECULATION_GUARD_ZEROING_GEN(out, out_valid, value, cmp_1, cmp_2, cc, cmp_prefix, cs_prefix) \
++    { \
++	bool __sg_ok = __xnu_wasm_cond(cc, (uint64_t)(cmp_1), (uint64_t)(cmp_2), (cmp_prefix)[0] == 'w'); \
++	(out) = (__typeof__(out))(__sg_ok ? (value) : 0); \
++	(out_valid) = __sg_ok; \
++    }
++#define SPECULATION_GUARD_SELECT_GEN(out, cmp_1, cmp_2, cc, sel_1, n_cc, sel_2, cmp_prefix, cs_prefix) \
++	(out) = (__typeof__(out))(__xnu_wasm_cond(cc, (uint64_t)(cmp_1), (uint64_t)(cmp_2), (cmp_prefix)[0] == 'w') ? (sel_1) : (sel_2));
++#else /* !__XNU_WASM__ */
+ #define SPECULATION_GUARD_ZEROING_GEN(out, out_valid, value, cmp_1, cmp_2, cc, cmp_prefix, cs_prefix) \
+     { \
+ 	__asm__ ( \
+@@ -76,6 +108,8 @@
+ 	); \
+     }
+ 
++#endif /* !__XNU_WASM__ */
++
+ #define SPECULATION_GUARD_ZEROING_XXX(out, out_valid, value, cmp_1, cmp_2, cc) \
+     SPECULATION_GUARD_ZEROING_GEN(out, out_valid, value, cmp_1, cmp_2, cc, "", "")
+ 
+@@ -124,6 +158,7 @@
+  * 64-bit operands, pass an empty string. For 32-bit operands, pass "w"
+  * cs_prefix: The ASM prefix for the registers in the select instruction.
+  */
++#if !defined(__XNU_WASM__)
+ #define SPECULATION_GUARD_SELECT_GEN(out, cmp_1, cmp_2, cc, sel_1, n_cc, sel_2, cmp_prefix, cs_prefix) \
+     __asm__ ( \
+ 	"cmp       %" cmp_prefix "[_cmp_1], %" cmp_prefix "[_cmp_2]\n" \
+@@ -134,6 +169,9 @@
+ 	: "cc" \
+     );
+ 
++
++#endif /* !__XNU_WASM__ */
++
+ #define SPECULATION_GUARD_SELECT_XXX(out, cmp_1, cmp_2, cc, sel_1, n_cc, sel_2) \
+     SPECULATION_GUARD_SELECT_GEN(out, cmp_1, cmp_2, cc, sel_1, n_cc, sel_2, "", "")
+ 
+diff --git a/osfmk/mach/arm/sdt_isa.h b/osfmk/mach/arm/sdt_isa.h
+index 890c0d8..b9a1ada 100644
+--- a/osfmk/mach/arm/sdt_isa.h
++++ b/osfmk/mach/arm/sdt_isa.h
+@@ -32,7 +32,17 @@
+ 
+ #include <stdint.h>
+ 
+-#if defined(__arm64__)
++#if defined(__XNU_WASM__)
++#define DTRACE_PROBE(p, n)                              do { } while (0)
++#define DTRACE_PROBE1(p, n, a0)                         do { (void)(a0); } while (0)
++#define DTRACE_PROBE2(p, n, a0, a1)                     do { (void)(a0); (void)(a1); } while (0)
++#define DTRACE_PROBE3(p, n, a0, a1, a2)                 do { (void)(a0); (void)(a1); (void)(a2); } while (0)
++#define DTRACE_PROBE4(p, n, a0, a1, a2, a3)             do { (void)(a0); (void)(a1); (void)(a2); (void)(a3); } while (0)
++#define DTRACE_PROBE5(p, n, a0, a1, a2, a3, a4)         do { (void)(a0); (void)(a1); (void)(a2); (void)(a3); (void)(a4); } while (0)
++#define DTRACE_PROBE6(p, n, a0, a1, a2, a3, a4, a5)     do { (void)(a0); (void)(a1); (void)(a2); (void)(a3); (void)(a4); (void)(a5); } while (0)
++#define DTRACE_PROBE7(p, n, a0, a1, a2, a3, a4, a5, a6) do { (void)(a0); (void)(a1); (void)(a2); (void)(a3); (void)(a4); (void)(a5); (void)(a6); } while (0)
++#define DTRACE_PROBE8(p, n, a0, a1, a2, a3, a4, a5, a6, a7) do { (void)(a0); (void)(a1); (void)(a2); (void)(a3); (void)(a4); (void)(a5); (void)(a6); (void)(a7); } while (0)
++#elif defined(__arm64__)
+ 
+ /*
+  * Only define when testing.  This makes the calls into actual calls to
+diff --git a/osfmk/machine/trap.h b/osfmk/machine/trap.h
+index 4544526..717f3d3 100644
+--- a/osfmk/machine/trap.h
++++ b/osfmk/machine/trap.h
+@@ -36,6 +36,11 @@
+ #error architecture not supported
+ #endif
+ 
++#if defined(__XNU_WASM__)
++#define ml_trap_pin_value_1(a) ({ (void)(a); })
++#define ml_trap_pin_value_2(a, b) ({ (void)(a); (void)(b); })
++#define ml_trap_pin_value_3(a, b, c) ({ (void)(a); (void)(b); (void)(c); })
++#else /* !__XNU_WASM__ */
+ #define ml_trap_pin_value_1(a) ({ \
+ 	register long _a __asm__(ML_TRAP_REGISTER_1) = (long)(a);               \
+                                                                                 \
+@@ -54,6 +59,7 @@
+                                                                                 \
+ 	__asm__ __volatile__ ("" : "+r"(_a), "+r"(_b), "+r"(_c));               \
+ })
++#endif /* !__XNU_WASM__ */
+ 
+ #ifndef __BUILDING_XNU_LIB_UNITTEST__
+ 
+-- 
+2.56.1
+

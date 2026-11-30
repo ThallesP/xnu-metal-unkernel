@@ -1,0 +1,26 @@
+From 43843c3839ad745d9776c122591f8610b44d9226 Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Sun, 29 Nov 2026 19:00:22 -0500
+Subject: [PATCH] wasm: ledger templates are not checked against __DATA_CONST's
+ bounds (no Mach-O segments)
+
+---
+ osfmk/kern/ledger.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/osfmk/kern/ledger.c b/osfmk/kern/ledger.c
+index 435062e..128bf57 100644
+--- a/osfmk/kern/ledger.c
++++ b/osfmk/kern/ledger.c
+@@ -336,7 +336,7 @@ le_update_maximum(ledger_entry_t le, ledger_amount_t balance)
+ 
+ #pragma mark ledger templates and lifecycle
+ 
+-#if __BUILDING_XNU_LIB_UNITTEST__
++#if __BUILDING_XNU_LIB_UNITTEST__ || defined(__wasm__)   /* wasm: no Mach-O segments; __DATA_CONST bounds are placeholders */
+ #define lt_require_data_const(lt)      ((void)0)
+ #else
+ static void
+-- 
+2.56.1
+

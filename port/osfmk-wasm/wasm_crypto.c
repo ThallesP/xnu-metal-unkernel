@@ -210,6 +210,7 @@ static const uint64_t sha384_initial_state[8] = {
 	0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4,
 };
 
+#if !defined(XNU_WASM_BASE_121)   /* xnu-12377.121 ships corecrypto ccsha512_ltc_di/ccsha512_di in C */
 const struct ccdigest_info ccsha512_ltc_di = {
 	.output_size = CCSHA512_OUTPUT_SIZE,
 	.state_size = CCSHA512_STATE_SIZE,
@@ -218,6 +219,7 @@ const struct ccdigest_info ccsha512_ltc_di = {
 	.compress = sha512_compress,
 	.final = sha512_final,
 };
+#endif
 
 const struct ccdigest_info ccsha384_ltc_di = {
 	.output_size = CCSHA384_OUTPUT_SIZE,
@@ -228,11 +230,13 @@ const struct ccdigest_info ccsha384_ltc_di = {
 	.final = sha512_final,
 };
 
+#if !defined(XNU_WASM_BASE_121)
 const struct ccdigest_info *
 ccsha512_di(void)
 {
 	return &ccsha512_ltc_di;
 }
+#endif
 
 const struct ccdigest_info *
 ccsha384_di(void)

@@ -142,3 +142,10 @@ __firehose_buffer_tracepoint_reserve
 __firehose_buffer_tracepoint_flush
 __firehose_kernel_configuration_valid = 1
 __firehose_merge_updates
+
+# xnu-12377.121+: kern_mib.c asks for hw.engineering_sample; a retail (production-fused) Mac
+ml_device_is_prod_fused = 1
+# xnu-12377.121+: mach_loader asks whether x86_64 (Rosetta) slices may run; osfmk/arm64/x86_64_compat.c says no too
+ml_satisfies_x86_64_requirements = 0
+# builds without the HID component (tri3 "hid", port/hid-wasm): no HID devices
+xnu_wasm_hid_publish

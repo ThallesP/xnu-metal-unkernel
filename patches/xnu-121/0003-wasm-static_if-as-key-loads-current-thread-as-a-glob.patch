@@ -1,0 +1,200 @@
+From 354fa2e571c377c1137468b79b6726992cc5a21d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 12:45:03 -0800
+Subject: [PATCH] wasm: static_if as key loads, current thread as a global,
+ no-asm dependency/barrier/rotate paths
+
+---
+ bsd/kern/kern_codesigning.c      |  4 +++-
+ bsd/net/flowhash.c               | 12 ++++++------
+ libkern/libkern/OSAtomic.h       |  8 +++++++-
+ libkern/os/atomic_private_arch.h | 11 ++++++++++-
+ osfmk/arm/cpu_data.h             | 15 +++++++++++++--
+ osfmk/machine/static_if.h        | 10 ++++++++++
+ 6 files changed, 49 insertions(+), 11 deletions(-)
+
+diff --git a/bsd/kern/kern_codesigning.c b/bsd/kern/kern_codesigning.c
+index 43a6b20..a68db39 100644
+--- a/bsd/kern/kern_codesigning.c
++++ b/bsd/kern/kern_codesigning.c
+@@ -471,7 +471,9 @@ disable_code_signing_feature(
+ 	}
+ 
+ 	/* Ensure all readers can observe the latest data */
+-#if defined(__arm64__)
++#if defined(__XNU_WASM__)
++	__atomic_thread_fence(__ATOMIC_SEQ_CST);
++#elif defined(__arm64__)
+ 	__asm__ volatile ("dmb ish" ::: "memory");
+ #elif defined(__x86_64__)
+ 	__asm__ volatile ("mfence" ::: "memory");
+diff --git a/bsd/net/flowhash.c b/bsd/net/flowhash.c
+index f990da2..771d2c7 100644
+--- a/bsd/net/flowhash.c
++++ b/bsd/net/flowhash.c
+@@ -259,7 +259,7 @@ net_flowhash_mh3_x64_128(const void *__sized_by(len) key, u_int32_t len, const u
+ 		k1 *= MH3_X64_128_C1;
+ #if defined(__x86_64__)
+ 		__asm__ ( "rol   $31, %[k1]\n\t" :[k1] "+r" (k1) : :);
+-#elif defined(__arm64__)
++#elif defined(__arm64__) && !defined(__XNU_WASM__)
+ 		__asm__ ( "ror   %[k1], %[k1], #(64-31)\n\t" :[k1] "+r" (k1) : :);
+ #else /* !__x86_64__ && !__arm64__ */
+ 		k1 = ROTL64(k1, 31);
+@@ -269,7 +269,7 @@ net_flowhash_mh3_x64_128(const void *__sized_by(len) key, u_int32_t len, const u
+ 
+ #if defined(__x86_64__)
+ 		__asm__ ( "rol   $27, %[h1]\n\t" :[h1] "+r" (h1) : :);
+-#elif defined(__arm64__)
++#elif defined(__arm64__) && !defined(__XNU_WASM__)
+ 		__asm__ ( "ror   %[h1], %[h1], #(64-27)\n\t" :[h1] "+r" (h1) : :);
+ #else /* !__x86_64__ && !__arm64__ */
+ 		h1 = ROTL64(h1, 27);
+@@ -280,7 +280,7 @@ net_flowhash_mh3_x64_128(const void *__sized_by(len) key, u_int32_t len, const u
+ 		k2 *= MH3_X64_128_C2;
+ #if defined(__x86_64__)
+ 		__asm__ ( "rol   $33, %[k2]\n\t" :[k2] "+r" (k2) : :);
+-#elif defined(__arm64__)
++#elif defined(__arm64__) && !defined(__XNU_WASM__)
+ 		__asm__ ( "ror   %[k2], %[k2], #(64-33)\n\t" :[k2] "+r" (k2) : :);
+ #else /* !__x86_64__ && !__arm64__ */
+ 		k2 = ROTL64(k2, 33);
+@@ -290,7 +290,7 @@ net_flowhash_mh3_x64_128(const void *__sized_by(len) key, u_int32_t len, const u
+ 
+ #if defined(__x86_64__)
+ 		__asm__ ( "rol   $31, %[h2]\n\t" :[h2] "+r" (h2) : :);
+-#elif defined(__arm64__)
++#elif defined(__arm64__) && !defined(__XNU_WASM__)
+ 		__asm__ ( "ror   %[h2], %[h2], #(64-31)\n\t" :[h2] "+r" (h2) : :);
+ #else /* !__x86_64__ && !__arm64__ */
+ 		h2 = ROTL64(h2, 31);
+@@ -328,7 +328,7 @@ net_flowhash_mh3_x64_128(const void *__sized_by(len) key, u_int32_t len, const u
+ 		k2 *= MH3_X64_128_C2;
+ #if defined(__x86_64__)
+ 		__asm__ ( "rol   $33, %[k2]\n\t" :[k2] "+r" (k2) : :);
+-#elif defined(__arm64__)
++#elif defined(__arm64__) && !defined(__XNU_WASM__)
+ 		__asm__ ( "ror   %[k2], %[k2], #(64-33)\n\t" :[k2] "+r" (k2) : :);
+ #else /* !__x86_64__ && !__arm64__ */
+ 		k2 = ROTL64(k2, 33);
+@@ -362,7 +362,7 @@ net_flowhash_mh3_x64_128(const void *__sized_by(len) key, u_int32_t len, const u
+ 		k1 *= MH3_X64_128_C1;
+ #if defined(__x86_64__)
+ 		__asm__ ( "rol   $31, %[k1]\n\t" :[k1] "+r" (k1) : :);
+-#elif defined(__arm64__)
++#elif defined(__arm64__) && !defined(__XNU_WASM__)
+ 		__asm__ ( "ror   %[k1], %[k1], #(64-31)\n\t" :[k1] "+r" (k1) : :);
+ #else /* !__x86_64__ && !__arm64__ */
+ 		k1 = ROTL64(k1, 31);
+diff --git a/libkern/libkern/OSAtomic.h b/libkern/libkern/OSAtomic.h
+index 910a110..0dfd369 100644
+--- a/libkern/libkern/OSAtomic.h
++++ b/libkern/libkern/OSAtomic.h
+@@ -694,7 +694,13 @@ OSSynchronizeIO(void)
+ 
+ #if     defined(KERNEL_PRIVATE)
+ 
+-#if     defined(__arm__) || defined(__arm64__)
++#if     defined(__XNU_WASM__)
++static inline void
++OSMemoryBarrier(void)
++{
++	__atomic_thread_fence(__ATOMIC_SEQ_CST);
++}
++#elif   defined(__arm__) || defined(__arm64__)
+ static inline void
+ OSMemoryBarrier(void)
+ {
+diff --git a/libkern/os/atomic_private_arch.h b/libkern/os/atomic_private_arch.h
+index f615137..93a15d0 100644
+--- a/libkern/os/atomic_private_arch.h
++++ b/libkern/os/atomic_private_arch.h
+@@ -128,7 +128,16 @@
+ #define _os_atomic_mo_dependency      memory_order_relaxed
+ 
+ #undef os_atomic_make_dependency
+-#if __ARM64_ARCH_8_32__
++#if defined(__XNU_WASM__)
++/* wasm: no address dependencies to exploit; an acquire fence orders the
++ * dependent loads (one CPU, so this is mostly a compiler barrier). */
++#define os_atomic_make_dependency(v) ({ \
++	os_atomic_dependency_t _dep = { .__opaque_zero = 0 }; \
++	(void)(v); \
++	__atomic_thread_fence(__ATOMIC_ACQUIRE); \
++	_dep; \
++})
++#elif __ARM64_ARCH_8_32__
+ #define os_atomic_make_dependency(v) ({ \
+ 	os_atomic_dependency_t _dep; \
+ 	__asm__ __volatile__("and %w[_dep], %w[_v], wzr" \
+diff --git a/osfmk/arm/cpu_data.h b/osfmk/arm/cpu_data.h
+index 743117b..06089d7 100644
+--- a/osfmk/arm/cpu_data.h
++++ b/osfmk/arm/cpu_data.h
+@@ -49,7 +49,15 @@
+ __ASSUME_PTR_ABI_SINGLE_BEGIN
+ 
+ 
+-#ifndef __BUILDING_XNU_LIB_UNITTEST__
++#if defined(__XNU_WASM__)
++/* wasm: one CPU; the machine layer's context switch sets this. */
++extern thread_t __xnu_wasm_current_thread;
++static inline __attribute__((pure)) thread_t
++current_thread_fast(void)
++{
++	return __xnu_wasm_current_thread;
++}
++#elif !defined(__BUILDING_XNU_LIB_UNITTEST__)
+ static inline __attribute__((const)) thread_t
+ current_thread_fast(void)
+ {
+@@ -92,6 +100,9 @@ __attribute__((const)) thread_t current_thread_fast(void);
+ static inline thread_t
+ current_thread_volatile(void)
+ {
++#if defined(__XNU_WASM__)
++	return *(thread_t volatile *)&__xnu_wasm_current_thread;
++#endif
+ 	/*
+ 	 * The compiler might decide to treat rsr64 as const (comes and goes),
+ 	 * which can allow it to eliminate redundant calls, which we don't want
+@@ -109,7 +120,7 @@ current_thread_volatile(void)
+ #endif
+ }
+ 
+-#if defined(__arm64__)
++#if defined(__arm64__) && !defined(__XNU_WASM__)
+ 
+ static inline vm_offset_t
+ exception_stack_pointer(void)
+diff --git a/osfmk/machine/static_if.h b/osfmk/machine/static_if.h
+index a952015..b650517 100644
+--- a/osfmk/machine/static_if.h
++++ b/osfmk/machine/static_if.h
+@@ -123,6 +123,15 @@ __BEGIN_DECLS
+  * static if domains that will toggle enablement based
+  * on boot-args or various configurations.
+  */
++#if defined(__XNU_WASM__)
++/*
++ * wasm: code is not patchable, so a static if is a load of its key
++ * (enabled <=> enable count >= 0, as static_if_common.c computes it).
++ */
++#define static_if(n)             ((n##_jump_key).key.sik_enable_count >= 0)
++#define probable_static_if(n)    __probable(static_if(n))
++#define improbable_static_if(n)  __improbable(static_if(n))
++#else /* !__XNU_WASM__ */
+ #define static_if(n)  ({                                        \
+ 	__label__ __l;                                          \
+ 	int __result = !__static_if_key_init_value(n);          \
+@@ -157,6 +166,7 @@ __l:                                                            \
+ __l:                                                            \
+ 	__result;                                               \
+ }))
++#endif /* !__XNU_WASM__ */
+ 
+ 
+ /*!
+-- 
+2.56.1
+

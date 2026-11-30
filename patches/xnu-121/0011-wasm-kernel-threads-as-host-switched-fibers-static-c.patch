@@ -1,0 +1,137 @@
+From f105026c9cc87150d4f591dc26c9ad8cd756befe Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 15:47:48 -0800
+Subject: [PATCH] wasm: kernel threads as host-switched fibers; static
+ constructors from __wasm_call_ctors
+
+pcb.c: create/destroy each thread's fiber (port/osfmk-wasm/wasm_cswitch.c)
+with its machine state; no SME state.
+OSRuntime.cpp: the kernel has no Mach-O header to scan for __mod_init_func;
+wasm-ld collects all static constructors into __wasm_call_ctors.
+---
+ libkern/c++/OSRuntime.cpp | 18 +++++++++++++++++-
+ osfmk/arm64/pcb.c         | 28 ++++++++++++++++++++++++++++
+ 2 files changed, 45 insertions(+), 1 deletion(-)
+
+diff --git a/libkern/c++/OSRuntime.cpp b/libkern/c++/OSRuntime.cpp
+index d6b6c0f..3377c63 100644
+--- a/libkern/c++/OSRuntime.cpp
++++ b/libkern/c++/OSRuntime.cpp
+@@ -435,6 +435,10 @@ OSRuntimeSignStructorsInFileset(
+ 
+ /*********************************************************************
+ *********************************************************************/
++#if defined(__XNU_WASM__)
++extern "C" void __wasm_call_ctors(void);
++#endif
++
+ kern_return_t
+ OSRuntimeInitializeCPP(
+ 	OSKext                   * theKext)
+@@ -487,10 +491,22 @@ OSRuntimeInitializeCPP(
+ 
+ 	/* NO GOTO PAST HERE. */
+ 
++#if defined(__XNU_WASM__)
++	/* One wasm module, no Mach-O header: wasm-ld collects every static
++	 * constructor (.init_array) into __wasm_call_ctors. The kernel's
++	 * initialization runs them all; nothing is left for built-in kexts.
++	 */
++	if (!theKext) {
++		__wasm_call_ctors();
++	}
++	segment = NULL;
++#else
++	segment = firstsegfromheader(header);
++#endif
+ 	/* Scan the header for all constructor sections, in any
+ 	 * segment, and invoke the constructors within those sections.
+ 	 */
+-	for (segment = firstsegfromheader(header);
++	for (;
+ 	    segment != NULL && load_success;
+ 	    segment = nextsegfromheader(header, segment)) {
+ 		/* Record the current segment in the event of a failure.
+diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
+index 4538d50..74c94e1 100644
+--- a/osfmk/arm64/pcb.c
++++ b/osfmk/arm64/pcb.c
+@@ -255,11 +255,15 @@ machine_restore_sme_context(thread_t new, const arm_sme_saved_state_t *new_sme_s
+ 		machine_apply_sme_priority(machine_thread_get_sme_priority(new));
+ 		if (machine_thread_has_valid_za(new_sme_ss)) {
+ 			if (!cpu_state->za_is_enabled) {
++#if !defined(__XNU_WASM__)
+ 				asm volatile ("smstart za");
++#endif
+ 			}
+ 			arm_load_sme_za_zt0(&new_sme_ss->context, new_sme_ss->svl_b);
+ 		} else if (cpu_state->za_is_enabled) {
++#if !defined(__XNU_WASM__)
+ 			asm volatile ("smstop za");
++#endif
+ 		}
+ 	}
+ }
+@@ -268,7 +272,9 @@ static void
+ machine_clear_sme_context(const struct arm_matrix_cpu_state *cpu_state)
+ {
+ 	if (cpu_state->za_is_enabled) {
++#if !defined(__XNU_WASM__)
+ 		asm volatile ("smstop za");
++#endif
+ 	}
+ }
+ #endif /* HAS_ARM_FEAT_SME */
+@@ -645,6 +651,11 @@ machine_thread_create(thread_t thread, task_t task, bool first_thread)
+ 
+ 	bzero(&thread->machine.perfctrl_state, sizeof(thread->machine.perfctrl_state));
+ 	machine_thread_state_initialize(thread);
++#if defined(__XNU_WASM__)
++	/* the thread's wasm stack, switched by the host (port/osfmk-wasm/wasm_cswitch.c) */
++	extern void xnu_wasm_fiber_create(thread_t thread);
++	xnu_wasm_fiber_create(thread);
++#endif
+ }
+ 
+ /*
+@@ -756,6 +767,11 @@ machine_thread_destroy(thread_t thread)
+ {
+ 	arm_context_t *thread_user_ss;
+ 
++#if defined(__XNU_WASM__)
++	extern void xnu_wasm_fiber_destroy(thread_t thread);
++	xnu_wasm_fiber_destroy(thread);
++#endif
++
+ 	if (thread->machine.contextData) {
+ 		/* Disassociate the user save state from the thread before we free it. */
+ 		thread_user_ss = thread->machine.contextData;
+@@ -1131,6 +1147,17 @@ call_continuation(thread_continue_t continuation,
+ 	Call_continuation(continuation, parameter, wresult, enable_interrupts);
+ }
+ 
++#if defined(__XNU_WASM__)
++/* wasm: debug registers are the host's system-register model */
++#define SET_DBGBCRn(n, value, accum) \
++	({ uint64_t __v = (value); __builtin_arm_wsr64("DBGBCR" #n "_EL1", __v); (accum) |= __v; })
++#define SET_DBGBVRn(n, value) \
++	__builtin_arm_wsr64("DBGBVR" #n "_EL1", (uint64_t)(value))
++#define SET_DBGWCRn(n, value, accum) \
++	({ uint64_t __v = (value); __builtin_arm_wsr64("DBGWCR" #n "_EL1", __v); (accum) |= __v; })
++#define SET_DBGWVRn(n, value) \
++	__builtin_arm_wsr64("DBGWVR" #n "_EL1", (uint64_t)(value))
++#else
+ #define SET_DBGBCRn(n, value, accum) \
+ 	__asm__ volatile( \
+ 	        "msr DBGBCR" #n "_EL1, %[val]\n" \
+@@ -1148,6 +1175,7 @@ call_continuation(thread_continue_t continuation,
+ 
+ #define SET_DBGWVRn(n, value) \
+ 	__asm__ volatile("msr DBGWVR" #n "_EL1, %0" : : "r"(value))
++#endif /* !__XNU_WASM__ */
+ 
+ void
+ arm_debug_set32(arm_debug_state_t *debug_state)
+-- 
+2.56.1
+

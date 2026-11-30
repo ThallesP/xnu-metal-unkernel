@@ -1,0 +1,146 @@
+From a13b2bde9a7b6863ec263f4b84d82ea710891b35 Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 19:36:03 -0500
+Subject: [PATCH] wasm: the machine is a VirtualMac2,1; IOKit lookups that
+ match nothing say so
+
+KernelConfigTables: the built-in platform expert matches the root's
+"AppleVirtualPlatformARM" (port/include/xnu_wasm_profile.h), as Apple's
+AppleVirtualPlatform kext does on a Virtualization.framework guest.
+IOUserClient: a user-space IOServiceGetMatchingService(s) that finds
+nothing, or a matching notification for something not (yet) there, prints
+"xnu-wasm: unimpl: IOKit lookup|wait <keys> (nothing matches)" once per
+(keys, process): the classes daemons look for and this machine lacks.
+---
+ iokit/Kernel/IOUserClient.cpp | 64 +++++++++++++++++++++++++++++++++++
+ iokit/KernelConfigTables.cpp  |  8 +++--
+ 2 files changed, 70 insertions(+), 2 deletions(-)
+
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+index f6d9678..27f0afa 100644
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -33,6 +33,7 @@
+ #include <IOKit/IOUserClient.h>
+ #if defined(__wasm__)
+ extern "C" void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);   /* port/bsd-wasm/wasm_unimpl.c */
++static void wasm_log_no_match(const char *how, class OSDictionary *dict);
+ #endif
+ #include <IOKit/IOService.h>
+ #include <IOKit/IORegistryEntry.h>
+@@ -2753,6 +2754,13 @@ internal_io_service_get_matching_services(
+ 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
+ 		*existing = IOUserIterator::withIterator(IOService::getMatchingServices( dict ));
+ 		kr = kIOReturnSuccess;
++#if defined(__wasm__)
++		if (IOService *any = IOService::copyMatchingService(dict)) {
++			any->release();
++		} else {
++			wasm_log_no_match("lookup", dict);
++		}
++#endif
+ 	} else {
+ 		kr = kIOReturnBadArgument;
+ 	}
+@@ -2764,6 +2772,47 @@ internal_io_service_get_matching_services(
+ 	return kr;
+ }
+ 
++#if defined(__wasm__)
++/*
++ * A user-space IOKit lookup that matches nothing: the class (or name,
++ * resource, property) a daemon looks for that this machine lacks.
++ */
++static void
++wasm_log_no_match(const char *how, OSDictionary *dict)
++{
++	static const char *const keys[] = { "IOProviderClass", "IONameMatch", "IOResourceMatch", "IOPropertyMatch",
++		                            "IOBSDName", "IOPathMatch", "IOParentMatch", "IOPropertyExistsMatch" };
++	char desc[96] = "";
++	for (const char *k : keys) {
++		OSObject *v = dict->getObject(k);
++		if (v == NULL) {
++			continue;
++		}
++		const char *str = NULL;
++		if (OSString *os = OSDynamicCast(OSString, v)) {
++			str = os->getCStringNoCopy();
++		} else if (OSSymbol *sy = OSDynamicCast(OSSymbol, v)) {
++			str = sy->getCStringNoCopy();
++		} else if (OSArray *a = OSDynamicCast(OSArray, v)) {
++			OSString *first = a->getCount() ? OSDynamicCast(OSString, a->getObject(0)) : NULL;
++			str = first ? first->getCStringNoCopy() : "[...]";
++		} else if (OSDictionary *d = OSDynamicCast(OSDictionary, v)) {
++			OSCollectionIterator *it = OSCollectionIterator::withCollection(d);
++			OSSymbol *key = it ? OSDynamicCast(OSSymbol, it->getNextObject()) : NULL;
++			str = key ? key->getCStringNoCopy() : "{}";
++			OSSafeReleaseNULL(it);
++		} else {
++			str = "?";
++		}
++		snprintf(desc + strlen(desc), sizeof(desc) - strlen(desc), "%s%s=%s", desc[0] ? " " : "", k, str);
++	}
++	if (desc[0] == '\0') {
++		strlcpy(desc, "(other keys)", sizeof(desc));
++	}
++	xnu_wasm_unimpl("IOKit %s %s (nothing matches)", how, desc);
++}
++#endif
++
+ /* Routine io_service_get_matching_services */
+ kern_return_t
+ is_io_service_get_matching_services(
+@@ -2836,6 +2885,11 @@ internal_io_service_get_matching_service(
+ 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
+ 		*service = IOService::copyMatchingService( dict );
+ 		kr = *service ? kIOReturnSuccess : kIOReturnNotFound;
++#if defined(__wasm__)
++		if (*service == NULL) {
++			wasm_log_no_match("lookup", dict);
++		}
++#endif
+ 	} else {
+ 		kr = kIOReturnBadArgument;
+ 	}
+@@ -2964,6 +3018,16 @@ internal_io_service_add_notification(
+ 			continue;
+ 		}
+ 
++#if defined(__wasm__)
++		if (userMsgType != kIOServiceTerminatedNotificationType) {
++			/* a daemon waiting for a service that is not (yet) there */
++			if (IOService *any = IOService::copyMatchingService(dict)) {
++				any->release();
++			} else {
++				wasm_log_no_match("wait", dict);
++			}
++		}
++#endif
+ 		notify = IOService::addMatchingNotification( sym, dict,
+ 		    &userNotify->_handler, userNotify );
+ 		if (notify) {
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index 904d6b5..7ef405b 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -35,11 +35,15 @@
+ const char * gIOKernelConfigTables =
+     "("
+ #if defined(__XNU_WASM__)
+-    /* the wasm machine's platform drivers are built in (port/iokit-wasm) */
++    /*
++     * the wasm machine's platform drivers are built in (port/iokit-wasm); the
++     * machine is a VirtualMac2,1 (port/include/xnu_wasm_profile.h
++     * XNU_WASM_PE_MATCH), whose platform kext matches this name
++     */
+     "   {"
+     "     'IOClass'         = XNUWasmPlatform;"
+     "     'IOProviderClass' = IOPlatformExpertDevice;"
+-    "     'IONameMatch'     = \"xnu-wasm\";"
++    "     'IONameMatch'     = \"AppleVirtualPlatformARM\";"
+     "     'IOProbeScore'    = 1000:32;"
+     "   },"
+     /* HFS (apple-oss-distributions/hfs core/), built in: its kext personality (macosx-Info.plist) */
+-- 
+2.56.1
+

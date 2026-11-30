@@ -1,0 +1,103 @@
+From 1e0b87e66fb6920bfdfaba7e4ceca5e3e89dcecf Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 17:36:38 -0500
+Subject: [PATCH] wasm: csops entitlement queries use the binary's blob without
+ CS_SIGNED
+
+Without AMFI no blob is marked CS_SIGNED, so csproc_get_blob() returned NULL
+and csops(CS_OPS_DER_ENTITLEMENTS_BLOB / VALIDATION_CATEGORY / ...) failed:
+SecTask saw no entitlements (syspolicyd "client entitlements ... Code=85",
+CloudKit exceptions). Setting CS_SIGNED for every process (an AMFI signature
+hook) fixed that but changed the rest of the kernel's CS_SIGNED behaviour
+and corrupted launchd's heap in multi-user boots. csproc_get_blob_any()
+returns the main binary's blob whether or not the process is CS_SIGNED, for
+csops only.
+---
+ bsd/kern/kern_cs.c   | 24 ++++++++++++++++++++++++
+ bsd/kern/kern_proc.c | 11 +++++++++++
+ 2 files changed, 35 insertions(+)
+
+diff --git a/bsd/kern/kern_cs.c b/bsd/kern/kern_cs.c
+index c1c3929..5f258cd 100644
+--- a/bsd/kern/kern_cs.c
++++ b/bsd/kern/kern_cs.c
+@@ -593,6 +593,26 @@ csproc_get_blob(struct proc *p)
+ 	return ubc_cs_blob_get(p->p_textvp, -1, -1, p->p_textoff);
+ }
+ 
++#if defined(__wasm__)
++/*
++ * wasm: the main binary's blob whether or not the process is CS_SIGNED (AMFI
++ * marks blobs CS_SIGNED; there is no AMFI here). csops's entitlement and
++ * validation-category queries use it, so SecTask reads entitlements, without
++ * the rest of the kernel's CS_SIGNED behaviour (address_space_debugged_state,
++ * detached signatures, ...): setting CS_SIGNED for every process corrupted
++ * launchd's heap in multi-user boots.
++ */
++struct cs_blob *
++csproc_get_blob_any(struct proc *p)
++{
++	struct cs_blob *blob = csproc_get_blob(p);
++	if (blob == NULL && p != NULL && p->p_textvp != NULL) {
++		blob = ubc_cs_blob_get(p->p_textvp, -1, -1, p->p_textoff);
++	}
++	return blob;
++}
++#endif
++
+ /*
+  * Function: csvnode_get_blob
+  *
+@@ -1045,7 +1065,11 @@ csproc_get_validation_category(struct proc *pt, unsigned int *out_validation_cat
+ 		error = EINVAL;
+ 		goto out;
+ 	}
++#if defined(__wasm__)
++	blob = csproc_get_blob_any(pt);
++#else
+ 	blob = csproc_get_blob(pt);
++#endif
+ 	proc_unlock(pt);
+ 
+ 	if (!blob) {
+diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
+index dfb3a45..a312ff7 100644
+--- a/bsd/kern/kern_proc.c
++++ b/bsd/kern/kern_proc.c
+@@ -3665,6 +3665,9 @@ csops_audittoken(__unused proc_t p, struct csops_audittoken_args *uap, __unused
+ 	           uap->usersize, uap->uaudittoken);
+ }
+ 
++#if defined(__wasm__)
++extern struct cs_blob *csproc_get_blob_any(struct proc *p);
++#endif
+ static int
+ csops_copy_token(const void *start, size_t length, user_size_t usize, user_addr_t uaddr)
+ {
+@@ -3912,7 +3915,11 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+ 			error = EINVAL;
+ 			goto out;
+ 		}
++#if defined(__wasm__)
++		blob = csproc_get_blob_any(pt);   /* kern_cs.c: no CS_SIGNED without AMFI */
++#else
+ 		blob = csproc_get_blob(pt);
++#endif
+ 		proc_unlock(pt);
+ 
+ 		if (!blob) {
+@@ -3947,7 +3954,11 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+ 			error = EINVAL;
+ 			goto out;
+ 		}
++#if defined(__wasm__)
++		blob = csproc_get_blob_any(pt);   /* kern_cs.c: no CS_SIGNED without AMFI */
++#else
+ 		blob = csproc_get_blob(pt);
++#endif
+ 		proc_unlock(pt);
+ 
+ 		if (!blob) {
+-- 
+2.56.1
+

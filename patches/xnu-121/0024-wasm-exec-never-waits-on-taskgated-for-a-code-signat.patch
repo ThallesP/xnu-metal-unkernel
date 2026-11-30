@@ -1,0 +1,33 @@
+From a436b39305b68925775a84b245fb4d862156bdc4 Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Sun, 29 Nov 2026 02:09:44 -0500
+Subject: [PATCH] wasm: exec never waits on taskgated for a code signature
+
+---
+ bsd/kern/kern_exec.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 03e4d62..77180be 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8704,6 +8704,16 @@ process_signature(proc_t p, struct image_params *imgp)
+ 	 * attached (likely, but not necessarily by a previous run through the taskgated
+ 	 * path), or that will now be attached by taskgated. */
+ 
++#if __XNU_WASM__
++	/*
++	 * No code-signature enforcement here (no AMFI): never wait on taskgated
++	 * (launchd gives xpcproxy a task access port; the upcall would block
++	 * every daemon's exec until a taskgated answers).
++	 */
++	error = 0;
++	goto done;
++#endif /* __XNU_WASM__ */
++
+ 	kr = task_get_task_access_port(proc_task(p), &port);
+ 	if (KERN_SUCCESS != kr || !IPC_PORT_VALID(port)) {
+ 		error = 0;
+-- 
+2.56.1
+

@@ -1,0 +1,32 @@
+From 3a79e361419de487da4ae17832f8af26961020e6 Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Sun, 29 Nov 2026 01:11:25 -0500
+Subject: [PATCH] wasm: copyio's address space tagging: kernel addresses have
+ no bit-55 split
+
+---
+ osfmk/arm64/copyio.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/osfmk/arm64/copyio.c b/osfmk/arm64/copyio.c
+index 506754c..ff51e07 100644
+--- a/osfmk/arm64/copyio.c
++++ b/osfmk/arm64/copyio.c
+@@ -236,8 +236,14 @@ static user_addr_t
+ copy_ensure_address_space_spec(vm_map_t map, const user_addr_t addr)
+ {
+ 	user_addr_t new_addr = 0;
++#if __XNU_WASM__
++	/* kernel virtual addresses are plain linear-memory addresses, no bit-55 split */
++	user_addr_t kaddr = addr;
++	user_addr_t uaddr = addr;
++#else
+ 	user_addr_t kaddr = addr | BIT(55);
+ 	user_addr_t uaddr = addr & (~BIT(55));
++#endif
+ 
+ 	/*
+ 	 * new_addr = is_kernel_to_kernel_copy(...) ? kaddr : uaddr
+-- 
+2.56.1
+

@@ -3,7 +3,10 @@
  * of IOLib.cpp does not define (inside the kernel they are macros): the
  * "sharable" data allocations, which HFS's journal uses (hfs.h
  * hfs_malloc_data_shareable). Same meaning as the kernel-side macros.
+ * xnu-12377.121 defines them itself (IOLib.cpp IOMallocDataShareable_external,
+ * IOFreeDataShareable; IOKit.exports aliases), so this file is empty there.
  */
+#if !defined(XNU_WASM_BASE_121)
 #include <IOKit/IOLib.h>
 
 static inline void *
@@ -26,3 +29,4 @@ IOMallocZeroDataSharable(vm_size_t size)
 {
 	return __IOMalloc_internal(KHEAP_DATA_SHARED, size, Z_ZERO);
 }
+#endif /* !XNU_WASM_BASE_121 */

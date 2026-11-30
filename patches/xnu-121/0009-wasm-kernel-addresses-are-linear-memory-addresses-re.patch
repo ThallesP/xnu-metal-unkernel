@@ -1,0 +1,174 @@
+From 22cd1e0e265e4101557c58a95d20cc00fa827444 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 14:37:56 -0800
+Subject: [PATCH] wasm: kernel addresses are linear-memory addresses; reuse
+ loose_ends/pe_fiq
+
+- mach/arm/vm_param.h: on wasm the kernel lives in [16 KiB, 8 GiB) (no MMU)
+- smr_hash.h, zalloc.c: no top-bits-set assumption on wasm; zone map sized
+  for an 8 GiB kernel map
+- arm64/loose_ends.c: DC ZVA and ldp/stp asm -> C on wasm
+- pexpert/protos.h: printf returns int (a mismatched call traps on wasm)
+- pexpert/arm/pe_fiq.c: no GIC on wasm (the host delivers interrupts)
+---
+ osfmk/arm64/loose_ends.c  | 14 ++++++++++++++
+ osfmk/kern/smr_hash.h     |  2 +-
+ osfmk/kern/zalloc.c       |  8 ++++++--
+ osfmk/mach/arm/vm_param.h | 12 +++++++++++-
+ pexpert/arm/pe_fiq.c      |  2 +-
+ pexpert/pexpert/protos.h  |  5 +++++
+ 6 files changed, 38 insertions(+), 5 deletions(-)
+
+diff --git a/osfmk/arm64/loose_ends.c b/osfmk/arm64/loose_ends.c
+index 2f5845f..8e3e407 100644
+--- a/osfmk/arm64/loose_ends.c
++++ b/osfmk/arm64/loose_ends.c
+@@ -277,6 +277,9 @@ bzero_phys_page(vm_offset_t buf)
+ 	 * The unrolling is chosen so that the `add` operands in the codegen
+ 	 * are all immediates and avoid a `mov`
+ 	 */
++#if defined(__XNU_WASM__)
++	__builtin_memset((void *)buf, 0, PAGE_SIZE);   /* no DC ZVA */
++#else
+ 	#pragma unroll (4096 / (4 << MMU_CLINE))
+ 	for (vm_offset_t offset = 0; offset < PAGE_SIZE; offset += (4 << MMU_CLINE)) {
+ 		asm volatile (
+@@ -291,6 +294,7 @@ bzero_phys_page(vm_offset_t buf)
+                         , "r"(buf + offset + (3 << MMU_CLINE))
+                         : "memory");
+ 	}
++#endif /* !__XNU_WASM__ */
+ #pragma clang diagnostic pop
+ }
+ 
+@@ -471,12 +475,17 @@ __read128(vm_address_t addr)
+ {
+ 	uint64_t hi, lo;
+ 
++#if defined(__XNU_WASM__)
++	lo = ((volatile uint64_t *)addr)[0];
++	hi = ((volatile uint64_t *)addr)[1];
++#else
+ 	asm volatile (
+                     "ldp    %[lo], %[hi], [%[addr]]"   "\n"
+                     : [lo] "=r"(lo), [hi] "=r"(hi)
+                     : [addr] "r"(addr)
+                     : "memory"
+         );
++#endif
+ 
+ 	return (((uint128_t)hi) << 64) + lo;
+ }
+@@ -711,12 +720,17 @@ __write128(vm_address_t addr, uint128_t data)
+ 	const uint64_t hi = (uint64_t)(data >> 64);
+ 	const uint64_t lo = (uint64_t)(data);
+ 
++#if defined(__XNU_WASM__)
++	((volatile uint64_t *)addr)[0] = lo;
++	((volatile uint64_t *)addr)[1] = hi;
++#else
+ 	asm volatile (
+                     "stp    %[lo], %[hi], [%[addr]]"   "\n"
+                     : /**/
+                     : [lo] "r"(lo), [hi] "r"(hi), [addr] "r"(addr)
+                     : "memory"
+         );
++#endif
+ }
+ #endif /* BUILD_QUAD_WORD_FUNCS */
+ 
+diff --git a/osfmk/kern/smr_hash.h b/osfmk/kern/smr_hash.h
+index aabac62..48f35ce 100644
+--- a/osfmk/kern/smr_hash.h
++++ b/osfmk/kern/smr_hash.h
+@@ -501,7 +501,7 @@ smr_hash_array_decode(const struct smr_hash *smrh)
+ 	uintptr_t ptr = os_atomic_load(&smrh->smrh_array, relaxed);
+ 
+ 	array.smrh_order = (uint8_t)(ptr >> SMRH_ARRAY_ORDER_SHIFT);
+-#ifndef __BUILDING_XNU_LIBRARY__
++#if !defined(__BUILDING_XNU_LIBRARY__) && !defined(__XNU_WASM__)
+ 	/* when running in kernel space, top bits are supposed to be 0xff*/
+ 	ptr |= SMRH_ARRAY_ORDER_MASK;
+ #else
+diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
+index 9edf8c5..97e5aec 100644
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -167,7 +167,11 @@ ZONE_DEFINE_TYPE(percpu_u64_zone, "percpu.64", uint64_t,
+ #define ZONE_MAX_CHUNK_ALLOC_NUM        (10)
+ #endif /* ZSECURITY_CONFIG(SAD_FENG_SHUI) */
+ 
+-#if   XNU_PLATFORM_MacOSX
++#if   defined(__XNU_WASM__)
++/* wasm: the whole kernel map is 8 GiB of linear memory (mach/arm/vm_param.h) */
++#define ZONE_MAP_MAX            (1ULL << 30)
++#define ZONE_MAP_VA_SIZE        (2ULL << 30)
++#elif XNU_PLATFORM_MacOSX
+ #define ZONE_MAP_MAX            (32ULL << 30)
+ #define ZONE_MAP_VA_SIZE        (128ULL << 30)
+ #else
+@@ -9550,7 +9554,7 @@ zone_bootstrap(void)
+ #endif /* DEBUG || DEVELOPMENT */
+ 
+ 	/* Validate struct zone_packed_virtual_address expectations */
+-#ifndef __BUILDING_XNU_LIBRARY__ /* user-mode addresses are low*/
++#if !defined(__BUILDING_XNU_LIBRARY__) && !defined(__XNU_WASM__) /* user-mode/wasm addresses are low */
+ 	static_assert((intptr_t)VM_MIN_KERNEL_ADDRESS < 0, "the top bit must be 1");
+ #endif /* __BUILDING_XNU_LIBRARY__ */
+ 	if (VM_KERNEL_POINTER_SIGNIFICANT_BITS - PAGE_SHIFT > 31) {
+diff --git a/osfmk/mach/arm/vm_param.h b/osfmk/mach/arm/vm_param.h
+index 8d11b54..c63a604 100644
+--- a/osfmk/mach/arm/vm_param.h
++++ b/osfmk/mach/arm/vm_param.h
+@@ -201,7 +201,17 @@ extern int PAGE_SHIFT_CONST;
+  */
+ 
+ 
+-#ifndef __BUILDING_XNU_LIBRARY__
++#if defined(__XNU_WASM__)
++/*
++ * wasm: there is no MMU for the kernel, so kernel virtual addresses are wasm
++ * linear-memory addresses (docs/machine-layer.md, "Memory"): the kernel
++ * image, DRAM and the kernel map all live in [16 KiB, 8 GiB). The kernel map
++ * is sparse: linear memory grows to cover what is actually mapped.
++ */
++#define VM_MIN_KERNEL_ADDRESS   ((vm_address_t) 0x0000000000004000ULL)
++#define VM_MAX_KERNEL_ADDRESS   ((vm_address_t) (GiB(8) - 1))
++#define VM_KERNEL_POINTER_SIGNIFICANT_BITS  33
++#elif !defined(__BUILDING_XNU_LIBRARY__)
+ #if XNU_KERNEL_PRIVATE
+ #if defined(ARM_LARGE_MEMORY)
+ /*
+diff --git a/pexpert/arm/pe_fiq.c b/pexpert/arm/pe_fiq.c
+index 3ad743f..5cc5f37 100644
+--- a/pexpert/arm/pe_fiq.c
++++ b/pexpert/arm/pe_fiq.c
+@@ -12,7 +12,7 @@
+ #include <pexpert/arm64/board_config.h>
+ 
+ 
+-#if HAS_GIC_V3
++#if HAS_GIC_V3 && !defined(__XNU_WASM__) /* wasm: the host is the interrupt controller */
+ #define GICR_WAKE_TIMEOUT_NS (1000000000ULL) // timeout for redistributor wakeup (default 1s)
+ MACHINE_TIMEOUT(gicr_wake_timeout_ns, "gicr-wake-timeout", GICR_WAKE_TIMEOUT_NS, MACHINE_TIMEOUT_UNIT_NSEC, NULL);
+ 
+diff --git a/pexpert/pexpert/protos.h b/pexpert/pexpert/protos.h
+index e4d3f7d..90cdf48 100644
+--- a/pexpert/pexpert/protos.h
++++ b/pexpert/pexpert/protos.h
+@@ -42,7 +42,12 @@
+ 
+ //------------------------------------------------------------------------
+ // from ppc/misc_protos.h
++#if defined(__XNU_WASM__)
++/* wasm: a call must match the callee's type; printf (osfmk/kern/printf.c) returns int */
++extern int printf(const char *fmt, ...) __printflike(1, 2);
++#else
+ extern void printf(const char *fmt, ...) __printflike(1, 2);
++#endif
+ 
+ extern void interrupt_enable(void);
+ extern void interrupt_disable(void);
+-- 
+2.56.1
+

@@ -1,0 +1,48 @@
+From 1f7038b8a59f93f97ef7a225c321c0bc2ab0b1b5 Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 14:19:36 -0500
+Subject: [PATCH] wasm: ipc table bounds checks that panic with the numbers
+ instead of running off linear memory
+
+---
+ osfmk/ipc/ipc_entry.c | 6 ++++++
+ osfmk/ipc/ipc_space.c | 6 ++++++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/osfmk/ipc/ipc_entry.c b/osfmk/ipc/ipc_entry.c
+index 4622f6c..4ea0743 100644
+--- a/osfmk/ipc/ipc_entry.c
++++ b/osfmk/ipc/ipc_entry.c
+@@ -698,6 +698,12 @@ ipc_entry_grow_table(
+ 	nbase  = ipc_entry_table_base(ntable);
+ 	nsize  = ipc_entry_table_size(ntable);
+ 	ncount = ipc_entry_table_count(ntable);
++#if defined(__wasm__)
++	if ((uint64_t)(uintptr_t)nbase + nsize > ((uint64_t)__builtin_wasm_memory_size(0) << 16)) {
++		panic("xnu-wasm: ipc table %p size 0x%x (count %u, was %u) beyond linear memory 0x%llx", nbase, nsize, ncount, ocount,
++		    (unsigned long long)__builtin_wasm_memory_size(0) << 16);
++	}
++#endif
+ 	ipc_space_rand_freelist(space, nbase, ocount, ncount);
+ 
+ 	low_mod = 1;
+diff --git a/osfmk/ipc/ipc_space.c b/osfmk/ipc/ipc_space.c
+index 5b475f6..78a2568 100644
+--- a/osfmk/ipc/ipc_space.c
++++ b/osfmk/ipc/ipc_space.c
+@@ -222,6 +222,12 @@ ipc_space_rand_freelist(
+ 		ipc_entry_t entry = &table[curr];
+ 		mach_port_index_t next;
+ 		int which;
++#if defined(__wasm__)
++		if ((uint64_t)(uintptr_t)(entry + 1) > ((uint64_t)__builtin_wasm_memory_size(0) << 16)) {
++			panic("xnu-wasm: ipc freelist: table %p entry %u (bottom %u top %u size %u) beyond linear memory 0x%llx",
++			    table, curr, bottom, top, size, (unsigned long long)__builtin_wasm_memory_size(0) << 16);
++		}
++#endif
+ 
+ #ifdef CONFIG_SEMI_RANDOM_ENTRIES
+ 		/*
+-- 
+2.56.1
+

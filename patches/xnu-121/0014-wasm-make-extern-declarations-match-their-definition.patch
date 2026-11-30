@@ -1,0 +1,114 @@
+From 624689ec53f4c07438210b14415391cfdbce10d1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 17:35:24 -0800
+Subject: [PATCH] wasm: make extern declarations match their definitions
+
+wasm checks the type of every call, so a local extern declaration that
+differs from the definition (void vs int return, size_t vs mach_msg_size_t)
+traps. Fix the five in the build: throttle_lowpri_io, vnode_put,
+vector_upl_set_iostate, proc_selfcsflags, ipc_kmsg_alloc_uext_reply.
+---
+ bsd/vfs/vfs_cluster.c                  | 2 +-
+ iokit/IOKit/IOKitServer.h              | 2 +-
+ osfmk/arm64/bsd_arm64.c                | 3 ++-
+ osfmk/vm/vm_compressor.c               | 2 +-
+ osfmk/vm/vm_compressor_backing_store.c | 2 +-
+ osfmk/vm/vm_fault.c                    | 2 +-
+ osfmk/vm/vm_map.c                      | 2 +-
+ 7 files changed, 8 insertions(+), 7 deletions(-)
+
+diff --git a/bsd/vfs/vfs_cluster.c b/bsd/vfs/vfs_cluster.c
+index 7ae2f39..c067047 100644
+--- a/bsd/vfs/vfs_cluster.c
++++ b/bsd/vfs/vfs_cluster.c
+@@ -137,7 +137,7 @@
+ 
+ #define CLUSTER_IO_WAITING              ((buf_t)1)
+ 
+-extern void vector_upl_set_iostate(upl_t, upl_t, vm_offset_t, upl_size_t);
++extern void vector_upl_set_iostate(upl_t, upl_t, upl_offset_t, upl_size_t);   /* vm_pageout.c */
+ 
+ struct clios {
+ 	lck_mtx_t io_mtxp;
+diff --git a/iokit/IOKit/IOKitServer.h b/iokit/IOKit/IOKitServer.h
+index a2b2fd8..f3a7afb 100644
+--- a/iokit/IOKit/IOKitServer.h
++++ b/iokit/IOKit/IOKitServer.h
+@@ -203,7 +203,7 @@ extern kern_return_t iokit_lookup_raw_current_task(mach_port_name_t name, ipc_ko
+ 
+ #ifndef MACH_KERNEL_PRIVATE
+ typedef struct ipc_kmsg * ipc_kmsg_t;
+-extern ipc_kmsg_t ipc_kmsg_alloc_uext_reply(size_t);
++extern ipc_kmsg_t ipc_kmsg_alloc_uext_reply(mach_msg_size_t);   /* osfmk/ipc/ipc_kmsg.c */
+ extern mach_msg_header_t * ikm_header(ipc_kmsg_t);
+ extern void * ikm_udata_from_header(
+ 	ipc_kmsg_t              kmsg);
+diff --git a/osfmk/arm64/bsd_arm64.c b/osfmk/arm64/bsd_arm64.c
+index 181b47f..3104902 100644
+--- a/osfmk/arm64/bsd_arm64.c
++++ b/osfmk/arm64/bsd_arm64.c
+@@ -57,7 +57,8 @@
+ #include <security/mac_mach_internal.h>
+ #endif
+ 
+-extern void throttle_lowpri_io(int);
++extern uint32_t throttle_lowpri_io(int);  /* bsd/sys/systm.h; wasm checks call types */
++extern arm_debug_state64_t *find_or_allocate_debug_state64(thread_t thread);
+ void mach_syscall(struct arm_saved_state*);
+ typedef kern_return_t (*mach_call_t)(void *);
+ 
+diff --git a/osfmk/vm/vm_compressor.c b/osfmk/vm/vm_compressor.c
+index 147488f..3ce6c4e 100644
+--- a/osfmk/vm/vm_compressor.c
++++ b/osfmk/vm/vm_compressor.c
+@@ -6864,7 +6864,7 @@ uint64_t compressor_ro_uncompressed_get = 0;
+ uint64_t compressor_ro_uncompressed_put = 0;
+ uint64_t compressor_ro_uncompressed_swap_usage = 0;
+ 
+-extern void vnode_put(struct vnode* vp);
++extern int vnode_put(struct vnode* vp);   /* bsd/sys/vnode.h */
+ extern int vnode_getwithref(struct vnode* vp);
+ extern int vm_swapfile_io(struct vnode *vp, uint64_t offset, uint64_t start, int npages, int flags, void *upl_ctx);
+ 
+diff --git a/osfmk/vm/vm_compressor_backing_store.c b/osfmk/vm/vm_compressor_backing_store.c
+index 96f36cc..a024118 100644
+--- a/osfmk/vm/vm_compressor_backing_store.c
++++ b/osfmk/vm/vm_compressor_backing_store.c
+@@ -1697,7 +1697,7 @@ vm_swap_create_file()
+ 	return swap_file_created;
+ }
+ 
+-extern void vnode_put(struct vnode* vp);
++extern int vnode_put(struct vnode* vp);   /* bsd/sys/vnode.h */
+ kern_return_t
+ vm_swap_get(c_segment_t c_seg, uint64_t f_offset, uint64_t size)
+ {
+diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
+index 79f983b..adf6480 100644
+--- a/osfmk/vm/vm_fault.c
++++ b/osfmk/vm/vm_fault.c
+@@ -175,7 +175,7 @@ SCALABLE_COUNTER_DEFINE(vm_fault_copy_busy_retry_count);
+  * delay of HARD_THROTTLE_DELAY microseconds before being allowed to try the page fault again.
+  */
+ 
+-extern void throttle_lowpri_io(int);
++extern uint32_t throttle_lowpri_io(int);  /* bsd/sys/systm.h; wasm checks call types */
+ 
+ extern struct vnode *vnode_pager_lookup_vnode(memory_object_t);
+ 
+diff --git a/osfmk/vm/vm_map.c b/osfmk/vm/vm_map.c
+index fd9e108..3405c9d 100644
+--- a/osfmk/vm/vm_map.c
++++ b/osfmk/vm/vm_map.c
+@@ -155,7 +155,7 @@
+ #include <os/hash.h>
+ 
+ #if DEVELOPMENT || DEBUG
+-extern int proc_selfcsflags(void);
++extern uint64_t proc_selfcsflags(void);   /* bsd/sys/proc.h */
+ int vm_log_xnu_user_debug = 0;
+ int panic_on_unsigned_execute = 0;
+ int panic_on_mlock_failure = 0;
+-- 
+2.56.1
+

@@ -1,0 +1,31 @@
+From 8ace9229e1f61df29a0ef48c48144851c2f495d0 Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 03:53:46 -0500
+Subject: [PATCH] wasm: a force-exit log line names the exception (type, code,
+ subcode)
+
+EXC_GUARD kills ("[curl: killed] sending signal 9 and force exiting
+process") said nothing about which guard fired.
+---
+ bsd/kern/kern_exit.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+index b5633e4..cd56b0b 100644
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -3766,8 +3766,9 @@ exit_with_mach_exception(
+ 	ut->uu_code = exception.mx_code;
+ 	ut->uu_subcode = exception.mx_subcode;
+ 
+-	printf("[%s: killed] exiting with signal %d, force exiting the process\n",
+-	    proc_best_name(p), SIGKILL);
++	printf("[%s: killed] exiting with signal %d, force exiting the process (exception %d code 0x%llx subcode 0x%llx reason %u)\n",
++	    proc_best_name(p), SIGKILL, exception.exception_type, (unsigned long long)exception.mx_code,
++	    (unsigned long long)exception.mx_subcode, (unsigned)exception.os_reason);
+ 
+ 	/* consumes reason */
+ 	return exit_with_reason(p, W_EXITCODE(0, SIGKILL), NULL,
+-- 
+2.56.1
+

@@ -1,0 +1,56 @@
+From 683b1362fe65e784fb97d6d64bb7fc26ed554d4c Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 15:35:36 -0500
+Subject: [PATCH] wasm: the VM compressor uses LZ4 in C (WKdm's stand-in stores
+ pages as is)
+
+lz4_assembly_select.h keeps the arm64 assembly out of the wasm build, so
+lz4.c's C encoder and decoder are built; CMODE_LZ4 instead of CMODE_WK:
+under memory pressure the compressor filled up at compression ratio 0
+(vm-compressor-space-shortage).
+---
+ osfmk/vm/lz4_assembly_select.h      |  4 +++-
+ osfmk/vm/vm_compressor_algorithms.c | 11 ++++++-----
+ 2 files changed, 9 insertions(+), 6 deletions(-)
+
+diff --git a/osfmk/vm/lz4_assembly_select.h b/osfmk/vm/lz4_assembly_select.h
+index d92a878..32fa2bb 100644
+--- a/osfmk/vm/lz4_assembly_select.h
++++ b/osfmk/vm/lz4_assembly_select.h
+@@ -32,7 +32,9 @@
+ //  Rule: one define for each assembly source file
+ 
+ //  To enable assembly
+-#if defined __arm64__
++#if defined __wasm__
++/* wasm: no assembly; the C encoder and decoder below */
++#elif defined __arm64__
+ #define LZ4_ENABLE_ASSEMBLY_ENCODE_ARM64 1
+ #define LZ4_ENABLE_ASSEMBLY_DECODE_ARM64 1
+ #elif defined __ARM_NEON__
+diff --git a/osfmk/vm/vm_compressor_algorithms.c b/osfmk/vm/vm_compressor_algorithms.c
+index da51adc..cb25f79 100644
+--- a/osfmk/vm/vm_compressor_algorithms.c
++++ b/osfmk/vm/vm_compressor_algorithms.c
+@@ -457,12 +457,13 @@ vm_compressor_algorithm_init(void)
+ 	}
+ #elif defined(__wasm__)
+ 	/*
+-	 * wasm: LZ4 is arm64 assembly upstream and not built here; WKdm is the
+-	 * port's (port/osfmk-wasm/wasm_misc.c: every page stored as is). The
+-	 * hybrid codec sends WKdm's failures to LZ4: under memory pressure the
+-	 * kernel stopped at lz4_encode_2gb.
++	 * wasm: LZ4 in C (lz4.c; lz4_assembly_select.h keeps the arm64
++	 * assembly out). WKdm is arm64 assembly only and the port's stand-in
++	 * stores every page as is (port/osfmk-wasm/wasm_misc.c), so it saves no
++	 * memory: under pressure the compressor filled up ("vm-compressor-space-
++	 * shortage", ratio 0). LZ4 alone compresses.
+ 	 */
+-	new_codec = CMODE_WK;
++	new_codec = CMODE_LZ4;
+ #endif
+ 
+ 	PE_parse_boot_argn("vm_compressor_codec", &new_codec, sizeof(new_codec));
+-- 
+2.56.1
+

@@ -1,0 +1,34 @@
+From 25327d8a8561f8c7a1ab5b7b1564ddf6a4e1338d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 12:27:41 -0800
+Subject: [PATCH] wasm: skywalk copy/zero routines use the generic C path
+
+---
+ bsd/skywalk/core/skywalk_common.h | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/bsd/skywalk/core/skywalk_common.h b/bsd/skywalk/core/skywalk_common.h
+index 73f294f..6985c07 100644
+--- a/bsd/skywalk/core/skywalk_common.h
++++ b/bsd/skywalk/core/skywalk_common.h
+@@ -228,7 +228,7 @@ __sk_copy64_40(uint64_t *__sized_by(40) src, uint64_t *__sized_by(40) dst)
+ 	dst[4] = src[4]; /* [#4*8] */
+ }
+ 
+-#if defined(__arm64__)
++#if defined(__arm64__) && !defined(__XNU_WASM__) /* wasm: NEON copies -> the generic C below */
+ /*
+  * Copy 16-bytes total, 64-bit aligned, SIMD (if available).
+  */
+@@ -647,7 +647,7 @@ sk_copy64_64x(uint64_t *__sized_by(l)src, uint64_t *__sized_by(l)dst, size_t l)
+ #define sk_zero_32      __sk_zero_32            /* scalar */
+ #define sk_zero_48      __sk_zero_48            /* scalar */
+ #define sk_zero_128     __sk_zero_128           /* scalar */
+-#elif defined(__arm64__)
++#elif (defined(__arm64__) && !defined(__XNU_WASM__))
+ #define sk_copy64_8     __sk_copy64_8           /* scalar only */
+ #define sk_copy32_8     __sk_copy32_8           /* scalar only */
+ #define sk_copy64_16    __sk_vcopy64_16         /* SIMD */
+-- 
+2.56.1
+

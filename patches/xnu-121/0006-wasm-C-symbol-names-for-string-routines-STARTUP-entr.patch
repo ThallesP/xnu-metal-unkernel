@@ -1,0 +1,413 @@
+From 41929f486e869525100e90417ab7e15b93365f6e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 14:03:58 -0800
+Subject: [PATCH] wasm: C symbol names for string routines; STARTUP entries
+ called through their real type
+
+- asm("_x") labels assume Mach-O's leading underscore; __XNU_ASM_SYM()
+  drops it on wasm (osfmk/machine/string.h, osfmk/libsa/string.h)
+- arm/string.h: only the bcopy/bzero/memcpy/memmove/memset arch hooks on
+  wasm; memcmp_zero/strlen/strncmp/strnlen come from the C fallbacks
+- startup.h/startup.c: a wasm indirect call traps unless the callee's type
+  matches, and STARTUP callbacks are void f(void), void f(T *) or return a
+  value: record the shape in the entry (wasm_kind) and call through it
+---
+ osfmk/arm/string.h     |  4 ++-
+ osfmk/kern/startup.c   | 24 +++++++++++++--
+ osfmk/kern/startup.h   | 43 ++++++++++++++++++++++++++
+ osfmk/libsa/string.h   | 36 +++++++++++++---------
+ osfmk/machine/string.h | 68 +++++++++++++++++++++++-------------------
+ 5 files changed, 128 insertions(+), 47 deletions(-)
+
+diff --git a/osfmk/arm/string.h b/osfmk/arm/string.h
+index 89b3808..d385ba4 100644
+--- a/osfmk/arm/string.h
++++ b/osfmk/arm/string.h
+@@ -34,10 +34,11 @@
+  */
+ #define __arch_bcopy                    1
+ #define __arch_bzero                    1
+-#define __arch_memcmp_zero_ptr_aligned  1
+ #define __arch_memcpy                   1
+ #define __arch_memmove                  1
+ #define __arch_memset                   1
++#if !defined(__XNU_WASM__)  /* wasm: the generic C in osfmk/device/subrs.c */
++#define __arch_memcmp_zero_ptr_aligned  1
+ 
+ /*
+  * string functions
+@@ -45,5 +46,6 @@
+ #define __arch_strlen                   1
+ #define __arch_strncmp                  1
+ #define __arch_strnlen                  1
++#endif /* !__XNU_WASM__ */
+ 
+ #endif /* _ARM_STRING_H_ */
+diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
+index c977c98..2d0f4fd 100644
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -454,6 +454,26 @@ event_register_handler(struct event_hdr *hdr)
+ }
+ 
+ extern bool fki_is_skipped_func_name(startup_subsystem_id_t subsys_id, const char* func_name);
++#if defined(__XNU_WASM__)
++/* wasm: call the entry through its real type (see __STARTUP1W) */
++__startup_func
++static void
++startup_entry_call(const struct startup_entry *cur)
++{
++	switch (cur->wasm_kind) {
++	case 0: ((void (*)(void))cur->func)(); break;
++	case 1: ((void (*)(const void *))cur->func)(cur->arg); break;
++	case 2: (void)((int (*)(void))cur->func)(); break;
++	case 3: (void)((int (*)(const void *))cur->func)(cur->arg); break;
++	case 4: (void)((long (*)(void))cur->func)(); break;
++	case 5: (void)((long (*)(const void *))cur->func)(cur->arg); break;
++	default: panic("startup entry %p: bad wasm_kind %u", cur, cur->wasm_kind);
++	}
++}
++#define STARTUP_ENTRY_CALL(cur) startup_entry_call(cur)
++#else
++#define STARTUP_ENTRY_CALL(cur) (cur)->func((cur)->arg)
++#endif
+ 
+ __startup_func
+ void
+@@ -477,7 +497,7 @@ kernel_startup_initialize_upto(startup_subsystem_id_t upto)
+ #endif /* __BUILDING_XNU_LIB_UNITTEST__ */
+ 		startup_phase = cur->subsystem - 1;
+ 		kernel_startup_log(cur->subsystem);
+-		cur->func(cur->arg);
++		STARTUP_ENTRY_CALL(cur);
+ 		startup_entry_cur = ++cur;
+ 	}
+ 	kernel_startup_log(upto);
+@@ -511,7 +531,7 @@ kernel_startup_initialize_only(startup_subsystem_id_t sysid)
+ 		}
+ 		startup_phase = cur->subsystem - 1;
+ 		kernel_startup_log(cur->subsystem);
+-		cur->func(cur->arg);
++		STARTUP_ENTRY_CALL(cur);
+ 	}
+ 	startup_phase = sysid;
+ }
+diff --git a/osfmk/kern/startup.h b/osfmk/kern/startup.h
+index 5243b5d..8c0c79e 100644
+--- a/osfmk/kern/startup.h
++++ b/osfmk/kern/startup.h
+@@ -842,6 +842,44 @@ __BEGIN_DECLS
+ #define __STARTUP_SET_FUNC_NAME(name)
+ #endif
+ 
++#if defined(__XNU_WASM__)
++/*
++ * wasm: an indirect call traps unless the callee's type matches exactly,
++ * and STARTUP callbacks are void f(void), void f(T *), or return a value.
++ * Record the callee's shape in the entry (bit 0: takes the argument,
++ * bits 1-2: returns a 32-bit / 64-bit value) so kernel_startup can call it
++ * through the right type. (A trampoline function would be simpler, but
++ * STARTUP_ARG also expands at block scope, e.g. inside kalloc macros.)
++ */
++#ifdef __cplusplus
++extern "C++" {
++template <typename T> struct __startup_wasm_sz { enum { v = sizeof(T) > 4 ? 4 : 2 }; };
++template <> struct __startup_wasm_sz<void> { enum { v = 0 }; };
++}
++#define __STARTUP_WASM_RET(func, a) (__startup_wasm_sz<decltype(func(a))>::v)
++#else
++#define __STARTUP_WASM_RET(func, a) \
++	__builtin_choose_expr(__builtin_types_compatible_p(__typeof__(func(a)), void), 0, \
++	(sizeof(__typeof__(__builtin_choose_expr(__builtin_types_compatible_p(__typeof__(func(a)), void), 0, func(a)))) > 4 ? 4 : 2))
++#endif
++#define __STARTUP1W(name_v, line, subsystem_v, rank_v, func_v, a, b, hasarg) \
++	__PLACE_IN_SECTION(STARTUP_HOOK_SEGMENT "," STARTUP_HOOK_SECTION) \
++	static const struct startup_entry \
++	__startup_ ## subsystem_v ## _entry_ ## name_v ## _ ## line = { \
++	    .subsystem = STARTUP_SUB_ ## subsystem_v, \
++	    .rank = rank_v, \
++	    .func = __STARTUP_FUNC_CAST(func_v, a), \
++	    .arg = b, \
++	    __STARTUP_SET_FUNC_NAME(name_v) \
++	    .wasm_kind = (hasarg) | __STARTUP_WASM_RET(func_v, a), \
++	}
++
++#define __STARTUP(name, line, subsystem, rank, func) \
++	__STARTUP1W(name, line, subsystem, rank, func, , NULL, 0)
++
++#define __STARTUP_ARG(name, line, subsystem, rank, func, arg) \
++	__STARTUP1W(name, line, subsystem, rank, func, arg, arg, 1)
++#else /* !__XNU_WASM__ */
+ #define __STARTUP1(name_v, line, subsystem_v, rank_v, func_v, a, b) \
+ 	__PLACE_IN_SECTION(STARTUP_HOOK_SEGMENT "," STARTUP_HOOK_SECTION) \
+ 	static const struct startup_entry \
+@@ -859,6 +897,8 @@ __BEGIN_DECLS
+ #define __STARTUP_ARG(name, line, subsystem, rank, func, arg) \
+ 	__STARTUP1(name, line, subsystem, rank, func, arg, arg)
+ 
++#endif /* !__XNU_WASM__ */
++
+ struct startup_entry {
+ 	startup_subsystem_id_t subsystem;
+ 	startup_rank_t         rank;
+@@ -867,6 +907,9 @@ struct startup_entry {
+ #ifdef __BUILDING_XNU_LIB_UNITTEST__
+ 	const char            *func_name;
+ #endif
++#if defined(__XNU_WASM__)
++	unsigned int           wasm_kind;
++#endif
+ };
+ 
+ struct startup_tunable_spec {
+diff --git a/osfmk/libsa/string.h b/osfmk/libsa/string.h
+index cdea1c8..5a69a53 100644
+--- a/osfmk/libsa/string.h
++++ b/osfmk/libsa/string.h
+@@ -49,6 +49,14 @@
+ #ifndef _STRING_H_
+ #define _STRING_H_      1
+ 
++#ifndef __XNU_ASM_SYM
++#if defined(__XNU_WASM__)
++#define __XNU_ASM_SYM(s) s        /* wasm: C names carry no leading underscore */
++#else
++#define __XNU_ASM_SYM(s) "_" s    /* Mach-O */
++#endif
++#endif
++
+ #include <sys/cdefs.h>
+ #ifdef MACH_KERNEL_PRIVATE
+ #include <types.h>
+@@ -292,7 +300,7 @@ __xnu_struct_size_precondition(s2, n, "read overflow (second argument)")
+ 	extern int __xnu_bcmp(
+ 		const void * __sized_by(n),
+ 		const void * __sized_by(n),
+-		size_t n) __asm("_bcmp");
++		size_t n) __asm(__XNU_ASM_SYM("bcmp"));
+ 
+ 	__xnu_struct_size_check(s1, n, read);
+ 	__xnu_struct_size_check(s2, n, read);
+@@ -318,7 +326,7 @@ __xnu_struct_size_precondition(s2, n, "read overflow (second argument)")
+ 	extern int __xnu_memcmp(
+ 		const void *__sized_by(n),
+ 		const void *__sized_by(n),
+-		size_t n) __asm("_memcmp");
++		size_t n) __asm(__XNU_ASM_SYM("memcmp"));
+ 
+ 	__xnu_struct_size_check(s1, n, read);
+ 	__xnu_struct_size_check(s2, n, read);
+@@ -354,7 +362,7 @@ __xnu_struct_size_precondition(s, n, "write overflow")
+ {
+ 	extern void __xnu_bzero(
+ 		const void *__sized_by(n),
+-		size_t n) __asm("_bzero");
++		size_t n) __asm(__XNU_ASM_SYM("bzero"));
+ 
+ 	__xnu_struct_size_check(s, n, write);
+ #if __has_builtin(__builtin_bzero)
+@@ -379,7 +387,7 @@ __xnu_object_size_precondition(s, n, "write overflow")
+ 	extern void __xnu_memset(
+ 		void *__sized_by(n),
+ 		int,
+-		size_t n) __asm("_memset");
++		size_t n) __asm(__XNU_ASM_SYM("memset"));
+ 
+ 	__xnu_object_size_check(s, n, write);
+ #if __has_builtin(__builtin_memset)
+@@ -408,7 +416,7 @@ __xnu_object_size_precondition(src, n, "read overflow")
+ 	extern void *__xnu_memmove(
+ 		void *dst __sized_by(n),
+ 		const void *src __sized_by(n),
+-		size_t n) __asm("_memmove");
++		size_t n) __asm(__XNU_ASM_SYM("memmove"));
+ 
+ 	__xnu_object_size_check(dst, n, write);
+ 	__xnu_object_size_check(src, n, read);
+@@ -432,7 +440,7 @@ __xnu_struct_size_precondition(src, n, "read overflow")
+ 	extern void *__xnu_memmove(
+ 		void *dst __sized_by(n),
+ 		const void *src __sized_by(n),
+-		size_t n) __asm("_memmove");
++		size_t n) __asm(__XNU_ASM_SYM("memmove"));
+ 
+ 	__xnu_struct_size_check(dst, n, write);
+ 	__xnu_struct_size_check(src, n, read);
+@@ -584,7 +592,7 @@ __xnu_member_size_precondition(s1, s1len, "read overflow")
+ 	extern int __xnu_strlcmp(
+ 		const char * __counted_by(s1len) s1,
+ 		const char *__null_terminated s2,
+-		size_t s1len) __asm("_strlcmp");
++		size_t s1len) __asm(__XNU_ASM_SYM("strlcmp"));
+ 
+ 	__xnu_member_size_check(s1, s1len, read);
+ 	return __xnu_strlcmp(s1, s2, s1len);
+@@ -610,7 +618,7 @@ __xnu_member_size_precondition(s2, s2len, "read overflow")
+ 		const char * __counted_by(s1len) s1,
+ 		size_t s1len,
+ 		const char *__counted_by(s2len) s2,
+-		size_t s2len) __asm("_strbufcmp");
++		size_t s2len) __asm(__XNU_ASM_SYM("strbufcmp"));
+ 
+ 	__xnu_member_size_check(s1, s1len, read);
+ 	__xnu_member_size_check(s2, s2len, read);
+@@ -676,7 +684,7 @@ __xnu_member_size_precondition(s1, s1len, "read overflow")
+ 	extern int __xnu_strlcasecmp(
+ 		const char * __counted_by(s1len) s1,
+ 		const char *__null_terminated s2,
+-		size_t s1len) __asm("_strlcasecmp");
++		size_t s1len) __asm(__XNU_ASM_SYM("strlcasecmp"));
+ 
+ 	__xnu_member_size_check(s1, s1len, read);
+ 	return __xnu_strlcasecmp(s1, s2, s1len);
+@@ -701,7 +709,7 @@ __xnu_member_size_precondition(s2, s2len, "read overflow")
+ 		const char * __counted_by(s1len) s1,
+ 		size_t s1len,
+ 		const char *__counted_by(s2len) s2,
+-		size_t s2len) __asm("_strbufcasecmp");
++		size_t s2len) __asm(__XNU_ASM_SYM("strbufcasecmp"));
+ 
+ 	__xnu_member_size_check(s1, s1len, read);
+ 	__xnu_member_size_check(s2, s2len, read);
+@@ -757,7 +765,7 @@ __xnu_member_size_precondition(dst, n, "write overflow")
+ 	extern size_t __xnu_strlcpy(
+ 		char * __counted_by(n),
+ 		const char *__null_terminated,
+-		size_t n) __asm("_strlcpy");
++		size_t n) __asm(__XNU_ASM_SYM("strlcpy"));
+ 
+ 	__xnu_member_size_check(dst, n, write);
+ #if __has_builtin(__builtin_strlcpy)
+@@ -824,7 +832,7 @@ __xnu_member_size_precondition(src, srcsz, "read overflow")
+ 		char *__counted_by(dstsz) dst,
+ 		size_t dstsz,
+ 		const char *__counted_by(srcsz) src,
+-		size_t srcsz) __asm("_strbufcpy");
++		size_t srcsz) __asm(__XNU_ASM_SYM("strbufcpy"));
+ 
+ 	__xnu_member_size_check(dst, dstsz, write);
+ 	__xnu_member_size_check(src, srcsz, read);
+@@ -852,7 +860,7 @@ __xnu_member_size_precondition(dst, n, "write overflow")
+ 	extern size_t __xnu_strlcat(
+ 		char * __sized_by(n),
+ 		const char *__null_terminated,
+-		size_t n) __asm("_strlcat");
++		size_t n) __asm(__XNU_ASM_SYM("strlcat"));
+ 
+ 	__xnu_member_size_check(dst, n, write);
+ #if __has_builtin(__builtin_strlcat)
+@@ -889,7 +897,7 @@ __xnu_member_size_precondition(src, srcsz, "read overflow")
+ 		char *__counted_by(dstsz) dst,
+ 		size_t dstsz,
+ 		const char *__counted_by(srcsz) src,
+-		size_t srcsz) __asm("_strbufcat");
++		size_t srcsz) __asm(__XNU_ASM_SYM("strbufcat"));
+ 
+ 	__xnu_member_size_check(dst, dstsz, write);
+ 	__xnu_member_size_check(src, srcsz, read);
+diff --git a/osfmk/machine/string.h b/osfmk/machine/string.h
+index 311b967..7e3a208 100644
+--- a/osfmk/machine/string.h
++++ b/osfmk/machine/string.h
+@@ -29,6 +29,14 @@
+ #ifndef _MACHINE_STRING_H_
+ #define _MACHINE_STRING_H_
+ 
++
++#ifndef __XNU_ASM_SYM
++#if defined(__XNU_WASM__)
++#define __XNU_ASM_SYM(s) s        /* wasm: C names carry no leading underscore */
++#else
++#define __XNU_ASM_SYM(s) "_" s    /* Mach-O */
++#endif
++#endif
+ #include <sys/cdefs.h>
+ 
+ /*
+@@ -39,53 +47,53 @@
+ /*
+  * Memory functions
+  */
+-extern int bcmp_impl(const void *, const void *, size_t) asm("_bcmp");
+-extern int memcmp_impl(const void *, const void *, size_t) asm("_memcmp");
++extern int bcmp_impl(const void *, const void *, size_t) asm(__XNU_ASM_SYM("bcmp"));
++extern int memcmp_impl(const void *, const void *, size_t) asm(__XNU_ASM_SYM("memcmp"));
+ 
+-extern unsigned long memcmp_zero_ptr_aligned_impl(const void *addr, size_t size) asm("_memcmp_zero_ptr_aligned");
++extern unsigned long memcmp_zero_ptr_aligned_impl(const void *addr, size_t size) asm(__XNU_ASM_SYM("memcmp_zero_ptr_aligned"));
+ 
+-extern void *bzero_impl(void *, const void *, size_t) asm("_bzero");
+-extern void *memset_impl(void *, int c, size_t) asm("_memset");
++extern void *bzero_impl(void *, const void *, size_t) asm(__XNU_ASM_SYM("bzero"));
++extern void *memset_impl(void *, int c, size_t) asm(__XNU_ASM_SYM("memset"));
+ 
+-extern void *memcpy_impl(void *, const void *, size_t) asm("_memcpy");
+-extern void *memmove_impl(void *, const void *, size_t) asm("_memmove");
+-extern void bcopy_impl(const void *, void *, size_t) asm("_bcopy");
++extern void *memcpy_impl(void *, const void *, size_t) asm(__XNU_ASM_SYM("memcpy"));
++extern void *memmove_impl(void *, const void *, size_t) asm(__XNU_ASM_SYM("memmove"));
++extern void bcopy_impl(const void *, void *, size_t) asm(__XNU_ASM_SYM("bcopy"));
+ 
+ /*
+  * String functions
+  */
+-extern size_t strlen_impl(const char *) asm("_strlen");
+-extern size_t strnlen_impl(const char *s, size_t) asm("_strnlen");
++extern size_t strlen_impl(const char *) asm(__XNU_ASM_SYM("strlen"));
++extern size_t strnlen_impl(const char *s, size_t) asm(__XNU_ASM_SYM("strnlen"));
+ 
+-extern int strprefix_impl(const char *, const char *) asm("_strprefix");
++extern int strprefix_impl(const char *, const char *) asm(__XNU_ASM_SYM("strprefix"));
+ 
+-extern int strcmp_impl(const char *, const char *) asm("_strcmp");
+-extern int strncmp_impl(const char *, const char *, size_t) asm("_strncmp");
+-extern int strlcmp_impl(const char *, const char *, size_t) asm("_strlcmp");
+-extern int strbufcmp_impl(const char *, size_t, const char *, size_t) asm("_strbufcmp");
+-extern int strcasecmp_impl(const char *, const char *) asm("_strcasecmp");
+-extern int strncasecmp_impl(const char *, const char *, size_t) asm("_strncasecmp");
+-extern int strlcasecmp_impl(const char *, const char *, size_t) asm("_strlcasecmp");
+-extern int strbufcasecmp_impl(const char *, size_t, const char *, size_t) asm("_strbufcasecmp");
++extern int strcmp_impl(const char *, const char *) asm(__XNU_ASM_SYM("strcmp"));
++extern int strncmp_impl(const char *, const char *, size_t) asm(__XNU_ASM_SYM("strncmp"));
++extern int strlcmp_impl(const char *, const char *, size_t) asm(__XNU_ASM_SYM("strlcmp"));
++extern int strbufcmp_impl(const char *, size_t, const char *, size_t) asm(__XNU_ASM_SYM("strbufcmp"));
++extern int strcasecmp_impl(const char *, const char *) asm(__XNU_ASM_SYM("strcasecmp"));
++extern int strncasecmp_impl(const char *, const char *, size_t) asm(__XNU_ASM_SYM("strncasecmp"));
++extern int strlcasecmp_impl(const char *, const char *, size_t) asm(__XNU_ASM_SYM("strlcasecmp"));
++extern int strbufcasecmp_impl(const char *, size_t, const char *, size_t) asm(__XNU_ASM_SYM("strbufcasecmp"));
+ 
+-extern char *strchr_impl(const char *, int) asm("_strchr");
+-extern char *strrchr_impl(const char *, int) asm("_strrchr");
+-extern char *strnstr_impl(const char *s, const char *, size_t) asm("_strnstr");
++extern char *strchr_impl(const char *, int) asm(__XNU_ASM_SYM("strchr"));
++extern char *strrchr_impl(const char *, int) asm(__XNU_ASM_SYM("strrchr"));
++extern char *strnstr_impl(const char *s, const char *, size_t) asm(__XNU_ASM_SYM("strnstr"));
+ 
+-extern size_t strlcat_impl(char *, const char *, size_t) asm("_strlcat");
+-extern const char *strbufcat_impl(char *, size_t, const char *, size_t) asm("_strbufcat");
+-extern size_t strlcpy_impl(char *, const char *, size_t) asm("_strlcpy");
+-extern const char *strbufcpy_impl(char *, size_t, const char *, size_t) asm("_strbufcpy");
++extern size_t strlcat_impl(char *, const char *, size_t) asm(__XNU_ASM_SYM("strlcat"));
++extern const char *strbufcat_impl(char *, size_t, const char *, size_t) asm(__XNU_ASM_SYM("strbufcat"));
++extern size_t strlcpy_impl(char *, const char *, size_t) asm(__XNU_ASM_SYM("strlcpy"));
++extern const char *strbufcpy_impl(char *, size_t, const char *, size_t) asm(__XNU_ASM_SYM("strbufcpy"));
+ 
+ /*
+  * Deprecated functions
+  */
+-extern char *strncpy_impl(char *, const char *, size_t) asm("_strncpy");
+-extern char *strncat_impl(char *, const char *, size_t) asm("_strncat");
++extern char *strncpy_impl(char *, const char *, size_t) asm(__XNU_ASM_SYM("strncpy"));
++extern char *strncat_impl(char *, const char *, size_t) asm(__XNU_ASM_SYM("strncat"));
+ 
+ #if CONFIG_VSPRINTF
+-extern char *strcpy_impl(char *, const char *) asm("_strcpy");
+-extern char *strcat_impl(char *, const char *) asm("_strcat");
++extern char *strcpy_impl(char *, const char *) asm(__XNU_ASM_SYM("strcpy"));
++extern char *strcat_impl(char *, const char *) asm(__XNU_ASM_SYM("strcat"));
+ #endif
+ 
+ #endif /* _MACHINE_STRING_H_ */
+-- 
+2.56.1
+

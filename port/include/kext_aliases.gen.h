@@ -80,3 +80,11 @@
 #define vm_map_create vm_map_create_external  /* Private.exports */
 #define vm_map_wire vm_map_wire_external  /* Unsupported.exports */
 #endif
+#if defined(XNU_WASM_BASE_121)
+/* rebase in progress (work/w121): the aliases xnu-12377.121.6's config/*.exports add;
+ * regenerate this whole file from the new tree at the switch-over */
+#define IOMallocDataShareable IOMallocDataShareable_external  /* IOKit.exports */
+#define IOMallocZeroDataShareable IOMallocZeroDataShareable_external  /* IOKit.exports */
+#define kpc_set_running kpc_set_running_external  /* Unsupported.arm64.exports */
+#define mach_vm_deallocate mach_vm_deallocate_external  /* Private.exports */
+#endif

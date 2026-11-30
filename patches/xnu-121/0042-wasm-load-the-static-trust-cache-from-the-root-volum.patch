@@ -1,0 +1,43 @@
+From 8266a6fc32113b242c19e546e7766d45b60fb96c Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 18:51:07 -0500
+Subject: [PATCH] wasm: load the static trust cache from the root volume after
+ mountroot
+
+On a Mac iBoot puts the static trust cache in memory (chosen/memory-map
+TrustCache) and AMFI's libTrustCache serves it. Here make-disk writes it to
+/System/Library/xnu-wasm/StaticTrustCache and the port's AMFI stand-in
+(port/bsd-wasm/wasm_trustcache.c) reads it right after the root vnode is
+set, before anything is exec'd, so launchd on gets AMFI's code-signing
+status (CS_SIGNED, CS_PLATFORM_BINARY).
+---
+ bsd/kern/bsd_init.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index d048ffc..4a467d8 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -979,6 +979,19 @@ bsd_init(void)
+ 	}
+ #endif
+ 
++#if defined(__wasm__)
++	/*
++	 * wasm: the static trust cache comes from the root volume
++	 * (/System/Library/xnu-wasm/StaticTrustCache, which make-disk writes),
++	 * not from iBoot's memory map: load it before anything is exec'd, so
++	 * launchd and everything after it get AMFI's code-signing status
++	 * (port/bsd-wasm/wasm_trustcache.c, docs/code-signing.md).
++	 */
++	{
++		extern void xnu_wasm_trust_cache_load(void);
++		xnu_wasm_trust_cache_load();
++	}
++#endif
+ 
+ #if CONFIG_IMAGEBOOT
+ 	/*
+-- 
+2.56.1
+

@@ -1,0 +1,28 @@
+From b2096e683c615cfb6c62209f68108e826cfcc828 Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Sun, 29 Nov 2026 18:46:58 -0500
+Subject: [PATCH] wasm: no struct ipc_port size assertion (xnu-12377.121
+ asserts 160/144 bytes; not ABI)
+
+---
+ osfmk/ipc/ipc_port.h | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/osfmk/ipc/ipc_port.h b/osfmk/ipc/ipc_port.h
+index b4293ab..7f875ff 100644
+--- a/osfmk/ipc/ipc_port.h
++++ b/osfmk/ipc/ipc_port.h
+@@ -200,7 +200,9 @@ struct ipc_port {
+ 	uint32_t                        ip_made_pid;    /* for debugging */
+ #endif  /* MACH_ASSERT */
+ };
+-#if DEVELOPMENT || DEBUG
++#if defined(__wasm__)
++/* wasm: struct waitq and the lock words have other sizes here; the size is not ABI */
++#elif DEVELOPMENT || DEBUG
+ xnu_static_assert_struct_size(struct ipc_port, 160);
+ #else /* DEVELOPMENT || DEBUG */
+ xnu_static_assert_struct_size(struct ipc_port, 144);
+-- 
+2.56.1
+

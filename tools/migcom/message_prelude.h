@@ -22,3 +22,7 @@ typedef integer_t audit_token_value_t;
 #define __kernel_ptr_semantics
 #define __XNU_PTRAUTH_SIGNED_PTR(x)
 #define MACH_PORT_NULL 0
+/* xnu-12377.121+: message.h asserts descriptor sizes (port.h's macros) */
+#define xnu_static_assert_struct_size(t, s)
+#define xnu_static_assert_struct_size_kernel_user(t, k, u)
+#define xnu_static_assert_struct_size_kernel_user64_user32(t, k, u64, u32)
