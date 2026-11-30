@@ -1,0 +1,314 @@
+diff --git a/include/kw_emu.h b/include/kw_emu.h
+index 220ce12..8db79e3 100644
+--- a/include/kw_emu.h
++++ b/include/kw_emu.h
+@@ -98,7 +98,8 @@ struct kw_regs {
+ 			      reads them); the other bits are zero */
+ 	uint32_t fpcr;     /* FPCR as MSR/MRS see it */
+ 	uint32_t fpsr;     /* FPSR (cumulative exception flags, QC) */
+-	uint32_t _pad;
++	uint32_t pstate;   /* PSTATE bits besides NZCV, in SPSR positions: DIT
++			      (bit 24); the others are zero */
+ 	uint64_t tpidr_el0;
+ 	uint64_t v[32][2] __attribute__((aligned(16)));
+ } __attribute__((aligned(16)));
+diff --git a/src/a64/branch.zig b/src/a64/branch.zig
+index d1bf77e..2f391ea 100644
+--- a/src/a64/branch.zig
++++ b/src/a64/branch.zig
+@@ -95,11 +95,18 @@ fn system(s: c.St, inst: u32) c.Error!c.Exit {
+             // AUTIASP, XPACLRI, ...), BTI, and unallocated hints (the
+             // architecture makes those NOPs).
+             2 => return .next,
++            // MSR DIT, #imm1 (FEAT_DIT; the Darwin dyld sets it around
++            // timing-safe code): op1 = 3, CRm = 000:imm1, op2 = 2.
++            4 => {
++                if (op2 != 2 or crm > 1) return c.ill(s, inst);
++                s.r.pstate = (s.r.pstate & ~dit_bit) | (crm << 24);
++            },
+             3 => switch (op2) { // barriers
+                 2 => s.h.resv = core.no_resv, // CLREX (any CRm)
+                 4, 5 => c.barrier(s), // DSB, DMB (any option, incl. SSBB, PSSBB)
+                 6 => {}, // ISB: nothing is fetched ahead
+-                else => return c.ill(s, inst), // DSB nXS (FEAT_XS), TCOMMIT, SB (FEAT_SB), unallocated
++                7 => if (crm != 0) return c.ill(s, inst), // SB (FEAT_SB): nothing speculates here
++                else => return c.ill(s, inst), // DSB nXS (FEAT_XS), TCOMMIT, unallocated
+             },
+             else => return c.ill(s, inst),
+         }
+@@ -123,6 +130,7 @@ fn system(s: c.St, inst: u32) c.Error!c.Exit {
+             .nzcv => s.r.nzcv,
+             .fpcr => s.r.fpcr,
+             .fpsr => s.r.fpsr,
++            .dit => s.r.pstate & dit_bit,
+             .tpidrro_el0 => s.priv().tpidrro,
+             .dczid_el0 => dczid,
+             .ctr_el0 => ctr,
+@@ -140,6 +148,7 @@ fn system(s: c.St, inst: u32) c.Error!c.Exit {
+             .nzcv => s.r.nzcv = @as(u32, @truncate(x)) & 0xf000_0000,
+             .fpcr => s.r.fpcr = @as(u32, @truncate(x)) & c.FPCR_MASK,
+             .fpsr => s.r.fpsr = @as(u32, @truncate(x)) & c.FPSR_MASK,
++            .dit => s.r.pstate = (s.r.pstate & ~dit_bit) | (@as(u32, @truncate(x)) & dit_bit),
+             else => return c.ill(s, inst), // read-only from EL0
+         }
+     }
+@@ -157,6 +166,9 @@ pub fn finishCounter(s: c.St, now: u64) void {
+     s.r.pc +%= 4;
+ }
+ 
++/// PSTATE.DIT as MRS/MSR DIT and Regs.pstate hold it.
++const dit_bit: u32 = 1 << 24;
++
+ /// DCZID_EL0: DC ZVA allowed (DZP = 0), 2^4 words = 64-byte blocks.
+ pub const dczid: u64 = 4;
+ pub const zva_bytes: u64 = 64;
+@@ -178,8 +190,8 @@ pub const mpidr: u64 = 0x8000_0000;
+ 
+ /// ID_AA64PFR0_EL1: EL0 and EL1 AArch64 only (Linux's safe values for the
+ /// hidden fields), FP and AdvSIMD implemented without half precision (0),
+-/// no SVE, no CSV2/CSV3, no DIT.
+-pub const id_aa64pfr0: u64 = 0x11;
++/// no SVE, no CSV2/CSV3, DIT implemented (field 51:48 = 1).
++pub const id_aa64pfr0: u64 = 0x11 | (1 << 48);
+ /// ID_AA64DFR0_EL1: only the hidden DebugVer field at Linux's safe value 6.
+ pub const id_aa64dfr0: u64 = 0x6;
+ /// ID_AA64MMFR0_EL1: Linux's safe values for its hidden fields (TGRAN4_2,
+@@ -218,12 +230,12 @@ pub fn idReg(s: c.St, crm: u32, op2: u32) u64 {
+     };
+ }
+ 
+-const SysReg = enum { tpidr_el0, nzcv, fpcr, fpsr, tpidrro_el0, dczid_el0, ctr_el0, cntfrq_el0, cntvct_el0, midr_el1, mpidr_el1, revidr_el1, id };
++const SysReg = enum { tpidr_el0, nzcv, fpcr, fpsr, tpidrro_el0, dit, dczid_el0, ctr_el0, cntfrq_el0, cntvct_el0, midr_el1, mpidr_el1, revidr_el1, id };
+ 
+ /// The system registers EL0 may access on Linux, by (op0, op1, CRn, CRm,
+-/// op2). Not here (ILLEGAL): DAIF (SCTLR_EL1.UMA = 0), CNTPCT_EL0 and the
+-/// timers (Linux leaves EL0PCTEN, EL0VTEN, EL0PTEN clear), PMU and debug
+-/// registers, CNTVCTSS_EL0 (FEAT_ECV), RNDR/RNDRRS (FEAT_RNG), SSBS, DIT,
++/// op2). Not here (ILLEGAL): DAIF (SCTLR_EL1.UMA = 0), the timers (Linux
++/// leaves EL0VTEN, EL0PTEN clear), PMU and debug
++/// registers, RNDR/RNDRRS (FEAT_RNG), SSBS,
+ /// TCO, TPIDR2_EL0, and in the ID space CRm = 1 and CRm = 0 other than
+ /// MIDR, MPIDR, REVIDR (Linux does not emulate them: SIGILL).
+ fn sysreg(op0: u32, op1: u32, crn: u32, crm: u32, op2: u32) ?SysReg {
+@@ -232,12 +244,15 @@ fn sysreg(op0: u32, op1: u32, crn: u32, crm: u32, op2: u32) ?SysReg {
+         enc(3, 3, 13, 0, 2) => .tpidr_el0,
+         enc(3, 3, 13, 0, 3) => .tpidrro_el0,
+         enc(3, 3, 4, 2, 0) => .nzcv,
++        enc(3, 3, 4, 2, 5) => .dit,
+         enc(3, 3, 4, 4, 0) => .fpcr,
+         enc(3, 3, 4, 4, 1) => .fpsr,
+         enc(3, 3, 0, 0, 7) => .dczid_el0,
+         enc(3, 3, 0, 0, 1) => .ctr_el0,
+         enc(3, 3, 14, 0, 0) => .cntfrq_el0,
+         enc(3, 3, 14, 0, 2) => .cntvct_el0,
++        enc(3, 3, 14, 0, 1) => .cntvct_el0, // CNTPCT_EL0: Darwin lets EL0 read it; the same count here
++        enc(3, 3, 14, 0, 6) => .cntvct_el0, // CNTVCTSS_EL0 (FEAT_ECV): self-synchronised, which this is
+         enc(3, 0, 0, 0, 0) => .midr_el1,
+         enc(3, 0, 0, 0, 5) => .mpidr_el1,
+         enc(3, 0, 0, 0, 6) => .revidr_el1,
+diff --git a/src/a64/run.zig b/src/a64/run.zig
+index 9b08c4f..ecab9ad 100644
+--- a/src/a64/run.zig
++++ b/src/a64/run.zig
+@@ -33,7 +33,7 @@ comptime {
+     std.debug.assert(@sizeOf(Regs) == @sizeOf(H));
+     std.debug.assert(@sizeOf(Regs) == 800);
+     std.debug.assert(@alignOf(Regs) == 16 and @alignOf(H) == 16);
+-    for (.{ "x", "sp", "pc", "nzcv", "fpcr", "fpsr", "_pad", "tpidr_el0", "v" }, .{ 0, 248, 256, 264, 268, 272, 276, 280, 288 }) |f, off| {
++    for (.{ "x", "sp", "pc", "nzcv", "fpcr", "fpsr", "pstate", "tpidr_el0", "v" }, .{ 0, 248, 256, 264, 268, 272, 276, 280, 288 }) |f, off| {
+         std.debug.assert(@offsetOf(Regs, f) == @offsetOf(H, f));
+         std.debug.assert(@offsetOf(Regs, f) == off);
+     }
+diff --git a/src/a64/state.zig b/src/a64/state.zig
+index cf2d51d..eb73d7a 100644
+--- a/src/a64/state.zig
++++ b/src/a64/state.zig
+@@ -23,7 +23,11 @@ pub const Regs = extern struct {
+     nzcv: u32 = 0,
+     fpcr: u32 = 0,
+     fpsr: u32 = 0,
+-    _pad: u32 = 0,
++    /// PSTATE bits other than NZCV, in their SPSR positions: DIT (bit 24).
++    /// Saved and restored with the rest of the registers; DIT has no effect
++    /// on execution here (every instruction already takes data-independent
++    /// time as far as the guest can tell).
++    pstate: u32 = 0,
+     tpidr_el0: u64 = 0,
+     /// V0..V31. Never shift a u128 by a variable amount or multiply one:
+     /// on wasm that becomes a compiler-rt call (__ashlti3, __multi3) that
+diff --git a/src/a64/tests_excl.zig b/src/a64/tests_excl.zig
+index 2f2208d..a1d968b 100644
+--- a/src/a64/tests_excl.zig
++++ b/src/a64/tests_excl.zig
+@@ -322,6 +322,22 @@ test "a64 excl: 128-bit STXP is atomic between threads (shared-memory scheme)" {
+ 
+ // ---- system space (branch.zig) ---------------------------------------------------
+ 
++test "a64 system: CNTPCT_EL0 and CNTVCTSS_EL0 read the same count as CNTVCT_EL0" {
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    m.code(0x10000, &.{
++        nop, nop,
++        mrs(3, 3, 14, 0, 1, 0), // mrs x0, cntpct_el0
++        mrs(3, 3, 14, 0, 6, 1), // mrs x1, cntvctss_el0
++        mrs(3, 3, 14, 0, 2, 2), // mrs x2, cntvct_el0
++        svc0,
++    });
++    try t.expectEqual(@as(u32, mach.EV_SYSCALL), m.run(100));
++    try t.expectEqual(@as(u64, 2), m.regs.x[0]);
++    try t.expectEqual(@as(u64, 3), m.regs.x[1]);
++    try t.expectEqual(@as(u64, 4), m.regs.x[2]);
++}
++
+ test "a64 system: CNTVCT_EL0 counts retired instructions, CNTFRQ_EL0" {
+     var m = try Machine.init(t.allocator);
+     defer m.deinit();
+@@ -386,7 +402,7 @@ test "a64 system: ID registers, read-only registers, FPCR/FPSR masks" {
+     try t.expectEqual(branch.midr, m.regs.x[0]);
+     try t.expectEqual(@as(u64, 0x8000_0000), m.regs.x[1]);
+     try t.expectEqual(@as(u64, 0), m.regs.x[2]);
+-    try t.expectEqual(@as(u64, 0x11), m.regs.x[3]);
++    try t.expectEqual(@as(u64, 0x11 | (1 << 48)), m.regs.x[3]);
+     // ISAR0 follows the enabled features, like AT_HWCAP
+     var isar0: u64 = 0;
+     const isa = m.cpu.priv.a64.isa;
+@@ -465,6 +481,44 @@ test "a64 system: hints and barriers are NOPs, IC IVAU and DC by VA" {
+     try t.expectEqual(@as(u8, 0xee), m.bytes(ro)[0x3f]);
+ }
+ 
++test "a64 system: DIT (MRS, MSR register, MSR immediate) and SB" {
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    m.regs.x[9] = std.math.maxInt(u64);
++    m.code(0x10000, &.{
++        mrs(3, 3, 4, 2, 5, 0), // mrs x0, dit: reset value 0
++        0xd503415f, // msr dit, #1
++        mrs(3, 3, 4, 2, 5, 1), // x1 = 1 << 24
++        0xd503405f, // msr dit, #0
++        mrs(3, 3, 4, 2, 5, 2), // x2 = 0
++        msr(3, 3, 4, 2, 5, 9), // msr dit, x9: only bit 24 is kept
++        mrs(3, 3, 4, 2, 5, 3), // x3 = 1 << 24
++        mrs(3, 3, 4, 2, 0, 4), // nzcv: untouched by DIT
++        0xd50330ff, // sb
++        svc0,
++    });
++    try t.expectEqual(@as(u32, mach.EV_SYSCALL), m.run(100));
++    try t.expectEqual(@as(u64, 0), m.regs.x[0]);
++    try t.expectEqual(@as(u64, 1 << 24), m.regs.x[1]);
++    try t.expectEqual(@as(u64, 0), m.regs.x[2]);
++    try t.expectEqual(@as(u64, 1 << 24), m.regs.x[3]);
++    try t.expectEqual(@as(u64, 0), m.regs.x[4]);
++    try t.expectEqual(@as(u32, 1 << 24), m.regs.pstate);
++    // the neighbours stay ILLEGAL
++    for ([_]u32{
++        0xd503425f, // msr dit, #2 (CRm<3:1> must be 0)
++        0xd503449f, // msr tco, #4 (MTE): not DIT
++        0xd503451f, // msr pstate field op2 = 0 (EL1)
++        0xd50331ff, // sb with CRm != 0
++        msr(3, 3, 4, 2, 6, 0), // msr ssbs, x0
++        msr(3, 3, 4, 2, 7, 0), // msr tco, x0
++    }) |w| {
++        m.code(0x10000, &.{w});
++        try t.expectEqual(@as(u32, mach.EV_ILLEGAL), m.run(10));
++        try t.expectEqual(@as(u64, w), m.cpu.ev.insn);
++    }
++}
++
+ test "a64 system: what EL0 may not do is ILLEGAL" {
+     var m = try Machine.init(t.allocator);
+     defer m.deinit();
+@@ -474,7 +528,6 @@ test "a64 system: what EL0 may not do is ILLEGAL" {
+         0xd4400000, 0xd4a00001, 0xd4a00002, 0xd4a00003, // hlt, dcps1..3
+         0xd69f03e0, 0xd6bf03e0, // eret, drps
+         0xd65f0bff, 0xd71f0820, 0xd63f081f, // retaa, braa, blraaz
+-        0xd50330ff, // sb (FEAT_SB)
+         0xd5033a3f, // dsb nXS (FEAT_XS)
+         0xd503307f, // tcommit
+         0xd503301f, // barrier op2 = 0 (unallocated)
+@@ -487,14 +540,12 @@ test "a64 system: what EL0 may not do is ILLEGAL" {
+         0xd5087620, 0xd508751f, // dc ivac, ic iallu (EL1)
+         0xd50b7460, // dc gva (MTE)
+         mrs(3, 3, 2, 4, 0, 0), mrs(3, 3, 2, 4, 1, 0), // rndr, rndrrs
+-        mrs(3, 3, 14, 0, 1, 0), mrs(3, 3, 14, 0, 6, 0), // cntpct, cntvctss
+         mrs(3, 3, 14, 3, 1, 0), mrs(3, 3, 14, 2, 1, 0), // cntv_ctl, cntp_ctl
+         mrs(3, 3, 4, 2, 1, 0), // daif
+         mrs(3, 0, 4, 2, 2, 0), // currentel
+         mrs(3, 3, 9, 12, 0, 0), // pmcr_el0
+         mrs(3, 3, 13, 0, 5, 0), // tpidr2_el0
+         mrs(3, 3, 4, 2, 6, 0), // ssbs
+-        mrs(3, 3, 4, 2, 5, 0), // dit
+         mrs(2, 3, 0, 1, 0, 0), // mdccsr_el0 (debug)
+         mrs(3, 0, 0, 1, 0, 0), // id_pfr0_el1 (CRm = 1: not emulated by Linux)
+         mrs(3, 0, 0, 0, 1, 0), // CRm = 0, op2 = 1
+diff --git a/test/guest/darwin/dittest.c b/test/guest/darwin/dittest.c
+new file mode 100644
+index 0000000..400cfc3
+--- /dev/null
++++ b/test/guest/darwin/dittest.c
+@@ -0,0 +1,66 @@
++// EL0 system instructions Apple's user code runs unconditionally: MRS/MSR DIT
++// (register and immediate forms: dyld's timingsafe_enable_if_supported), SB,
++// and the counters CNTPCT_EL0 / CNTVCTSS_EL0 (mach_absolute_time).
++// One source, two builds that must print the same lines:
++//   on the Mac:  clang -arch arm64e -O1 dittest.c -o dittest
++//   in kwemu:    freestanding static Mach-O (the repo's tools/macho/mkstatic.py):
++//     zig cc -c -target aarch64-freestanding-none -mcpu=generic+v8_3a+dit+sb -ffreestanding -fno-pic -O2 -DKW_STATIC dittest.c
++// Output is by write(2) through svc #0x80, so no libc is needed.
++typedef unsigned long u64;
++
++static void sys3(long n, long a, long b, long c) {
++	register long x16 __asm__("x16") = n;
++	register long x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c;
++	__asm__ volatile("svc #0x80" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x16) : "memory", "cc");
++}
++static void puts_(const char *s) { u64 n = 0; while (s[n]) n++; sys3(4, 1, (long)s, (long)n); }
++
++#define MRS(name, v) __asm__ volatile("mrs %0, " name : "=r"(v))
++static int fails;
++static void check(const char *what, int ok) { puts_(ok ? "ok   " : "FAIL "); puts_(what); puts_("\n"); fails += !ok; }
++
++static void run(void) {
++	u64 v, nz, nz2;
++	const u64 DIT = 1ul << 24;
++	__asm__ volatile("msr dit, #0");
++	MRS("dit", v); check("msr dit, #0; mrs dit == 0", v == 0);
++	__asm__ volatile("msr dit, #1");
++	MRS("dit", v); check("msr dit, #1; mrs dit == 1 << 24", v == DIT);
++	__asm__ volatile("msr dit, #0");
++	MRS("dit", v); check("msr dit, #0 clears it", v == 0);
++	v = ~0ul; __asm__ volatile("msr dit, %0" :: "r"(v));
++	MRS("dit", v); check("msr dit, x (all ones): only bit 24 is kept", v == DIT);
++	v = 0; __asm__ volatile("msr dit, %0" :: "r"(v));
++	MRS("dit", v); check("msr dit, xzr-valued register clears it", v == 0);
++	// DIT is not NZCV
++	nz = 0xa0000000ul; __asm__ volatile("msr nzcv, %0" :: "r"(nz));
++	__asm__ volatile("msr dit, #1");
++	MRS("nzcv", nz2); check("msr dit, #1 leaves NZCV alone", nz2 == nz);
++	__asm__ volatile("msr dit, #0");
++	// the dyld sequence
++	u64 old; MRS("dit", old);
++	__asm__ volatile("msr dit, #1\n\tsb" ::: "memory");
++	MRS("dit", v); check("dyld sequence: msr dit, #1; sb", v == DIT);
++	if (!((old >> 24) & 1)) __asm__ volatile("msr dit, #0");
++	__asm__ volatile("sb" ::: "memory"); check("sb executes", 1);
++	// counters
++	u64 a, b, c, d;
++	MRS("cntvct_el0", a); MRS("cntpct_el0", b); __asm__ volatile("mrs %0, S3_3_C14_C0_6" : "=r"(c)); MRS("cntvct_el0", d);
++	check("cntvct <= cntpct <= cntvctss <= cntvct", a <= b && b <= c && c <= d);
++	check("counters are not zero", a && b && c);
++}
++
++#ifdef KW_STATIC
++void start(void) {
++	run();
++	puts_(fails ? "dittest: FAILED\n" : "dittest: all passed\n");
++	sys3(1, fails, 0, 0);
++	for (;;) ;
++}
++#else
++int main(void) {
++	run();
++	puts_(fails ? "dittest: FAILED\n" : "dittest: all passed\n");
++	return fails;
++}
++#endif
