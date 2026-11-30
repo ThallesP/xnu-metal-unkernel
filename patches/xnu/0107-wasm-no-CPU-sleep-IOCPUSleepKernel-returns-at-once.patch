@@ -1,0 +1,59 @@
+From 8c042cf7853a9c57a73a7303d12c80d93fd628b3 Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Mon, 30 Nov 2026 01:23:07 -0500
+Subject: [PATCH] wasm: no CPU sleep: IOCPUSleepKernel returns at once,
+ ml_arm_sleep halts the machine
+
+---
+ iokit/Kernel/arm/AppleARMSMP.cpp | 10 ++++++++++
+ osfmk/arm64/cpu.c                | 13 +++++++++++++
+ 2 files changed, 23 insertions(+)
+
+diff --git a/iokit/Kernel/arm/AppleARMSMP.cpp b/iokit/Kernel/arm/AppleARMSMP.cpp
+index d828ed3..803222b 100644
+--- a/iokit/Kernel/arm/AppleARMSMP.cpp
++++ b/iokit/Kernel/arm/AppleARMSMP.cpp
+@@ -480,6 +480,16 @@ IOCPUSleepKernel(void)
+ 	IOPMrootDomain  *rootDomain = IOService::getPMRootDomain();
+ 	unsigned int i;
+ 
++#if defined(__wasm__)
++	/*
++	 * wasm: the CPU cannot sleep and be restarted through its reset vector.
++	 * The caller expects this to return when the system is awake again: say
++	 * so and return at once (a sleep that wakes immediately), with no CPU
++	 * taken offline.
++	 */
++	printf("IOCPUSleepKernel: no CPU sleep here; awake again\n");
++	return;
++#endif
+ 	printf("IOCPUSleepKernel enter\n");
+ 	sched_override_available_cores_for_sleep();
+ 
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+index a8c4a02..fa75fe6 100644
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -1035,6 +1035,19 @@ ml_arm_sleep(void)
+ {
+ 	cpu_data_t              *cpu_data_ptr = getCpuDatap();
+ 
++#if defined(__wasm__)
++	/*
++	 * wasm: no CPU sleep (IOCPUSleepKernel returns first). Not expected here;
++	 * the contract has no failed return (noreturn, cpu_sleep's NOTREACHED), so
++	 * stop the machine cleanly rather than fall off the end of a function
++	 * that cannot return.
++	 */
++	printf("xnu-wasm: ml_arm_sleep: the CPU cannot sleep; halting\n");
++	{
++		extern void xnu_wasm_halt(unsigned int reason) __attribute__((noreturn));
++		xnu_wasm_halt(2);
++	}
++#endif
+ 	if (cpu_data_ptr == &BootCpuData) {
+ 		cpu_data_t      *target_cdp;
+ 		int             cpu;
+-- 
+2.56.1
+

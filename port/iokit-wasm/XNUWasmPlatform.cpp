@@ -19,6 +19,7 @@
  * With these, XNU's own CPU bring-up (iokit/Kernel/arm/AppleARMSMP.cpp:
  * cpu_boot_thread, ml_processor_register, processor_boot) runs unmodified.
  */
+#include "../include/xnu_wasm_halt.h"
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOInterruptController.h>
 #include <IOKit/IOPMGR.h>
@@ -343,7 +344,16 @@ XNUWasmPlatform::setGMTTimeOfDay(long secs)
 int
 XNUWasmPlatform::haltRestart(unsigned int type)
 {
-	panic("xnu-wasm: halt/restart (type %u)", type);
+	switch (type) {
+	case kPEHaltCPU:
+	case kPEUPSDelayHaltCPU:
+		xnu_wasm_halt(XNU_WASM_HALT_POWEROFF);
+	case kPERestartCPU:
+		xnu_wasm_halt(XNU_WASM_HALT_RESTART);
+	default:
+		/* the panic callouts (kPEPanic*): nothing to do here; the host reports the trap */
+		return 0;
+	}
 }
 
 /* host device interrupts: xnu_host -> here (later: console, disk) */

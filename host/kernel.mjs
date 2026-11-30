@@ -20,6 +20,8 @@ import { makeSysregs } from './sysregs.mjs';
 import { funcSigs, SIG_CODES } from './wasmsig.mjs';
 
 class Unimplemented extends Error {}
+// the guest halted (xnu_host.halt): ends the run cleanly, not an error
+class GuestHalt extends Error {}
 class FiberRestart { constructor(to) { this.to = to; } }
 
 // The first HFS+ partition of a GPT disk (hdiutil UDRW/raw images), else the
@@ -110,6 +112,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       const name = cstr(namePtr);
       calls.push(name);
       throw new Unimplemented(name);
+    },
+    halt(reason) {
+      throw new GuestHalt(reason === 0 ? 'guest shut down' : reason === 1 ? 'guest restarted' : `guest halted (reason ${reason})`);
     },
     trap(code, fatal) {
       throw new Error(`XNU trap 0x${code.toString(16)}${fatal ? ' (fatal)' : ''}`);
@@ -453,6 +458,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
         ex.asyncify_stop_unwind();
         to = fiberPending; fiberPending = null;
       } catch (e) {
+        if (e instanceof GuestHalt) return e.message;
         if (!(e instanceof FiberRestart)) throw e;
         to = e.to;
       }
@@ -478,6 +484,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
         ex.asyncify_stop_unwind();
         to = fiberPending; fiberPending = null;
       } catch (e) {
+        if (e instanceof GuestHalt) return e.message;
         if (!(e instanceof FiberRestart)) throw e;
         to = e.to;
       }

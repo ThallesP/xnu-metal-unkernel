@@ -261,9 +261,14 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 	dt_str("compatible-device-fallback", XNU_WASM_MODEL);
 	dt_end();
 
-	/* IODTGetDefault() reads /defaults: kern.hv_vmm_present (hvg_sysctl.c) */
+	/*
+	 * IODTGetDefault() and PE_get_default() read /defaults: kern.hv_vmm_present
+	 * (hvg_sysctl.c), and sleep-disabled, which IOPMrootDomain takes as "no idle
+	 * or demand system sleep" (checkSystemSleepAllowed; test_sleep_in_vm undoes it)
+	 */
 	dt_begin("defaults");
 	dt_u32("vmm-present", XNU_WASM_VMM_PRESENT);
+	dt_u32("sleep-disabled", XNU_WASM_SLEEP_DISABLED);
 	dt_end();
 
 	/* NVRAM variables (IODTNVRAM publishes /options); none persist yet */

@@ -1911,3 +1911,35 @@ Source, tests and single-user probes; no GUI boot. work/gpu-night, kernel work/b
   buffers leave holes the stats do not count; no-op Metal methods (the catch-all) may drop work silently;
   generateMipmaps, stencil and unequal attachment sizes (ws10's WebGPU error) are not done; waitUntilCompleted returns at
   submission; frames with the Mac families; the colour of RGhA frames.
+
+## The guest does not sleep; shutdown and restart end the run (2026-11-30 ~01:50)
+- bi-site3's multi-user boots (the GUI lead's, mine) went to idle sleep after
+  ~10 idle minutes and stopped in ml_arm_sleep ("unreachable"); it was deployed
+  at 01:13 after single-user checks only.
+- Cause: IOPMrootDomain takes /defaults sleep-disabled from the device tree as
+  "no idle or demand sleep" (checkSystemSleepAllowed, test_sleep_in_vm undoes
+  it; cpu.c: "Until sleep is supported on APPLEVIRTUALPLATFORM"). Ours lacked
+  it. Now 1 (wasm_dt.c, XNU_WASM_SLEEP_DISABLED). A real VM's device tree was
+  not read; the inference is from XNU's source.
+- ml_arm_sleep is noreturn and cpu_sleep's caller NOTREACHED: no failed sleep
+  to return. patches/xnu/0107: IOCPUSleepKernel logs and returns at once (its
+  caller expects to come back awake); ml_arm_sleep, if reached, logs and stops
+  the machine through the host.
+- XNUWasmPlatform::haltRestart: the new host import xnu_host.halt ends the run as
+  "guest shut down"/"guest restarted" (host/kernel.mjs GuestHalt, main.mjs's
+  status line). An older host fails to link: "halt: function import requires a
+  callable". Host and kernel deploy together.
+- Tested: work/bi-site4a (HEAD 12c4c10 + these changes): single-user halt and
+  reboot, shell-basics, tools, net-basics, net-apps, memory-pressure, 32-bit
+  shell-basics at 1 and 2 GiB, rodata, guests, boot.spec and halt.spec in
+  Chromium (32-bit and memory64). One idle multi-user boot (work/bi-site4a-mu
+  .log): 18 guest minutes (01:28:56 to 01:47:10), no Sleep Reason, stub or
+  panic line; the last idle-sleep assertion was released at 01:34:47;
+  WindowServer runs = 2, last exit code 0 (one restart, cause not looked at).
+  Not tested: multi-user shutdown (running), 32-bit multi-user, the page in
+  multi-user, Firefox/WebKit, anything past 18 minutes.
+- Other entry points of the class, from source: PE_cpu_halt has no caller here;
+  processor_exit from a program is refused (KERN_NOT_SUPPORTED) unless the
+  boot-arg processor_exit=1 (board_config.h: only a T6000 development build sets
+  XNU_ENABLE_PROCESSOR_EXIT); "Halt/Restart Timed Out" fires only if a PM client
+  blocks 30 s during shutdown. Not exercised.

@@ -249,7 +249,9 @@ export function startXnu(ui) {
         Object.assign(xnu, { result: m.result, stats: m.stats });
         setState('done'); setPhase('done');
         const s = m.stats;
-        setStatus(`Done in ${((s.fetchMs + s.diskMs + s.instantiateMs + s.bootMs) / 1000).toFixed(1)} s (boot ${(s.bootMs / 1000).toFixed(1)} s), wasm memory ${s.wasmMemoryMiB} MiB`, { phase: 'done' });
+        // a guest that shut down or restarted itself (kernel.mjs GuestHalt): say so, not a plain end
+        const ended = /^guest (shut down|restarted|halted)/.test(String(m.result)) ? `Guest ${String(m.result).replace(/^guest /, '')}` : 'Done';
+        setStatus(`${ended} in ${((s.fetchMs + s.diskMs + s.instantiateMs + s.bootMs) / 1000).toFixed(1)} s (boot ${(s.bootMs / 1000).toFixed(1)} s), wasm memory ${s.wasmMemoryMiB} MiB`, { phase: 'done' });
       } else if (m.type === 'error') {
         Object.assign(xnu, { error: m.message });
         setState('error'); setPhase('error');
