@@ -104,9 +104,12 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   onPixels = null, pixelsMs = 1000, cache = null }) {
   const adapter = await gpu.requestAdapter();
   if (!adapter) throw new Error('no WebGPU adapter');
-  const want = ['shader-f16', 'dual-source-blending', ...FORMAT_FEATURES];
+  const want = ['shader-f16', 'dual-source-blending', 'subgroups', ...FORMAT_FEATURES];
   const without = new Set((env.XNU_GPU_WITHOUT ?? '').split(','));   // tests: a host without some features
-  const requiredFeatures = want.filter((f) => adapter.features.has(f) && !without.has(f));
+  // SIMD-groups are subgroups where those are 32 wide, the width the guest's pipelines state: Apple silicon's are (4 is the least it says it
+  // may have); elsewhere only if the adapter has no other
+  const ai = adapter.info ?? {}, simd = ai.subgroupMaxSize === 32 && (ai.subgroupMinSize === 32 || ai.vendor === 'apple');
+  const requiredFeatures = want.filter((f) => adapter.features.has(f) && !without.has(f) && (f !== 'subgroups' || simd));
   // the adapter's own limits (Metal's are higher than WebGPU's defaults: color bytes per sample, bindings, buffer sizes)
   const requiredLimits = {};
   for (const k in adapter.limits) if (typeof adapter.limits[k] === 'number') requiredLimits[k] = adapter.limits[k];

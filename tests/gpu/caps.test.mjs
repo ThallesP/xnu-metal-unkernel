@@ -39,14 +39,16 @@ test('answered == translatable', async () => {
     const why = refusals.get(f), ok = why === null;
     if (c.value && !ok) wrong.push(`${c.sel} is answered ${c.value}, but ${f}: ${why}`);
     if (!c.value && ok && !kept) wrong.push(`${c.sel} is answered 0, but ${f} translates: offer it, or mark it ~`);
-    if (kept && !ok) wrong.push(`${c.sel}: ${f} is marked as translating: ${why}`);
+    if (kept && !ok && !(f === 'quadSum' && /simd-quad/.test(why))) wrong.push(`${c.sel}: ${f} is marked as translating: ${why}`);
   }
   assert.deepEqual(wrong, []);
 });
 test('what the API gives every device and this one lacks is as documented', async () => {
   // no answer can say no to these: the families and Metal's fixed limits imply them. A probe that begins to translate leaves this list
-  const LACKS = { atomic64: '64-bit atomics (Apple8 and later, not offered)', buffers31: 'more storage buffers than the host gives a stage', clipDistance: 'the host feature clip-distances', simdSum: 'SIMD-group functions', primitiveId: '[[primitive_id]]' };
+  const LACKS = { atomic64: '64-bit atomics (Apple8 and later, not offered)', buffers31: 'more storage buffers than the host gives a stage', clipDistance: 'the host feature clip-distances', primitiveId: '[[primitive_id]]' };
   for (const [f, what] of Object.entries(LACKS)) assert.ok(await refused(f), `${f} (${what}) translates now`);
+  const H = await host(), simd = H.g.device.features.has('subgroups');   // (WebGPU subgroups 32 wide: docs/shader-translation.md)
+  for (const f of ['simdSum', 'quadSum']) assert.equal(await refused(f) === null, simd, f);
   for (const f of ['sampleId']) assert.equal(await refused(f), null, f);
 });
 const build = path.join(root, 'gpu/metal2webgpu/tools/build-bundle.sh'), plugin = path.join(root, 'work/xnulinux/.git');

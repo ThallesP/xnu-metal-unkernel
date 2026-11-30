@@ -66,7 +66,7 @@ Shape of support of what is refused (a capability that is not offered is answere
 
 | refused as | forms | shape | |
 |---|---|---|---|
-| simd-quad-functions, simdgroup-matrix | 2939 | emulated or exact | WGSL subgroups where the device has them (not requested yet; quad functions too); else a one-lane emulation only where the shader cannot tell. Families imply them: no query says no |
+| simd-quad-functions, simdgroup-matrix | 63 | functions exact (below); matrices not offered | `simd_is_helper_thread` has no WGSL form; `simdgroup_matrix` is Apple7 and later, not offered |
 | texture-above-family | 1508 | exact for r32 read_write; else emulated | WebGPU read-write storage: r32 always, more with texture-formats-tier2; ms arrays not expressible. Answered no |
 | imageblock-tile | 1508 | not expressible | tile memory; Apple families only, which are not offered |
 | texture-fence | 372 | exact | a storage barrier; follows read_write |
@@ -96,6 +96,11 @@ By weight (all functions of all 296 metallibs): 11234 of 15180 stage functions t
 | dynamic libraries, residency sets, I/O queues, log states, Metal 4 objects | 0 where there is a query | | nil with an error |
 
 Framebuffer fetch draws a primitive at a time with a copy before each, 55 microseconds here: exact at any geometry, up to 65536 primitives in a draw.
+
+**SIMD-groups** are WebGPU subgroups where the host's are 32 wide: the width the guest's pipelines state (`threadExecutionWidth`), and what much
+code assumes. That is Apple silicon (Dawn says 4 to 32 there and makes 32), or an adapter with no other width. Elsewhere the feature is not requested and the
+functions are refused loudly: documented, since `Mac2` implies them and no query can deny them. Operations act on the active threads as in Metal (WGSL's uniformity
+diagnostic is off); quads are lanes four by four; shuffles by an inactive or out-of-range lane are undefined in both. Sums of floats are in the host's order. 2120 forms equal real Metal, 41 close, 1 bounded, none differ.
 
 **Argument buffers** (both tiers' code; `argumentBuffersSupport` says tier 1). A handle in one is 8 bytes of guest memory: a buffer's `gpuAddress`, a
 texture's or sampler's object id. The translator (`passes::arguments`) makes each handle a stage loads an argument of its own and gives the path

@@ -1,0 +1,397 @@
+diff --git a/src/sync/mod.rs b/src/sync/mod.rs
+index a3c2c41..24b3cb6 100644
+--- a/src/sync/mod.rs
++++ b/src/sync/mod.rs
+@@ -4,11 +4,12 @@
+ 
+ pub mod atomic;
+ pub mod barrier;
++pub mod subgroup;
+ pub mod uniform;
+ 
+ use crate::wgsl::hooks::CallRule;
+ 
+ /// The rules of this package.
+ pub fn rules() -> Vec<Box<dyn CallRule>> {
+-    vec![Box::new(atomic::Atomics), Box::new(barrier::Barriers)]
++    vec![Box::new(atomic::Atomics), Box::new(barrier::Barriers), Box::new(subgroup::Subgroups)]
+ }
+diff --git a/src/sync/subgroup.rs b/src/sync/subgroup.rs
+new file mode 100644
+index 0000000..c14bb95
+--- /dev/null
++++ b/src/sync/subgroup.rs
+@@ -0,0 +1,343 @@
++//! (xnu-wasm) SIMD-group and quad-group functions and attributes by WGSL's subgroups.
++//!
++//! Where the host has them with Metal's width (see [`WIDTH`]; a host of another width does not offer the feature to the compiler):
++//! a SIMD-group is a subgroup, a thread's index in it the subgroup invocation id, quads are the lanes four by four. WGSL's operations
++//! act on the active threads, as Metal's; the uniformity diagnostic of WGSL (its operations in control flow that differs between the
++//! threads) is off, since Metal defines the operations there.
++//!
++//! Movements (broadcast, shuffles) move the carriers; arithmetic is done in the element's type. Sums and products of floats are in the
++//! host's order, as Metal states none.
++
++use crate::air::Argument;
++use crate::api::{HostCaps, MetalStage, Refusal};
++use crate::wgsl::hooks::{CallRule, CallSite, RuleCx, StageCx, StageRule};
++use crate::wgsl::tracked;
++
++/// The SIMD-group width the guest's pipelines state (`threadExecutionWidth`).
++pub const WIDTH: u64 = 32;
++
++pub fn available(host: &HostCaps) -> bool {
++    host.features.contains("subgroups") && host.limits.get("subgroupMaxSize").copied().unwrap_or(WIDTH) == WIDTH
++}
++
++fn missing(construct: &str, family: &'static str) -> Refusal {
++    tracked::refuse_family(family, construct.to_string(), None)
++}
++
++pub const ENABLE: &str = "subgroups;\ndiagnostic(off, subgroup_uniformity)";
++
++pub struct Subgroups;
++
++/// `air.simd_OP[.s|.u].TYPE`: the group, the operation, the sign and the element type and lanes.
++struct Form<'a> {
++    quad: bool,
++    op: &'a str,
++    signed: bool,
++    /// "f32", "f16", "i32", "i16", "i8"
++    elem: &'a str,
++    lanes: usize,
++}
++
++fn form(name: &str) -> Option<Form<'_>> {
++    let rest = name.strip_prefix("air.")?;
++    let (quad, rest) = match rest.strip_prefix("simd_") {
++        Some(r) => (false, r),
++        None => (true, rest.strip_prefix("quad_")?),
++    };
++    let mut parts = rest.split('.');
++    let op = parts.next()?;
++    let rest: Vec<&str> = parts.collect();
++    let signed = rest.first() == Some(&"s");
++    let ty = rest.last().copied().unwrap_or("");
++    let (lanes, elem) = match ty.strip_prefix('v') {
++        Some(t) => (t[..1].parse().ok()?, &t[1..]),
++        None => (1, ty),
++    };
++    Some(Form { quad, op, signed, elem, lanes })
++}
++
++fn vec_of(n: usize, s: &str) -> String {
++    if n == 1 { s.to_string() } else { format!("vec{}<{}>", n, s) }
++}
++
++impl Subgroups {
++    /// `v` lane by lane (or whole) through `f`.
++    fn arithmetic(&self, cx: &mut dyn RuleCx, t: &Form<'_>, v: &str, f: &dyn Fn(&str) -> String) -> Result<String, Refusal> {
++        let (u, n) = (vec_of(t.lanes, "u32"), t.lanes);
++        Ok(match t.elem {
++            "f32" => format!("bitcast<{u}>({})", f(&format!("bitcast<{}>({v})", vec_of(n, "f32")))),
++            "f16" => {
++                if !cx.host().features.contains("shader-f16") {
++                    return Err(tracked::refuse("unregistered-lowering", "half SIMD-group arithmetic", None, "the host has no shader-f16"));
++                }
++                cx.require_feature("shader-f16");
++                cx.enable("f16");
++                cx.prelude("nm_h")?;
++                cx.prelude("nm_hb")?;
++                if n == 1 {
++                    format!("nm_hb({})", f(&format!("nm_h({v})")))
++                } else {
++                    let lanes: Vec<String> = ["x", "y", "z", "w"][..n].iter().map(|l| format!("nm_h({v}.{l})")).collect();
++                    let p = cx.fresh();
++                    cx.line(format!("let {p} = {};", f(&format!("vec{n}<f16>({})", lanes.join(", ")))));
++                    let out: Vec<String> = ["x", "y", "z", "w"][..n].iter().map(|l| format!("nm_hb({p}.{l})")).collect();
++                    format!("{u}({})", out.join(", "))
++                }
++            }
++            "i32" | "i16" | "i8" => {
++                let bits = t.elem[1..].parse::<u32>().unwrap();
++                let i = vec_of(n, "i32");
++                let k = |x: u32| if n == 1 { format!("{x}u") } else { format!("vec{n}<u32>({x}u)") };
++                let arg = match (t.signed, bits) {
++                    (true, 32) => format!("bitcast<{i}>({v})"),
++                    (true, b) => format!("(bitcast<{i}>({v} << {s}) >> {s})", s = k(32 - b)),
++                    (false, _) => v.to_string(),
++                };
++                let r = f(&arg);
++                let r = if t.signed { format!("bitcast<{u}>({r})") } else { r };
++                if bits == 32 { r } else { format!("({r} & {})", k((1 << bits) - 1)) }
++            }
++            other => return Err(tracked::refuse("unregistered-lowering", format!("SIMD-group arithmetic of {other}"), None, "no lowering")),
++        })
++    }
++
++    /// The four lanes of the quad, combined.
++    fn quad_reduce(&self, op: &str, x: &str, upto: Option<(&str, bool)>, one: &dyn Fn(&str) -> String) -> String {
++        // a lane's share: its value, or the neutral element past the prefix's end
++        let share = |k: u32| {
++            let v = format!("quadBroadcast({x}, {k}u)");
++            match upto {
++                None => v,
++                Some((lane, inclusive)) => {
++                    format!("select({}, {v}, {k}u {} {lane})", one(op), if inclusive { "<=" } else { "<" })
++                }
++            }
++        };
++        let s: Vec<String> = (0..4).map(share).collect();
++        let j = |o: &str| format!("({} {o} {} {o} {} {o} {})", s[0], s[1], s[2], s[3]);
++        match op {
++            "sum" => j("+"),
++            "product" => j("*"),
++            "and" => j("&"),
++            "or" => j("|"),
++            "xor" => j("^"),
++            m => format!("{m}({m}({}, {}), {m}({}, {}))", s[0], s[1], s[2], s[3]),
++        }
++    }
++
++    fn shuffle(&self, quad: bool, v: &str, lane: &str) -> String {
++        if quad {
++            // a lane of the quad by a run-time index: quadBroadcast takes constants
++            format!(
++                "select(select(quadBroadcast({v}, 0u), quadBroadcast({v}, 1u), ({lane} & 1u) == 1u), select(quadBroadcast({v}, 2u), \
++                 quadBroadcast({v}, 3u), ({lane} & 1u) == 1u), ({lane} & 2u) == 2u)"
++            )
++        } else {
++            format!("subgroupShuffle({v}, {lane})")
++        }
++    }
++}
++
++impl CallRule for Subgroups {
++    fn handles(&self, name: &str) -> bool {
++        (form(name).is_some() && !name.starts_with("air.simdgroup")) || name.starts_with("air.get_simdgroup_size")
++    }
++
++    fn lower(&self, cx: &mut dyn RuleCx, call: &CallSite<'_>) -> Result<Option<String>, Refusal> {
++        let name = call.name;
++        if !available(cx.host()) || cx.stage() == MetalStage::Vertex {
++            return Err(missing(name, "simd-quad-functions"));
++        }
++        if name.starts_with("air.get_simdgroup_size") {
++            cx.enable(ENABLE);
++            cx.require_feature("subgroups");
++            return Ok(Some("aw_subgroup_size".into()));
++        }
++        let t = form(name).ok_or_else(|| missing(name, "simd-quad-functions"))?;
++        cx.enable(ENABLE);
++        cx.require_feature("subgroups");
++        let mut a = Vec::new();
++        for &x in call.args {
++            let e = cx.operand(x)?;
++            let p = cx.fresh();
++            cx.line(format!("let {p} = {e};"));
++            a.push(p);
++        }
++        let lane = if t.quad { "(aw_subgroup_invocation_id & 3u)" } else { "aw_subgroup_invocation_id" };
++        let size = if t.quad { "4u" } else { "aw_subgroup_size" };
++        let shuffled = |v: &str, l: &str| self.shuffle(t.quad, v, l);
++        let neutral = |t: &Form<'_>, op: &str| -> String {
++            let (ty, one) = match t.elem {
++                "f32" => ("f32", "1.0"),
++                "f16" => ("f16", "1.0h"),
++                _ if t.signed => ("i32", "1i"),
++                _ => ("u32", "1u"),
++            };
++            let ty = vec_of(t.lanes, ty);
++            if op == "product" { if t.lanes == 1 { one.to_string() } else { format!("{ty}({one})") } } else { format!("{ty}()") }
++        };
++        // the lanes that are active, as a mask in the low bits
++        let ballot = |c: &str| {
++            if t.quad {
++                format!("(u32(quadBroadcast(u32({c}), 0u)) | (quadBroadcast(u32({c}), 1u) << 1u) | (quadBroadcast(u32({c}), 2u) << 2u) | (quadBroadcast(u32({c}), 3u) << 3u))")
++            } else {
++                format!("subgroupBallot({c}).xy")
++            }
++        };
++        let e = match t.op {
++            "sum" | "product" | "min" | "max" | "and" | "or" | "xor" => {
++                let f = match t.op {
++                    "sum" => "subgroupAdd",
++                    "product" => "subgroupMul",
++                    "min" => "subgroupMin",
++                    "max" => "subgroupMax",
++                    "and" => "subgroupAnd",
++                    "or" => "subgroupOr",
++                    _ => "subgroupXor",
++                };
++                if t.quad {
++                    self.arithmetic(cx, &t, &a[0], &|x| self.quad_reduce(t.op, x, None, &|o| neutral(&t, o)))?
++                } else {
++                    self.arithmetic(cx, &t, &a[0], &|x| format!("{f}({x})"))?
++                }
++            }
++            "prefix_exclusive_sum" | "prefix_exclusive_product" | "prefix_inclusive_sum" | "prefix_inclusive_product" => {
++                let inclusive = t.op.contains("inclusive");
++                let op = if t.op.ends_with("sum") { "sum" } else { "product" };
++                if t.quad {
++                    self.arithmetic(cx, &t, &a[0], &|x| self.quad_reduce(op, x, Some((lane, inclusive)), &|o| neutral(&t, o)))?
++                } else {
++                    let f = format!(
++                        "subgroup{}{}",
++                        if inclusive { "Inclusive" } else { "Exclusive" },
++                        if op == "sum" { "Add" } else { "Mul" }
++                    );
++                    self.arithmetic(cx, &t, &a[0], &|x| format!("{f}({x})"))?
++                }
++            }
++            "broadcast_first" if t.quad => String::new(),
++            "broadcast_first" => format!("subgroupBroadcastFirst({})", a[0]),
++            "broadcast" | "shuffle" => shuffled(&a[0], &a[1]),
++            "shuffle_xor" => shuffled(&a[0], &format!("({lane} ^ {})", a[1])),
++            "shuffle_up" => shuffled(&a[0], &format!("(({lane} - {}) & ({size} - 1u))", a[1])),
++            "shuffle_down" => shuffled(&a[0], &format!("(({lane} + {}) & ({size} - 1u))", a[1])),
++            "shuffle_rotate_up" => shuffled(&a[0], &format!("(({lane} + {size} - ({} % {size})) % {size})", a[1])),
++            "shuffle_rotate_down" => shuffled(&a[0], &format!("(({lane} + {}) % {size})", a[1])),
++            "shuffle_and_fill_up" | "shuffle_and_fill_down" => {
++                // within each `m` lanes: past their end (or before their start) the filling's lanes
++                let up = t.op.ends_with("up");
++                let p = cx.fresh();
++                cx.line(format!("let {p}_m = max({}, 1u);", a.get(3).cloned().unwrap_or_else(|| size.to_string())));
++                cx.line(format!("let {p}_b = {lane} - {lane} % {p}_m;"));
++                let d = &a[2];
++                let (at, inside, filled) = if up {
++                    (format!("({lane} % {p}_m - {d})"), format!("({lane} % {p}_m >= {d})"), format!("({lane} % {p}_m + {p}_m - {d})"))
++                } else {
++                    (format!("({lane} % {p}_m + {d})"), format!("({lane} % {p}_m + {d} < {p}_m)"), format!("({lane} % {p}_m + {d} - {p}_m)"))
++                };
++                cx.line(format!("let {p}_i = {inside};"));
++                cx.line(format!("let {p}_x = {};", shuffled(&a[0], &format!("(({p}_b + select(0u, {at}, {p}_i)) % {size})"))));
++                cx.line(format!("let {p}_y = {};", shuffled(&a[1], &format!("(({p}_b + select({filled}, 0u, {p}_i)) % {size})"))));
++                format!("select({p}_y, {p}_x, {p}_i)")
++            }
++            "ballot" => ballot(&a[0]),
++            "active_threads_mask" => ballot("true"),
++            "vote_all" if t.quad => format!("({} == {})", a[0], ballot("true")),
++            "vote_any" if t.quad => format!("({} != 0u)", a[0]),
++            "vote_all" => format!("all({} == {})", a[0], ballot("true")),
++            "vote_any" => format!("any({} != vec2<u32>())", a[0]),
++            "all" if t.quad => format!("({} == {})", ballot(&a[0]), ballot("true")),
++            "any" if t.quad => format!("({} != 0u)", ballot(&a[0])),
++            "all" => format!("subgroupAll({})", a[0]),
++            "any" => format!("subgroupAny({})", a[0]),
++            "is_first" if t.quad => format!("(countTrailingZeros({}) == {lane})", ballot("true")),
++            "is_first" => "subgroupElect()".into(),
++            _ => return Err(missing(name, "simd-quad-functions")),
++        };
++        if t.op == "broadcast_first" && t.quad {
++            let m = cx.fresh();
++            cx.line(format!("let {m} = {};", ballot("true")));
++            return Ok(Some(shuffled(&a[0], &format!("countTrailingZeros({m})"))));
++        }
++        Ok(Some(e))
++    }
++}
++
++/// The attributes: a thread's place in its SIMD-group and quad, and the groups' in the threadgroup.
++pub struct Attributes;
++
++impl StageRule for Attributes {
++    fn handles_argument(&self, stage: MetalStage, kind: &str) -> bool {
++        matches!(
++            kind,
++            "air.thread_index_in_simdgroup" | "air.threads_per_simdgroup" | "air.thread_index_in_quadgroup"
++        ) && stage != MetalStage::Vertex
++            || stage == MetalStage::Kernel
++                && matches!(
++                    kind,
++                    "air.simdgroup_index_in_threadgroup"
++                        | "air.simdgroups_per_threadgroup"
++                        | "air.dispatch_simdgroups_per_threadgroup"
++                        | "air.quadgroup_index_in_threadgroup"
++                        | "air.quadgroups_per_threadgroup"
++                        | "air.dispatch_quadgroups_per_threadgroup"
++                )
++    }
++
++    fn argument(&self, cx: &mut dyn StageCx, arg: u32, record: &Argument) -> Result<String, Refusal> {
++        let kind = crate::wgsl::io::role_key(&record.role);
++        let fi = cx.function();
++        if record.unused || !crate::icb::arg_used(cx.module(), fi, arg) {
++            return Ok("0u".into());
++        }
++        let threads = match &cx.desc().kind {
++            crate::api::PipelineKind::Compute(c) => c.threads_per_threadgroup.iter().product::<u64>(),
++            _ => 0,
++        };
++        let bits = cx.module().types.int_bits(cx.module().functions[fi].args[arg as usize].ty);
++        let ok = matches!(bits, Some(16 | 32));
++        if !ok {
++            return Err(missing(kind, "simdgroup-attributes"));
++        }
++        // quads of a threadgroup are counted without subgroups
++        match kind {
++            "air.quadgroups_per_threadgroup" | "air.dispatch_quadgroups_per_threadgroup" => return Ok(format!("{}u", threads.div_ceil(4))),
++            "air.simdgroups_per_threadgroup" | "air.dispatch_simdgroups_per_threadgroup" if available(cx.host()) => {
++                return Ok(format!("{}u", threads.div_ceil(WIDTH)));
++            }
++            _ => {}
++        }
++        if !available(cx.host()) {
++            return Err(missing(kind, "simdgroup-attributes"));
++        }
++        cx.enable(ENABLE);
++        cx.require_feature("subgroups");
++        let lane = cx.builtin("subgroup_invocation_id", "u32");
++        let group = |cx: &mut dyn StageCx| -> Result<String, Refusal> {
++            if !cx.host().wgsl_language_features.contains("subgroup_id") {
++                return Err(missing(kind, "simdgroup-attributes"));
++            }
++            Ok(cx.builtin("subgroup_id", "u32"))
++        };
++        Ok(match kind {
++            "air.thread_index_in_simdgroup" => lane,
++            "air.threads_per_simdgroup" => cx.builtin("subgroup_size", "u32"),
++            "air.thread_index_in_quadgroup" => format!("({lane} & 3u)"),
++            "air.simdgroup_index_in_threadgroup" => group(cx)?,
++            _ => {
++                let g = group(cx)?;
++                let s = cx.builtin("subgroup_size", "u32");
++                format!("(({g} * {s} + {lane}) >> 2u)")
++            }
++        })
++    }
++}
++
++/// The lane and the size, for the functions: whether a stage's function calls any.
++pub fn called(m: &crate::ir::Module, f: usize) -> bool {
++    use crate::ir::{GlobalId, Op, Value};
++    m.functions[f].blocks.iter().flat_map(|b| b.insts.iter()).any(|&i| match &m.functions[f].inst(i).op {
++        Op::Call { callee: Value::Global(GlobalId::Function(g)), .. } => Subgroups.handles(&m.functions[*g as usize].common.name),
++        _ => false,
++    })
++}
+diff --git a/src/wgsl/hooks.rs b/src/wgsl/hooks.rs
+index 2c7be1b..7849647 100644
+--- a/src/wgsl/hooks.rs
++++ b/src/wgsl/hooks.rs
+@@ -276,6 +276,7 @@ pub fn registered() -> Rules {
+         .with(Box::new(crate::ftable::Calls))
+         .with_stage(Box::new(crate::argbuf::ArgumentBuffers))
+         .with_stage(Box::new(crate::icb::Arguments))
++        .with_stage(Box::new(crate::sync::subgroup::Attributes))
+         .with_stage(Box::new(crate::ftable::Arguments))
+         .with(Box::new(crate::tex::Textures))
+         .with(Box::new(crate::tess::stage::ControlPoints))
+diff --git a/src/wgsl/io.rs b/src/wgsl/io.rs
+index 3e25e26..a127abd 100644
+--- a/src/wgsl/io.rs
++++ b/src/wgsl/io.rs
+@@ -504,6 +504,13 @@ pub fn lower(cx: &Ctx, layout: &mut Layout) -> Result<Interface, Refusal> {
+         }
+         it.workgroup_size = Some(c.threads_per_threadgroup);
+     }
++    // (xnu-wasm) the lane and the width for SIMD-group functions
++    if stage != MetalStage::Vertex && crate::sync::subgroup::called(m, fi) && crate::sync::subgroup::available(cx.host) {
++        builtin_param(&mut it, "subgroup_invocation_id", "u32");
++        builtin_param(&mut it, "subgroup_size", "u32");
++        it.enables.push(crate::sync::subgroup::ENABLE.into());
++        it.features.push("subgroups".into());
++    }
+     for (i, a) in f.args.iter().enumerate() {
+         let Some(r) = e.arguments.iter().find(|r| r.position as usize == i) else {
+             return Err(tracked::refuse(

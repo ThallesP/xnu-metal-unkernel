@@ -25,6 +25,7 @@ Nothing outside this directory contains its code; `gpu/metal2webgpu/airwgsl-js` 
   - `0009-half-functions-pow.patch` half sinpi, cospi, tanpi, exp10, log10 by single precision; pow of a negative base or of nothing
   - `0010-integer-levels-borders-anisotropy.patch` integer textures' level of detail, mirrored clamping and border colors, filter
     weights as Apple silicon's, anisotropic samplers with a nearest filter refused
+  - `0011-simd-groups.patch` `src/sync/subgroup.rs`: SIMD-group and quad-group functions and attributes by WGSL's subgroups
 - `intrinsics.toml`: the table of `air.*` names and their families that `upstream/build.rs` asks for, made by
   `gpu/metal2webgpu/tools/intrinsics_table.py` from `upstream/tables/gen/families.toml` and the names in macOS's metallibs.
 

@@ -12,8 +12,10 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/scan.XXXXXX"); trap 'rm -rf "${T:?}"' EXIT
 cp "$HERE/scan.rs" "$A/patched/examples/"
 (cd "$A/patched" && CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$T/target} AIRWGSL_INTRINSICS=$A/intrinsics.toml cargo build -q --release --example scan)
 { find /System/Library /System/iOSSupport/System/Library /usr/lib -name '*.metallib' 2>/dev/null || true; } | sort > "$T/libs.txt"   # (directories it may not read)
-AW_FEATURES=$("$N" "$HERE/hostcaps.mjs" 2>/dev/null | "$N" -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).features.join(","))')
-export AW_FEATURES
+"$N" "$HERE/hostcaps.mjs" 2>/dev/null > "$T/caps.json"
+AW_FEATURES=$("$N" -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).features.join(","))' "$T/caps.json")
+AW_WGSL=$("$N" -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).wgsl_language_features.join(","))' "$T/caps.json")
+export AW_FEATURES AW_WGSL
 F=; [ "${1:-}" = --functions ] && F=$2
 "${CARGO_TARGET_DIR:-$T/target}/release/examples/scan" "$T/libs.txt" "$T/out.tsv" "${JOBS:-4}" ${F:+"$F"}
 { echo "# macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(wc -l < "$T/libs.txt" | tr -d ' ') metallibs; kind, result, functions"; tail -n +2 "$T/out.tsv" | cut -f1-3; } > "$T/new.tsv"

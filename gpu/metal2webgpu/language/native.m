@@ -1,6 +1,6 @@
 // For language/table.mjs: the Mac's own Metal running the corpus's functions.
 //   native DIR JOBS OUT    JOBS: a JSON object a line; OUT, each: 1 status byte + 16384 bytes of results + 4096 of the texture written
-// Kernels read buffer 0 and write 64 bytes a thread to buffer 30 (it starts as DIR/out.seed), groups of 4 threads. Fragment functions
+// Kernels read buffer 0 and write 64 bytes a thread to buffer 30 (it starts as DIR/out.seed), groups of 4 threads ("per"). Fragment functions
 // return uint4 (or float4, "float"): drawn over 16x4 pixels of aux.metallib's triangle, the pixels are the results.
 // tex: type, format, w, h, d, layers, mips, samples; its levels' and slices' bytes are in DIR/tex.seed in order, or drawn (samples > 1).
 #import <Foundation/Foundation.h>
@@ -42,7 +42,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 			if (p) {
 				id<MTLBuffer> out = [d newBufferWithBytes:seed.bytes length:OUT options:0]; id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
 				[enc setComputePipelineState:p]; [enc setBuffer:in offset:0 atIndex:0]; [enc setBuffer:out offset:0 atIndex:30]; if (t) { [enc setTexture:t atIndex:0]; [enc setSamplerState:sampler(j[@"sampler"]) atIndex:0]; }
-				[enc dispatchThreadgroups:MTLSizeMake([j[@"groups"] intValue], 1, 1) threadsPerThreadgroup:MTLSizeMake(4, 1, 1)]; [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+				[enc dispatchThreadgroups:MTLSizeMake([j[@"groups"] intValue], 1, 1) threadsPerThreadgroup:MTLSizeMake([j[@"per"] intValue] ?: 4, 1, 1)]; [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
 				r[0] = cb.error ? 2 : 1; memcpy(r + 1, out.contents, OUT);
 			}
 		} else if (f && f.functionType == MTLFunctionTypeFragment) {

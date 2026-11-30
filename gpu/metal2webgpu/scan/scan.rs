@@ -3,7 +3,7 @@
 //! refused for. A pipeline's stages and the functions linked into stages (visible ones) are counted apart: a visible
 //! function is translated as part of the stages that call it, not by itself; it is read, canonicalized and decoded here.
 //!
-//! Usage: `scan METALLIBS.txt OUT.tsv [THREADS] [FUNCTIONS.tsv]`   (AW_FEATURES: the host's features, comma separated;
+//! Usage: `scan METALLIBS.txt OUT.tsv [THREADS] [FUNCTIONS.tsv]`   (AW_FEATURES, AW_WGSL: the host's features and WGSL language features, comma separated;
 //! AW_NAMES: a file for every air.* name the modules use, for tools/intrinsics_table.py)
 use airwgsl::HostCaps;
 use airwgsl::wgsl::{self, hooks, tracked};
@@ -100,7 +100,10 @@ fn translate(bc: &[u8], name: &str, rules: &hooks::Rules, host: &HostCaps) -> (&
             if src.contains("enable f16;") {
                 caps |= naga::valid::Capabilities::SHADER_FLOAT16;
             }
-            match naga::front::wgsl::parse_str(&src) {
+            // (naga's WGSL has the subgroup functions without their directives, and no subgroupElect)
+            let text: String = src.lines().filter(|l| !l.starts_with("enable subgroups") && !l.contains("subgroup_uniformity")).map(|l| format!("{l}\n")).collect::<String>().replace("subgroupElect()", "subgroupAll(true)");
+            caps |= naga::valid::Capabilities::SUBGROUP | naga::valid::Capabilities::SUBGROUP_BARRIER;
+            match naga::front::wgsl::parse_str(&text) {
                 Ok(m) if naga::valid::Validator::new(naga::valid::ValidationFlags::all(), caps).validate(&m).is_ok() => (kind, "ok".into(), src),
                 _ => (kind, "naga-rejected".into(), String::new()),
             }
@@ -124,6 +127,9 @@ fn main() {
                 let mut host = HostCaps::default();
                 for f in std::env::var("AW_FEATURES").unwrap_or_else(|_| "shader-f16".into()).split(',') {
                     host.features.insert(f.into());
+                }
+                for f in std::env::var("AW_WGSL").unwrap_or_default().split(',') {
+                    host.wgsl_language_features.insert(f.into());
                 }
                 loop {
                     let k = next.fetch_add(1, Ordering::Relaxed);

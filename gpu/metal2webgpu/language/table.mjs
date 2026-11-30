@@ -52,6 +52,13 @@ template <typename X> static inline void sink(device uchar *r, X v) { *(device X
       v = v.replace(/extract_bits\(a0\[i\], a1\[i\], a2\[i\]\)/, `extract_bits(a0[i], a1[i] & ${m}, a2[i] & ${n})`).replace(/insert_bits\(a0\[i\], a1\[i\], a2\[i\], a3\[i\]\)/, `insert_bits(a0[i], a1[i], a2[i] & ${m}, a3[i] & ${n})`);
     }
     v = v.replace('get_sample_position(uint(a0[i]))', 'get_sample_position(i & 0)');   // (the target has one sample)
+    const sg = /(simd|quad)_(broadcast|shuffle\w*)\(/.exec(v);
+    if (sg && /^\s*kernel/m.test(v)) {   // in range, a lane or a distance that is every thread's; lanes past an end are undefined
+      const w = sg[1] === 'simd' ? 32 : 4, k = { broadcast: '3', shuffle: `(i * 5 % ${w})`, shuffle_xor: '2' }[sg[2]] ?? '1';
+      v = v.replace(/ushort\(a\d\[i\]\)/, `ushort(${k})`).replace(/ushort\(a\d\[i \+ 1\]\)/, 'ushort(4)');
+      if (sg[2] === 'shuffle_up') v = v.replace(/sink\(r \+ i \* 64, (.*)\);$/m, `auto x = $1; sink(r + i * 64, i % ${w} >= 1 ? x : a0[i]);`);
+      if (sg[2] === 'shuffle_down') v = v.replace(/sink\(r \+ i \* 64, (.*)\);$/m, `auto x = $1; sink(r + i * 64, i % ${w} < ${w - 1} ? x : a0[i]);`);
+    }
     const it = /^struct (Sv(\d+)) \{ float4 pos \[\[position\]\]; interpolant<(\w+), [\w:]+> v/m.exec(v);
     if (it) v = v.replace(/fragment float4/, 'fragment uint4').replace('+ float4(a0[i])', '+ uint4(uint(a0[i] * 0.0f))') + `struct Vv${it[2]} { float4 pos [[position]]; ${it[3]} v [[user(v)]]; };\nvertex Vv${it[2]} vs${it[2]}(uint id [[vertex_id]]) { Vv${it[2]} o; o.pos = float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, 0, 1) * (1 + id); o.v = ${it[3]}(id == 1 ? 2.5 : 0.25 * (id + 1)); return o; }\n`;
     if (g.chapter === 'pixel') v = v.replace('p[i + 1] =', 'p[i + 32] =');   // (not what another thread reads)
@@ -65,8 +72,9 @@ template <typename X> static inline void sink(device uchar *r, X v) { *(device X
 // how a form is run, if it is: { run, chapter-specific arguments for native.m and for ours }
 const TYPES = { texture1d: 0, texture1d_array: 1, texture2d: 2, texture2d_array: 3, texture2d_ms: 4, texturecube: 5, texturecube_array: 6, texture3d: 7, texture2d_ms_array: 8, depth2d: 2, depth2d_array: 3, depthcube: 5, depthcube_array: 6, depth2d_ms: 4, depth2d_ms_array: 8 };
 function shape(g, p, v) {
-  if (/simd|quad/.test(v)) return { run: false };
-  if (/^\s*kernel void v\d+\(device const uchar \*in_bytes \[\[buffer\(0\)\]\], device uchar \*r \[\[buffer\(30\)\]\], uint i \[\[thread_position_in_grid\]\]\)/m.test(v) && !/thread_index/.test(v)) return { run: true, stage: 'kernel', groups: g.chapter === 'atomic' ? 2 : 4, always: true };
+  const wide = /simd|quad/.test(v);   // (one group of 64 threads: two SIMD-groups)
+  if (wide && /helper|barrier|ballot|active|vote|broadcast\(|shuffle/.test(v) && /^fragment/m.test(v)) return { run: false };
+  if (/^\s*kernel void v\d+\(device const uchar \*in_bytes \[\[buffer\(0\)\]\], device uchar \*r \[\[buffer\(30\)\]\], uint i \[\[thread_position_in_grid\]\]\)/m.test(v) && !/thread_index/.test(v)) return wide ? { run: true, stage: 'kernel', groups: 1, per: 64, wide: true } : { run: true, stage: 'kernel', groups: g.chapter === 'atomic' ? 2 : 4, always: true };
   const tex = /\b(texture\w+|depth\w+)<(\w+)(?:, access::(\w+))?> tex \[\[texture\(0\)\]\]/.exec(v), fragment = /^fragment (uint4|float4|half4) v\d+\(FragIn in \[\[stage_in\]\], constant uchar \*in_bytes \[\[buffer\(0\)\]\](?:, (?:texture|depth)\w+<[^>]*> tex \[\[texture\(0\)\]\])?(?:, sampler s \[\[sampler\(0\)\]\])?\)/m.exec(v);
   const inter = /^fragment uint4 v(\d+)\(Sv\d+ in \[\[stage_in\]\], constant float \*a0 \[\[buffer\(0\)\]\]\)/m.exec(v);
   if (inter) return { run: true, stage: 'fragment', groups: 4, vs: `vs${inter[1]}`, el: { half: 2, float: 4 }[scalar(p)] ?? 0, input: 'texel.in' };
@@ -130,7 +138,7 @@ const target = process.env.CARGO_TARGET_DIR ?? path.join(T, 'target');
 execFileSync('cargo', ['build', '-q', '--release', '--example', 'scan'], { cwd: path.join(A, 'patched'), env: { ...process.env, CARGO_TARGET_DIR: target, AIRWGSL_INTRINSICS: path.join(A, 'intrinsics.toml') }, stdio: ['ignore', 'ignore', 'inherit'] });
 fs.writeFileSync(path.join(T, 'libs.txt'), [...new Set(forms.filter((f) => f.msl).map((f) => path.join(T, f.lib)))].join('\n'));
 const caps = JSON.parse(execFileSync(process.execPath, [path.join(root, 'gpu/metal2webgpu/scan/hostcaps.mjs')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
-execFileSync(path.join(target, 'release/examples/scan'), [path.join(T, 'libs.txt'), path.join(T, 'scan.tsv'), process.env.JOBS ?? '4', path.join(T, 'fns.tsv')], { env: { ...process.env, AW_FEATURES: caps.features.join(',') }, stdio: 'inherit' });
+execFileSync(path.join(target, 'release/examples/scan'), [path.join(T, 'libs.txt'), path.join(T, 'scan.tsv'), process.env.JOBS ?? '4', path.join(T, 'fns.tsv')], { env: { ...process.env, AW_FEATURES: caps.features.join(','), AW_WGSL: caps.wgsl_language_features.join(',') }, stdio: 'inherit' });
 const result = new Map(fs.readFileSync(path.join(T, 'fns.tsv'), 'utf8').split('\n').filter(Boolean).map((l) => { const c = l.split('\t'); return [`${c[0]}\t${c[1]}`, c[3]]; }));
 for (const f of forms) f.state = !f.msl ? 'not MSL' : (result.get(`${f.lib}\t${f.fn}`) ?? 'same as another') === 'ok' ? 'translated' : result.get(`${f.lib}\t${f.fn}`) ?? 'translated';
 // ---- values: real Metal and ours
@@ -142,7 +150,7 @@ if (!args.includes('--no-values')) {
   // (a kernel Metal aborts on ends the program: noted, and the rest goes on)
   const all = path.join(T, 'native.out'); fs.writeFileSync(all, '');
   for (let at = 0; at < jobs.length;) {
-    fs.writeFileSync(path.join(T, 'part.tsv'), jobs.slice(at).map((f) => JSON.stringify({ lib: f.lib, fn: f.fn, input: f.input, groups: f.groups, tex: f.tex, sampler: f.sampler, written: f.written, float: f.float, vs: f.vs })).join('\n') + '\n');
+    fs.writeFileSync(path.join(T, 'part.tsv'), jobs.slice(at).map((f) => JSON.stringify({ lib: f.lib, fn: f.fn, input: f.input, groups: f.groups, per: f.per, tex: f.tex, sampler: f.sampler, written: f.written, float: f.float, vs: f.vs })).join('\n') + '\n');
     spawnSync(path.join(T, 'native'), [T, path.join(T, 'part.tsv'), path.join(T, 'part.out')], { stdio: 'ignore', env: { ...process.env, MTL_DEBUG_LAYER: '0' } });
     const b = fs.readFileSync(path.join(T, 'part.out')), n = Math.floor(b.length / REC); fs.appendFileSync(all, b.subarray(0, n * REC)); at += n;
     if (at < jobs.length) { fs.appendFileSync(all, Buffer.alloc(REC)); at++; }
@@ -171,6 +179,7 @@ if (!args.includes('--no-values')) {
     if (f.srgb) { const c = inb[t * size + e] / 255; v = e === 3 ? c : srgb(c); }
     if (p.format === 'srgba8unorm') { const c = seed[1024 + t * 4 + e] / 255; v = e === 3 ? c : srgb(c); }
     if (v !== null) return [v, v];
+    if (/^(simd|quad)_sum$/.test(p.fn) && f.stage === 'kernel') { const w = p.fn[0] === 's' ? 32 : 4, base = t - t % w; let sum = 0, mag = 0; for (let k = 0; k < w; k++) { const x = rd(inb, (base + k) * size * (n === 3 ? 4 : n) + e * size); sum += x; mag += Math.abs(x); } return [sum, mag]; }
     if (p.fn === 'refract' && a[1] === 'half') {
       const I = [...Array(n).keys()].map((j) => el(0, j)), N = I.map((_, j) => el(1, j)), eta = el(2, 0, 1), d = I.reduce((x, y, j) => x + y * N[j], 0), k = 1 - eta * eta * (1 - d * d), terms = I.reduce((x, y, j) => x + Math.abs(y * N[j]), 0);
       if (k < 0) return [0, 1];
@@ -196,7 +205,7 @@ if (!args.includes('--no-values')) {
       if (h[i] === w[i] || undefinedFrom(f, i)) continue;
       const is = f.params.to && /^bool/.test(f.params.to) && i < 1024 ? bool(f, inb, i >> 6, i & 63) : null;
       if (is !== null) { if (h[i] === is) { bounded = true; continue; } return ['differ', 0]; }
-      if (!el || i >= 1024) return codes(f, h, w) ? ['close', 0] : ['differ', 0];
+      if (!el || i >= (f.wide ? 4096 : 1024)) return codes(f, h, w) ? ['close', 0] : ['differ', 0];
       const at = i - i % el, x = el === 4 ? w.readFloatLE(at) : h2(w.readUInt16LE(at)), y = el === 4 ? h.readFloatLE(at) : h2(h.readUInt16LE(at));
       i = at + el - 1;
       if (x === y || (Number.isNaN(x) && Number.isNaN(y))) continue;
@@ -242,7 +251,7 @@ if (!args.includes('--no-values')) {
     const d1 = JSON.stringify(H.drops()); await P.run(...cmds); const made = P.problems(); if (JSON.stringify(H.drops()) !== d1 || made.length) console.error('setup:', made.join(' | ').slice(0, 400), JSON.stringify(H.g.drops().byProcess).slice(0, 300));
     for (const [i, f] of part.entries()) {
       const [at, pid, bid, inb, tid] = out[i], d0 = JSON.stringify(H.drops()), before = problems(), st = f.stage === 'kernel' ? 2 : 1, bound = [...(tid ? [[24, st, 0, tid], [25, st, 0, samplers.get(f.sampler)]] : [])];
-      if (f.stage === 'kernel') await P.run([40], [41, pid], [22, 2, 0, inb, 0], [22, 2, 30, bid, 0], ...bound, [43, f.groups, 1, 1, 4, 1, 1], [44]);
+      if (f.stage === 'kernel') await P.run([40], [41, pid], [22, 2, 0, inb, 0], [22, 2, 30, bid, 0], ...bound, [43, f.groups, 1, 1, f.per ?? 4, 1, 1], [44]);
       else await P.run(begin(bid + 100000), [21, pid], [22, 1, 0, inb, 0], ...bound, draw, [30], [7, bid + 100000, 0, 0, 0, 16, 4, 1, 0, 0, 256, 0, at]);
       const wr = Buffer.alloc(TEX);
       if (f.written) { const x = f.tex, b = bpp(x.format), cube = x.type === 5 || x.type === 6 ? 6 : 1, slices = Math.min(2, x.type === 7 ? x.d : x.layers * cube), to = H.alloc(TEX), rd = []; let off = 0;

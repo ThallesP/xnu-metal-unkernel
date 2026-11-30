@@ -144,8 +144,8 @@ enum { M2W_STAGE_VERTEX = 0, M2W_STAGE_FRAGMENT = 1, M2W_STAGE_KERNEL = 2 };
 	C(supportsShaderMinLODClamp, 0, "minLod") \
 	C(supportsNonUniformThreadgroupSize, 0, "nonUniform") \
 	C(supportsAtomicFloat, 0, "atomicFloat") \
-	C(supportsQuadGroup, 0, "quadSum") \
-	C(supportsQuadReduction, 0, "quadSum") \
+	C(supportsQuadGroup, 0, "~quadSum")                    /* where the host has subgroups of 32 */ \
+	C(supportsQuadReduction, 0, "~quadSum") \
 	C(supportsBfloat16Buffers, 0, "bfloats") \
 	C(supportsInt64, 0, "~int64") \
 	C(supportsBaseVertexInstanceDrawing, 1, "baseVertex") \

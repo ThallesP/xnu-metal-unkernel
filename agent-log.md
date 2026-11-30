@@ -2575,3 +2575,9 @@ caps.test.mjs asks the built plugin for 23 objects no query offers: raytracing s
 sparse heaps and I/O queues came back as objects, counter sampling was answered yes. Now nil, with an error where there is a place for one (m2w_guest.c refuse_unoffered). Probes for
 imageblocks, tile kernels, amplification, 64-bit atomics (docs/shader-translation.md, the table). Boot 12's drop (framebuffer fetch in 4154 primitives, RenderBox in iconservicesagent): the limit of 4096 was a
 guess; 4154 primitives take 0.23 to 0.29 s: now 65536. Guest bundle must be rebuilt for the former; the wire format is unchanged.
+
+## 2026-11-30: SIMD groups
+
+Patch 0011 (AirWgsl src/sync/subgroup.rs), host/gpu.mjs requests 'subgroups' when they are 32 wide. Scan 11234 -> 11670; the 1032 refused for SIMD attributes or functions are gone, none that worked stopped; what is
+behind them: bfloat 195 more, barrier uniformity 157, pointers 78. Language table, simd and quad chapters: 2120 exact, 41 close, 1 bounded, 0 differ (the rewritten forms give lanes in range).
+Translation keys change (the feature list is in them): the pack must be rebuilt.
