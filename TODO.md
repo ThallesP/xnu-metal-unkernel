@@ -57,7 +57,7 @@ History and how-tos: agent-log.md (read its last sections first).
       in the background, and not needed with CA_DISABLE_GENERIC_SHADERS (stage-host-backend.sh). Not yet in a boot.
 - [ ] Host GPU: isFramebufferReadSupported (our plugin says yes) makes QuartzCore fetch the framebuffer, not the GPU
       family; saying no is untried. RenderBox: 32 of 82 functions refused, SwiftUI processes will meet them.
-- [ ] ?gpucache pack at make-disk time: hostcaps.mjs + pretranslate.mjs from recorded requests (69: 1.9 MB), in no disk yet.
+- [ ] Host-GPU bundle in make-disk's full profile, versions between page and disk, the request list for the page: plan in docs/gpu-install.md
 - [ ] CoreImage's ci_stdlib and ci_filters metallibs: all 840 functions are visible stitchable ones, whose HASH is not the
       module's SHA-256 (AirWgsl's check is for the others); iconservicesagent's 12 dropped dispatches are 3 kernels with
       air.stitching_modules_signature metadata. Scope in agent-log.
