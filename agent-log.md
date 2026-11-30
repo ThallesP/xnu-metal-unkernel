@@ -2568,3 +2568,10 @@ gpu/metal2webgpu/language: forms rewritten to be defined (bit ranges, races, und
 at, textures of every kind, samplers, fragment functions, pull-model interpolants, own sampler forms (extra.metal): 7930 forms run (5387 before). 6926 exact, 473 close (most
 units per row in table.tsv), 39 bounded, 1 approximate, 0 differ, 118 translated and not run, 7451 refused. Causes and fixes: docs/shader-translation.md. Patches 0009, 0010; host/gpu.mjs:
 not-mipmapped samplers (lod clamp 0.25), samplers by binding type, multisampled textures checked before use. Scan unchanged (11234).
+
+## 2026-11-30: what is not expressible says so everywhere
+
+caps.test.mjs asks the built plugin for 23 objects no query offers: raytracing sizes came back non-zero, making one raised, mesh pipelines aborted, tile pipelines' handlers were never called,
+sparse heaps and I/O queues came back as objects, counter sampling was answered yes. Now nil, with an error where there is a place for one (m2w_guest.c refuse_unoffered). Probes for
+imageblocks, tile kernels, amplification, 64-bit atomics (docs/shader-translation.md, the table). Boot 12's drop (framebuffer fetch in 4154 primitives, RenderBox in iconservicesagent): the limit of 4096 was a
+guess; 4154 primitives take 0.23 to 0.29 s: now 65536. Guest bundle must be rebuilt for the former; the wire format is unchanged.

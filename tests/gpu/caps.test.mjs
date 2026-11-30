@@ -45,7 +45,7 @@ test('answered == translatable', async () => {
 });
 test('what the API gives every device and this one lacks is as documented', async () => {
   // no answer can say no to these: the families and Metal's fixed limits imply them. A probe that begins to translate leaves this list
-  const LACKS = { buffers31: 'more storage buffers than the host gives a stage', clipDistance: 'the host feature clip-distances', simdSum: 'SIMD-group functions', primitiveId: '[[primitive_id]]' };
+  const LACKS = { atomic64: '64-bit atomics (Apple8 and later, not offered)', buffers31: 'more storage buffers than the host gives a stage', clipDistance: 'the host feature clip-distances', simdSum: 'SIMD-group functions', primitiveId: '[[primitive_id]]' };
   for (const [f, what] of Object.entries(LACKS)) assert.ok(await refused(f), `${f} (${what}) translates now`);
   for (const f of ['sampleId']) assert.equal(await refused(f), null, f);
 });
@@ -65,7 +65,12 @@ test('the plugin answers the table, and yes to nothing else', { skip: fs.existsS
     const list = (w) => [...out.matchAll(new RegExp(`^${w} (\\d+)$`, 'gm'))].map((m) => +m[1]);
     assert.deepEqual(list('family'), [2001, 2002, 3001, 3002, 3003]);
     assert.deepEqual(list('featureSet'), [10000, 10001, 10003, 10004, 10005]);
-    assert.deepEqual(list('samples'), [1]); assert.deepEqual(list('amplification'), [1]);
+    assert.deepEqual(list('samples'), [1]); assert.deepEqual(list('amplification'), [1]); assert.deepEqual(list('counters'), []); assert.deepEqual(list('rateMap'), []);
+    assert.match(out, /^value sparseTileSizeInBytes 0$/m);
+    // the objects of what is not offered: none, with an error where there is a place for one, and no handler left uncalled
+    const made = Array.from({ length: 23 }, (_, k) => execFileSync(path.join(d, 'q'), [path.join(d, 'b/XnuCpuMetal.bundle'), String(k)], { ...q, env: { ...process.env, DYLD_INSERT_LIBRARIES: path.join(d, 'i.dylib') } }).toString().trim());
+    for (const m of made) assert.match(m, /^make newBinaryArchive\S+: object$|: (nil|error|handler error)$/);
+    for (const m of made.filter((x) => /rror:: |Handler:: /.test(x) && !/BinaryArchive/.test(x))) assert.match(m, /error$/);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 done(test);

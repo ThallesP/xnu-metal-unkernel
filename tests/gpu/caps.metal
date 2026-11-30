@@ -47,3 +47,12 @@ kernel void quadSum(device float *o [[buffer(0)]], uint i [[thread_position_in_g
 kernel void nonUniform(device float *o [[buffer(0)]], uint i [[thread_position_in_grid]], uint n [[threads_per_threadgroup]], uint g [[threads_per_grid]]) { o[i] = n + g; }
 kernel void bfloats(device bfloat *o [[buffer(0)]], uint i [[thread_position_in_grid]]) { o[i] = o[i] * 2.0bf; }
 kernel void buffers31(device float *a [[buffer(0)]], device float *b [[buffer(1)]], device float *c [[buffer(2)]], device float *d [[buffer(3)]], device float *e [[buffer(4)]], device float *f [[buffer(5)]], device float *g [[buffer(6)]], device float *h [[buffer(7)]], device float *j [[buffer(8)]], device float *k [[buffer(9)]], device float *l [[buffer(10)]], device float *m [[buffer(30)]], uint i [[thread_position_in_grid]]) { a[i] = b[i] + c[i] + d[i] + e[i] + f[i] + g[i] + h[i] + j[i] + k[i] + l[i]; m[i] = a[i]; }
+// not expressible in WebGPU: unoffered, and refused
+struct IB { half4 a [[color(0)]]; };
+struct IE { half4 a [[raster_order_group(0)]]; };
+fragment float4 imageBlock(V in [[stage_in]], IE ib [[imageblock_data]]) { return float4(ib.a); }
+kernel void tile(imageblock<IB, imageblock_layout_implicit> ib, ushort2 p [[thread_position_in_threadgroup]], device float *o [[buffer(1)]]) { o[p.x] = ib.read(p).a.x; }
+fragment float4 sparse(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { auto c = t.sparse_sample(s, in.p.xy / 16); return c.resident() ? c.value() : 0; }
+kernel void atomic64(device atomic_ulong *o [[buffer(0)]], uint i [[thread_position_in_grid]]) { atomic_max_explicit(o, ulong(i), memory_order_relaxed); }
+struct AV { float4 p [[position]]; float k [[shared]]; };
+vertex AV amplify(uint i [[vertex_id]], uint a [[amplification_id]]) { AV o; o.p = float4(float(i % 3 & 1) * 4 - 1 + a, float(i % 3 >> 1) * 4 - 1, 0, 1); o.k = 1; return o; }

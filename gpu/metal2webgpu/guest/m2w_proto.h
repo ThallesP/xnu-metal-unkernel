@@ -118,11 +118,11 @@ enum { M2W_STAGE_VERTEX = 0, M2W_STAGE_FRAGMENT = 1, M2W_STAGE_KERNEL = 2 };
 	C(supportsRaytracing, 0, "rays") \
 	C(supportsRaytracingFromRender, 0, "raysFragment") \
 	C(supportsMeshShaders, 0, "") \
-	C(supportsTileShaders, 0, "") \
-	C(supportsImageBlocks, 0, "") \
-	C(supportsVertexAmplification, 0, "") \
+	C(supportsTileShaders, 0, "tile") \
+	C(supportsImageBlocks, 0, "imageBlock") \
+	C(supportsVertexAmplification, 0, "amplify") \
 	C(supportsPlacementSparse, 0, "") \
-	C(supportsSparseTextures, 0, "") \
+	C(supportsSparseTextures, 0, "~sparse") \
 	C(isPlacementHeapSupported, 0, "") \
 	C(supportsPlacementHeaps, 0, "") \
 	C(supportsShaderBarycentricCoordinates, 0, "bary") \

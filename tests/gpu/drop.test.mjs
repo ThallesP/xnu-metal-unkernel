@@ -17,7 +17,7 @@ const skip = dir ? false : 'XNU_DROPS is not set';
 
 test('refused requests are translated and make pipelines', { skip }, async (t) => {
   let unlinked = 0; t.after(() => { if (unlinked) t.diagnostic(`${unlinked} without their linked functions: not checked`); });
-  const reqs = list('refused', '.json'); assert.ok(reqs.length, 'nothing refused was saved');
+  const reqs = list('refused', '.json'); assert.ok(reqs.length || list('drops', '.json').length, 'nothing saved'); if (!reqs.length) return t.diagnostic('nothing was refused');
   const { instance: { exports: aw } } = await WebAssembly.instantiate(airwgsl(), {});
   const call = (fn, ...bufs) => {
     const ps = bufs.map((b) => { const p = aw.m2w_alloc(b.length); new Uint8Array(aw.memory.buffer, p, b.length).set(b); return [p, b.length]; });

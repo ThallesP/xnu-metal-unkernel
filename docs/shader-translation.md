@@ -81,6 +81,22 @@ Shape of support of what is refused (a capability that is not offered is answere
 
 By weight (all functions of all 296 metallibs): 11234 of 15180 stage functions translate (10783 before this work, 11133 before argument buffers), `scan/baseline.tsv` has the rest by kind.
 
+**Not expressible in WebGPU: unoffered, refused, and no object of it** (`tests/gpu/caps.test.mjs` checks all three columns against the built plugin and the translator)
+
+| | what a query says | shaders | objects |
+|---|---|---|---|
+| ray tracing | `supportsRaytracing`, `FromRender` 0; structure sizes 0 | refused | acceleration structures, intersection tables: nil |
+| mesh, object shaders | `supportsMeshShaders` 0, no Metal3, no Apple7 | refused | mesh pipelines: nil with an error, handlers called |
+| tile shaders, imageblocks | `supportsTileShaders`, `supportsImageBlocks` 0, no Apple4 | refused | tile pipelines: nil with an error, handlers called |
+| sparse textures, placement sparse | `supportsSparseTextures`, `supportsPlacementSparse` 0, tile sizes 0 | `sparse_sample` translates (everything is resident) | sparse heaps: nil |
+| 64-bit atomics | no Apple8 | refused | |
+| vertex amplification, rasterization rate maps | counts 1 and none | refused | rate maps: nil |
+| counter sampling | none, no counter sets | | sample buffers: nil with an error |
+| commands encoded by shaders | Common2 and Mac2 imply it: **no query can deny it** | refused | indirect command buffers: nil |
+| dynamic libraries, residency sets, I/O queues, log states, Metal 4 objects | 0 where there is a query | | nil with an error |
+
+Framebuffer fetch draws a primitive at a time with a copy before each, 55 microseconds here: exact at any geometry, up to 65536 primitives in a draw.
+
 **Argument buffers** (both tiers' code; `argumentBuffersSupport` says tier 1). A handle in one is 8 bytes of guest memory: a buffer's `gpuAddress`, a
 texture's or sampler's object id. The translator (`passes::arguments`) makes each handle a stage loads an argument of its own and gives the path
 to it (buffer, offsets, through pointers); the host follows the path in guest memory at each draw or dispatch (what the GPU wrote there first goes

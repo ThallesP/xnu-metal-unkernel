@@ -721,7 +721,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const drawFetching = (v, odd, bind, prim, vstart, count, inst, binst, ib, itype, ioff, bvertex) => {
       const per = [1, 2, 2, 3, 3][prim], strip = prim === 2 || prim === 4;
       const prims = strip ? Math.max(0, count - per + 1) : Math.floor(count / per);
-      if (prims * inst > 4096) throw new Drop('pipeline', `framebuffer fetch in ${prims * inst} primitives`);
+      if (prims * inst > 65536) throw new Drop('pipeline', `framebuffer fetch in ${prims * inst} primitives`);
       if (ib) useBuffer(ib);
       for (let i = 0; i < inst; i++) for (let k = 0; k < prims; k++) {
         pass.end(); pass = null;

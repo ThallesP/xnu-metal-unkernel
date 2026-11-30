@@ -974,6 +974,66 @@ static void answer(Class c, const char *sel, uint64_t v) {
 	Method m = class_getInstanceMethod(c, sel_registerName(sel));
 	class_replaceMethod(c, sel_registerName(sel), imp_implementationWithBlock((id)^uint64_t(id self) { (void)self; return v; }), m ? method_getTypeEncoding(m) : "B16@0:8");
 }
+/*
+ * What no query offers (docs/shader-translation.md, "not expressible"): the objects of it are nil with an error, and a handler is
+ * called with one. Left to Metal's base class and the catch-all, some came back as objects that do nothing, some raised, and
+ * handlers were never called.
+ */
+static id m2w_error(const char *what) {
+	Class sc = objc_getClass("NSString"), ec = objc_getClass("NSError"), dc = objc_getClass("NSDictionary");
+	if (!sc || !ec || !dc) return nil;
+	SEL str = sel_registerName("stringWithUTF8String:");
+	id text = ((id (*)(id, SEL, const char *))objc_msgSend)((id)sc, str, what), key = ((id (*)(id, SEL, const char *))objc_msgSend)((id)sc, str, "NSLocalizedDescription"), dom = ((id (*)(id, SEL, const char *))objc_msgSend)((id)sc, str, "XNUWasmGPU");
+	id info = ((id (*)(id, SEL, id, id))objc_msgSend)((id)dc, sel_registerName("dictionaryWithObject:forKey:"), text, key);
+	return ((id (*)(id, SEL, id, long, id))objc_msgSend)((id)ec, sel_registerName("errorWithDomain:code:userInfo:"), dom, 1L, info);
+}
+#define REFUSED "this device does not have it (WebGPU cannot express it)"
+static void m2w_unoffered(SEL cmd) { char m[128]; snprintf(m, sizeof m, "not offered: %s", sel_getName(cmd)); note(1, m); }
+static id m2w_nil(id self, SEL cmd) { (void)self; m2w_unoffered(cmd); return nil; }
+static id m2w_nil_e2(id self, SEL cmd, id a, id *e) { (void)self; (void)a; m2w_unoffered(cmd); if (e) *e = m2w_error(REFUSED); return nil; }
+static id m2w_nil_e3(id self, SEL cmd, id a, uint64_t o, id *e) { (void)self; (void)a; (void)o; m2w_unoffered(cmd); if (e) *e = m2w_error(REFUSED); return nil; }
+static id m2w_nil_e4(id self, SEL cmd, id a, uint64_t o, id *r, id *e) { (void)self; (void)a; (void)o; if (r) *r = nil; m2w_unoffered(cmd); if (e) *e = m2w_error(REFUSED); return nil; }
+static void refuse_handler(id h, int nargs) {
+	if (!h) return;
+	id c = ((id (*)(id, SEL))objc_msgSend)(h, sel_registerName("copy"));
+	dispatch_async(dispatch_get_global_queue(0, 0), ^{
+		void *pool = objc_autoreleasePoolPush(); id e = m2w_error(REFUSED);
+		if (nargs == 2) ((void (^)(id, id))c)(nil, e); else ((void (^)(id, id, id))c)(nil, nil, e);
+		((void (*)(id, SEL))objc_msgSend)(c, sel_registerName("release")); objc_autoreleasePoolPop(pool);
+	});
+}
+static void m2w_handler2(id self, SEL cmd, id d, id h) { (void)self; (void)d; m2w_unoffered(cmd); refuse_handler(h, 2); }
+static void m2w_handler3(id self, SEL cmd, id d, uint64_t o, id h) { (void)self; (void)d; (void)o; m2w_unoffered(cmd); refuse_handler(h, 3); }
+static struct m2w_three { uint64_t a, b, c; } m2w_sizes(id self, SEL cmd, id d) { (void)self; (void)cmd; (void)d; return (struct m2w_three){0, 0, 0}; }
+static struct m2w_two { uint64_t a, b; } m2w_size_align(id self, SEL cmd, uint64_t d) { (void)self; (void)cmd; (void)d; return (struct m2w_two){0, 0}; }
+static uint64_t m2w_zero(id self, SEL cmd, uint64_t a) { (void)self; (void)cmd; (void)a; return 0; }
+static id (*g_heap)(id, SEL, id);
+static id m2w_heap(id self, SEL cmd, id d) {   /* MTLHeapTypeSparse */
+	if (d && ((uint64_t (*)(id, SEL))objc_msgSend)(d, sel_registerName("type")) == 2) { m2w_unoffered(cmd); return nil; }
+	return g_heap ? g_heap(self, cmd, d) : nil;
+}
+static void refuse_unoffered(Class dc) {
+	static const struct { const char *sel; IMP imp; const char *types; } m[] = {
+		{ "newAccelerationStructureWithSize:", (IMP)m2w_nil, "@24@0:8Q16" }, { "newAccelerationStructureWithDescriptor:", (IMP)m2w_nil, "@24@0:8@16" },
+		{ "newAccelerationStructureWithSize:withDescriptor:", (IMP)m2w_nil, "@32@0:8Q16@24" }, { "newAccelerationStructureWithSize:resourceIndex:", (IMP)m2w_nil, "@32@0:8Q16Q24" },
+		{ "newAccelerationStructureWithBuffer:offset:", (IMP)m2w_nil, "@32@0:8@16Q24" }, { "newAccelerationStructureWithBuffer:offset:resourceIndex:", (IMP)m2w_nil, "@40@0:8@16Q24Q32" },
+		{ "accelerationStructureSizesWithDescriptor:", (IMP)m2w_sizes, "{?=QQQ}24@0:8@16" },
+		{ "heapAccelerationStructureSizeAndAlignWithSize:", (IMP)m2w_size_align, "{?=QQ}24@0:8Q16" }, { "heapAccelerationStructureSizeAndAlignWithDescriptor:", (IMP)m2w_size_align, "{?=QQ}24@0:8@16" },
+		{ "newRenderPipelineStateWithMeshDescriptor:error:", (IMP)m2w_nil_e2, "@32@0:8@16^@24" }, { "newRenderPipelineStateWithMeshDescriptor:options:reflection:error:", (IMP)m2w_nil_e4, "@48@0:8@16Q24^@32^@40" },
+		{ "newRenderPipelineStateWithMeshDescriptor:completionHandler:", (IMP)m2w_handler2, "v32@0:8@16@?24" }, { "newRenderPipelineStateWithMeshDescriptor:options:completionHandler:", (IMP)m2w_handler3, "v40@0:8@16Q24@?32" },
+		{ "newRenderPipelineStateWithTileDescriptor:error:", (IMP)m2w_nil_e2, "@32@0:8@16^@24" }, { "newRenderPipelineStateWithTileDescriptor:options:reflection:error:", (IMP)m2w_nil_e4, "@48@0:8@16Q24^@32^@40" },
+		{ "newRenderPipelineStateWithTileDescriptor:completionHandler:", (IMP)m2w_handler2, "v32@0:8@16@?24" }, { "newRenderPipelineStateWithTileDescriptor:options:completionHandler:", (IMP)m2w_handler3, "v40@0:8@16Q24@?32" },
+		{ "newCounterSampleBufferWithDescriptor:error:", (IMP)m2w_nil_e2, "@32@0:8@16^@24" }, { "newResidencySetWithDescriptor:error:", (IMP)m2w_nil_e2, "@32@0:8@16^@24" },
+		{ "newIOCommandQueueWithDescriptor:error:", (IMP)m2w_nil_e2, "@32@0:8@16^@24" }, { "newIOHandleWithURL:error:", (IMP)m2w_nil_e2, "@32@0:8@16^@24" }, { "newIOFileHandleWithURL:error:", (IMP)m2w_nil_e2, "@32@0:8@16^@24" },
+		{ "newIOHandleWithURL:compressionMethod:error:", (IMP)m2w_nil_e3, "@40@0:8@16q24^@32" }, { "newIOFileHandleWithURL:compressionMethod:error:", (IMP)m2w_nil_e3, "@40@0:8@16q24^@32" },
+		{ "newRasterizationRateMapWithDescriptor:", (IMP)m2w_nil, "@24@0:8@16" },
+		{ "supportsCounterSampling:", (IMP)m2w_zero, "B24@0:8Q16" }, { "supportsRasterizationRateMapWithLayerCount:", (IMP)m2w_zero, "B24@0:8Q16" },
+		{ "sparseTileSizeInBytes", (IMP)m2w_zero, "Q16@0:8" }, { "sparseTileSizeInBytesForSparsePageSize:", (IMP)m2w_zero, "Q24@0:8q16" },
+	};
+	for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) class_replaceMethod(dc, sel_registerName(m[i].sel), m[i].imp, m[i].types);
+	SEL h = sel_registerName("newHeapWithDescriptor:"); Method old = class_getInstanceMethod(dc, h);
+	if (old) { g_heap = (id (*)(id, SEL, id))method_getImplementation(old); class_replaceMethod(dc, h, (IMP)m2w_heap, "@24@0:8@16"); }
+}
 static void add_device_methods(void) {
 	static bool done;
 	if (done) return;
@@ -988,6 +1048,7 @@ static void add_device_methods(void) {
 	class_replaceMethod(dc, sel_registerName("newArgumentEncoderWithArguments:"), (IMP)m2w_new_argument_encoder, "@24@0:8@16");
 	class_replaceMethod(dc, sel_registerName("supportsFamily:"), (IMP)m2w_supports_family, "B24@0:8q16");
 	class_replaceMethod(dc, sel_registerName("supportsFeatureSet:"), (IMP)m2w_supports_feature_set, "B24@0:8Q16");
+	refuse_unoffered(dc);
 #define C(sel, value, probes) answer(dc, #sel, value);
 	M2W_CAPS(C)
 #undef C
