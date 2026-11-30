@@ -109,12 +109,10 @@ History and how-tos: agent-log.md (read its last sections first).
 - [ ] launchd SIGSEGV on the kernel without the pmap modified-bit fix (two runs): no fault address in
       the logs. The kernel wrote a core of pid 1 into the disk image both times; the images are gone.
       Keep the image of the next such run.
-- [ ] cloudd: abort site shared by four causes, not identified. By elimination (disassembly, logs)
-      sandbox_init_with_parameters fails: the quarantine calls cannot fail here as our policy answers,
-      and call 0, which applies a profile compiled from a file, is in no log read. Candidate: its
-      profile's contacts.sb takes the first 54 characters of _TMPDIR; on a Mac a shorter one alone makes
-      the call fail (-1). The guest's _TMPDIR under launchd has not been read: next, confstr
-      DARWIN_USER_TEMP_DIR there.
+- [ ] cloudd: fails in sandbox_init_with_parameters before applying (under launchd, every policy call
+      traced), cause unread, not a path length, not realpath (on the existing system paths tested;
+      its own suffixed user directory was not). Read the error string with
+      `log stream --process cloudd` in the next GUI boot.
 - [ ] apsd, IOMFB_bics_daemon: count crashes on a build with 0b5b5c9 (before: 17 and 1 in one GUI boot).
 - [ ] mobileactivationd, cryptexd: off in new cli/full images (make-disk; XNU_VM_PROFILE=0 keeps them);
       untested alone, with a login, or for cryptexd at all. cryptexd needs an answer for APFS grafts.
