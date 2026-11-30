@@ -2227,3 +2227,11 @@ After 16bec9e (securityd waited for com.apple.applekeystored; analyticsd without
 NOT tested: the job off through disabled.plist in any multi-user boot (that launchd then has no such service name is inferred from
 a bootout); any daemon with its home present; a whole make-disk run, the page's import of one, multiuser-standins.sh; of multiuser-prep.sh
 only the awk line (read-only, 41 homes) and the plutil edit on the Mac; _logd's /private/var/db/diagnostics with 0:80 0750.
+
+## airwgsl_js.wasm says what it is built from (browser/GPU fork, 2026-11-30 ~08:10)
+work/m2w's default module was of 29 Nov 19:28 (found by the rebase fork: shaders.test 24/27). Rebuilt from source.sh's tree by the new
+default.sh: source c4108fdede6a1fd5, sha256 dd8e6f55aac91235b86e58f01e326d63798360a59231bac082b30ef0f706c2cf;
+shaders + present-format 33/33, replay 4/4. The number is a hash of the AirWgsl commit, the two patches and lib.rs (build.rs; in the checkout
+source-id.mjs). shaders.test, replay.test, gpu.spec and pretranslate refuse a module that has another or none
+(seen with the old one); run.mjs and the page do not check. Limit: cargo run on work/m2w/AirWgsl itself with older patches would carry
+the number of the patches, not of that tree; use default.sh.

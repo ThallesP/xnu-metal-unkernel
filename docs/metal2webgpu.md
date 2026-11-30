@@ -132,8 +132,9 @@ Pieces:
 Run:
 
     (cd work/gpu-node && npm install --ignore-scripts webgpu@0.6.2)        # Dawn for Node
-    AIRWGSL_INTRINSICS=$PWD/work/m2w/intrinsics.toml CARGO_TARGET_DIR=$PWD/work/m2w/target-js \
-      cargo build --release --target wasm32-unknown-unknown --manifest-path gpu/metal2webgpu/airwgsl-js/Cargo.toml
+    gpu/metal2webgpu/airwgsl-js/default.sh      # work/m2w/target-js/.../airwgsl_js.wasm from the patches here, in a fresh tree
+                                                # (not cargo on work/m2w/AirWgsl: its patches may be older). The module says what it is
+                                                # built from; tests refuse one that is older (source-id.mjs)
     cp -c work/macos-full-gpu.img work/gfx.img
     gpu/metal2webgpu/tools/stage-host-backend.sh work/gfx.img $PWD/work/bin/metalbench
     XNU_GPU=1 XNU_BOOTARGS=-s node tools/xnu-node/run.mjs KERNEL --boot --disk work/gfx.img

@@ -22,6 +22,12 @@ fn set_result(v: Value) -> u32 {
     n
 }
 
+/// What the module was built from (build.rs; source-id.mjs compares it with the checkout).
+#[unsafe(no_mangle)]
+pub extern "C" fn m2w_source() -> u32 {
+    set_result(json!(env!("AIRWGSL_JS_SOURCE")))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn m2w_alloc(n: usize) -> *mut u8 {
     let mut v = Vec::<u8>::with_capacity(n.max(1));

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createGpu } from '../../host/gpu.mjs';
+import { checkModule } from '../../gpu/metal2webgpu/airwgsl-js/source-id.mjs';
 
 const [pkgDir, awPath, libPath] = process.argv.slice(2);
 const { create, globals } = createRequire(path.resolve(pkgDir) + '/')('webgpu');
@@ -17,7 +18,7 @@ const dv = new DataView(mem), u8 = new Uint8Array(mem);
 dv.setUint32(ARENA, 0x4757324d, true); dv.setUint32(ARENA + 4, 1, true);
 let heap = ARENA + 4096;
 const alloc = (n) => { const p = heap; heap += Math.ceil(n / 256) * 256; return p; };
-const g = await createGpu({ gpu: create([]), memory: () => mem, airwgsl: fs.readFileSync(awPath), log: (s) => console.log(s), env: process.env });
+const g = await createGpu({ gpu: create([]), memory: () => mem, airwgsl: checkModule(awPath), log: (s) => console.log(s), env: process.env });
 
 const F = (f) => ({ f });
 class Enc {

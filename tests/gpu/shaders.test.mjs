@@ -12,11 +12,12 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createGpu } from '../../host/gpu.mjs';
+import { checkModule } from '../../gpu/metal2webgpu/airwgsl-js/source-id.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..', '..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shaders-'));
 const { create, globals } = createRequire(path.resolve(process.env.XNU_WEBGPU_PKG ?? path.join(root, 'work/gpu-node/node_modules')) + '/')('webgpu');
 Object.assign(globalThis, globals);
-const airwgsl = fs.readFileSync(process.env.XNU_AIRWGSL ?? path.join(root, 'work/m2w/target-js/wasm32-unknown-unknown/release/airwgsl_js.wasm'));
+const airwgsl = checkModule(process.env.XNU_AIRWGSL ?? path.join(root, 'work/m2w/target-js/wasm32-unknown-unknown/release/airwgsl_js.wasm'));
 const cc = (src, out, ...f) => execFileSync('clang', ['-fobjc-arc', '-O1', ...f, '-framework', 'Foundation', '-o', path.join(dir, out), src], { stdio: ['ignore', 'inherit', 'ignore'] });
 cc(path.join(here, 'shaders-native.m'), 'native', '-framework', 'Metal');
 cc(path.join(root, 'gpu/metal2webgpu/tools/msl2metallib.m'), 'msl2metallib');

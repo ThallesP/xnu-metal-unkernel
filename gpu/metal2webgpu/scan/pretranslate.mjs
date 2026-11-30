@@ -6,10 +6,11 @@
 //   (XNU_AIRWGSL: the wasm; XNU_HOSTCAPS: work/m2w/hostcaps.json; XNU_METALLIBS: a list file, default the GUI's)
 import fs from 'node:fs';
 import { hash64, translationKey, nodeShaderCache } from '../../../host/gpu.mjs';
+import { checkModule } from '../airwgsl-js/source-id.mjs';
 
 const [reqFile, dir, pack] = process.argv.slice(2);
 const R = new URL('../../../', import.meta.url).pathname;
-const awBytes = fs.readFileSync(process.env.XNU_AIRWGSL ?? `${R}work/m2w/target-js/wasm32-unknown-unknown/release/airwgsl_js.wasm`);
+const awBytes = checkModule(process.env.XNU_AIRWGSL ?? `${R}work/m2w/target-js/wasm32-unknown-unknown/release/airwgsl_js.wasm`);
 const caps = JSON.parse(fs.readFileSync(process.env.XNU_HOSTCAPS ?? `${R}work/m2w/hostcaps.json`, 'utf8'));
 const libs = process.env.XNU_METALLIBS ? fs.readFileSync(process.env.XNU_METALLIBS, 'utf8').split('\n').filter(Boolean) : [
   '/System/Library/Frameworks/QuartzCore.framework/Versions/A/Resources/default.metallib',

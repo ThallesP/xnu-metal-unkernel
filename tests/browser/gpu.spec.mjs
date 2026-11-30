@@ -16,6 +16,7 @@ import { test, expect, chromium } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkModule } from '../../gpu/metal2webgpu/airwgsl-js/source-id.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const IMG = process.env.XNU_GPU_IMG || path.join(ROOT, 'work/gfx.img');
@@ -25,6 +26,7 @@ const PROMPT = /(?:root|I have no name!)# /g;
 test('guest Metal on the page\'s WebGPU', async ({ baseURL }, testInfo) => {
   test.skip(!fs.existsSync(IMG), `no ${IMG} (gpu/metal2webgpu/tools/stage-host-backend.sh)`);
   test.skip(!fs.existsSync(AW), 'no AirWgsl wasm (docs/metal2webgpu.md)');
+  checkModule(AW);
   test.setTimeout(10 * 60_000);
   // headless Chrome: WebGPU on the Mac's Metal (headless has no GPU process by default without these)
   const browser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--enable-gpu'] });

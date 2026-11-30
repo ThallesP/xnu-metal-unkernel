@@ -19,7 +19,7 @@ for p in airwgsl-macos26 airwgsl-xnu-wasm-gaps; do   # README.md's order
   patch -p1 -s -d "$TREE/work/m2w/AirWgsl" < "$TREE/gpu/metal2webgpu/patches/airwgsl/$p.patch"
 done
 cp "$M2W/intrinsics.toml" "$TREE/work/m2w/intrinsics.toml"   # the table AirWgsl's build.rs wants: air.* names and their families
-cp -R "$ROOT/gpu/metal2webgpu/airwgsl-js/"{Cargo.toml,Cargo.lock,src,source.sh} "$TREE/gpu/metal2webgpu/airwgsl-js/"
+cp -R "$ROOT/gpu/metal2webgpu/airwgsl-js/"{Cargo.toml,Cargo.lock,build.rs,src,source.sh} "$TREE/gpu/metal2webgpu/airwgsl-js/"
 cp "$ROOT/LICENSE" "$TREE/gpu/metal2webgpu/airwgsl-js/LICENSE-MIT"
 (cd "$TREE/gpu/metal2webgpu/airwgsl-js" && mkdir .cargo &&
  cargo vendor --locked --versioned-dirs --quiet vendor > .cargo/config.toml)
