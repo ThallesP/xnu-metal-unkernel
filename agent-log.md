@@ -1643,3 +1643,21 @@ Corrections to my earlier entries, after rereading the logs:
 - What the 1 GiB pool costs 2 GiB guests on 121.6: pointer/data ranges 165/330 MiB (238/476 computed at a 512 MiB
   pool). A fiber takes 144 KiB (9 pages) of the private data range: at most ~2350 threads before guards and
   other users of the range (~3390 at 512 MiB). 3 GiB of RAM would leave ~19/37 MiB; run.mjs allows 5120.
+
+## HID fork: entitlement objects are real (2026-11-29, ~21:00-21:35)
+wasm_amfi.c's copy-object and string queries read the process's own signature
+(XML blob, hash-checked by csblob_get_entitlements; OSUnserializeXML); absent
+stays absent; wasm_entitlements_objects=0 = the old always-fail. Booleans are
+still granted to all. Test: tools/xnu-ent/guest-test.sh KERNEL OUTDIR [BOOTARGS]
+(sysctl kern.wasm_entitlement, only with wasm_entitlements_trace=1).
+- xnu-12377.121.6, work/bi-hident, single-user, two runs each: IOServiceOpen('esuc')
+  0x0 with the fix, 0xe00002c2 without; an unentitled copy is refused in all four.
+  Every answer for WindowServer, opendirectoryd, securityd, loginwindow, configd,
+  hidutil and ls equals codesign's on this Mac; six damaged signatures give absent.
+- OPEN, kernel-wide: OSUnserializeXML rejects <false/> (<true/>, <integer>, <set/>...
+  parse), so one false value makes a program's entitlements absent
+  (diskarbitrationd; 5 of 495 entitlement blobs under /usr/libexec, /bin...). The object code of the
+  false and true cases is the same and the linked strcmp is right; not found.
+- One multi-user boot (clone of isa-base.img): WindowServer runs = 1, never exited, after ~10 min;
+  9 frames, the last all black (not the colour bars, no content). No
+  without-the-fix GUI control on that image; input never tried.

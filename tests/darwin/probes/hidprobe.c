@@ -6,7 +6,7 @@
  * every event they deliver. It needs WindowServer's HID entitlements (hidprobe.entitlements:
  * IOHIDEventServiceUserClient refuses tasks without com.apple.hid.system.user-access-service).
  *   clang -arch arm64e -o hidprobe hidprobe.c -framework IOKit -framework CoreFoundation
- *   hidprobe [seconds]
+ *   hidprobe [seconds | open]
  * Lines: "hidprobe: service ..." per service, "hidprobe: event T type ..." per
  * event (children indented), "hidprobe: done N events".
  */
@@ -87,6 +87,7 @@ int main(int argc, char **argv)
 		}
 		IOObjectRelease(it);
 	}
+	if (argc > 1 && argv[1][0] == 'o') return 0;   /* hidprobe open: only the direct open above */
 	DIR *d = opendir("/System/Library/HIDPlugins/ServicePlugins");
 	struct dirent *de;
 	while (d && (de = readdir(d))) if (de->d_name[0] != '.') printf("hidprobe: plug-in %s\n", de->d_name);

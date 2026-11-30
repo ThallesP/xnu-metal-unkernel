@@ -5,7 +5,9 @@
  * entitlement is granted to every process (boot-arg wasm_entitlements=0 to
  * deny them all instead), except the ones that make the kernel treat a
  * process as something it is not (Arcade titles get killed without a
- * subscription check); string and object queries find nothing. Trust
+ * subscription check). String and object queries answer what the process's
+ * own signature says, nothing more (wasm_entitlements_objects=0: find nothing,
+ * as before). Trust
  * caches: the image's static trust cache (wasm_trustcache.c); code in it is
  * platform code. CoreEntitlements stays unset.
  */
@@ -19,9 +21,14 @@
 #include <security/mac_policy.h>
 #include <sys/codesign.h>
 #include <sys/ubc_internal.h>   /* struct cs_blob */
+#include <sys/proc_internal.h>  /* p_textoff */
+#include <sys/vnode.h>
+#include <kern/cs_blobs.h>
+#include <kern/kalloc.h>
 
 static int wasm_entitlements = 1;
 static int wasm_entitlements_trace;   /* boot-arg wasm_entitlements_trace=1: log every query */
+static int wasm_entitlements_objects = 1;   /* boot-arg wasm_entitlements_objects=0: no string or object entitlement exists */
 
 /* granted to nobody: they change what the kernel does to the process */
 static const char *const wasm_entitlements_never[] = {
@@ -58,6 +65,55 @@ wasm_query_boolean_proc(const proc_t proc __unused, const char *name)
 	return wasm_grant(name) ? KERN_SUCCESS : KERN_FAILURE;
 }
 
+/*
+ * A process's entitlements, from its main binary's signature: the XML blob,
+ * which csblob_get_entitlements() checks against its hash in the code
+ * directory (the DER blob next to it needs CoreEntitlements, AMFI's parser).
+ * csproc_get_blob() is not used: a process need not be CS_SIGNED here.
+ * The vnode is held (iocount) while the blob is read, and the blob is copied:
+ * nothing of it outlives the call. No process lock is taken: callers may hold
+ * theirs. A copy, NUL-terminated; NULL: no entitlements, or not intact ones.
+ */
+#define WASM_ENTITLEMENTS_MAX (1024 * 1024)
+
+extern vnode_t proc_getexecutablevnode(proc_t);
+extern bool xnu_wasm_entitlement_copy(const char *xml, size_t len, const char *name, void **obj);
+extern bool xnu_wasm_entitlement_has_string(const char *xml, size_t len, const char *name, const char *value);
+
+static char *
+wasm_entitlements_xml(proc_t p, size_t *size)
+{
+	void *start = NULL;
+	size_t length = 0, n;
+	char *copy = NULL;
+
+	if (!wasm_entitlements || !wasm_entitlements_objects || p == PROC_NULL) {
+		return NULL;
+	}
+	vnode_t vp = proc_getexecutablevnode(p);
+	if (vp == NULLVP) {
+		return NULL;
+	}
+	struct cs_blob *blob = ubc_cs_blob_get(vp, -1, -1, p->p_textoff);
+	if (blob != NULL && csblob_get_entitlements(blob, &start, &length) == 0 && start != NULL &&
+	    length > sizeof(CS_GenericBlob) && length <= WASM_ENTITLEMENTS_MAX &&
+	    ntohl(((const CS_GenericBlob *)start)->magic) == CSMAGIC_EMBEDDED_ENTITLEMENTS) {
+		n = length - sizeof(CS_GenericBlob);
+		copy = kalloc_data(n + 1, Z_WAITOK);
+		if (copy != NULL) {
+			memcpy(copy, (const uint8_t *)start + sizeof(CS_GenericBlob), n);
+			copy[n] = 0;
+			*size = n + 1;
+		}
+	}
+	vnode_put(vp);
+	return copy;
+}
+
+/*
+ * The os_entitlements variants get cs_blob->csb_entitlements, which is AMFI's
+ * object and NULL here (nothing in the kernel calls them): nothing to answer.
+ */
 static kern_return_t
 wasm_query_string(const void *os_entitlements __unused, const char *name __unused, const char *value __unused)
 {
@@ -65,9 +121,20 @@ wasm_query_string(const void *os_entitlements __unused, const char *name __unuse
 }
 
 static kern_return_t
-wasm_query_string_proc(const proc_t proc __unused, const char *name __unused, const char *value __unused)
+wasm_query_string_proc(const proc_t proc, const char *name, const char *value)
 {
-	return KERN_FAILURE;
+	size_t size = 0;
+	char *xml = (name != NULL && value != NULL) ? wasm_entitlements_xml(proc, &size) : NULL;
+	bool found = false;
+
+	if (xml != NULL) {
+		found = xnu_wasm_entitlement_has_string(xml, size, name, value);
+		kfree_data(xml, size);
+	}
+	if (wasm_entitlements_trace) {
+		printf("xnu-wasm: entitlement %s = \"%s\" -> %s (pid %d)\n", name ? name : "(null)", value ? value : "(null)", found ? "yes" : "no", proc_pid(proc));
+	}
+	return found ? KERN_SUCCESS : KERN_FAILURE;
 }
 
 static kern_return_t
@@ -77,11 +144,22 @@ wasm_copy_object(const void *os_entitlements __unused, const char *name __unused
 	return KERN_FAILURE;
 }
 
+/* a reference the caller releases */
 static kern_return_t
-wasm_copy_object_proc(const proc_t proc __unused, const char *name __unused, void **obj)
+wasm_copy_object_proc(const proc_t proc, const char *name, void **obj)
 {
+	size_t size = 0;
+	char *xml = name != NULL ? wasm_entitlements_xml(proc, &size) : NULL;
+
 	*obj = NULL;
-	return KERN_FAILURE;
+	if (xml != NULL) {
+		(void)xnu_wasm_entitlement_copy(xml, size, name, obj);
+		kfree_data(xml, size);
+	}
+	if (wasm_entitlements_trace) {
+		printf("xnu-wasm: entitlement %s as object -> %s (pid %d)\n", name ? name : "(null)", *obj != NULL ? "found" : "absent", proc_pid(proc));
+	}
+	return *obj != NULL ? KERN_SUCCESS : KERN_FAILURE;
 }
 
 static kern_return_t
@@ -107,6 +185,7 @@ xnu_wasm_amfi_register(void)
 {
 	PE_parse_boot_argn("wasm_entitlements", &wasm_entitlements, sizeof(wasm_entitlements));
 	PE_parse_boot_argn("wasm_entitlements_trace", &wasm_entitlements_trace, sizeof(wasm_entitlements_trace));
+	PE_parse_boot_argn("wasm_entitlements_objects", &wasm_entitlements_objects, sizeof(wasm_entitlements_objects));
 	wasm_amfi.OSEntitlements.version = OSENTITLEMENTS_INTERFACE_VERSION;
 	wasm_amfi.OSEntitlements.adjustContextWithoutMonitor = wasm_adjust_without_monitor;
 	wasm_amfi.OSEntitlements.queryEntitlementBoolean = wasm_query_boolean;
