@@ -16,14 +16,11 @@ import { HID, modifiers } from './keymap.mjs';
 import { probePage, plan, probeInWorker } from './compat.mjs';
 const q = new URLSearchParams(location.search);
 const env = { XNU_TIMEOUT: '0', ...Object.fromEntries([...q].filter(([k]) => k.startsWith('XNU_'))) };   // interactive: no time limit
-// a disk boots single-user (a root shell) unless ?multiuser=1: multi-user needs
-// the image prepared with stand-ins (tools/xnu-node/multiuser-standins.sh)
-// Boot mode of a disk: ?single=1 (a root shell, no daemons), ?multiuser=1, or
-// by default whatever the image is ready for: an image from the current
-// make-disk.sh boots multi-user (launchd, daemons, a console shell "xnu-wasm# ");
-// an older one single-user. ?multiuser=1 on an older image: boot single-user,
-// type web/multiuser-prep.sh, exit -> launchd goes on to multi-user.
-const mode = q.has('multiuser') ? 'multi' : q.has('single') ? 'single' : 'auto';
+// Boot mode of a disk: single-user by default (a root shell in seconds, no daemons); ?multiuser=1 boots launchd and
+// the daemons (minutes today, a console shell "xnu-wasm# " at the end); ?auto=1: whatever the image is ready for (an
+// image from the current make-disk.sh: multi-user). ?multiuser=1 on an older image: boot single-user, type
+// web/multiuser-prep.sh, exit -> launchd goes on to multi-user.
+const mode = q.has('multiuser') ? 'multi' : q.has('auto') ? 'auto' : 'single';
 let prepPending = false, prepLines = [], prepSince = 0;
 // one line per prompt (bash's line editor drops input typed far ahead)
 function prepNext() {
@@ -170,7 +167,6 @@ let capsProbe = null;
 xnu.compat = { page };
 async function boot(msg) {
   const pl = plan(q, env, page);
-  if (pl.env.XNU_JIT !== undefined) env.XNU_JIT = pl.env.XNU_JIT;
   xnu.compat.plan = pl;
   if (pl.blockers.length && !q.has('force')) {
     Object.assign(xnu, { state: 'error', error: pl.blockers.join('; ') });
@@ -181,7 +177,7 @@ async function boot(msg) {
   // ?probe=0: skip the Worker probe; ?probe=memory: also measure how far memory64 grows (slow in WebKit)
   xnu.compat.caps = q.get('probe') === '0' ? {} : await (capsProbe ??= probeInWorker({ memory: q.get('probe') === 'memory' }));
   if (diskStats) new Float64Array(diskStats).fill(0);
-  msg = { ...msg, diskStats, compat: page, caps: xnu.compat.caps, jitFromPlan: env.XNU_JIT === '0' && q.get('XNU_JIT') === null,
+  msg = { ...msg, diskStats, compat: page, caps: xnu.compat.caps,
     fallback: pl.fallback && { ...pl.fallback, kernelUrl: new URL(pl.fallback.kernelUrl, location.href).href, kwemuUrl: new URL(pl.fallback.kwemuUrl, location.href).href } };
   worker?.terminate();
   prepPending = false;

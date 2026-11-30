@@ -101,3 +101,92 @@ export function hfsRootOwn(vol, find = null, from = null) {
   }
   return { records: records.length, changed, uid, gid, found };
 }
+
+// The quick look the page takes at a disk before every boot, instead of
+// walking the whole catalog (thousands of reads: ~30 s over HTTP): the root
+// folder's owner (0/0 once hfsRootOwn ran, so nothing is left to convert) and
+// whether `path` (names from the root folder) exists, by B-tree descent: a
+// few node reads per path component. Returns null when it cannot tell (an
+// unusual volume): the caller then takes the full walk.
+export function hfsQuick(vol, path) {
+  const vh = new Uint8Array(512);
+  vol.read(vh, 1024);
+  const h = be(vh);
+  const sig = h.getUint16(0);
+  if (sig !== 0x482b && sig !== 0x4858) return null;
+  const blockSize = h.getUint32(40);
+  const extents = [];
+  let covered = 0;
+  for (let i = 0; i < 8; i++) {
+    const start = h.getUint32(0x110 + 16 + i * 8), count = h.getUint32(0x110 + 20 + i * 8);
+    if (count) { extents.push({ start, count, fileBlock: covered }); covered += count; }
+  }
+  if (covered < h.getUint32(0x110 + 12)) return null;
+  const catPos = (off) => {
+    const fb = Math.floor(off / blockSize);
+    const e = extents.find((x) => fb >= x.fileBlock && fb < x.fileBlock + x.count);
+    return (e.start + fb - e.fileBlock) * blockSize + (off % blockSize);
+  };
+  const head = new Uint8Array(512);
+  vol.read(head, catPos(0));
+  const hd = be(head);
+  const nodeSize = hd.getUint16(32), rootNode = hd.getUint32(16), firstLeaf = hd.getUint32(24);
+  const binary = hd.getUint8(51) === 0xbc;   // HFSX case-sensitive: names compare as UTF-16 code units
+  const readNode = (n) => {
+    const u8 = new Uint8Array(nodeSize);
+    for (let o = 0; o < nodeSize; o += Math.min(blockSize, nodeSize)) vol.read(u8.subarray(o, Math.min(nodeSize, o + blockSize)), catPos(n * nodeSize + o));
+    return u8;
+  };
+  const fold = (c) => (!binary && c >= 65 && c <= 90 ? c + 32 : c);
+  // compare a record key at `off` of node `d` with (parent, name)
+  const cmp = (d, off, parent, name) => {
+    const p = d.getUint32(off + 2);
+    if (p !== parent) return p < parent ? -1 : 1;
+    const len = d.getUint16(off + 6);
+    for (let i = 0; i < Math.min(len, name.length); i++) {
+      const a = fold(d.getUint16(off + 8 + 2 * i)), b = fold(name.charCodeAt(i));
+      if (a !== b) return a < b ? -1 : 1;
+    }
+    return len === name.length ? 0 : len < name.length ? -1 : 1;
+  };
+  // the leaf record of (parent, name): { type, id } or null
+  const lookup = (parent, name) => {
+    let n = rootNode;
+    for (let depth = 0; n && depth < 16; depth++) {
+      const d = be(readNode(n)), kind = d.getInt8(8), num = d.getUint16(10);
+      if (kind === -1) {
+        for (let r = 0; r < num; r++) {
+          const off = d.getUint16(nodeSize - 2 * (r + 1));
+          if (cmp(d, off, parent, name) === 0) { const rec = off + 2 + d.getUint16(off); return { type: d.getInt16(rec), id: d.getUint32(rec + 8) }; }
+        }
+        return null;
+      }
+      if (kind !== 0) return undefined;
+      let child = 0;
+      for (let r = 0; r < num; r++) {
+        const off = d.getUint16(nodeSize - 2 * (r + 1));
+        if (cmp(d, off, parent, name) > 0) break;
+        child = d.getUint32(off + 2 + d.getUint16(off));
+      }
+      if (!child) return null;
+      n = child;
+    }
+    return undefined;
+  };
+  // the root folder: key (1, volume name), the first leaf's first folder record
+  const d = be(readNode(firstLeaf));
+  let uid = -1, gid = -1;
+  for (let r = 0; r < d.getUint16(10); r++) {
+    const off = d.getUint16(nodeSize - 2 * (r + 1)), rec = off + 2 + d.getUint16(off);
+    if (d.getUint32(off + 2) === 1 && d.getInt16(rec) === 1 && d.getUint32(rec + 8) === 2) { uid = d.getUint32(rec + 32); gid = d.getUint32(rec + 36); break; }
+  }
+  if (uid < 0) return null;
+  let parent = 2, found = true;
+  for (let i = 0; i < path.length; i++) {
+    const x = lookup(parent, path[i]);
+    if (x === undefined) return null;
+    if (!x || (i < path.length - 1 && x.type !== 1)) { found = false; break; }
+    parent = x.id;
+  }
+  return { rootOwned: uid === 0 && gid === 0, found, exact: binary };
+}

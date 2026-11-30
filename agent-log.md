@@ -1341,6 +1341,24 @@ on any device. docs/any-host.md has the matrix, numbers and how-tos.
   - The AppOS cryptex is plain APFS.
   - Plan: AEA + APFS reader + an HFS+ writer, or a lazily synthesized HFS+, in
     JS: ~3 weeks for a Node CLI, 4-6 weeks for in-page.
+- (any-host fork, ~20:10) The 32-bit build without its limits:
+  - **JIT:** kwemu already had a memory64-lowered mode (`cap_mem32`), so
+    host/kernel.mjs sets it when the kernel's memory is 32-bit.
+  - **RAM:** patches/xnu/0047 lets the 4 GiB layout hold up to 2 GiB of RAM:
+    zone map VA sized at boot (768 MiB above 1 GiB of RAM), IOKit pageable
+    192 MiB. The host rewrites the compressor pool to 512 MiB there
+    (XNU_COMPRESSOR_PAGES overrides).
+  - **Tests:** XNU_DRAM_MIB=2048 on xnu32.wasm passes tests/macos shell-basics,
+    tools and memory-pressure (0 bad words past RAM).
+  - **Multi-memory:** not an option. Safari 26.6's JSC lacks it entirely, and C
+    can't address a second memory.
+  - **Device limits:** in docs/any-host.md. iOS WebContent has a soft jetsam
+    limit near 1.5 GB, so the page keeps 1 GiB by default.
+  - **JIT numbers (load average 60-80):** 6-9x on bench_static in every
+    engine, but slower boots in Firefox and WebKit (each block is a module).
+    docs/any-host.md has the tables.
+  - **Page text:** leads with "drop a macOS disk image" plus the make-disk
+    command; Mach-O is a developer note.
 
 ## Rebase onto xnu-12377.121.6 (rebase fork, 2026-11-29 ~18:40-20:10)
 Why: the guest's user space is this Mac's 26.6; the kernel was xnu-12377.1.9

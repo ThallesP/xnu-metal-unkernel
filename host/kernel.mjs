@@ -236,6 +236,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   }]));
   ({ exports: ex } = (await WebAssembly.instantiate(kernel, { xnu_host: host, kwemu: kwImports })).instance);
   mem = ex.memory;
+  // a 32-bit memory (the memory64-lowered kernel) takes page counts as Numbers: grow(0n) throws
+  let mem32 = false;
+  try { mem.grow(0n); } catch { mem32 = true; }
   // PSTATE.DAIF lives in the kernel's memory (port/raw/wasm_sysreg.c)
   if (ex.xnu_wasm_daif) {
     const at = Number(ex.xnu_wasm_daif.value);
@@ -252,9 +255,11 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   const jitIdx = (slot) => (typeof kwTable.length === 'bigint' ? BigInt(slot) : Number(slot));
   stats.jitCompiles = 0; stats.jitBytes = 0; stats.jitFailures = 0; stats.jitMs = 0;
   const jitImports = {
-    kw_host_jit_caps: () => (env.XNU_JIT === '0' || !kwTable ? 0 : 1 | 16 | (env.XNU_JIT_SIMD === '0' ? 0 : 32)),
+    // bit 1 (cap_mem32): a memory64-lowered kernel (tools/xnu-link/lower32.sh): the blocks import a 32-bit memory and table
+    kw_host_jit_caps: () => (env.XNU_JIT === '0' || !kwTable ? 0 : 1 | (mem32 ? 2 : 0) | 16 | (env.XNU_JIT_SIMD === '0' ? 0 : 32)),
     kw_host_jit_compile(ptr, len, slot, flags) {
       const t0 = performance.now();
+      stats.jitBuf = ptr;   // XNU_KW_STATS: finds kwemu's cpu (kw_debug_cpu_of_jit_buf)
       try {
         const bytes = new Uint8Array(mem.buffer, Number(ptr), Number(len)).slice();
         const inst = jitInstall(slot, bytes);
@@ -314,8 +319,18 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     throw new Error(`this kernel's memory reaches ${kvaTopMiB} MiB, but WebAssembly memory grows only to ${memoryLimitMiB} MiB in this browser (use a kernel built with XNU_WASM_KVA_GIB=4: ?w32=1)`);
   }
   let dramMiB = Number(env.XNU_DRAM_MIB || 1024);
-  const dramMax = kvaTopMiB ? (kvaTopMiB <= 4096 ? 1024 : kvaTopMiB - 3072) : Infinity;
+  const dramMax = kvaTopMiB ? (kvaTopMiB <= 4096 ? 2048 : kvaTopMiB - 3072) : Infinity;
   if (dramMiB > dramMax) { log(`XNU_DRAM_MIB ${dramMiB} -> ${dramMax} (kernel VA top ${kvaTopMiB} MiB)`); dramMiB = dramMax; }
+  // 4 GiB layout with more than 1 GiB of RAM (patches/xnu/0047): the compressor's pool gets at most 512 MiB of kernel
+  // VA (vm_compression_limit, in pages; the built-in boot-arg is rewritten: the first occurrence of a boot-arg wins).
+  // XNU_COMPRESSOR_PAGES overrides it in any layout.
+  const poolPages = env.XNU_COMPRESSOR_PAGES || (kvaTopMiB && kvaTopMiB <= 4096 && dramMiB > 1024 ? '32768' : null);
+  if (poolPages && ex.xnu_wasm_boot_args) {
+    const at = Number(ex.xnu_wasm_boot_args.value), u8b = new Uint8Array(mem.buffer);
+    let e = at; while (u8b[e]) e++;
+    const line = new TextDecoder().decode(u8b.subarray(at, e)).replace(/vm_compression_limit=\d+/, `vm_compression_limit=${poolPages}`);
+    u8b.fill(0, at, e); u8b.set(new TextEncoder().encode(line), at);
+  }
   if (ex.xnu_wasm_dram_size instanceof WebAssembly.Global) {
     const at = Number(ex.xnu_wasm_dram_size.value);
     new DataView(mem.buffer).setBigUint64(at, BigInt(dramMiB) << 20n, true);
@@ -481,6 +496,24 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     else if (ex.kernel_bootstrap) r = tryCall('kernel_bootstrap()', () => ex.kernel_bootstrap());
     return done(r);
   }
+  // XNU_KW_STATS=1 with a kwemu built -Dkwemu-stats=true (KWEMU_O for boot-iter.sh): where user
+  // time went: instructions interpreted (decoded-op tier) vs compiled, blocks decoded, page walks, and
+  // why instructions ran outside compiled code (unkernel src/a64/tier.zig Ax). At exit only: the
+  // counters are copied into the last 16 KiB of memory (guest RAM, no longer needed by then).
+  function kwStats() {
+    const f = kw?.exports.kw_debug_stats, cpuOf = kw?.exports.kw_debug_cpu_of_jit_buf;
+    if (!f || !cpuOf || stats.jitBuf === undefined) { log('[kwemu] no stats (kwemu built without -Dkwemu-stats, or no JIT compile yet)'); return; }
+    const n = 11 + 192 + 2 + 192 + 40 + 64 + 3 * 256, at = mem.buffer.byteLength - 16384;
+    const big = typeof stats.jitBuf === 'bigint';
+    f(cpuOf(stats.jitBuf), big ? BigInt(at) : at);
+    const w = new BigUint64Array(mem.buffer, at, n), v = (i) => Number(w[i]);
+    const interp = v(5), jit = v(203), all = interp + jit;
+    log(`[kwemu] insns ${all} (interpreted ${interp} = ${(100 * interp / all).toFixed(1)} %, compiled ${jit}), blocks run ${v(4)}, ` +
+      `decoded ${v(2)}, cache resets ${v(3)}, single steps ${v(6)}, page walks r/w/x ${v(7)}/${v(8)}/${v(9)}, hand-backs ${v(204)}`);
+    const ax = [];
+    for (let i = 0; i < 40; i++) if (v(397 + i)) ax.push(`${i}:${v(397 + i)}`);
+    log(`[kwemu] outside compiled code by reason (tier.zig Ax index:insns): ${ax.join(' ')}`);
+  }
   function done(r) {
     if (env.XNU_DEBUG_BLOCKS) {
       const re = new RegExp(env.XNU_DEBUG_BLOCKS);
@@ -491,9 +524,10 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       }
     }
     if (calls.length) log(`machine-layer stubs hit: ${[...new Set(calls)].join(', ')}`);
+    if (env.XNU_KW_STATS) kwStats();
     if (stats.jitCompiles || stats.jitFailures) log(`[jit] ${stats.jitCompiles} blocks compiled (${(stats.jitBytes / 1024).toFixed(0)} KiB, ${stats.jitMs.toFixed(0)} ms), ${stats.jitFailures} failed`);
     return r;
   }
 
-  return { exports: ex, memory: mem, stats, calls, selfTest, boot, requestSnapshot, restore, kvaTopMiB, dramMiB };
+  return { exports: ex, memory: mem, stats, calls, selfTest, boot, requestSnapshot, restore, kvaTopMiB, dramMiB, mem32 };
 }

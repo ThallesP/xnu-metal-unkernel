@@ -1,0 +1,74 @@
+From a6f6c64d60555c3868fa64fad69e8996093c326f Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 20:02:53 -0500
+Subject: [PATCH] wasm: the 4 GiB layout fits up to 2 GiB of RAM: zone map VA
+ sized at boot, IOKit pageable map 192 MiB
+
+With XNU_WASM_KVA_GIB=4, DRAM and the kernel map share the 4 GiB of a 32-bit
+wasm memory. The zone map's VA becomes a dynamic claim (768 MiB above 1 GiB of
+RAM, 1 GiB otherwise; 512 MiB max either way) and the IOKit pageable map 192
+MiB, so 2 GiB of RAM leaves room for the compressor's pool (512 MiB, the
+host's boot-arg) and the kmem ranges.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ iokit/Kernel/IOLib.cpp |  4 ++--
+ osfmk/kern/zalloc.c    | 17 +++++++++++++++--
+ 2 files changed, 17 insertions(+), 4 deletions(-)
+
+diff --git a/iokit/Kernel/IOLib.cpp b/iokit/Kernel/IOLib.cpp
+index 0876b80..d2b4512 100644
+--- a/iokit/Kernel/IOLib.cpp
++++ b/iokit/Kernel/IOLib.cpp
+@@ -130,9 +130,9 @@ static lck_mtx_t *  gIOMallocContiguousEntriesLock;
+ enum { kIOPageableMaxAllocSize = 512ULL * 1024 * 1024 };
+ enum { kIOPageableMapSize      = 8ULL * kIOPageableMaxAllocSize  };
+ #elif defined(__XNU_WASM__) && defined(XNU_WASM_KVA_GIB) && XNU_WASM_KVA_GIB <= 4
+-/* wasm, kernel map in a 32-bit memory (mach/arm/vm_param.h XNU_WASM_KVA_GIB): 384 MiB, not 1.5 GiB */
++/* wasm, kernel map in a 32-bit memory (mach/arm/vm_param.h XNU_WASM_KVA_GIB): 192 MiB, not 1.5 GiB */
+ enum { kIOPageableMaxAllocSize = 96ULL * 1024 * 1024 };
+-enum { kIOPageableMapSize      = 4ULL * kIOPageableMaxAllocSize  };
++enum { kIOPageableMapSize      = 2ULL * kIOPageableMaxAllocSize  };
+ #else
+ enum { kIOPageableMaxAllocSize = 96ULL * 1024 * 1024 };
+ enum { kIOPageableMapSize      = 16ULL * kIOPageableMaxAllocSize  };
+diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
+index a01731e..7aa264b 100644
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -162,9 +162,16 @@ ZONE_DEFINE_TYPE(percpu_u64_zone, "percpu.64", uint64_t,
+ #endif /* ZSECURITY_CONFIG(SAD_FENG_SHUI) */
+ 
+ #if   defined(__XNU_WASM__) && defined(XNU_WASM_KVA_GIB) && XNU_WASM_KVA_GIB <= 4
+-/* wasm, kernel map in a 32-bit memory (mach/arm/vm_param.h XNU_WASM_KVA_GIB): half the 8 GiB layout's */
++/*
++ * wasm, kernel map in a 32-bit memory (mach/arm/vm_param.h XNU_WASM_KVA_GIB):
++ * DRAM and the kernel map share 4 GiB, so the zone map's VA is sized at boot
++ * from the RAM the host gave (port/osfmk-wasm/wasm_init.c xnu_wasm_dram_size):
++ * 1 GiB up to 1 GiB of RAM, 768 MiB above (2 GiB of RAM leaves ~1.9 GiB of VA).
++ */
++extern uint64_t xnu_wasm_dram_size;
++#define XNU_WASM_ZONE_VA_DYNAMIC 1
+ #define ZONE_MAP_MAX            (512ULL << 20)
+-#define ZONE_MAP_VA_SIZE        (1ULL << 30)
++#define ZONE_MAP_VA_SIZE        ((vm_size_t)(xnu_wasm_dram_size > (1ULL << 30) ? (768ULL << 20) : (1ULL << 30)))
+ #elif defined(__XNU_WASM__)
+ /* wasm: the whole kernel map is 8 GiB of linear memory (mach/arm/vm_param.h) */
+ #define ZONE_MAP_MAX            (1ULL << 30)
+@@ -9932,7 +9939,13 @@ STARTUP(KMEM, STARTUP_RANK_FIRST, zone_set_map_sizes);
+  * store the range of early pmap memory that was stolen to bootstrap the
+  * necessary VM zones.
+  */
++#if XNU_WASM_ZONE_VA_DYNAMIC
++KMEM_RANGE_REGISTER_DYNAMIC(zones, &zone_map_range, ^{
++	return (vm_map_size_t)ZONE_MAP_VA_SIZE;
++});
++#else
+ KMEM_RANGE_REGISTER_STATIC(zones, &zone_map_range, ZONE_MAP_VA_SIZE);
++#endif
+ KMEM_RANGE_REGISTER_DYNAMIC(zone_meta, &zone_info.zi_meta_range, ^{
+ 	return zone_meta_size + zone_bits_size + zone_xtra_size;
+ });
+-- 
+2.56.1
+

@@ -95,7 +95,8 @@ History and how-tos: agent-log.md (read its last sections first).
 - [x] 32-bit-memory kernel (patches/xnu/0046 XNU_WASM_KVA_GIB=4 + tools/xnu-link/lower32.sh) for
       browsers without memory64 (Safari 26 = all iOS); the page's default (faster in Firefox/WebKit);
       runs in this Mac's Safari 26.6 JSC (tools/xnu-jsc/run.mjs).
-- [ ] kwemu's JIT for the 32-bit build (memory32 modules, or lowered in JS at instantiate).
+- [x] kwemu's JIT and up to 2 GiB of RAM in the 32-bit build (cap_mem32; patches/xnu/0047).
+- [ ] JIT compile cost in Firefox/WebKit boots (engine-specific threshold, or several blocks per module).
 - [ ] Full object build with -DXNU_WASM_KVA_GIB=4 (today port/kva4-rebuild.txt); carry 0046 into the 121.6 rebase.
 - [ ] Real devices: iPhone/iPad Safari, Android Chrome, Windows (memory limits, OPFS quotas).
 - [ ] A disk without a Mac, from Apple's restore image (docs/disk-from-ipsw.md; tools/ipsw/remote-zip.mjs).

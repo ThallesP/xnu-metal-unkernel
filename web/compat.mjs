@@ -114,13 +114,14 @@ export async function probeWorker({ memory = false } = {}) {
 //        and the faster one elsewhere: a single-user macOS boot to a shell took
 //        5.4 s vs 10.7 s (memory64) in Firefox, 12.4 vs 16.5 s in WebKit, 9.4 vs
 //        10.1 s in Chromium (tests/browser/macos-speed.mjs). kwemu's JIT tier
-//        emits memory64 modules, so it is off here (XNU_JIT=0).
-//   w64: build/xnu.wasm + kwemu.wasm (memory64, JIT on): with ?w32=0, or for
-//        more guest RAM than 1 GiB (XNU_DRAM_MIB > 1024 needs the 8 GiB VA layout),
+//        emits memory32 blocks for it (host/kernel.mjs cap_mem32). Up to 2 GiB
+//        of guest RAM (patches/xnu/0047 sizes the kernel map to fit).
+//   w64: build/xnu.wasm + kwemu.wasm (memory64): with ?w32=0, or for
+//        more guest RAM than 2 GiB (XNU_DRAM_MIB > 2048 needs the 8 GiB VA layout),
 //        and the fallback when a build has no xnu32.wasm.
 // ?kernel=/?kwemu= still pick any module by URL.
 export function plan(q, env, p) {
-  const bigRam = Number(env.XNU_DRAM_MIB || 0) > 1024;
+  const bigRam = Number(env.XNU_DRAM_MIB || 0) > 2048;
   const w32 = q.get('w32') === '1' || (q.get('w32') !== '0' && p.wasm && (!p.memory64 || !bigRam));
   const out = {
     build: w32 ? 'w32' : 'w64',
@@ -131,7 +132,6 @@ export function plan(q, env, p) {
     env: { ...env },
     blockers: [],
   };
-  if (w32 && out.env.XNU_JIT === undefined) out.env.XNU_JIT = '0';
   if (!p.wasm) out.blockers.push('WebAssembly is off in this browser (iOS Lockdown Mode, or a policy)');
   else if (!p.bulkMemory) out.blockers.push('this browser is too old for the kernel (no WebAssembly bulk memory)');
   if (!p.moduleWorker) out.blockers.push('this browser cannot run module Workers');

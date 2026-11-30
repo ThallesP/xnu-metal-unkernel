@@ -19,7 +19,7 @@
 //               { type: 'gpuStats', stats } (the answer to a { type: 'gpuStats' } message; the boot loop yields every ~8 ms)
 import { createKernel, hfsVolume } from '../host/kernel.mjs';
 import { udifExpand } from '../host/udif.mjs';
-import { hfsRootOwn } from '../host/hfs-rootown.mjs';
+import { hfsRootOwn, hfsQuick } from '../host/hfs-rootown.mjs';
 
 const post = (m) => self.postMessage(m);
 // Batch console output: the kernel prints in small pieces, a message each is slow.
@@ -27,10 +27,33 @@ let pending = '';
 const print = (s) => { pending += s; if (pending.length > 4096 || s.includes('\n')) flush(); };
 const flush = () => { if (pending) { post({ type: 'out', text: pending }); pending = ''; } };
 
-async function fetchBytes(url) {
+async function fetchBytes(url, onProgress = null) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-  return new Uint8Array(await r.arrayBuffer());
+  const total = Number(r.headers.get('content-length')) || 0;
+  if (!onProgress || !r.body || !total) return new Uint8Array(await r.arrayBuffer());
+  const out = new Uint8Array(total), reader = r.body.getReader();
+  let at = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (at + value.length > out.length) return new Uint8Array(await new Response(new Blob([out.subarray(0, at), value])).arrayBuffer());
+    out.set(value, at); at += value.length;
+    onProgress(at, total);
+  }
+  return at === total ? out : out.slice(0, at);
+}
+
+// Before each boot: are the image's files root:wheel already, and did make-disk.sh prepare it for a multi-user boot
+// (its console shell daemon)? hfsQuick looks with a few dozen reads; only an image never fixed (or an odd volume)
+// takes the full catalog walk (thousands of reads: ~30 s over HTTP), which also makes the files root:wheel.
+const MARKER = ['System', 'Library', 'LaunchDaemons', 'org.xnu-wasm.console.plist'];
+function checkDisk(dev, name) {
+  const vol = hfsVolume(dev, name, () => {});
+  const q = hfsQuick(vol, MARKER);
+  if (q && q.rootOwned && (q.found || q.exact)) return { found: q.found, changed: 0 };
+  post({ type: 'status', text: `${name}: first use: making its files root:wheel (reads the whole catalog once)` });
+  return hfsRootOwn(vol, MARKER.at(-1));
 }
 
 // Copy a picked file into OPFS (streamed: images are GBs), return the sync handle.
@@ -74,7 +97,7 @@ async function opfsDisk(file, name, ro) {
   // file owners -> root:wheel on import; and whether make-disk.sh prepared
   // the image for a multi-user boot (its console shell daemon is there)
   try {
-    const r = hfsRootOwn(hfsVolume(dev, file ? file.name : name, () => {}), 'org.xnu-wasm.console.plist');
+    const r = checkDisk(dev, file ? file.name : name);
     dev.multiUserReady = r.found;
     if (r.changed) post({ type: 'status', text: `${file.name}: files of uid ${r.uid} made root:wheel (${r.changed})` });
   } catch (e) { post({ type: 'status', text: `${file ? file.name : name}: not HFS+ (${e.message}), owners left as they are` }); }
@@ -113,7 +136,7 @@ function fileDisk(file, ro) {
     close() {},
   };
   try {
-    const r = hfsRootOwn(hfsVolume(dev, file.name, () => {}), 'org.xnu-wasm.console.plist');
+    const r = checkDisk(dev, file.name);
     dev.multiUserReady = r.found;
   } catch (e) { post({ type: 'status', text: `${file.name}: not HFS+ (${e.message})` }); }
   post({ type: 'status', text: `${file.name}: ${(file.size / 2 ** 30).toFixed(1)} GB raw image used in place (writes stay in memory)` });
@@ -128,7 +151,7 @@ async function lazyDev(source, ro, persist = true) {
   const ov = persist && !ro ? await opfsOverlay(key) : null;
   const dev = lazyDisk(source, { ro, persist: ov });
   try {
-    const r = hfsRootOwn(hfsVolume(dev, dev.name, () => {}), 'org.xnu-wasm.console.plist');
+    const r = checkDisk(dev, dev.name);
     dev.multiUserReady = r.found;
     if (r.changed) post({ type: 'status', text: `${dev.name}: files of uid ${r.uid} made root:wheel (${r.changed})` });
   } catch (e) { post({ type: 'status', text: `${dev.name}: not HFS+ (${e.message})` }); }
@@ -237,18 +260,25 @@ self.onmessage = async ({ data: m }) => {
     if (why.length) throw new Error(`this browser cannot run the kernel: ${why.join('; ')}`);
     const dram = pickDram(m.env, m.compat || {});
     m.env.XNU_DRAM_MIB = String(dram.mib);
-    post({ type: 'status', text: 'loading kernel' });
+    post({ type: 'status', text: 'downloading the kernel' });
+    const got = new Map(); let lastShown = 0;
+    const progress = (url) => (at, total) => {
+      got.set(url, [at, total]);
+      const t = performance.now(); if (t - lastShown < 150) return; lastShown = t;
+      let a = 0, z = 0; for (const [x, y] of got.values()) { a += x; z += y; }
+      post({ type: 'status', text: `downloading the kernel: ${(a / 2 ** 20).toFixed(0)} of ${(z / 2 ** 20).toFixed(0)} MB`, progress: { phase: 'kernel', done: a, total: z } });
+    };
     let kernel, kwemu;
-    try { [kernel, kwemu] = await Promise.all([fetchBytes(m.kernelUrl), fetchBytes(m.kwemuUrl)]); }
+    try { [kernel, kwemu] = await Promise.all([fetchBytes(m.kernelUrl, progress(m.kernelUrl)), fetchBytes(m.kwemuUrl, progress(m.kwemuUrl))]); }
     catch (e) {   // web/compat.mjs plan(): a build without the 32-bit kernel (build/xnu32.wasm): the memory64 one
       if (!m.fallback) throw new Error(`${e.message}${/xnu32/.test(m.kernelUrl) ? ' (this browser needs the 32-bit-memory kernel, tools/xnu-link/lower32.sh, which this site does not serve)' : ''}`);
       post({ type: 'status', text: `no ${m.kernelUrl}: loading the memory64 kernel` });
       [kernel, kwemu] = await Promise.all([fetchBytes(m.fallback.kernelUrl), fetchBytes(m.fallback.kwemuUrl)]);
-      if (m.env.XNU_JIT === '0' && m.jitFromPlan) delete m.env.XNU_JIT;
       post({ type: 'build', build: m.fallback.build });
     }
     const tFetch = performance.now();
     const ro = !!m.env.XNU_DISK_RO;
+    if (m.diskFile || m.diskName || m.diskUrl) post({ type: 'status', text: 'opening the disk', progress: { phase: 'disk' } });
     if (m.diskFile && m.direct) raw = fileDisk(m.diskFile, ro);
     else if (m.diskUrl || (m.diskFile && m.lazy)) raw = await lazyDev(m.diskUrl || m.diskFile, ro);
     else if (m.diskFile || m.diskName) {

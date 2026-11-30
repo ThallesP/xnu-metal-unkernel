@@ -4,7 +4,7 @@ import { chromium, firefox, webkit } from '@playwright/test';
 const base = process.argv[2] || 'http://localhost:8089/';
 const img = process.argv[3] || '../../work/macos-cli.img';
 const which = (process.argv[4] || 'chromium,firefox,webkit').split(',');
-const variants = [['w64 jit', ''], ['w32', 'w32=1']];
+const variants = [['w64 jit', 'w32=0'], ['w32 jit', 'w32=1'], ['w32 nojit', 'w32=1&XNU_JIT=0']];
 const B = { chromium, firefox, webkit };
 for (const bn of which) {
   const b = await B[bn].launch();
