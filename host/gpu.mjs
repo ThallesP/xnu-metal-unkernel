@@ -763,6 +763,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     }
     if (!r.ok) {
       compiled.set(key, { refused: `shader: ${r.refusal ?? r.error}` });
+      cache?.keepRefused?.(key, reqBytes, blob);
       // the first refusals with the constants they were translated with (function-constant gaps show there)
       if (stats.refusals++ < 20) {
         const cs = req.modules.map((m) => `${m.function}{${(m.constants ?? []).map((c) => `${c.name ?? c.index}:${c.data_type}=${c.value.join('.')}`).join(' ')}}`);
@@ -1176,6 +1177,8 @@ export function nodeShaderCache(fs, dir) {
     set: (k, v) => { try { fs.writeFileSync(`${dir}/${k}.json`, v); } catch {} },
     record: (t) => { try { fs.appendFileSync(`${dir}/requests.jsonl`, t + '\n'); } catch {} },
     recordPipeline: (t) => { try { fs.appendFileSync(`${dir}/pipelines.jsonl`, t + '\n'); } catch {} },
+    // what AirWgsl refused, to look at afterwards (the modules are the guest's: local only)
+    keepRefused: (k, req, air) => { try { fs.mkdirSync(`${dir}/refused`, { recursive: true }); fs.writeFileSync(`${dir}/refused/${k}.json`, req); fs.writeFileSync(`${dir}/refused/${k}.air`, air); } catch {} },
     recipes: () => { try { return fs.readFileSync(`${dir}/pipelines.jsonl`, 'utf8').split('\n'); } catch { return []; } },
   };
 }

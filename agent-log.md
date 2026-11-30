@@ -2315,3 +2315,27 @@ stitched graphs (newLibraryWithStitchedDescriptor), which AirWgsl does not do. N
   measured / inferred / not tested. State whether a result is production (live site) or an experiment.
 - The owner will ask about the GPU path: two separate paths, see TODO.md's production-vs-experiments list.
 - Owner's tweet draft claims not true yet: "full macOS", "26.2" (it is 26.6.2), "30 fps".
+
+## The HID fork's GUI boot drew on lavapipe; isa-login3.img staged for the host GPU (browser/GPU fork, 2026-11-30 ~08:50; no boot of mine)
+**Which backend** (read-only: its boot.log, frames, work/isa-login2.img): lavapipe. The image's XnuCpuMetal.bundle is make-disk's of 29 Nov (libxnu_m2v
+33 MB with metal2vulkan's strings, libvulkan_lvp.dylib): XNU_GPU=1 on the host offers the host GPU, but the plugin in
+the image decides, and nobody staged the host one. In the log no "[gpu] process" line (the host backend's first
+message); WindowServer, Installer Progress and iconservicesagent looked for XnuDrm, which both backends do. So -cpu frames.
+**No frame since 08:06:53**: not the pipeline freeze (it is in the host's WebGPU, and the host GPU was not used), and not
+lavapipe compiling: WindowServer used 23 s of CPU between 08:09 and 08:45, and at 08:44 its threads all waited (run
+loops, its server loop, worker threads on condition variables). Nobody asked it to draw.
+**Why nobody does (loginwindow)**: its main thread is in the event loop, one thread in wait4 (tid 0xbf5, same pc and
+frames in five samples, 08:09 to 08:44). My boot2 had the same thread (same pc and frames); its full ps of 07:30 shows
+loginwindow's only child: 3043 /System/Library/CoreServices/UserAccountUpdater, uid 0, state S, 1.70 s CPU. That the login goes on
+to Dock only after it, and that the HID boot's child is the same program, is inferred (its ps lists by name; not shown).
+Next reading: kern.wasm_ustack of UserAccountUpdater.
+**work/isa-login3.img**: clone of isa-login2.img, staged with stage-host-backend.sh (99dd454). Read back: host backend (libxnu_m2v 115,968
+bytes, no libvulkan), the plugin with patch 0002, root-owned; CA_DISABLE_GENERIC_SHADERS=1 in WindowServer's job; /Users/xnu and its
+files 501:20 (the image's owners list put them back after --from 501:20), analyticsd's home 263:263, disabled.plist
+untouched (applekeystored, mobileactivationd, cryptexd). Bundle signature valid; not in the static trust cache (as in boot2, which loaded it).
+**The plugin's dist is rebuilt**: patch 0002 applied in work/xnulinux, only Contents/MacOS/XnuCpuMetal compiled (build-bundle.sh's line; lavapipe and
+the bridge as they were), tested in a copy (surfcopy 0 wrong, metalprobe), moved in at once; sha256 8896871b2e2f... (before cf965989b25d...,
+kept as work/gpu-night/plug/XnuCpuMetal.old). Images made or staged from now on get it.
+**Pack**: work/gpu-night/pack-login3 (a cache directory) and pack-login3.json: 69 translations and their pipelines, module 21754753259e9542; warmed in 53 ms here (Metal
+has them). work/gpu-night/boot3/run.sh KERNEL_DIR IN OUT is the boot, not run. host/gpu.mjs now keeps what AirWgsl refuses (cache/refused: request and
+AIR, local only) for the CoreImage question.

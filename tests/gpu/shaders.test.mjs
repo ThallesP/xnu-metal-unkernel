@@ -47,8 +47,8 @@ const mem = new ArrayBuffer(64 << 20), dv = new DataView(mem), u8 = new Uint8Arr
 dv.setUint32(A, 0x4757324d, true); dv.setUint32(A + 4, 1, true);
 let heap = A + 4096, seq = 0n, ids = 100;
 const alloc = (n) => { const p = heap; heap += Math.ceil(n / 256) * 256; return p; };
-const stored = new Map(), recipes = [];   // the caches of a run: translations and pipelines
-const cache = { get: (k) => stored.get(k), set: (k, v) => stored.set(k, v), recipes: () => recipes, recordPipeline: (t) => recipes.push(t) };
+const stored = new Map(), recipes = [], refused = [];   // the caches of a run: translations and pipelines
+const cache = { get: (k) => stored.get(k), set: (k, v) => stored.set(k, v), recipes: () => recipes, keepRefused: (k, req, air) => refused.push([k, req.length, air.length]), recordPipeline: (t) => recipes.push(t) };
 const g = await createGpu({ gpu: create([]), memory: () => mem, airwgsl, log: (s) => logs.push(s), env: process.env, cache });
 const u64 = (x) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(x)); return b; };
 const f64 = (x) => { const b = Buffer.alloc(8); b.writeDoubleLE(x); return b; };
@@ -188,4 +188,11 @@ test('a second run makes its pipelines ahead, from the first one\'s cache', asyn
   await h.warmed;
   assert.equal(h.stats.warmed, new Set(recipes).size);
   assert.ok(h.stats.warmed > 20 && h.stats.pipelines === h.stats.warmed, JSON.stringify(h.stats));
+});
+test('what is refused is kept to look at', async () => {
+  const [f, p, t] = [ids++, ids++, ids++], color = [70, 0, 0, 0, 1, 0, 1, 0, 15], none = [0, 0, 0, 0, 1, 0, 1, 0, 15];
+  await assert.rejects(cmd([10, f, 1, str('rog'), 0], [3, t, 2, 70, 16, 16, 1, 1, 1, 1, 4, 0, 0], [12, p, 2, f, 1, ...color, ...Array(7).fill(none).flat(), 0, 0, 1, 0, 0],
+    [20, 1, t, 0, 0, 2, 1, f64(0), f64(0), f64(0), f64(0), 0, 0, 0, f64(1)], [21, p], [28, 3, 0, 3, 1, 0], [30]));
+  assert.equal(refused.length, 1);
+  assert.ok(refused[0][1] > 100 && refused[0][2] > 1000);
 });

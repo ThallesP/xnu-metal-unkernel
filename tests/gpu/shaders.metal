@@ -37,3 +37,5 @@ fragment float4 mt(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { UV; r
 fragment float4 mh(V in [[stage_in]], texture2d<half> t [[texture(0)]]) { UV; half a = half(u), b = half(v); half4 r = half4(a * b + 0.5h, sqrt(a), a / b, powr(a, b)); r.xy = t.read(uint2(in.p.xy) % 8).xy * r.xy + r.zw; return float4(r); }
 fragment float4 mc(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { UV; return float4(u < v, u >= 1, half(u) > half(v), select(u, v, u != v)) * (t.get_width() ? 1 : 0); }
 fragment float4 md(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { UV; float3 n = normalize(float3(u, v, 1)); return float4(dot(n, float3(0.3, 0.6, 0.1)), length(float2(u, v)), smoothstep(0.5, 2, u), mix(u, v, 0.3)) * (t.get_width() ? 1 : 0); }
+// refused by AirWgsl (raster order groups)
+fragment float4 rog(V in [[stage_in]], float4 c [[color(0), raster_order_group(0)]]) { return c; }
