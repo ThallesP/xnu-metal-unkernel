@@ -2492,3 +2492,32 @@ Default translator: source a89fe63643a94c8d, sha256 4efa4424b08a3cf66ddd35a46d55
 Tests: 92 pass in default, no tier1, no float32-filterable, XNU_GPU_MATH=exact, with out2's and out7's drops; Chromium present and fps pass.
 AirWgsl unit tests: 86 pass, 4 fail, the same 4 as without any of our changes.
 Not proven: any boot. The new answers change which shaders frameworks choose.
+
+## 2026-11-30: host GPU writes into guest memory (out10's corrupted shared cache)
+
+out10: 'entsize_list_tt overflow' in every process, the first at 14:26:02, the same lists. The "no-copy buffer ... is not contiguous" notes are refusals (the
+library returns NULL, no buffer, nothing written), and 37 of them are iconservicesagent's, 3 dock.extra's, up to there. But the class is a host write to an address
+that is not (or no longer) the process's. What could (read in the code; 2 to 5 failed in tests/gpu/memory.test.mjs before, 1 in nocopy.test.mjs; 6 has no test):
+1. Addresses of ordinary memory: kM2WTranslate walked the page table once (read access), wired nothing, and the host kept the number: for
+   no-copy buffers it accepted, and for getBytes of 64 KiB and more. wasm_pmap.c moves a page when the kernel maps it and back
+   when it unmaps it, and pageout gives pages away (compressor and swap are on): the write then lands on whoever has the page.
+2. Read-backs under way when a process dies or a surface is freed: MAGIC was looked at when the batch began, not when its results came.
+3. Nothing compared any address with the arena, a surface or its buffer (blits past the end, linear textures, replies).
+4. A new process's arena at the same address took an old batch's results and done_seq.
+5. Write-back of whole buffers: what the CPU wrote meanwhile was lost (inside the buffer).
+6. Objects used in the 8 batches after their release were written back to memory that may be reused ("late" was 0 in out10).
+Not it in out10: surface lock and merge writes, in-memory blits (cpuReadbacks, cpuMerges, syncs are 0).
+In the minute of the first crash only iconservicesagent sent batches (1982 -> 2295; WindowServer stood at 503). In out7 it had no
+GPU ("no user client"). So 1 (or 2) from iconservicesagent is the likely cause. Inferred: no address was logged, nothing reproduced in a guest.
+Another thing that fits the time and was not looked into: Spotlight opened a new arena two lines before.
+Now: the kernel tells the host of every arena and surface and takes it back before the memory goes (xnu_wasm_gpu_range: gpu_submit with arena 0, so no new import); the
+host reads and writes guest memory through one place (need/bytes/writeParts in host/gpu.mjs), checked when it happens; refused: drop kind "memory", stats.memoryRefused.
+Blits are checked against their buffers, buffers go back by changed words, a dead process's work is not run. kM2WTranslate answers for live
+surfaces only (info version 2; an older kernel is not asked). A no-copy buffer over ordinary memory is a copy in the arena, filled and copied back by
+the process itself; whole-page ones with a deallocator are left to the plugin (arena pages mapped there), as they were when refused.
+An older kernel with this host: no GPU work is run, one log line says so. Kernel, host and guest bundle go together.
+Tests: memory.test.mjs (sentinels everywhere outside; 7), nocopy.test.mjs (the guest library natively, guard pages; HEAD's library hands the host a foreign address), all
+of tests/gpu 100 in default, no tier1, no float32-filterable, exact; Chromium present and fps. UBSan and Guard Malloc clean; ASan and TSan do
+not run on this Mac even for an empty program, so the new locking has no race detector run. The kernel builds and links (work/gpu-night/bi); boot-iter.sh then ran it
+without a disk for 120 s (that is what it does; I had not meant to start anything): it waits for its root device.
+Not proven: any boot with a disk; IOSurface writes and arenas of a real guest through the new rule.

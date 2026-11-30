@@ -49,6 +49,7 @@ const alloc = (n) => { const p = heap; heap += Math.ceil(n / 256) * 256; return 
 const stored = new Map(), recipes = [], refused = [];   // the caches of a run: translations and pipelines
 const cache = { get: (k) => stored.get(k), set: (k, v) => stored.set(k, v), recipes: () => recipes, keepRefused: (k, req, air) => refused.push([k, req.length, air.length]), recordPipeline: (t) => recipes.push(t) };
 const g = await createGpu({ gpu: create([]), memory: () => mem, airwgsl, log: (s) => logs.push(s), env: process.env, cache });
+g.submit(0n, BigInt(mem.byteLength), 0n, 1n);   // all of memory is the test's, as a surface is (host/gpu.mjs memoryRange)
 const u64 = (x) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(x)); return b; };
 const f64 = (x) => { const b = Buffer.alloc(8); b.writeDoubleLE(x); return b; };
 const f32 = (x) => { const b = Buffer.alloc(8); b.writeFloatLE(x); return b; };   // a float has an 8-byte word (m2w_guest.c putf)
@@ -184,6 +185,7 @@ test('a new pipeline is compiled in the background: the doorbell does not wait, 
 test('a second run makes its pipelines ahead, from the first one\'s cache', async () => {
   const mem2 = new ArrayBuffer(1 << 20);
   const h = await createGpu({ gpu: create([]), memory: () => mem2, airwgsl, log: () => {}, env: process.env, cache });
+  h.submit(0n, BigInt(mem2.byteLength), 0n, 1n);   // all of memory is the test's, as a surface is (host/gpu.mjs memoryRange)
   await h.warmed;
   assert.equal(h.stats.warmed, new Set(recipes).size);
   assert.ok(h.stats.warmed > 20 && h.stats.pipelines === h.stats.warmed, JSON.stringify(h.stats));

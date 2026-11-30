@@ -35,9 +35,9 @@ struct m2w_header {
 
 /* user client selectors (XNUWasmGPU.cpp) */
 enum {
-	kM2WInfo = 0,       /* out: arena haddr, arena size, protocol version */
+	kM2WInfo = 0,       /* out: arena haddr, arena size, info version */
 	kM2WSubmit = 1,     /* in: haddr, len, seq */
-	kM2WTranslate = 2,  /* in: user address, length; out: haddr if the range is contiguous in host memory, else 0 */
+	kM2WTranslate = 2,  /* in: user address, length; out: haddr if the range lies in a live IOSurface (info version 2), else 0 */
 };
 
 enum m2w_op {

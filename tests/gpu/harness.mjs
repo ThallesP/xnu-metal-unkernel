@@ -25,12 +25,14 @@ export function metallib(src) {   // of MSL, by the Mac's compiler
   execFileSync(tool, [src, out]);
   return fs.readFileSync(out);
 }
-export async function host({ env = {}, cache = null, shaders = true } = {}) {
+// owned: all of memory belongs to the tests' processes, as a surface does (memory.test.mjs says itself what is whose)
+export async function host({ env = {}, cache = null, shaders = true, owned = true } = {}) {
   const mem = new ArrayBuffer(128 << 20), dv = new DataView(mem), u8 = new Uint8Array(mem), logs = [];
   let heap = 16 << 20, seq = 0n;
   const alloc = (n) => { const p = heap; heap += Math.ceil(n / 256) * 256; return p; };
   const put = (b) => { const p = alloc(b.length); u8.set(b, p); return p; };
   const g = await createGpu({ gpu: create([]), memory: () => mem, airwgsl: shaders ? airwgsl() : null, log: (s) => logs.push(s), env: { ...process.env, ...env }, cache });
+  if (owned) g.submit(0n, BigInt(mem.byteLength), 0n, 1n);
   let ids = 100;
   // a process: its arena; run(...commands) is one batch, waited for; problems(): what the host said since the last call
   const process_ = (at = 1 << 20, name = null) => {

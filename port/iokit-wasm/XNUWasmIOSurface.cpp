@@ -117,6 +117,7 @@ public:
 	enum { kSeed = 3, kUnlocks = 4, kUses = 6, kGeneration = 8, kValuesSize = 10, kValuesShared = 11, kBulk = 0x34, kMatrix = 0x6e,
 		kTimestamps = 0x800 };   /* ours, in the same page: u64 [5] (IOSurfaceClientGetIndexedTimestamp), +0x28 the detach mode code */
 	volatile uint64_t *timestamps() { return (volatile uint64_t *)((uint8_t *)sharedPage->getBytesNoCopy() + kTimestamps); }
+	uint64_t cpuLen() { return info.allocSize > info.baseOffset ? info.allocSize - info.baseOffset : 0; }   /* from baseOffset to the end */
 	void free() APPLE_KEXT_OVERRIDE;
 };
 OSDefineMetaClassAndStructors(XNUWasmSurface, OSObject);
@@ -269,9 +270,14 @@ xnu_wasm_shared_event_signal(task_t task, uint32_t port, uint64_t value)
 	return true;
 }
 
+extern "C" void xnu_wasm_gpu_range(const void *base, uint64_t len, uint32_t kind);   /* XNUWasmGPU.cpp: what the host GPU may touch */
+
 void
 XNUWasmSurface::free()
 {
+	if (buffer && info.allocSize) {
+		xnu_wasm_gpu_range(buffer->getBytesNoCopy(), info.allocSize, 0);
+	}
 	OSSafeReleaseNULL(buffer);
 	OSSafeReleaseNULL(sharedPage);
 	OSSafeReleaseNULL(values);
@@ -337,6 +343,25 @@ surface_remove(XNUWasmSurface *s)
 		return;
 	}
 	IOLockUnlock(gSurfaceLock);
+}
+
+/* whether the range lies in one live surface's memory (XNUWasmGPU.cpp) */
+extern "C" bool
+xnu_wasm_surface_contains(uint64_t h, uint64_t len)
+{
+	bool in = false;
+	if (gSurfaceLock == NULL) {
+		return false;
+	}
+	IOLockLock(gSurfaceLock);
+	for (uint32_t i = 1; i < gSurfaceNext && i < gSurfaceCap && !in; i++) {
+		if (gSurfaces[i] && gSurfaces[i]->buffer) {
+			uint64_t base = (uint64_t)(uintptr_t)gSurfaces[i]->buffer->getBytesNoCopy();
+			in = h >= base && len <= gSurfaces[i]->info.allocSize && h - base <= gSurfaces[i]->info.allocSize - len;
+		}
+	}
+	IOLockUnlock(gSurfaceLock);
+	return in;
 }
 
 /* the display's view of a surface (XNUWasmDisplay.cpp) */
@@ -447,6 +472,7 @@ surface_create(OSDictionary *props)
 	}
 	bzero(s->buffer->getBytesNoCopy(), r->allocSize);
 	bzero(s->sharedPage->getBytesNoCopy(), page_size);
+	xnu_wasm_gpu_range(s->buffer->getBytesNoCopy(), r->allocSize, 1);
 	s->shared()[XNUWasmSurface::kGeneration] = 1;
 	s->shared()[XNUWasmSurface::kValuesSize] = 0x1000;
 	s->shared()[XNUWasmSurface::kValuesShared] = 1;
@@ -1228,8 +1254,9 @@ IOSurfaceRootUserClient::trapLock(void *id, void *options, void *seedp, void *, 
 		seed = OSIncrementAtomic((volatile SInt32 *)&s->shared()[XNUWasmSurface::kSeed]) + 1;
 	}
 	const void *base = (const uint8_t *)s->buffer->getBytesNoCopy() + s->info.baseOffset;
-	if (xnu_host_surface_cpu(base, s->info.allocSize, ((uintptr_t)options & 1) ? 0 : 3)) {   /* kIOSurfaceLockReadOnly */
-		while (xnu_host_surface_cpu(base, s->info.allocSize, 2)) {
+	uint64_t len = s->cpuLen();
+	if (xnu_host_surface_cpu(base, len, ((uintptr_t)options & 1) ? 0 : 3)) {   /* kIOSurfaceLockReadOnly */
+		while (xnu_host_surface_cpu(base, len, 2)) {
 			IOSleep(1);      /* the host reads the GPU's copy back (an async GPU read) */
 		}
 	}
@@ -1249,7 +1276,7 @@ IOSurfaceRootUserClient::trapUnlock(void *id, void *options, void *seedp, void *
 	}
 	if (!((uintptr_t)options & 1)) {   /* kIOSurfaceLockReadOnly */
 		OSIncrementAtomic((volatile SInt32 *)&s->shared()[XNUWasmSurface::kUnlocks]);
-		xnu_host_surface_cpu((const uint8_t *)s->buffer->getBytesNoCopy() + s->info.baseOffset, s->info.allocSize, 1);
+		xnu_host_surface_cpu((const uint8_t *)s->buffer->getBytesNoCopy() + s->info.baseOffset, s->cpuLen(), 1);
 	}
 	uint32_t seed = s->shared()[XNUWasmSurface::kSeed];
 	s->release();

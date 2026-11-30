@@ -78,7 +78,7 @@ EXPORT const char *xm2v_last_error(void) { return g_err[0] ? g_err : NULL; }
 /* ---- the arena ---- */
 static io_connect_t g_conn;
 static uint8_t *g_arena;           /* user address */
-static uint64_t g_arena_size, g_arena_h;
+static uint64_t g_arena_size, g_arena_h, g_info_version;
 static struct m2w_header *g_hdr;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -152,12 +152,16 @@ static uint32_t new_id(void) { return __atomic_fetch_add(&g_next_id, 1, __ATOMIC
 
 /* ---- batches in flight ---- */
 typedef struct Sig { uint64_t *value_slot; uint64_t value; struct SharedEv *ev; struct Sig *next; } Sig;
-typedef struct Pending { uint64_t seq; void *mem; uint64_t len; Sig *sigs; struct Pending *next; } Pending;
+typedef struct Shadows { struct Buf *b; uint8_t *was; struct Shadows *next; } Shadows;   /* a batch's no-copy buffers over ordinary memory */
+typedef struct Pending { uint64_t seq; void *mem; uint64_t len; Sig *sigs; Shadows *shadows; struct Pending *next; } Pending;
 static Pending *g_pending;
 static pthread_mutex_t g_pend_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_pend_cv = PTHREAD_COND_INITIALIZER;
 static uint64_t g_seq;
 static void reap(void);
+static void shadows_out(Shadows *s);
+static void shadows_done(Shadows *s);
+static void shadows_at(Shadows *s, uint64_t seq);
 
 /* send `cmds` (after the queued resource commands) as one batch; returns its seq, 0 on failure */
 static void note(uint64_t kind, const char *text) {
@@ -165,18 +169,19 @@ static void note(uint64_t kind, const char *text) {
 	size_t at = cmd_begin(&g_pre, M2W_NOTE); put(&g_pre, kind); putbytes(&g_pre, text, strlen(text)); cmd_end(&g_pre, at);
 	pthread_mutex_unlock(&g_pre_lock);
 }
-static uint64_t submit(Vec *cmds, Sig *sigs) {
+static uint64_t submit_with(Vec *cmds, Sig *sigs, Shadows *shadows) {
 	pthread_mutex_lock(&g_pre_lock);
 	size_t n = g_pre.n + (cmds ? cmds->n : 0);
 	uint8_t *mem = n ? arena_alloc(n, 256) : NULL;
 	if (n && !mem) { reap(); mem = arena_alloc(n, 256); }
-	if (n && !mem) { pthread_mutex_unlock(&g_pre_lock); return 0; }
+	if (n && !mem) { pthread_mutex_unlock(&g_pre_lock); shadows_done(shadows); return 0; }
 	if (g_pre.n) memcpy(mem, g_pre.p, g_pre.n);
 	if (cmds && cmds->n) memcpy(mem + g_pre.n, cmds->p, cmds->n);
 	g_pre.n = 0;
 	pthread_mutex_lock(&g_pend_lock);
 	uint64_t seq = ++g_seq;
-	Pending *p = calloc(1, sizeof *p); p->seq = seq; p->mem = mem; p->len = n; p->sigs = sigs;
+	Pending *p = calloc(1, sizeof *p); p->seq = seq; p->mem = mem; p->len = n; p->sigs = sigs; p->shadows = shadows;
+	shadows_at(shadows, seq);
 	Pending **pp = &g_pending; while (*pp) pp = &(*pp)->next; *pp = p;
 	g_hdr->submit_seq = seq;
 	uint64_t in[3] = { mem ? h_of(mem) : 0, n, seq };
@@ -189,6 +194,7 @@ static uint64_t submit(Vec *cmds, Sig *sigs) {
 	if (sigs && g_hdr->done_seq >= seq) reap();   /* done in the doorbell (no read-back): its events signal now */
 	return seq;
 }
+static uint64_t submit(Vec *cmds, Sig *sigs) { return submit_with(cmds, sigs, NULL); }
 
 /* kev: an IOSurfaceSharedEvent (a kernel event other processes and the display see, newSharedEventWithMachPort:);
  * its value follows this one's */
@@ -217,15 +223,17 @@ static void sig_apply(Sig *s) {
 static void bury(uint64_t done);
 static void reap(void) {
 	uint64_t done = g_hdr->done_seq;
-	bury(done);
 	pthread_mutex_lock(&g_pend_lock);
 	while (g_pending && g_pending->seq <= done) {
-		Pending *p = g_pending; g_pending = p->next;
+		Pending *p = g_pending;
+		shadows_out(p->shadows);   /* before anyone can see the batch as done: whoever waits takes this lock in reap() */
+		g_pending = p->next;
 		pthread_mutex_unlock(&g_pend_lock);
-		arena_free(p->mem, p->len); sig_apply(p->sigs); free(p);
+		shadows_done(p->shadows); arena_free(p->mem, p->len); sig_apply(p->sigs); free(p);
 		pthread_mutex_lock(&g_pend_lock);
 	}
 	pthread_mutex_unlock(&g_pend_lock);
+	bury(done);   /* after the copies out: a buffer's memory is its owner's again */
 }
 static void *reaper(void *arg) {
 	(void)arg;
@@ -268,7 +276,7 @@ static Dev *open_device(void) {
 	uint64_t out[3] = {0}; uint32_t outn = 3;
 	kr = IOConnectCallScalarMethod(g_conn, kM2WInfo, NULL, 0, out, &outn);
 	if (kr != KERN_SUCCESS) { err("arena info: 0x%x", kr); return NULL; }
-	g_arena = (uint8_t *)addr; g_arena_size = size; g_arena_h = out[0];
+	g_arena = (uint8_t *)addr; g_arena_size = size; g_arena_h = out[0]; g_info_version = out[2];
 	g_hdr = (struct m2w_header *)g_arena;
 	g_free = malloc(sizeof *g_free); g_free->off = M2W_HEADER_SIZE; g_free->len = size - M2W_HEADER_SIZE; g_free->next = NULL;
 	pthread_t t; pthread_create(&t, NULL, reaper, NULL); pthread_detach(t);
@@ -305,9 +313,13 @@ EXPORT bool xm2v_device_supports_family(const Dev *d, int64_t f) {
 }
 
 /* ---- buffers ---- */
-typedef struct Buf { uint32_t id; uint8_t *ptr; uint64_t len, h; bool own; DeallocFn dealloc; void *ctx; } Buf;
+/* user: a no-copy buffer over ordinary memory. The host may touch only what stays where it is (the arena, IOSurfaces: a user page
+ * moves and is paged out), so ptr is then a copy in the arena, filled from user when a command buffer that uses it is committed and
+ * copied back when that is done: by this process's own loads and stores, so through its own mapping, whatever is behind it */
+typedef struct Buf { uint32_t id; uint8_t *ptr; uint64_t len, h; bool own; DeallocFn dealloc; void *ctx; uint8_t *user; bool linear; uint32_t refs; uint64_t last;
+	struct Buf *nextShadow; } Buf;
 static Buf *buf_make(uint8_t *ptr, uint64_t len, uint64_t h, bool own) {
-	Buf *b = calloc(1, sizeof *b); b->id = new_id(); b->ptr = ptr; b->len = len; b->h = h; b->own = own;
+	Buf *b = calloc(1, sizeof *b); b->id = new_id(); b->ptr = ptr; b->len = len; b->h = h; b->own = own; b->refs = 1;
 	PRE(M2W_BUFFER_NEW, b->id, len, h);
 	return b;
 }
@@ -325,17 +337,70 @@ EXPORT Buf *xm2v_buffer_new_page_aligned(Dev *d, uint64_t len, uint64_t opts, co
 	if (bytes) memcpy(p, bytes, len); else memset(p, 0, len);
 	return buf_make(p, len, h_of(p), true);
 }
+/* the host address of memory the host may use in place: the arena, or (kM2WTranslate of an info version 2 kernel) an IOSurface; else 0.
+ * An older kernel answers for any memory that is contiguous at the moment: not asked */
 static uint64_t translate(const void *p, uint64_t len) {
-	if (in_arena(p)) return h_of(p);
+	if (in_arena(p)) return (uint64_t)((const uint8_t *)p - g_arena) + len <= g_arena_size ? h_of(p) : 0;
+	if (g_info_version < 2) return 0;
 	uint64_t in[2] = { (uint64_t)(uintptr_t)p, len }, out[1] = {0}; uint32_t outn = 1;
 	if (IOConnectCallScalarMethod(g_conn, kM2WTranslate, in, 2, out, &outn) != KERN_SUCCESS) return 0;
 	return out[0];
 }
+static Buf *g_shadows;   /* every buffer with a user, under g_shadow_lock */
+static pthread_mutex_t g_shadow_lock = PTHREAD_MUTEX_INITIALIZER, g_fill_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
+static void buf_put(Buf *b) {
+	if (__atomic_sub_fetch(&b->refs, 1, __ATOMIC_ACQ_REL)) return;
+	if (b->user) {
+		pthread_mutex_lock(&g_shadow_lock);
+		for (Buf **pp = &g_shadows; *pp; pp = &(*pp)->nextShadow) if (*pp == b) { *pp = b->nextShadow; break; }
+		pthread_mutex_unlock(&g_shadow_lock);
+	}
+	if (b->own) arena_free(b->ptr, b->len ? b->len : 1);
+	if (b->dealloc) b->dealloc(b->user ? b->user : b->ptr, b->len, b->ctx);
+	free(b);
+}
+/* what the GPU changed goes to the user's memory, nothing else does */
+static void shadows_out(Shadows *s) {
+	for (; s; s = s->next) {
+		Buf *b = s->b;
+		for (uint64_t i = 0; s->was && i < b->len;) {
+			uint64_t a = i, n = b->len - i < 64 ? b->len - i : 64;
+			if (!memcmp(b->ptr + i, s->was + i, n)) { i += n; continue; }
+			for (; i < a + n; i++) if (b->ptr[i] != s->was[i]) b->user[i] = b->ptr[i];
+		}
+	}
+}
+static void shadows_done(Shadows *s) { while (s) { Shadows *n = s->next; buf_put(s->b); free(s->was); free(s); s = n; } }
+static void shadows_at(Shadows *s, uint64_t seq) { for (; s; s = s->next) __atomic_store_n(&s->b->last, seq, __ATOMIC_RELEASE); }
+/* a command buffer's shadows, filled (after the batches that still write them are done); the list goes with its batch */
+static bool shadows_in(Shadows *s) {
+	for (; s; s = s->next) {
+		Buf *b = s->b;
+		uint64_t last = __atomic_load_n(&b->last, __ATOMIC_ACQUIRE);
+		if (last && !wait_seq(last, 60000)) return false;
+		if (!(s->was = malloc(b->len ? b->len : 1))) return false;
+		memcpy(b->ptr, b->user, b->len); memcpy(s->was, b->ptr, b->len);
+	}
+	return true;
+}
+static void shadow_use(Shadows **list, Buf *b) {
+	if (!b || !b->user) return;
+	for (Shadows *s = *list; s; s = s->next) if (s->b == b) return;
+	uint32_t n = __atomic_load_n(&b->refs, __ATOMIC_ACQUIRE);   /* not one that is going */
+	do { if (!n) return; } while (!__atomic_compare_exchange_n(&b->refs, &n, n + 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+	Shadows *s = calloc(1, sizeof *s); s->b = b; s->next = *list; *list = s;
+}
 EXPORT Buf *xm2v_buffer_new_no_copy_dealloc(Dev *d, void *ptr, uint64_t len, uint64_t opts, DeallocFn fn, void *ctx) {
 	(void)d; (void)opts;
-	uint64_t h = translate(ptr, len);
-	if (!h) { err("no-copy buffer %p+%llu is not contiguous in host memory", ptr, (unsigned long long)len); return NULL; }
-	Buf *b = buf_make(ptr, len, h, false); b->dealloc = fn; b->ctx = ctx;
+	uint64_t h = translate(ptr, len), page = (uint64_t)getpagesize();
+	if (h) { Buf *b = buf_make(ptr, len, h, false); b->dealloc = fn; b->ctx = ctx; return b; }
+	/* whole pages whose owner waits for the deallocator: XnuCpuMetal maps arena pages there instead (its fallback) */
+	if (fn && !((uintptr_t)ptr % page) && !(len % page)) return NULL;
+	uint8_t *p = arena_alloc(len ? len : 1, 256);
+	if (!p) return NULL;
+	memcpy(p, ptr, len);
+	Buf *b = buf_make(p, len, h_of(p), true); b->user = ptr; b->dealloc = fn; b->ctx = ctx;
+	pthread_mutex_lock(&g_shadow_lock); b->nextShadow = g_shadows; g_shadows = b; pthread_mutex_unlock(&g_shadow_lock);
 	return b;
 }
 EXPORT Buf *xm2v_buffer_new_no_copy(Dev *d, void *ptr, uint64_t len, uint64_t opts) { return xm2v_buffer_new_no_copy_dealloc(d, ptr, len, opts, NULL, NULL); }
@@ -349,9 +414,7 @@ static void bury(uint64_t done) {
 	pthread_mutex_unlock(&g_pend_lock);
 	while (dead) {
 		Zombie *z = dead; dead = z->next; Buf *b = z->b;
-		if (b->own) arena_free(b->ptr, b->len);
-		if (b->dealloc) b->dealloc(b->ptr, b->len, b->ctx);
-		free(b); free(z);
+		buf_put(b); free(z);
 	}
 }
 EXPORT void xm2v_buffer_release(Buf *b) {
@@ -362,7 +425,7 @@ EXPORT void xm2v_buffer_release(Buf *b) {
 	pthread_mutex_lock(&g_pend_lock); z->after = g_seq + 1; z->next = g_zombies; g_zombies = z; pthread_mutex_unlock(&g_pend_lock);
 	pthread_mutex_unlock(&g_pre_lock);
 }
-EXPORT void *xm2v_buffer_contents(const Buf *b) { return b ? b->ptr : NULL; }
+EXPORT void *xm2v_buffer_contents(const Buf *b) { return b ? b->user ? b->user : b->ptr : NULL; }
 EXPORT uint64_t xm2v_buffer_length(const Buf *b) { return b ? b->len : 0; }
 EXPORT uint64_t xm2v_buffer_gpu_address(const Buf *b) { return b ? b->h : 0; }
 EXPORT void xm2v_buffer_did_modify_range(const Buf *b, uint64_t loc, uint64_t len) { (void)b; (void)loc; (void)len; }
@@ -377,7 +440,7 @@ static Tex *tex_make(const TexDesc *d, uint64_t backing, uint64_t bpr) {
 	return t;
 }
 EXPORT Tex *xm2v_texture_new(Dev *dv, const TexDesc *d) { (void)dv; return tex_make(d, 0, 0); }
-EXPORT Tex *xm2v_buffer_new_texture(Buf *b, const TexDesc *d, uint64_t off, uint64_t bpr) { return b ? tex_make(d, b->h + off, bpr) : NULL; }
+EXPORT Tex *xm2v_buffer_new_texture(Buf *b, const TexDesc *d, uint64_t off, uint64_t bpr) { if (!b) return NULL; b->linear = true; return tex_make(d, b->h + off, bpr); }
 EXPORT Tex *xm2v_buffer_new_linear_texture(Buf *b, const TexDesc *d, uint64_t off, uint64_t bpr, uint64_t bpi) { (void)bpi; return xm2v_buffer_new_texture(b, d, off, bpr); }
 EXPORT bool xm2v_pixel_format_is_ycbcr(uint64_t f) { return f >= 500 && f < 600; }
 EXPORT Tex *xm2v_buffer_new_texture_with_iosurface_ycbcr(Buf *b, const TexDesc *d, uint64_t lo, uint64_t lbpr, bool planar,
@@ -639,14 +702,23 @@ EXPORT Obj *xm2v_depth_stencil_new(Dev *dv, const DSDesc *d) {
 EXPORT void xm2v_depth_stencil_release(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o->id); free(o); } }
 
 /* ---- queues, command buffers ---- */
-typedef struct CB { Vec v; uint64_t seq; uint32_t status; Sig *sigs; } CB;
+typedef struct CB { Vec v; uint64_t seq; uint32_t status; Sig *sigs; Shadows *shadows; } CB;
 EXPORT Obj *xm2v_queue_new(Dev *d) { (void)d; add_device_methods(); /* the device class exists by now */ return calloc(1, sizeof(Obj)); }
 EXPORT void xm2v_queue_release(Obj *q) { free(q); }
 EXPORT CB *xm2v_command_buffer_new(Obj *q) { (void)q; CB *c = calloc(1, sizeof *c); c->status = 0; return c; }
-EXPORT void xm2v_command_buffer_release(CB *c) { if (c) { free(c->v.p); free(c); } }
+EXPORT void xm2v_command_buffer_release(CB *c) { if (c) { shadows_done(c->shadows); free(c->v.p); free(c); } }
 EXPORT bool xm2v_command_buffer_commit(CB *c) {
 	if (!c) return false;
-	c->seq = submit(&c->v, c->sigs); c->sigs = NULL;
+	/* a linear texture of a shadow is drawn into without the buffer being named */
+	pthread_mutex_lock(&g_shadow_lock);
+	for (Buf *b = g_shadows; b; b = b->nextShadow) if (b->linear) shadow_use(&c->shadows, b);
+	pthread_mutex_unlock(&g_shadow_lock);
+	/* filling and sending are one step: the next command buffer with the same shadow waits for this one */
+	Shadows *sh = c->shadows; c->shadows = NULL;
+	if (sh) pthread_mutex_lock(&g_fill_lock);
+	if (!shadows_in(sh)) { pthread_mutex_unlock(&g_fill_lock); shadows_done(sh); c->status = 5; return false; }
+	c->seq = submit_with(&c->v, c->sigs, sh); c->sigs = NULL;
+	if (sh) pthread_mutex_unlock(&g_fill_lock);
 	c->status = c->seq ? 2 /* committed */ : 5 /* error */;
 	return c->seq != 0;
 }
@@ -658,7 +730,7 @@ EXPORT bool xm2v_command_buffer_wait_until_completed(CB *c, uint64_t timeout_ms)
 }
 EXPORT uint32_t xm2v_command_buffer_status(const CB *c) {
 	if (!c) return 0;
-	if (c->status == 2 && g_hdr && g_hdr->done_seq >= c->seq) return 4;
+	if (c->status == 2 && g_hdr && g_hdr->done_seq >= c->seq) { reap(); return 4; }   /* (its results are in place) */
 	return c->status;
 }
 EXPORT size_t xm2v_command_buffer_error(const CB *c, char *out, size_t size) {
@@ -874,7 +946,7 @@ static bool enc_bytes(Enc *e, uint32_t op, uint64_t stage, uint32_t index, const
 /* compute */
 EXPORT Enc *xm2v_compute_encoder_new(CB *cb) { if (!cb) return NULL; Enc *e = enc_new(cb); size_t at = cmd_begin(&cb->v, M2W_COMPUTE_BEGIN); cmd_end(&cb->v, at); return e; }
 EXPORT bool xm2v_compute_encoder_set_pipeline(Enc *e, Obj *p) { E(e, M2W_SET_COMPUTE_PIPELINE, p ? p->id : 0); }
-EXPORT bool xm2v_compute_encoder_set_buffer(Enc *e, Buf *b, uint64_t o, uint32_t i) { E(e, M2W_SET_BUFFER, M2W_STAGE_KERNEL, i, b ? b->id : 0, o); }
+EXPORT bool xm2v_compute_encoder_set_buffer(Enc *e, Buf *b, uint64_t o, uint32_t i) { if (e) shadow_use(&e->cb->shadows, b); E(e, M2W_SET_BUFFER, M2W_STAGE_KERNEL, i, b ? b->id : 0, o); }
 EXPORT bool xm2v_compute_encoder_set_bytes(Enc *e, const void *b, size_t n, uint32_t i) { return enc_bytes(e, M2W_SET_BYTES, M2W_STAGE_KERNEL, i, b, n); }
 EXPORT bool xm2v_compute_encoder_set_texture(Enc *e, Tex *t, uint32_t i) { E(e, M2W_SET_TEXTURE, M2W_STAGE_KERNEL, i, t ? t->id : 0); }
 EXPORT bool xm2v_compute_encoder_set_sampler(Enc *e, Obj *s, uint32_t i) { E(e, M2W_SET_SAMPLER, M2W_STAGE_KERNEL, i, s ? s->id : 0); }
@@ -918,12 +990,12 @@ EXPORT bool xm2v_render_encoder_set_blend_color(Enc *e, float r, float g, float 
 	Vec *v = &e->cb->v; size_t at = cmd_begin(v, M2W_SET_BLEND_COLOR); putd(v, r); putd(v, g); putd(v, b); putd(v, a); cmd_end(v, at);
 	return true;
 }
-EXPORT bool xm2v_render_encoder_set_vertex_buffer(Enc *e, Buf *b, uint64_t o, uint32_t i) { E(e, M2W_SET_BUFFER, M2W_STAGE_VERTEX, i, b ? b->id : 0, o); }
+EXPORT bool xm2v_render_encoder_set_vertex_buffer(Enc *e, Buf *b, uint64_t o, uint32_t i) { if (e) shadow_use(&e->cb->shadows, b); E(e, M2W_SET_BUFFER, M2W_STAGE_VERTEX, i, b ? b->id : 0, o); }
 EXPORT bool xm2v_render_encoder_set_vertex_bytes(Enc *e, const void *b, size_t n, uint32_t i) { return enc_bytes(e, M2W_SET_BYTES, M2W_STAGE_VERTEX, i, b, n); }
 EXPORT bool xm2v_render_encoder_set_vertex_texture(Enc *e, Tex *t, uint32_t i) { E(e, M2W_SET_TEXTURE, M2W_STAGE_VERTEX, i, t ? t->id : 0); }
 EXPORT bool xm2v_render_encoder_set_vertex_sampler(Enc *e, Obj *s, uint32_t i) { E(e, M2W_SET_SAMPLER, M2W_STAGE_VERTEX, i, s ? s->id : 0); }
 EXPORT bool xm2v_render_encoder_set_vertex_sampler_lod(Enc *e, Obj *s, float a, float b, uint32_t i) { (void)a; (void)b; return xm2v_render_encoder_set_vertex_sampler(e, s, i); }
-EXPORT bool xm2v_render_encoder_set_fragment_buffer(Enc *e, Buf *b, uint64_t o, uint32_t i) { E(e, M2W_SET_BUFFER, M2W_STAGE_FRAGMENT, i, b ? b->id : 0, o); }
+EXPORT bool xm2v_render_encoder_set_fragment_buffer(Enc *e, Buf *b, uint64_t o, uint32_t i) { if (e) shadow_use(&e->cb->shadows, b); E(e, M2W_SET_BUFFER, M2W_STAGE_FRAGMENT, i, b ? b->id : 0, o); }
 EXPORT bool xm2v_render_encoder_set_fragment_bytes(Enc *e, const void *b, size_t n, uint32_t i) { return enc_bytes(e, M2W_SET_BYTES, M2W_STAGE_FRAGMENT, i, b, n); }
 EXPORT bool xm2v_render_encoder_set_fragment_texture(Enc *e, Tex *t, uint32_t i) { E(e, M2W_SET_TEXTURE, M2W_STAGE_FRAGMENT, i, t ? t->id : 0); }
 EXPORT bool xm2v_render_encoder_set_fragment_sampler(Enc *e, Obj *s, uint32_t i) { E(e, M2W_SET_SAMPLER, M2W_STAGE_FRAGMENT, i, s ? s->id : 0); }
@@ -932,6 +1004,7 @@ EXPORT bool xm2v_render_encoder_use_buffer(Enc *e, Buf *b, uint64_t u, uint64_t 
 EXPORT bool xm2v_render_encoder_use_texture(Enc *e, Tex *t, uint64_t u, uint64_t s) { (void)e; (void)t; (void)u; (void)s; return true; }
 EXPORT bool xm2v_render_encoder_draw_primitives(Enc *e, uint64_t prim, uint64_t vs, uint64_t vc, uint64_t ic, uint64_t bi) { E(e, M2W_DRAW, prim, vs, vc, ic, bi); }
 EXPORT bool xm2v_render_encoder_draw_indexed_primitives(Enc *e, uint64_t prim, uint64_t n, uint64_t it, Buf *ib, uint64_t io, uint64_t ic, int64_t bv, uint64_t bi) {
+	if (e) shadow_use(&e->cb->shadows, ib);
 	E(e, M2W_DRAW_INDEXED, prim, n, it, ib ? ib->id : 0, io, ic, (uint64_t)bv, bi);
 }
 EXPORT bool xm2v_render_encoder_update_fence(Enc *e, void *f, uint64_t s) { (void)e; (void)f; (void)s; return true; }
@@ -940,16 +1013,16 @@ EXPORT bool xm2v_render_encoder_end(Enc *e) { if (!e) return false; size_t at = 
 
 /* blit */
 EXPORT Enc *xm2v_blit_encoder_new(CB *cb) { return cb ? enc_new(cb) : NULL; }
-EXPORT bool xm2v_blit_encoder_copy_buffer_to_buffer(Enc *e, Buf *s, uint64_t so, Buf *d, uint64_t dO, uint64_t n) { E(e, M2W_BLIT_B2B, s ? s->id : 0, so, d ? d->id : 0, dO, n); }
+EXPORT bool xm2v_blit_encoder_copy_buffer_to_buffer(Enc *e, Buf *s, uint64_t so, Buf *d, uint64_t dO, uint64_t n) { if (e) { shadow_use(&e->cb->shadows, s); shadow_use(&e->cb->shadows, d); } E(e, M2W_BLIT_B2B, s ? s->id : 0, so, d ? d->id : 0, dO, n); }
 EXPORT bool xm2v_blit_encoder_copy_buffer_to_texture(Enc *e, Buf *s, uint64_t so, uint64_t bpr, uint64_t bpi, uint64_t w, uint64_t h, uint64_t d,
-    Tex *t, uint64_t sl, uint64_t lv, uint64_t x, uint64_t y, uint64_t z) { E(e, M2W_BLIT_B2T, s ? s->id : 0, so, bpr, bpi, w, h, d, t ? t->id : 0, sl, lv, x, y, z); }
+    Tex *t, uint64_t sl, uint64_t lv, uint64_t x, uint64_t y, uint64_t z) { if (e) shadow_use(&e->cb->shadows, s); E(e, M2W_BLIT_B2T, s ? s->id : 0, so, bpr, bpi, w, h, d, t ? t->id : 0, sl, lv, x, y, z); }
 EXPORT bool xm2v_blit_encoder_copy_texture_to_buffer(Enc *e, Tex *t, uint64_t sl, uint64_t lv, uint64_t x, uint64_t y, uint64_t z,
-    uint64_t w, uint64_t h, uint64_t d, Buf *b, uint64_t o, uint64_t bpr, uint64_t bpi) { E(e, M2W_BLIT_T2B, t ? t->id : 0, sl, lv, x, y, z, w, h, d, b ? b->id : 0, o, bpr, bpi); }
+    uint64_t w, uint64_t h, uint64_t d, Buf *b, uint64_t o, uint64_t bpr, uint64_t bpi) { if (e) shadow_use(&e->cb->shadows, b); E(e, M2W_BLIT_T2B, t ? t->id : 0, sl, lv, x, y, z, w, h, d, b ? b->id : 0, o, bpr, bpi); }
 EXPORT bool xm2v_blit_encoder_copy_texture_to_texture(Enc *e, Tex *s, uint64_t ss, uint64_t sl, uint64_t sx, uint64_t sy, uint64_t sz,
     uint64_t w, uint64_t h, uint64_t d, Tex *t, uint64_t ds, uint64_t dl, uint64_t dx, uint64_t dy, uint64_t dz) {
 	E(e, M2W_BLIT_T2T, s ? s->id : 0, ss, sl, sx, sy, sz, w, h, d, t ? t->id : 0, ds, dl, dx, dy, dz);
 }
-EXPORT bool xm2v_blit_encoder_fill_buffer(Enc *e, Buf *b, uint64_t o, uint64_t n, uint8_t v) { E(e, M2W_BLIT_FILL, b ? b->id : 0, o, n, v); }
+EXPORT bool xm2v_blit_encoder_fill_buffer(Enc *e, Buf *b, uint64_t o, uint64_t n, uint8_t v) { if (e) shadow_use(&e->cb->shadows, b); E(e, M2W_BLIT_FILL, b ? b->id : 0, o, n, v); }
 EXPORT bool xm2v_blit_encoder_generate_mipmaps(Enc *e, Tex *t) { E(e, M2W_GENERATE_MIPMAPS, t ? t->id : 0); }
 EXPORT bool xm2v_blit_encoder_synchronize_buffer(Enc *e, Buf *b) { (void)e; (void)b; return true; }
 EXPORT bool xm2v_blit_encoder_synchronize_texture(Enc *e, Tex *t) { (void)e; (void)t; return true; }

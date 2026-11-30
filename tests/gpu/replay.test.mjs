@@ -19,6 +19,7 @@ dv.setUint32(ARENA, 0x4757324d, true); dv.setUint32(ARENA + 4, 1, true);
 let heap = ARENA + 4096;
 const alloc = (n) => { const p = heap; heap += Math.ceil(n / 256) * 256; return p; };
 const g = await createGpu({ gpu: create([]), memory: () => mem, airwgsl: checkModule(awPath), log: (s) => console.log(s), env: process.env });
+g.submit(0n, BigInt(mem.byteLength), 0n, 1n);   // all of memory is the test's, as a surface is (host/gpu.mjs memoryRange)
 
 const F = (f) => ({ f });
 class Enc {

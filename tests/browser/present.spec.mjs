@@ -15,6 +15,7 @@ test('half-float and 8-bit surfaces on the canvas', async ({ baseURL }) => {
       dv.setUint32(A, 0x4757324d, true); dv.setUint32(A + 4, 1, true);
       const canvas = new OffscreenCanvas(16, 16), n = 256, SRC = 2 << 20, DST = 4 << 20, CMD = 8 << 20;
       const g = await createGpu({ gpu: navigator.gpu, memory: () => mem, canvas, log: (s) => logs.push(s) });
+      g.submit(0n, BigInt(mem.byteLength), 0n, 1n);   // all of memory is the test's, as a surface is (host/gpu.mjs memoryRange)
       let seq = 0n, id = 0, dst = DST;
       const cmd = async (op, ...f) => {
         dv.setUint32(CMD, op, true); dv.setUint32(CMD + 4, 8 + f.length * 8, true); f.forEach((x, i) => dv.setBigUint64(CMD + 8 + i * 8, BigInt(x), true));

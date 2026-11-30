@@ -51,7 +51,8 @@ Metal renders into an IOSurface-backed texture (two surfaces, alternating),
 then an IOMobileFramebuffer swap puts the surface on the display. XnuCpuMetal
 keeps an IOSurface texture as a GPU texture and copies it back into the
 surface after each command buffer (a whole-texture getBytes); the host backend
-now reads and writes such host-contiguous memory in place (no arena staging),
+reads and writes IOSurface memory in place (wired, one kernel address while it lives;
+no other guest memory but the process's arena: host/gpu.mjs memoryRange),
 so the host learns which surface mirrors which texture. On a swap the display
 (XNUWasmDisplay.cpp) asks the host first (`xnu_host.fb_present_surface`):
 host/gpu.mjs finds the texture and shows it itself, copying it into the page's

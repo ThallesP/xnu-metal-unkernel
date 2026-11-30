@@ -176,7 +176,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   let inflight = 0;   // batches queued or waiting on a readback
   let mirrorSeq = 0;  // order of whole-texture copies back into surfaces (scanoutTexture)
   const keepScanout = !!env.XNU_GPU_SCANOUT_READBACK;
-  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0;
+  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0; stats.memoryRefused = 0;
   let ctx = null;
   if (canvas) {
     ctx = canvas.getContext('webgpu');
@@ -187,8 +187,56 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const u8 = () => new Uint8Array(memory());
   // guest bytes as their own small buffer: WebGPU bindings (Dawn's under Node) take offsets into a
   // memory64 buffer above 4 GiB badly (a crash), so uploads copy the range first
-  const bytes = (h, n) => { stats.upBytes += n; return new Uint8Array(memory(), h, n).slice(); };
   const dv = () => new DataView(memory());
+  // ---- guest memory. Only what the kernel says is wired and whose: arenas (one process's) and live IOSurfaces, each at one
+  // kernel address for its life (XNUWasmGPU.cpp, XNUWasmIOSurface.cpp: gpu_submit with arena 0; seq 2 an arena, 1 a surface, 0
+  // gone, called before the memory can be anything else). Any other address is of a page that moves or is given to someone
+  // else at any time (wasm_pmap.c). Every read and write below goes through these, and is checked when it happens, not when
+  // it was recorded: a read-back arrives after its batch, when the memory may be gone.
+  const ranges = new Map();   // address -> { len, kind }
+  const owned = (st, h, n) => {
+    if (st?.dead || !(n >= 0) || !Number.isSafeInteger(h) || h < 0) return false;
+    if (st && h >= st.at) { const a = ranges.get(st.at); if (a?.kind === 2 && h + n <= st.at + a.len) return true; }
+    for (const [a, x] of ranges) if (x.kind === 1 && h >= a && h + n <= a + x.len) return true;
+    return false;
+  };
+  const need = (st, h, n, what) => { if (!owned(st, h, n)) { stats.memoryRefused++; throw new Drop('memory', `${what}: 0x${h.toString(16)}+${n} is ${st.dead ? 'of a process that is gone' : 'not in the arena or a live surface'}`); } };
+  // as their own small buffer: WebGPU bindings (Dawn's under Node) take offsets into a memory64 buffer above 4 GiB badly
+  const bytes = (st, h, n, what) => { need(st, h, n, what); stats.upBytes += n; return new Uint8Array(memory(), h, n).slice(); };
+  // false: not written (counted). parts: [[address, bytes]], all or none
+  function writeParts(st, parts, what) {
+    for (const [h, b] of parts) if (!owned(st, h, b.length)) {
+      stats.memoryRefused++;
+      if (!st) { log(`[gpu] ${what}: 0x${h.toString(16)}+${b.length} is not in a live surface: not written`); return false; }
+      dropped(st, 'memory', `${what}: 0x${h.toString(16)}+${b.length} ${st.dead ? 'of a process that is gone' : 'is not in the arena or a live surface'}: not written`);
+      return false;
+    }
+    const m = u8(); for (const [h, b] of parts) m.set(b, h);
+    return true;
+  }
+  const write = (st, h, b, what) => writeParts(st, [[h, b]], what);
+  // the kernel's word on a range
+  function memoryRange(h, len, kind) {
+    for (const [a, x] of [...ranges]) if (kind === 0 ? a === h : h < a + x.len && a < h + len) gone(a, x);
+    if (kind) ranges.set(h, { len, kind });
+  }
+  function gone(a, x) {
+    ranges.delete(a);
+    if (x.kind === 2) {   // a process's end: nothing recorded for it is written, nothing queued runs, its objects go
+      const st = arenas.get(a);
+      if (!st) return;
+      st.dead = true; arenas.delete(a);
+      ended.push({ who: st.who, n: st.n, problems: st.problems, notes: st.notes, drops: st.drops });
+      if (latest && [...st.objects.values()].includes(latest)) latest = null;
+      const free = () => { for (const o of [...st.objects.values(), ...st.retired.values()]) if (o.kind === 'texture' || o.kind === 'buffer') { o.gpu?.destroy(); o.filt?.tex.destroy(); } st.objects.clear(); st.retired.clear(); };
+      if (inflight) chain = chain.finally(free); else free();   // (what is in flight still reads them)
+      return;
+    }
+    for (const st of arenas.values()) for (const o of st.objects.values()) {   // a surface's textures: no memory behind them any more
+      const m = o.mirror?.h ?? o.backing?.h;
+      if (o.kind === 'texture' && m >= a && m < a + x.len) { o.mirror = null; o.shadow = null; o.gpuNewer = false; o.memNewer = false; }
+    }
+  }
 
   // what a process ran into: logged once, then counted (report)
   function tell(st, kind, msg) {
@@ -196,7 +244,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     m.set(msg, n);
     if (n === 1) log(`[gpu] ${st.who}: ${msg}`);
   }
-  const newArena = (a) => ({ objects: new Map(), retired: new Map(), gone: new Map(), drops: new Map(), batch: 0, who: `arena 0x${a.toString(16)}`, problems: new Map(), notes: new Map(),
+  const newArena = (a) => ({ at: a, dead: false, objects: new Map(), retired: new Map(), gone: new Map(), drops: new Map(), batch: 0, who: `arena 0x${a.toString(16)}`, problems: new Map(), notes: new Map(),
     n: { batches: 0, commands: 0, draws: 0, dispatches: 0, droppedDraws: 0, droppedDispatches: 0, droppedBatches: 0 } });
   // every piece of work that was not done, or not as asked: by process and kind; the first of each with its whole batch
   function dropped(st, kind, message, what = null) {
@@ -229,11 +277,10 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   }
   function fail(st, arena, msg) {
     tell(st, 'problems', msg);
-    const v = dv();
-    if (v.getUint32(arena, true) !== MAGIC) return;
+    if (!owned(st, arena, 512) || dv().getUint32(arena, true) !== MAGIC) return;
+    const v = dv(), b = new TextEncoder().encode(msg.slice(0, 440)).subarray(0, 440), text = new Uint8Array(b.length + 1); text.set(b);
     v.setBigUint64(arena + 24, v.getBigUint64(arena + 24, true) + 1n, true);
-    const b = new TextEncoder().encode(msg.slice(0, 440));
-    const m = u8(); m.set(b, arena + 64); m[arena + 64 + b.length] = 0;
+    write(st, arena + 64, text, 'the last error');
   }
 
   // an object's end: a texture's GPU memory goes when neither it nor a view of it is left
@@ -355,7 +402,8 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const t0 = performance.now();
     if (trace) log(`[gpu] batch ${seq}: ${len} bytes at 0x${h.toString(16)}`);
     const O = st.objects;
-    if (dv().getUint32(arena, true) !== MAGIC) return;   // the process closed its arena
+    if (st.dead || !owned(st, arena, 512)) { if (!st.dead && !st.unowned) { st.unowned = true; log(`[gpu] arena 0x${arena.toString(16)}: the kernel did not say it is an arena (an older kernel): its work is not run`); } return; }
+    if (dv().getUint32(arena, true) !== MAGIC || !owned(st, h, len)) return;   // the process closed its arena
     const cmds = u8().slice(h, h + len);   // a copy: the guest may reuse the memory once the batch is done
     const c = new DataView(cmds.buffer);
     let enc = null, pass = null, passKind = null;
@@ -388,7 +436,10 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const retire = (id, o) => { O.delete(id); o.freed = st.batch; st.retired.set(id, o); st.gone.set(id, `a ${o.kind} (${o.what}) released in batch ${seq}`); if (st.gone.size > 4096) st.gone.delete(st.gone.keys().next().value); };
     // a buffer's contents: guest memory is authoritative between batches
     const useBuffer = (b) => {
-      if (!uploaded.has(b)) { uploaded.add(b); queue.writeBuffer(b.gpu, 0, bytes(b.h, b.size4)); }
+      if (!uploaded.has(b)) {
+        const now = new Uint8Array(b.size4); now.set(bytes(st, b.h, b.size, b.what));
+        uploaded.add(b); b.base = now; queue.writeBuffer(b.gpu, 0, now);
+      }
       return b;
     };
     const texOf = (t) => (t.kind === 'view' ? t.parent : t);
@@ -506,14 +557,31 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       }
       return c;
     };
+    // a blit stays in its buffer
+    const inBuffer = (b, off, n) => { if (!(off >= 0 && n >= 0 && off + n <= b.size)) { stats.memoryRefused++; throw new Drop('memory', `${b.what}: ${n} bytes at ${off} end after it`); } };
+    const spanOf = (t, w, hh, d, bpr, bpi) => { const F = t.F, rows = Math.ceil(hh / F.block[1]); return (bpi || bpr * rows) * (Math.max(1, d) - 1) + bpr * (rows - 1) + Math.ceil(w / F.block[0]) * F.bytes; };
     const copyPool = new Map();
     // the GPU-written things' read-backs, recorded
     const collect = () => {
       for (const b of written) {
         if (b.kind !== 'buffer') continue;
-        const sb = device.createBuffer({ size: b.size4, usage: GU.COPY_DST | GU.MAP_READ });
+        const base = b.base, batchNo = st.batch, sb = device.createBuffer({ size: b.size4, usage: GU.COPY_DST | GU.MAP_READ });
         E().copyBufferToBuffer(b.gpu, 0, sb, 0, b.size4);
-        readbacks++; maps.push(async () => { await sb.mapAsync(MM.READ); u8().set(new Uint8Array(sb.getMappedRange(), 0, b.size), b.h); stats.downBytes += b.size; sb.unmap(); sb.destroy(); });
+        readbacks++; maps.push(async () => { await sb.mapAsync(MM.READ);
+          // only the words the GPU changed: the CPU may have written others since
+          const now = new Uint8Array(sb.getMappedRange()), was = base, parts = [];
+          if (b.freed !== undefined && b.freed < batchNo) { stats.memoryRefused++; dropped(st, 'memory', `${b.what} released before the batch that writes it: not written`); }
+          else {
+            if (!was) parts.push([b.h, now.subarray(0, b.size)]);
+            else for (let i = 0; i < b.size;) {
+              while (i < b.size && now[i] === was[i] && now[i + 1] === was[i + 1] && now[i + 2] === was[i + 2] && now[i + 3] === was[i + 3]) i += 4;
+              const a = i;
+              while (i < b.size && !(now[i] === was[i] && now[i + 1] === was[i + 1] && now[i + 2] === was[i + 2] && now[i + 3] === was[i + 3])) i += 4;
+              if (a < b.size) parts.push([b.h + a, now.subarray(a, Math.min(i, b.size))]);
+            }
+            writeParts(st, parts, b.what);
+          }
+          stats.downBytes += b.size; sb.unmap(); sb.destroy(); });
       }
       for (const t of backedWritten) {
         if (t.scanout && !keepScanout) { t.gpuNewer = true; continue; }   // the display shows it from the GPU
@@ -528,16 +596,18 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       const cols = Math.ceil(w / bw), rows = Math.ceil(hh / bh), row = align(cols * F.hostBytes, 256);
       const sb = device.createBuffer({ size: row * rows * d, usage: GU.COPY_DST | GU.MAP_READ });
       E().copyTextureToBuffer({ texture: t.gpu, mipLevel: level, origin: [x, y, t.type === 7 ? z : slice] }, { buffer: sb, bytesPerRow: row, rowsPerImage: rows }, [align(w, bw), align(hh, bh), d]);
-      const image = bpi || bpr * rows;
-      pendingMem.push([to, image * d]);
+      const image = bpi || bpr * rows, span = image * (d - 1) + bpr * (rows - 1) + cols * F.bytes;
+      need(st, to, span, `${t.what} into memory`);
+      pendingMem.push([to, span]);
       readbacks++; maps.push(async () => {
         await sb.mapAsync(MM.READ);
-        const src = new Uint8Array(sb.getMappedRange()), m = u8();
+        const src = new Uint8Array(sb.getMappedRange()), parts = [];
         for (let k = 0; k < d; k++) for (let y2 = 0; y2 < rows; y2++) {
           let line = src.subarray((k * rows + y2) * row, (k * rows + y2) * row + cols * F.hostBytes);
           if (F.down) line = F.down(line.slice());
-          m.set(line, to + k * image + y2 * bpr);
+          parts.push([to + k * image + y2 * bpr, line]);
         }
+        writeParts(st, parts, `${t.what} into memory`);
         stats.downBytes += cols * F.bytes * rows * d;
         sb.unmap(); sb.destroy(); then?.();
       });
@@ -548,7 +618,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       if (t.depth && !/^(depth16unorm|stencil8)$/.test(t.format)) throw new Drop('format', `${t.what}: WebGPU cannot write ${t.format} from memory`);
       const cols = Math.ceil(w / bw), image = bpi || bpr * rows, n = image * (d - 1) + bpr * (rows - 1) + Math.max(cols * F.bytes, rows === 1 && d === 1 ? 0 : 0);
       t.ver++;
-      let data = bytes(from, n);
+      let data = bytes(st, from, n, `${t.what} from memory`);
       if (F.up) { const pad = new Uint8Array(align(n, 4)); pad.set(data); data = F.up(pad); }
       queue.writeTexture({ texture: t.gpu, mipLevel: level, origin: [x, y, t.type === 7 ? z : slice] }, data,
         { bytesPerRow: bpr, rowsPerImage: bpi ? Math.floor(bpi / bpr) : rows }, [align(w, bw), align(hh, bh), d]);
@@ -609,9 +679,10 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         switch (op) {
         case OP.BUFFER_NEW: {
           const id = gi(), size = gi(), bh = gi();
-          const size4 = Math.max(4, align(size, 4));
+          const size4 = Math.max(4, align(size, 4)), what = `buffer ${size} bytes`;
+          if (!owned(st, bh, size)) { stats.memoryRefused++; keep(id, { kind: 'buffer', what, refused: { kind: 'memory', reason: `0x${bh.toString(16)} is not in the arena or a live surface` } }); throw new Drop('memory', `buffer ${id} (${what}) at 0x${bh.toString(16)}: not in the arena or a live surface`); }
           const gb = device.createBuffer({ size: size4, usage: GU.STORAGE | GU.UNIFORM | GU.VERTEX | GU.INDEX | GU.COPY_SRC | GU.COPY_DST | GU.INDIRECT });
-          keep(id, { kind: 'buffer', what: `buffer ${size} bytes`, size, size4, h: bh, gpu: gb });
+          keep(id, { kind: 'buffer', what, size, size4, h: bh, gpu: gb });
           break;
         }
         case OP.OBJECT_FREE: {
@@ -632,6 +703,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           const cube = type === 5 || type === 6, gd = type === 7 ? d : cube ? layers * 6 : layers;
           const max = device.limits.maxTextureDimension2D;
           if (w > max || hh > max || gd > (type === 7 ? device.limits.maxTextureDimension3D : device.limits.maxTextureArrayLayers)) no('format', `larger than this host's ${max}`);
+          if (bh && !owned(st, bh, bpr * (Math.ceil(hh / F.block[1]) - 1) + Math.ceil(w / F.block[0]) * F.bytes)) { stats.memoryRefused++; no('memory', `its memory 0x${bh.toString(16)} is not in the arena or a live surface`); }
           const viewFormats = sibling(F.webgpu) ? [sibling(F.webgpu)] : [];
           const o = keep(id, { kind: 'texture', what, type, mtlFormat: fmt, F, format: F.webgpu, bpp: F.hostBytes, depth: F.depth, w, h: hh, d, gw: w, gh: hh, gd, mips, samples, layers, refs: 1, ver: 0, viewFormats,
             backing: bh ? { h: bh, bpr } : null });
@@ -666,11 +738,12 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           // the whole texture into guest memory: XnuCpuMetal keeps an IOSurface texture this way (a GPU texture,
           // read back into the surface after each command buffer); that memory is the texture's mirror, which the
           // display finds it by (present), and once it is on the display the copy is skipped
+          need(st, dst, bpr * (Math.ceil(hh / t.F.block[1]) - 1) + Math.ceil(w / t.F.block[0]) * t.F.bytes, `${t.what} into memory`);
           if (!x && !y && !z && !level && !slice && w === t.w && hh === t.h && d === 1) {
             t.mirror = { h: dst, bpr, seq: ++mirrorSeq }; t.readSinceLock = true;
             if (t.scanout && !keepScanout) {
               // memory goes stale from here: keep what it holds, so CPU writes can be told apart later (surfaceCpu)
-              if (!t.gpuNewer) { t.shadow = bytes(dst, bpr * t.h); t.gpuNewer = true; }
+              if (!t.gpuNewer) { t.shadow = bytes(st, dst, bpr * t.h, t.what); t.gpuNewer = true; }
               stats.scanoutSkips++;
               break;
             }
@@ -704,27 +777,29 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           st.pieces ??= new Map();
           let b = st.pieces.get(id);
           if (!b || b.length !== total) { b = new Uint8Array(total); st.pieces.set(id, b); }
-          b.set(u8().subarray(src, src + n), off);
+          if (off + n > b.length) throw new Drop('memory', `library ${id}: a piece past its end`);
+          b.set(bytes(st, src, n, 'a library'), off);
           break;
         }
         case OP.LIBRARY_NEW: {
           const id = gi(), src = gi(), n = gi(), reply = gi(), cap = gi();
-          const bytes = src ? u8().slice(src, src + n) : st.pieces?.get(id);
+          const data = src ? bytes(st, src, n, 'a library') : st.pieces?.get(id);
           st.pieces?.delete(id);
-          if (!bytes) throw new Error(`library ${id}: no data`);
+          if (!data) throw new Error(`library ${id}: no data`);
+          need(st, reply, cap, 'a library\'s reply');
           if (!aw) throw new Error('no shader translator on this host (gpu/metal2webgpu/airwgsl-js)');
           // every process that draws loads QuartzCore's 160 MB: equal libraries once
-          const lk = libKey(bytes);
+          const lk = libKey(data);
           let L = libraries.get(lk);
-          if (!L) { L = { r: awCall('m2w_metallib', bytes), bytes }; libraries.set(lk, L); } else stats.librariesShared++;
+          if (!L) { L = { r: awCall('m2w_metallib', data), bytes: data }; libraries.set(lk, L); } else stats.librariesShared++;
           const r = L.r;
-          const out = new DataView(memory(), reply, cap), m = u8();
+          const answer = new Uint8Array(cap), out = new DataView(answer.buffer); let used = 8;
           if (!r.ok) {
             tell(st, 'problems', `metallib (${n} bytes) refused: ${String(r.error).slice(0, 300)}`);
             dropped(st, 'shader', `metallib (${n} bytes): ${r.error}`);
             keep(id, { kind: 'library', what: `library ${n} bytes`, refused: { kind: 'shader', reason: String(r.error).slice(0, 200) } });
             out.setUint32(0, 1, true);
-            const e = new TextEncoder().encode(String(r.error).slice(0, cap - 16)); m.set(e, reply + 8); m[reply + 8 + e.length] = 0;
+            const e = new TextEncoder().encode(String(r.error).slice(0, 1024)).subarray(0, cap - 16); answer.set(e, 8); used = 9 + e.length;
           } else {
             const fns = new Map(r.functions.map((f) => [f.name, f]));
             keep(id, { kind: 'library', what: `library ${n} bytes`, bytes: L.bytes, fns });
@@ -733,10 +808,12 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             for (const f of r.functions) {
               const nm = new TextEncoder().encode(f.name);
               if (at + 8 + align(nm.length, 4) > cap) break;
-              out.setUint32(at, f.type, true); out.setUint32(at + 4, nm.length, true); m.set(nm, reply + at + 8);
+              out.setUint32(at, f.type, true); out.setUint32(at + 4, nm.length, true); answer.set(nm, at + 8);
               at += 8 + align(nm.length, 4);
             }
+            used = at;
           }
+          write(st, reply, answer.subarray(0, used), 'a library\'s reply');
           break;
         }
         case OP.FUNCTION_NEW: {
@@ -906,7 +983,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
 
         case OP.BLIT_FILL: {
           const b = obj(gi(), 'buffer'), off = gi(), n = gi(), value = gi() & 0xff;
-          endPass();
+          inBuffer(b, off, n); endPass();
           if (value === 0 && off % 4 === 0 && n % 4 === 0) { if (stale([b])) yield* sync(); E().clearBuffer(useBuffer(b).gpu, off, n); }
           else {
             if (written.has(b) || stale([b])) yield* sync();
@@ -914,7 +991,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             const a0 = off & ~3, a1 = align(off + n, 4);
             const sb = device.createBuffer({ size: a1 - a0, usage: GU.COPY_SRC, mappedAtCreation: true });
             const t = new Uint8Array(sb.getMappedRange());
-            t.set(bytes(b.h + a0, a1 - a0)); t.fill(value, off - a0, off - a0 + n); sb.unmap();
+            const head = bytes(st, b.h + a0, Math.min(a1, b.size) - a0, b.what); t.set(head); t.fill(value, off - a0, off - a0 + n); sb.unmap();
             E().copyBufferToBuffer(sb, 0, b.gpu, a0, a1 - a0); post.push(() => sb.destroy());
           }
           written.add(b);
@@ -922,11 +999,11 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         }
         case OP.BLIT_B2B: {
           const s = obj(gi(), 'buffer'), so = gi(), d = obj(gi(), 'buffer'), dO = gi(), n = gi();
-          endPass();
+          inBuffer(s, so, n); inBuffer(d, dO, n); endPass();
           if (stale([s, d])) yield* sync();
           if (so % 4 || dO % 4 || n % 4) {   // not words: in memory
             yield* sync();
-            u8().copyWithin(d.h + dO, s.h + so, s.h + so + n); uploaded.delete(d);
+            write(st, d.h + dO, bytes(st, s.h + so, n, s.what), d.what); uploaded.delete(d);
           } else if (s === d) {
             const c = device.createBuffer({ size: n, usage: GU.COPY_SRC | GU.COPY_DST }); post.push(() => c.destroy());
             E().copyBufferToBuffer(useBuffer(s).gpu, so, c, 0, n); E().copyBufferToBuffer(c, 0, d.gpu, dO, n); written.add(d);
@@ -936,7 +1013,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         case OP.BLIT_B2T: {
           const s = obj(gi(), 'buffer'), so = gi(), bpr = gi(), bpi = gi(), w = gi(), hh = gi(), d = gi(), tv = obj(gi(), 'texture'),
             slice = gi(), level = gi(), x = gi(), y = gi(), z = gi();
-          endPass();
+          inBuffer(s, so, spanOf(tv, w, hh, d, bpr, bpi)); endPass();
           if (written.has(s) || stale([s])) yield* sync();
           // from guest memory (WebGPU's buffer copies need 256-byte rows; writeTexture does not)
           const t = useTexture(tv);
@@ -948,7 +1025,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         case OP.BLIT_T2B: {
           const tv = obj(gi(), 'texture'), slice = gi(), level = gi(), x = gi(), y = gi(), z = gi(), w = gi(), hh = gi(), d = gi(),
             b = obj(gi(), 'buffer'), off = gi(), bpr = gi(), bpi = gi();
-          endPass();
+          inBuffer(b, off, spanOf(tv, w, hh, d, bpr, bpi)); endPass();
           if (written.has(b) || stale([b, texOf(tv)])) yield* sync();
           download(useTexture(tv), { x, y, z, w, h: hh, d, level: level + (tv.level0 ?? 0), slice: slice + (tv.slice0 ?? 0), to: b.h + off, bpr, bpi });
           break;
@@ -995,8 +1072,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const finish = () => {
       for (const b of destroyLater) b.destroy();
       cur = null;
-      const v = dv();
-      if (v.getUint32(arena, true) === MAGIC) v.setBigUint64(arena + 16, seq, true);   // done_seq
+      if (owned(st, arena, 512) && dv().getUint32(arena, true) === MAGIC) dv().setBigUint64(arena + 16, seq, true);   // done_seq
       stats.batches++;
       stats.ms += performance.now() - t0;
       if (trace) log(`[gpu] batch ${seq}: ${n} commands, ${(performance.now() - t0).toFixed(2)} ms`);
@@ -1263,11 +1339,15 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     }
     return r;
   };
+  const surfaceHas = (h, n) => owned(null, h, n);
   // a texture whose memory the CPU wrote: the GPU's copy is replaced before its next use
   function syncFromMemory(t) {
     t.memNewer = false; t.gpuNewer = false; t.drawn = true; t.ver++;
     const m = t.mirror ?? t.backing;
-    let data = bytes(m.h, m.bpr * t.h);
+    const rowBytes = Math.ceil(t.w / t.F.block[0]) * t.F.bytes, data0 = new Uint8Array(m.bpr * t.h);
+    if (!surfaceHas(m.h, m.bpr * (t.h - 1) + rowBytes)) return;
+    data0.set(new Uint8Array(memory(), m.h, m.bpr * (t.h - 1) + rowBytes)); stats.upBytes += data0.length;
+    let data = data0;
     if (t.F.up) data = t.F.up(data);
     queue.writeTexture({ texture: t.gpu }, data, { bytesPerRow: m.bpr, rowsPerImage: t.h }, [t.w, t.h, 1]);
     stats.cpuUploads++;
@@ -1300,8 +1380,8 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     if (op === 0) {
       for (const t of ts.filter((x) => x.gpuNewer && x.mirror)) {
         readTexture(t, (src, row) => {
-          const mem = u8();
-          for (let r = 0; r < t.h; r++) mem.set(src.subarray(r * row, r * row + t.w * t.bpp), t.mirror.h + r * t.mirror.bpr);
+          if (!t.mirror) return;   // the surface went meanwhile
+          writeParts(null, Array.from({ length: t.h }, (_, r) => [t.mirror.h + r * t.mirror.bpr, src.subarray(r * row, r * row + t.w * t.bpp)]), t.what);
           t.gpuNewer = false; t.shadow = null; stats.cpuReadbacks++;
         });
       }
@@ -1317,6 +1397,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         const m = t.mirror, shadow = t.shadow;
         readTexture(t, (src, row) => {
           // per 32-bit texel: the CPU's where the memory changed since it went stale, else the GPU's
+          if (t.mirror !== m || !surfaceHas(m.h, m.bpr * t.h)) return;   // the surface went meanwhile
           const mem = u8(), n = t.w * t.bpp;
           const merged = new Uint8Array(m.bpr * t.h);
           let changed = 0;
@@ -1328,7 +1409,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
               if (cpu) { changed++; merged.set(mem.subarray(a + x, a + x + 4), o + x); } else merged.set(src.subarray(r * row + x, r * row + x + 4), o + x);
             }
           }
-          mem.set(merged, m.h);
+          writeParts(null, [[m.h, merged]], t.what);
           queue.writeTexture({ texture: t.gpu }, merged, { bytesPerRow: m.bpr, rowsPerImage: t.h }, [t.w, t.h, 1]);
           t.gpuNewer = false; t.shadow = null; stats.cpuMerges++;
           if (trace) log(`[gpu] surface: ${changed} texels written by the CPU merged into the GPU's copy`);
@@ -1465,6 +1546,7 @@ fn q(x: f32) -> f32 {
     },
     submit(h, len, arena, seq) {
       const a = Number(arena);
+      if (!a) { try { memoryRange(Number(h), Number(len), Number(seq)); } catch (e) { ranges.delete(Number(h)); log(`[gpu] memory range: ${e.stack ?? e}`); } return; }   // (the kernel's call: never thrown through)
       if (!arenas.has(a)) arenas.set(a, newArena(a));
       const st = arenas.get(a);
       const run = () => runBatch(st, Number(h), Number(len), a, BigInt(seq));

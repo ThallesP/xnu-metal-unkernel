@@ -5,12 +5,15 @@
  * whose kernel address is its host linear address), encodes Metal commands
  * there (gpu/metal2webgpu/guest/m2w_proto.h) and rings the doorbell: the
  * host (host/gpu.mjs) replays them on WebGPU and reports completion in the
- * arena's header. No copies: the host reads and writes guest memory directly.
+ * arena's header. No copies: the host reads and writes guest memory directly,
+ * but only wired memory with one kernel address for its life: arenas and
+ * IOSurfaces. It is told of each (xnu_wasm_gpu_range) and told again before it
+ * goes. A user page's host address is good for nothing but the moment: a page
+ * mapped into the kernel moves (wasm_pmap.c), and pageout gives it away.
  *
  * Selectors: 0 info -> (arena host address, size, protocol version);
  * 1 submit (host address, length, seq); 2 translate (user address, length)
- * -> the host address of a user range if it is contiguous in host memory
- * (IOSurfaces, arena memory), else 0.
+ * -> the host address of a user range if it lies in a live IOSurface, else 0.
  * Boot-arg wasm_gpu_arena_mb (default 64; less, down to 8, where that does not fit), wasm_gpu_trace=1.
  */
 #include <IOKit/IOService.h>
@@ -29,9 +32,23 @@ __attribute__((import_module("xnu_host"), import_name("gpu_submit")))
 extern "C" void xnu_host_gpu_submit(uint64_t haddr, uint64_t len, uint64_t arena, uint64_t seq);
 __attribute__((import_module("xnu_host"), import_name("gpu_present")))
 extern "C" uint32_t xnu_host_gpu_present(void);
+extern "C" bool xnu_wasm_surface_contains(uint64_t haddr, uint64_t len);
+
+/*
+ * What the host GPU may touch: kind 2 an arena, 1 an IOSurface's memory, 0 the range is about to go (a call with arena 0,
+ * answered at once: from its return on the host neither reads nor writes there, whatever it has under way).
+ */
+extern "C" void
+xnu_wasm_gpu_range(const void *base, uint64_t len, uint32_t kind)
+{
+	if (xnu_host_gpu_present()) {
+		xnu_host_gpu_submit((uint64_t)(uintptr_t)base, len, 0, kind);
+	}
+}
 
 static uint32_t gArenaMB = 64, gTrace;
 static constexpr uint32_t kMagic = 0x4757324du, kVersion = 1;
+static constexpr uint32_t kInfoVersion = 2;   /* 2: translate answers for IOSurface memory only */
 static constexpr uint64_t kMinArena = 8ull << 20;
 
 class XNUWasmGPU : public IOService
@@ -108,6 +125,7 @@ XNUWasmGPUUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 t
 	*(uint32_t *)(p + 4) = kVersion;
 	*(uint64_t *)(p + 32) = arenaH;
 	*(uint64_t *)(p + 40) = arenaSize;
+	xnu_wasm_gpu_range(p, arenaSize, 2);
 	if (gTrace) {
 		xnu_wasm_log("xnu-wasm: gpu: arena %llu MiB at 0x%llx for pid %d\n", arenaSize >> 20, arenaH, proc_selfpid());
 	}
@@ -124,9 +142,10 @@ XNUWasmGPUUserClient::clientClose(void)
 void
 XNUWasmGPUUserClient::free()
 {
-	/* the host may still be replaying a batch from this arena: it checks the header's magic before each one */
+	/* the host may still be replaying a batch from this arena, or reading results back for it */
 	if (arena) {
 		*(uint32_t *)arena->getBytesNoCopy() = 0;
+		xnu_wasm_gpu_range(arena->getBytesNoCopy(), arenaSize, 0);
 		arena->release();
 	}
 	IOUserClient::free();
@@ -155,7 +174,7 @@ XNUWasmGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 		}
 		a->scalarOutput[0] = arenaH;
 		a->scalarOutput[1] = arenaSize;
-		a->scalarOutput[2] = kVersion;
+		a->scalarOutput[2] = kInfoVersion;
 		return kIOReturnSuccess;
 	case 1: { /* submit */
 		if (a->scalarInputCount < 3) {
@@ -180,6 +199,9 @@ XNUWasmGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 		a->scalarOutput[0] = 0;
 		/* 4 KiB granules (xnu_wasm_user_ptr's): each must follow the previous one in host memory */
 		uint64_t end = va + (len ? len : 1);
+		if (end < va) {
+			return kIOReturnSuccess;
+		}
 		for (uint64_t g = va & ~0xfffULL; g < end; g += 0x1000) {
 			uint64_t at = g < va ? va : g;
 			void *p = xnu_wasm_user_ptr(pm, at, false);
@@ -192,7 +214,8 @@ XNUWasmGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 				return kIOReturnSuccess;
 			}
 		}
-		a->scalarOutput[0] = base;
+		/* only memory that stays where it is: the range is read here, the host uses it later */
+		a->scalarOutput[0] = xnu_wasm_surface_contains(base, end - va) ? base : 0;
 		return kIOReturnSuccess;
 	}
 	default:

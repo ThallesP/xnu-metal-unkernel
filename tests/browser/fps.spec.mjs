@@ -14,6 +14,7 @@ test('frames per second of what the canvas showed', async ({ baseURL }) => {
       dv.setUint32(A, 0x4757324d, true); dv.setUint32(A + 4, 1, true);
       const canvas = document.body.appendChild(document.createElement('canvas')); canvas.width = canvas.height = 64;
       const g = await createGpu({ gpu: navigator.gpu, memory: () => mem, canvas });
+      g.submit(0n, BigInt(mem.byteLength), 0n, 1n);   // all of memory is the test's, as a surface is (host/gpu.mjs memoryRange)
       let seq = 0n;
       const cmd = (op, ...f) => { dv.setUint32(C, op, true); dv.setUint32(C + 4, 8 + f.length * 8, true); f.forEach((x, i) => dv.setBigUint64(C + 8 + i * 8, BigInt(x), true)); g.submit(BigInt(C), BigInt(8 + f.length * 8), BigInt(A), ++seq); };
       const draw = () => cmd(6, 1, 0, 0, 0, 64, 64, 1, 0, 0, 256, 0, S), show = () => g.present(D, 64, 64, 256, 0x42475241);

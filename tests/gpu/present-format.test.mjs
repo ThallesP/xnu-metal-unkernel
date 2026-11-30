@@ -25,6 +25,7 @@ async function host() {
   let heap = A + 4096, seq = 0n;
   const alloc = (n) => { const p = heap; heap += Math.ceil(n / 256) * 256; return p; };
   const g = await createGpu({ gpu: create([]), memory: () => mem, log: (s) => logs.push(s), onPixels: (px, w, h) => frames.push({ px, w, h }), pixelsMs: 0 });
+  g.submit(0n, BigInt(mem.byteLength), 0n, 1n);   // all of memory is the test's, as a surface is (host/gpu.mjs memoryRange)
   const cmd = async (...cmds) => {
     const b = Buffer.concat(cmds.map(([op, ...f]) => { const o = Buffer.alloc(8 + f.length * 8); o.writeUInt32LE(op, 0); o.writeUInt32LE(o.length, 4); f.forEach((x, i) => o.writeBigUInt64LE(BigInt(x), 8 + i * 8)); return o; }));
     const p = alloc(b.length); u8.set(b, p);
