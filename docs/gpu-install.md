@@ -1,4 +1,19 @@
-# Putting the host-GPU Metal device on a user's disk (plan, 2026-11-30; nothing here is built yet)
+# Putting the host-GPU Metal device on a user's disk (2026-11-30: section 1's build, site and make-disk are implemented, see Status; the rest is a plan)
+
+**Status, 2026-11-30 (section 1 only).** Implemented, not run end to end:
+- Done: `build-bundle.sh` (1a); `deploy/build-site.sh` builds the bundle and serves `gpu-bundle/XnuCpuMetal-bundle.tar.gz` + `.sha256`,
+  `source/xnu-cpu-metal-src.tar.gz` and `licenses/{GPL-2.0-or-later,BSD-2-Clause-Patent,MIT}.txt`, its home-path guard also scans the unpacked
+  archives; `scripts/make-disk.sh` (full profile, before the trust cache) fetches and verifies the sha256, unpacks into `Library/GPUBundles`,
+  sets `CA_DISABLE_GENERIC_SHADERS` in WindowServer's job, and stops with the reason if it cannot (`XNU_NO_GPU_BUNDLE=1`: go on without; `XNU_GPU_BUNDLE=FILE`
+  (+ `FILE.sha256`): a local archive; `XNU_GPU_BUNDLE_URL`: another base URL; the owner's decision (b) below was taken: stop). The lavapipe path
+  stays in make-disk, only with `XNU_LAVAPIPE=1`. THIRD_PARTY_NOTICES has the bundle's own section; SPDX MIT lines on our glue.
+- Tested: the make-disk functions on a fake volume (success from a local archive and a `file://` base, wrong sha256, missing archive, missing
+  `.sha256`, no site, an archive with files outside the bundle, `XNU_NO_GPU_BUNDLE=1`, `XNU_LAVAPIPE=1`, cli profile untouched; the unpacked bundle's
+  signature verifies; WindowServer's plist gets the variable); `bash -n` on both scripts; `build-bundle.sh` twice, same bundle hash.
+- Not tested: a run of `build-site.sh` (not run; read and `bash -n` only); `make-disk.sh` on a real image, with a real download or
+  with `curl | bash` on a Mac without Command Line Tools; the trust cache holding the bundle's cdhashes; loading the bundle in a guest; the
+  version handshake and everything under "Does the host GPU answer?"; the page-side pack (section 2); legal review of the licenses.
+- Ownership: nothing sets owners, as for every other file (the import makes them root's).
 
 Owner's decision: WebGPU only. The software path (lavapipe) stays as it is, by `XNU_WASM_GPU_BUNDLE`, and gets no more work.
 
