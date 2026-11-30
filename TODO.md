@@ -44,7 +44,7 @@ History and how-tos: agent-log.md (read its last sections first).
 
 ## 3. Performance (make it usable)
 - [x] Guest clock (user CNTVCT from the host counter; user timebase via trap).
-- [ ] Reconsider the commpage timebase now that CNTVCT is right (trap cost).
+- [x] Commpage timebase: EL0 reads CNTVCT again (patch 0037; 0.12 us per mach_absolute_time).
 - [ ] GPU: replace in-guest lavapipe (LLVM JIT under kwemu) with host rendering: a
       recording Metal plugin -> ring in guest memory -> wgpu replay (docs/metal2webgpu.md,
       docs/metal-device.md); Node: Venus/virglrenderer on MoltenVK as an interim.
@@ -63,8 +63,14 @@ History and how-tos: agent-log.md (read its last sections first).
 
 ## 6. Quiet multi-user boot
 - [x] UserEventAgent, nehelper, syspolicyd (CS_SIGNED), kmutil/warmd (device tree), amfid.
-- [ ] cloudd (quarantine), mds (Spotlight dir: image rebuild), cryptexd (Preboot),
-      swap file (/private/var/vm missing), launchd malloc trap under memory pressure.
+- [x] launchd malloc trap under memory pressure (wasm_pmap.c kernel refmod), swap
+      directory /System/Volumes/VM, unencrypted swap, paging I/O without buf_map.
+- [ ] Swap under overcommit: multi-user memprobe 1100 (past RAM + compressor) hangs
+      at 100 % CPU with no progress; single-user never starts swapping (compressor
+      exhausted, jetsam loop). tests/macos memory-pressure covers the compressor.
+- [ ] cloudd (quarantine), mds (Spotlight dir: image rebuild), cryptexd (Preboot).
+- [ ] Read the boot's `xnu-wasm: unimpl:` lines and tools/xnu-facts/guest-scan.sh's
+      report (missing sysctls, IORegistry classes/properties) for the next daemon fixes.
 
 ## 7. Ship
 - [ ] Rebuild cli/full .dmg with all make-disk fixes; redeploy the site

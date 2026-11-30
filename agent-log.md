@@ -1138,3 +1138,43 @@ boot it with XNU_DRAM_MIB=2048.
 - Debug trick: WindowServer's NSException text via its launchd plist
   (EnvironmentVariables.OS_ACTIVITY_DT_MODE=1, StandardErrorPath=/dev/console)
   on the staged image before the first boot.
+
+## Kernel fork: memory pressure, loud lies, facts scan (2026-11-29, ~17:30-19:10)
+- **launchd's heap corruption was a pmap bug, not the missing swap dir.** Multi-user
+  boots trapped in libmalloc's xzone freelist in logd, notifyd and launchd at the same
+  moment (~3 min, initproc exit panic) with or without the swap dir, the EL0 timebase,
+  the ISA sysregs or CS_SIGNED (bisected by boot-arg/host copies). Single-user repro
+  in 2 min: memprobe 1000 MiB, then any exec: dyld "mapped cache does not contain
+  dynamic config data". Cause: wasm_pmap.c never counted a kernel mapping's writes,
+  so the shared region's fd==-1 page (dyld's dynamic config, copyin'd through a kernel
+  mapping; vm_fault sets no vmp_dirty for zero-fill pages) looked clean and the
+  pageout daemon freed it. Fix: kernel_enter with VM_PROT_WRITE sets VM_MEM_MODIFIED;
+  clearing MODIFIED write-protects the page's user mappings (kwemu sets no dirty bits).
+  wasm_cs_signed=1 (CS_SIGNED for all) no longer corrupts launchd (19-min run).
+- Then, with swap actually used: AES-XTS missing (patch 0038: swap unencrypted), the
+  disk driver's buf_map gave compressor pages a second kernel address (wasm_disk.c:
+  UPL bufs go page by page to phystokv), vm_tag_bt walked a frame chain that wasm
+  does not have (patch 0040, OOB in hfs_vnop_pageout).
+- Patches 0036 csops entitlement queries without CS_SIGNED (csproc_get_blob_any),
+  0037 EL0 timebase on again (boot-arg wasm_el0_timebase=0 for the trap): matbench
+  0.12 us vs 0.89 us per mach_absolute_time; timerprobe on time in both modes.
+- tests/macos memory-pressure (single-user, ~65 s): RAM's worth of anonymous memory
+  + a dirty 128 MiB MAP_SHARED file, every page verified twice, then exec.
+- Open: multi-user `memprobe 1100` (past RAM + compressor) makes no progress at
+  100 % CPU (swap files exist, the image stops growing); single-user never begins
+  swapping (compressor_exhausted, jetsam finds nothing). Next: why the swapper
+  does not run (vm_swapout_thread / c_swapout queue) and what spins.
+- **Loud lies** (patch 0041, port/bsd-wasm/wasm_unimpl.c): `xnu-wasm: unimpl: WHAT
+  by pid N (name)` once per (what, process): MIG_BAD_ID ids, sysctl names/ENOENT,
+  nosys syscalls, kern_invalid traps, IOKit kIOReturnUnsupported, Sandbox/Quarantine/
+  AMFI calls answered without work. First findings: hw.ephemeral_storage,
+  security.mac.img4/.sandbox, kern.bootuuid, kern.monotonicclock_usecs, hw.perflevel1.*
+  (hw.nperflevels says 2 in sysctl -a enumeration), Sandbox call 2 for every process.
+- **tools/xnu-facts/guest-scan.sh KERNEL.wasm** (~40 s): this Mac vs the guest —
+  538 sysctls missing (kern.prng, vm.compressor.*, security.mac.amfi.*, kern.hv*,
+  kern.bootuuid, hibernate*), value diffs (kern.osrelease 25.0.0 vs 25.6.0, hw.optional
+  FEAT_*), 406 IORegistry classes missing, missing properties (IOPlatformExpertDevice
+  IOPlatformSerialNumber/model-number, IOResources AKS*/SEP keys, IOPMrootDomain).
+  Output in work/facts/ (local only: it has this Mac's serial numbers).
+- Lesson: work/xnu is shared; `git commit --amend` there amended another fork's
+  commit (fixed by rebuilding the commits with commit-tree). Never amend in work/xnu.
