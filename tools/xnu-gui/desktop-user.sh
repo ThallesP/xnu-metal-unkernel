@@ -79,6 +79,16 @@ plutil -create xml1 "$MNT/Users/$NAME/Library/Preferences/com.apple.SetupAssista
 for k in DidSeeCloudSetup DidSeeSiriSetup DidSeePrivacy DidSeeTouchIDSetup DidSeeScreenTime DidSeeAppearanceSetup DidSeeAccessibility DidSeeActivationLock DidSeeTermsOfAddress DidSeeApplePaySetup; do
 	plutil -replace "$k" -bool true "$MNT/Users/$NAME/Library/Preferences/com.apple.SetupAssistant.plist"
 done
+# a VM's desktop has no idle lock: a boot's input is the host's, and a screen
+# saver or lock after 20 minutes hides what the guest does (out1, 2026-11-30:
+# desktop at 12:11:10, black with the input menu and clock at 12:11:36). Forced
+# preferences (Managed Preferences) and the users' own, as a profile would;
+# idleTime 0 is "never", for the login window too.
+mkdir -p "$MNT/Library/Managed Preferences"
+for f in "$MNT/Library/Managed Preferences/com.apple.screensaver.plist" "$MNT/Library/Preferences/com.apple.screensaver.plist" "$MNT/Users/$NAME/Library/Preferences/com.apple.screensaver.plist"; do
+	plutil -create xml1 "$f"
+	for k in idleTime loginWindowIdleTime askForPassword askForPasswordDelay; do plutil -replace "$k" -integer 0 "$f"; done
+done
 # the home is the user's from the import on (host/hfs-rootown.mjs reads this
 # list; tools/xnu-node/hfs-rootown.mjs for an image attached on the host). A
 # first-boot "chown" job did it before: 180-240 s into a GUI boot, after the
