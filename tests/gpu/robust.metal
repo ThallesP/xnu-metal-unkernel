@@ -24,3 +24,4 @@ fragment float4 flt3(V in [[stage_in]], texture3d<float> t [[texture(0)]], sampl
 fragment float4 msr(V in [[stage_in]], texture2d_ms<float> t [[texture(0)]]) { return t.read(uint2(in.p.xy), 1); }
 fragment float4 smp3(V in [[stage_in]], texture2d<half> t [[texture(3)]], sampler s [[sampler(0)]]) { return float4(t.sample(s, in.p.xy / 16)); }
 fragment float4 solid(V in [[stage_in]]) { return float4(0.5); }
+kernel void nothing(uint i [[thread_position_in_grid]]) {}

@@ -49,19 +49,20 @@ enum m2w_op {
 	M2W_TEXTURE_READ = 7,       /* id, x, y, z, w, h, d, level, slice, bpr, bpi, haddr */
 	M2W_SAMPLER_NEW = 8,        /* id, min, mag, mip, s, t, r, anisotropy, compare, lodmin f32, lodmax f32, normalized */
 	M2W_LIBRARY_NEW = 9,        /* id, haddr, len, reply haddr, reply capacity */
-	M2W_FUNCTION_NEW = 10,      /* id, library, name, nconst, nconst x {index, MTLDataType, name, value bytes} */
-	M2W_COMPUTE_PIPELINE_NEW = 11, /* id, function */
+	M2W_FUNCTION_NEW = 10,      /* id, library, name, nconst, nconst x {index, MTLDataType, name, value bytes},
+	                                  the name it is linked as (MTLFunctionDescriptor specializedName) or empty */
+	M2W_COMPUTE_PIPELINE_NEW = 11, /* id, function, nlinked, nlinked x {stage (MTLFunctionType), function} */
 	M2W_RENDER_PIPELINE_NEW = 12,  /* id, vs, fs, ncolor, 8 x {format, blend, rgb op, alpha op, src rgb, dst rgb,
 	                                  src alpha, dst alpha, mask}, depth format, stencil format, samples,
 	                                  nattr, nattr x {index, format, offset, buffer}, nlayout, nlayout x
-	                                  {index, stride, step, rate} */
-	M2W_DEPTH_STENCIL_NEW = 13, /* id, compare, write */
+	                                  {index, stride, step, rate}, nlinked, nlinked x {stage (MTLFunctionType), function} */
+	M2W_DEPTH_STENCIL_NEW = 13, /* id, compare, write, 2 (front, back) x {enabled, compare, fail, depth fail, pass, read mask, write mask} */
 	M2W_NOTE = 15,              /* kind (0: this process, "pid name"; 1: a message for the host's log), text */
 	M2W_LIBRARY_DATA = 14,      /* id, offset, total, haddr, len: a piece of a metallib too big for the arena
 	                               (QuartzCore's is 160 MB); LIBRARY_NEW with haddr 0 then takes the pieces */
 
 	M2W_RENDER_BEGIN = 20,      /* ncolor, ncolor x {texture, level, slice, load, store, r, g, b, a (f64)},
-	                               depth texture, depth load, depth store, clear depth (f64) */
+	                               depth texture, depth load, depth store, clear depth (f64), stencil texture, load, store, clear */
 	M2W_SET_RENDER_PIPELINE = 21, /* id */
 	M2W_SET_BUFFER = 22,        /* stage, index, buffer, offset */
 	M2W_SET_BYTES = 23,         /* stage, index, bytes (as a string) */
@@ -76,6 +77,7 @@ enum m2w_op {
 	M2W_SET_WINDING = 32,       /* winding */
 	M2W_SET_DEPTH_STENCIL = 33, /* id */
 	M2W_SET_BLEND_COLOR = 34,   /* r, g, b, a (f64) */
+	M2W_SET_STENCIL_REFERENCE = 35, /* front, back */
 
 	M2W_COMPUTE_BEGIN = 40,
 	M2W_SET_COMPUTE_PIPELINE = 41, /* id */

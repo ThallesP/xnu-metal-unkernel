@@ -34,7 +34,7 @@ const OP = {
   LIBRARY_NEW: 9, FUNCTION_NEW: 10, COMPUTE_PIPELINE_NEW: 11, RENDER_PIPELINE_NEW: 12, DEPTH_STENCIL_NEW: 13, LIBRARY_DATA: 14, NOTE: 15,
   RENDER_BEGIN: 20, SET_RENDER_PIPELINE: 21, SET_BUFFER: 22, SET_BYTES: 23, SET_TEXTURE: 24, SET_SAMPLER: 25,
   SET_VIEWPORT: 26, SET_SCISSOR: 27, DRAW: 28, DRAW_INDEXED: 29, RENDER_END: 30, SET_CULL: 31, SET_WINDING: 32,
-  SET_DEPTH_STENCIL: 33, SET_BLEND_COLOR: 34,
+  SET_DEPTH_STENCIL: 33, SET_BLEND_COLOR: 34, SET_STENCIL_REFERENCE: 35,
   COMPUTE_BEGIN: 40, SET_COMPUTE_PIPELINE: 41, DISPATCH_THREADS: 42, DISPATCH_GROUPS: 43, COMPUTE_END: 44,
   SET_THREADGROUP_MEMORY: 45,
   BLIT_FILL: 50, BLIT_B2B: 51, BLIT_B2T: 52, BLIT_T2B: 53, BLIT_T2T: 54, GENERATE_MIPMAPS: 55,
@@ -44,6 +44,7 @@ const MAGIC = 0x4757324d;
 
 const BLEND_FACTOR = ['zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'dst', 'one-minus-dst',
   'dst-alpha', 'one-minus-dst-alpha', 'src-alpha-saturated', 'constant', 'one-minus-constant', 'constant', 'one-minus-constant', 'src1', 'one-minus-src1', 'src1-alpha', 'one-minus-src1-alpha'];
+const STENCIL_OP = ['keep', 'zero', 'replace', 'increment-clamp', 'decrement-clamp', 'invert', 'increment-wrap', 'decrement-wrap'];
 const BLEND_OP = ['add', 'subtract', 'reverse-subtract', 'min', 'max'];
 const TOPOLOGY = ['point-list', 'line-list', 'line-strip', 'triangle-list', 'triangle-strip'];
 const TOPOLOGY_CLASS = [1, 2, 2, 3, 3];   // MTLPrimitiveTopologyClass of each MTLPrimitiveType
@@ -62,6 +63,14 @@ export function hash64(u8) {
   return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
 }
 
+// the attachment's format and MTLDepthStencilState (null: none set, all passes and nothing is written) as WebGPU's state
+function depthStencilState({ format, ds, use = { depth: true, stencil: true } }) {
+  const hasDepth = format !== 'stencil8' && use.depth, hasStencil = format.includes('stencil') && use.stencil;
+  const face = (f) => (f ? { compare: f.compare, failOp: f.failOp, depthFailOp: f.depthFailOp, passOp: f.passOp } : undefined);
+  const m = ds?.front ?? ds?.back;
+  return { format, depthWriteEnabled: hasDepth && !!ds?.write, depthCompare: hasDepth ? ds?.compare ?? 'always' : 'always',
+    ...(hasStencil && m ? { stencilFront: face(ds.front), stencilBack: face(ds.back), stencilReadMask: m.rmask, stencilWriteMask: m.wmask } : {}) };
+}
 // the fixed-function state beyond the shaders (targets, blending, depth, topology, cull)
 export function renderState(colors, { fmts = [], prim, samples, cull, front, depth, features = new Set(), index = null }) {   // index: an indexed strip's format
   const targets = colors.map((col, i) => {
@@ -76,7 +85,7 @@ export function renderState(colors, { fmts = [], prim, samples, cull, front, dep
   });
   while (targets.length && targets[targets.length - 1] === null) targets.pop();
   return { primitive: { topology: TOPOLOGY[prim] ?? 'triangle-list', cullMode: cull, frontFace: front, ...(index ? { stripIndexFormat: index } : {}) }, multisample: { count: samples || 1 },
-    depthStencil: depth ? { format: depth.format, depthWriteEnabled: depth.write, depthCompare: depth.compare } : null, targets };
+    depthStencil: depth ? depthStencilState(depth) : null, targets };
 }
 
 // a request's bindings by slot: the order the application set them in changes no translation, and would be another key
@@ -176,7 +185,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   let inflight = 0;   // batches queued or waiting on a readback
   let mirrorSeq = 0;  // order of whole-texture copies back into surfaces (scanoutTexture)
   const keepScanout = !!env.XNU_GPU_SCANOUT_READBACK;
-  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0; stats.memoryRefused = 0;
+  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0; stats.memoryRefused = 0; stats.castCopies = 0;
   let ctx = null;
   if (canvas) {
     ctx = canvas.getContext('webgpu');
@@ -287,7 +296,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   function release(o) {
     if (o.kind === 'view') { if (!o.refused) unref(o.parent); } else if (o.kind === 'texture') { if (!o.refused || o.gpu) unref(o); } else o.gpu?.destroy?.();
   }
-  const unref = (t) => { if (--t.refs === 0) { t.gpu?.destroy(); t.filt?.tex.destroy(); } };
+  const unref = (t) => { if (--t.refs === 0) { t.gpu?.destroy(); t.filt?.tex.destroy(); if (t.castOf) { t.castOf.base.casts.delete(t); unref(t.castOf.base); } } };
   // what a pipeline variant's layout makes of the bound arguments: which texture parts and buffers, read or written
   function usesOf(v, bind) {
     const tex = [], buf = [];
@@ -443,8 +452,27 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       return b;
     };
     const texOf = (t) => (t.kind === 'view' ? t.parent : t);
+    // a cast view and its texture hold the same bits: what was written last is copied to the other before it is used
+    const castStale = (b) => (b.castOf ? (!b.castOf.dirty && b.castOf.seen !== b.castOf.base.ver) || castStale(b.castOf.base) : false) || [...(b.casts ?? [])].some((c) => c.castOf.dirty);
+    const texelCopy = (from, fl, fs, to, tl, ts, w, hh, bytes2, layers) => {
+      const row = align(w * bytes2, 256), sb = device.createBuffer({ size: row * hh * layers, usage: GU.COPY_SRC | GU.COPY_DST }); post.push(() => sb.destroy());
+      E().copyTextureToBuffer({ texture: from, mipLevel: fl, origin: [0, 0, fs] }, { buffer: sb, bytesPerRow: row, rowsPerImage: hh }, [w, hh, layers]);
+      E().copyBufferToTexture({ buffer: sb, bytesPerRow: row, rowsPerImage: hh }, { texture: to, mipLevel: tl, origin: [0, 0, ts] }, [w, hh, layers]);
+      stats.castCopies++;
+    };
+    const syncCasts = (b) => {   // no pass is open
+      const each = (c, f) => { for (let l = 0; l < c.mips; l++) f(l, Math.max(1, c.gw >> l), Math.max(1, c.gh >> l)); };
+      for (const c of b.casts ?? []) if (c.castOf.dirty) {
+        const k = c.castOf; each(c, (l, w, hh) => texelCopy(c.gpu, l, 0, b.gpu, k.level0 + l, k.slice0, w, hh, b.F.hostBytes, c.gd));
+        k.dirty = false; b.drawn = true; b.ver++; k.seen = b.ver; if (b.backing) backedWritten.add(b);
+      }
+      const k = b.castOf; if (!k) return;
+      syncCasts(k.base);
+      if (!k.dirty && k.seen !== k.base.ver) { each(b, (l, w, hh) => texelCopy(k.base.gpu, k.level0 + l, k.slice0, b.gpu, l, 0, w, hh, b.F.hostBytes, b.gd)); k.seen = k.base.ver; b.ver++; }
+    };
     const useTexture = (t) => {
       const base = texOf(t);
+      if (!pass && castStale(base)) { if (base.castOf) useTexture(base.castOf.base); syncCasts(base); }   // (in a pass: hazards)
       if (base.memNewer) syncFromMemory(base);
       if (base.backing && !base.gpuNewer && !uploaded.has(base)) { uploaded.add(base); upload(base, { h: base.backing.h, bpr: base.backing.bpr }); }
       return base;
@@ -456,7 +484,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       }
       return t.gpu.createView(extra);
     };
-    const markWritten = (t) => { const b = texOf(t); b.drawn = true; b.ver++; if (b.backing) backedWritten.add(b); };
+    const markWritten = (t) => { const b = texOf(t); b.drawn = true; b.ver++; if (b.castOf) b.castOf.dirty = true; if (b.backing) backedWritten.add(b); };
     const destroyLater = [];
     cur = { useBuffer, useTexture, markWritten, written, destroyLater, st };
     device.pushErrorScope('validation');
@@ -497,6 +525,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       if (rs.viewport) pass.setViewport(...rs.viewport);
       if (rs.scissor) pass.setScissorRect(...rs.scissor);
       if (rs.blend) pass.setBlendConstant(rs.blend);
+      if (rs.stencilRef) pass.setStencilReference(rs.stencilRef);
       rs.scope = new Map();
     };
     // copies of the resources a draw or dispatch may not bind as they are (WebGPU: one pass, or one dispatch, uses a texture's
@@ -504,8 +533,8 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     // through another argument, is sampled from a copy made just before; one that an earlier draw of the pass used the
     // other way ends the pass and goes on in a new one
     const hazards = (v, bind, compute) => {
-      const uses = usesOf(v, bind), subst = new Map(), copies = [], filtered = new Set(), stales = new Set();
-      let split = false;
+      const uses = usesOf(v, bind), subst = new Map(), copies = [], filtered = new Set(), stales = new Set(), casts = new Set(uses.tex.map((u) => u.base).filter(castStale));
+      let split = casts.size > 0;
       const same = (a, b) => a.base === b.base && a.l0 < b.l1 && b.l0 < a.l1 && a.s0 < b.s1 && b.s0 < a.s1;
       const targets = compute ? [] : rs.parts;
       for (const u of uses.tex) {
@@ -529,6 +558,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       if (copies.length || bufCopies.size || split || stales.size) {
         stats.hazardSplits++;
         pass.end(); pass = null;
+        for (const t of casts) useTexture(t);
         for (const t of stales) { filterable(E(), t); if (targets.some((x) => x.base === t) || uses.tex.some((x) => x.write && x.base === t)) t.filt.ver = -1; }   // written on after this: not for later use
         for (const u of copies) subst.set(u.base, copyOf(u));
         for (const b of bufCopies) {
@@ -668,6 +698,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       const gi = () => Number(g());
       const gd = () => { const v = c.getFloat64(q, true); q += 8; return v; };
       const gf = () => { const v = c.getFloat32(q, true); q += 8; return v; };
+      const linkedFunctions = () => { const l = []; if (q < p + clen) for (let k = gi(); k > 0; k--) { const stage = gi(), fid = gi(); if (fid) l.push({ stage, fn: obj(fid, 'function') }); } return l; };   // MTLLinkedFunctions
       const gs = () => { const n = gi(); const b = cmds.slice(q, q + n); q += align(n, 8); return b; };
       n++;
       if (trace) log(`[gpu] batch ${seq} op ${op} len ${clen}`);
@@ -705,7 +736,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           if (w > max || hh > max || gd > (type === 7 ? device.limits.maxTextureDimension3D : device.limits.maxTextureArrayLayers)) no('format', `larger than this host's ${max}`);
           if (bh && !owned(st, bh, bpr * (Math.ceil(hh / F.block[1]) - 1) + Math.ceil(w / F.block[0]) * F.bytes)) { stats.memoryRefused++; no('memory', `its memory 0x${bh.toString(16)} is not in the arena or a live surface`); }
           const viewFormats = sibling(F.webgpu) ? [sibling(F.webgpu)] : [];
-          const o = keep(id, { kind: 'texture', what, type, mtlFormat: fmt, F, format: F.webgpu, bpp: F.hostBytes, depth: F.depth, w, h: hh, d, gw: w, gh: hh, gd, mips, samples, layers, refs: 1, ver: 0, viewFormats,
+          const o = keep(id, { kind: 'texture', what, type, mtlFormat: fmt, F, format: F.webgpu, bpp: F.hostBytes, depth: F.depth, w, h: hh, d, gw: w, gh: hh, gd, mips, samples, layers, refs: 1, ver: 0, viewFormats, storage: !!(usage & 2),
             backing: bh ? { h: bh, bpr } : null });
           device.pushErrorScope('validation');
           o.gpu = device.createTexture({ size: [align(w, F.block[0]), align(hh, F.block[1]), gd], format: F.webgpu, mipLevelCount: mips, sampleCount: samples, dimension: type === 7 ? '3d' : '2d', usage: tu, viewFormats });
@@ -716,6 +747,18 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           const id = gi(), parent = find(gi(), 'texture'), fmt = gi(), type = gi(), level0 = gi(), levels = gi(), slice0 = gi(), slices = gi();
           const base = texOf(parent), F = formatOf(fmt), what = `view of ${parent.what}`, v = { kind: 'view', what, parent: base, mtlFormat: fmt, F, format: F.webgpu, depth: F.depth, type,
             level0: level0 + (parent.level0 ?? 0), levels, slice0: slice0 + (parent.slice0 ?? 0), slices, w: Math.max(1, base.w >> level0), h: Math.max(1, base.h >> level0) };
+          // another format of the same texel size (Metal: any; WebGPU: only the sRGB twin): a texture of its own, kept the same bits
+          // as the one it views (syncCasts)
+          const cast = !parent.refused && !F.reason && F.webgpu !== base.format && !base.viewFormats.includes(F.webgpu) && F.hostBytes === base.F.hostBytes && !F.up && !base.F.up && !F.depth && !base.depth && F.block[0] === 1 && base.F.block[0] === 1 && base.samples === 1 && base.type !== 7;
+          if (cast) {
+            const l0 = v.level0, s0 = v.slice0, w = Math.max(1, base.gw >> l0), hh = Math.max(1, base.gh >> l0);
+            let tu = TU.TEXTURE_BINDING | TU.COPY_SRC | TU.COPY_DST; if (F.render) tu |= TU.RENDER_ATTACHMENT; if (base.storage && F.store) tu |= TU.STORAGE_BINDING;
+            const o = keep(id, { kind: 'texture', what, type, mtlFormat: fmt, F, format: F.webgpu, bpp: F.hostBytes, depth: false, w, h: hh, d: 1, gw: w, gh: hh, gd: slices, mips: levels, samples: 1, layers: slices, refs: 1, ver: 0, viewFormats: [], backing: null,
+              castOf: { base, level0: l0, slice0: s0, seen: -1, dirty: false } });
+            o.gpu = device.createTexture({ size: [w, hh, slices], format: F.webgpu, mipLevelCount: levels, usage: tu });
+            base.refs++; (base.casts ??= new Set()).add(o);
+            break;
+          }
           if (parent.refused) v.refused = parent.refused;
           else if (F.reason) v.refused = { kind: 'format', reason: F.reason };
           else if (F.webgpu !== base.format && !base.viewFormats.includes(F.webgpu)) v.refused = { kind: 'format', reason: `a view as ${F.name}: WebGPU allows only the sRGB twin of ${base.format}` };
@@ -829,12 +872,13 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
               constants.push({ index, data_type, value, ...(cname ? { name: cname } : {}) });
             }
           }
-          keep(id, { kind: 'function', what: name, lib, name, f, constants });
+          const link = (q < p + clen && new TextDecoder().decode(gs())) || name;   // what a pipeline it is linked into calls it
+          keep(id, { kind: 'function', what: name, lib, name, link, f, constants });
           break;
         }
         case OP.COMPUTE_PIPELINE_NEW: {
           const id = gi(), fn = obj(gi(), 'function');
-          keep(id, { kind: 'compute', what: fn.name, fn, variants: new Map() });
+          keep(id, { kind: 'compute', what: fn.name, fn, linked: linkedFunctions(), variants: new Map() });
           break;
         }
         case OP.RENDER_PIPELINE_NEW: {
@@ -858,12 +902,15 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             vd = { layouts: Array.from(L, (x) => x ?? { stride: 0, step_function: 1, step_rate: 1 }),
               attributes: Array.from(A, (x) => x ?? { format: 0, offset: 0, buffer_index: 0 }) };
           }
-          keep(id, { kind: 'render', what: `${vs.name}+${fs?.name ?? ''}`, vs, fs, colors, depthFormat, stencilFormat, samples, vd, variants: new Map() });
+          keep(id, { kind: 'render', what: `${vs.name}+${fs?.name ?? ''}`, vs, fs, colors, depthFormat, stencilFormat, samples, vd, linked: linkedFunctions(), variants: new Map() });
           break;
         }
         case OP.DEPTH_STENCIL_NEW: {
           const id = gi(), cmp = gi(), write = !!gi();
-          keep(id, { kind: 'depthStencil', what: 'depth state', compare: COMPARE[cmp] ?? 'always', write });
+          const face = () => { const on = gi(), c2 = gi(), fail = gi(), dfail = gi(), pass2 = gi(), rmask = gi(), wmask = gi();
+            return on ? { compare: COMPARE[c2] ?? 'always', failOp: STENCIL_OP[fail] ?? 'keep', depthFailOp: STENCIL_OP[dfail] ?? 'keep', passOp: STENCIL_OP[pass2] ?? 'keep', rmask, wmask } : null; };
+          const front = q < p + clen ? face() : null, back = q < p + clen ? face() : null;
+          keep(id, { kind: 'depthStencil', what: 'depth state', compare: COMPARE[cmp] ?? 'always', write, front, back });
           break;
         }
 
@@ -884,25 +931,40 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             at[i] = { t, level: lv, slice: sl, w: Math.max(1, base.w >> lv), h: Math.max(1, base.h >> lv) };
           }
           const did = gi(), dload = gi(), dstore = gi(), clearDepth = gd();
-          let depthStencilAttachment;
-          if (did) {
-            const t = useTexture(obj(did, 'texture')), hasDepth = t.format !== 'stencil8', hasStencil = t.format.includes('stencil');
-            depthStencilAttachment = { view: t.gpu.createView({ baseMipLevel: 0, mipLevelCount: 1, baseArrayLayer: 0, arrayLayerCount: 1, dimension: '2d' }),
-              ...(hasDepth ? { depthLoadOp: dload === 2 ? 'clear' : 'load', depthStoreOp: 'store', depthClearValue: clearDepth } : {}),
-              ...(hasStencil ? { stencilLoadOp: 'load', stencilStoreOp: 'store' } : {}) };
-            at.depth = { t, level: 0, slice: 0 };
+          const sid = q < p + clen ? gi() : 0, sload = sid ? gi() : 0, sstore = sid ? gi() : 0, clearStencil = sid ? gi() : 0;
+          let depthStencilAttachment, dsv = null;
+          if (did || sid) {
+            // one WebGPU attachment: both aspects of one texture, or the one there is
+            dsv = obj(did || sid, 'texture');
+            if (did && sid && texOf(obj(sid, 'texture')) !== texOf(dsv)) throw new Drop('pass', `depth (${dsv.what}) and stencil (${obj(sid, 'texture').what}) in two textures: WebGPU has one attachment`);
+            const t = useTexture(dsv), hasDepth = t.format !== 'stencil8', hasStencil = t.format.includes('stencil'), l0 = dsv.level0 ?? 0, s0 = dsv.slice0 ?? 0;
+            depthStencilAttachment = { view: t.gpu.createView({ baseMipLevel: l0, mipLevelCount: 1, baseArrayLayer: s0, arrayLayerCount: 1, dimension: '2d' }),
+              ...(hasDepth ? { depthLoadOp: did && dload === 2 ? 'clear' : 'load', depthStoreOp: 'store', depthClearValue: clearDepth } : {}),
+              ...(hasStencil ? { stencilLoadOp: sid && sload === 2 ? 'clear' : 'load', stencilStoreOp: 'store', stencilClearValue: clearStencil } : {}) };
+            at.depth = { t: dsv, level: l0, slice: s0 };
+            markWritten(dsv);
           }
           pass = E().beginRenderPass({ colorAttachments, depthStencilAttachment }); passKind = 'render';
           rs = { targets, desc: { colorAttachments, depthStencilAttachment }, at, scope: new Map(),
             parts: [...at.filter(Boolean), ...(at.depth ? [at.depth] : [])].map((x) => ({ base: texOf(x.t), l0: x.level, l1: x.level + 1, s0: x.slice, s1: x.slice + 1 })),
-            depth: did ? texOf(obj(did, 'texture')) : null, bind: [{}, {}, {}].map(() => ({ buffers: new Map(), textures: new Map(), samplers: new Map() })),
+            depth: dsv ? texOf(dsv) : null, stencilRef: 0, bind: [{}, {}, {}].map(() => ({ buffers: new Map(), textures: new Map(), samplers: new Map() })),
             pipeline: null, ds: null, cull: 'none', front: 'cw', blend: null };
           break;
         }
         case OP.SET_RENDER_PIPELINE: rs.pipeline = obj(gi(), 'render pipeline'); break;
-        case OP.SET_DEPTH_STENCIL: { const id = gi(); rs.ds = id ? obj(id, 'depth stencil') : null; break; }
+        case OP.SET_DEPTH_STENCIL: {
+          const id = gi(); rs.ds = id ? obj(id, 'depth stencil') : null;
+          const { front: f, back: b } = rs.ds ?? {};
+          if (f && b && (f.rmask !== b.rmask || f.wmask !== b.wmask)) dropped(st, 'pipeline', 'stencil masks that differ between front and back: WebGPU has one pair, the front\'s is used');
+          break;
+        }
         case OP.SET_CULL: rs.cull = CULL[gi()] ?? 'none'; break;
         case OP.SET_WINDING: rs.front = gi() === 1 ? 'ccw' : 'cw'; break;   // MTLWinding: clockwise 0, counter-clockwise 1
+        case OP.SET_STENCIL_REFERENCE: {
+          const f = gi(), b = gi();
+          if (f !== b) dropped(st, 'pipeline', `stencil references ${f} (front) and ${b} (back): WebGPU has one, ${f} is used`);
+          rs.stencilRef = f; pass.setStencilReference(f); break;
+        }
         case OP.SET_BLEND_COLOR: rs.blend = [gd(), gd(), gd(), gd()]; pass.setBlendConstant(rs.blend); break;
         case OP.SET_VIEWPORT: { const x = gd(), y = gd(), w = gd(), hh = gd(), zn = gd(), zf = gd(); rs.viewport = [x, y, w, hh, Math.max(0, Math.min(zn, zf)), Math.min(1, Math.max(zn, zf))]; pass.setViewport(...rs.viewport); break; }
         case OP.SET_SCISSOR: rs.scissor = [gi(), gi(), gi(), gi()]; pass.setScissorRect(...rs.scissor); break;
@@ -1101,12 +1163,12 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         samplers: [...B.samplers].map(([index, s]) => ({ index, ...s.slot })) };
     }));
   }
-  function moduleBlob(fns) {
-    // the pipeline's modules, concatenated (AirWgsl takes ranges of one blob)
-    const parts = fns.map((f) => f.lib.bytes.subarray(f.f.off, f.f.off + f.f.len));
+  function moduleBlob(stages, linked = []) {
+    // the pipeline's modules, concatenated (AirWgsl takes ranges of one blob); then the functions linked into its stages
+    const fns = [...stages, ...linked.map((l) => l.fn)], parts = fns.map((f) => f.lib.bytes.subarray(f.f.off, f.f.off + f.f.len));
     const blob = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
     let at = 0;
-    const mods = fns.map((f, i) => { const m = { off: at, len: parts[i].length, function: f.name, function_type: f.f.type, constants: f.constants ?? [] }; blob.set(parts[i], at); at += parts[i].length; return m; });
+    const mods = fns.map((f, i) => { const m = { off: at, len: parts[i].length, function: f.name, function_type: f.f.type, constants: f.constants ?? [], ...(i >= stages.length ? { link: f.link, stage: linked[i - stages.length].stage } : {}) }; blob.set(parts[i], at); at += parts[i].length; return m; });
     return { blob, mods };
   }
   const recorded = new Set();
@@ -1189,13 +1251,16 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const t0 = performance.now(), done = () => { p.pending = null; const ms = performance.now() - t0; stats.pipelines++; stats.pipelineMs += ms; stats.pipelineMax = Math.max(stats.pipelineMax, ms); };
     try {
       const made = state ? device.createRenderPipelineAsync({ layout: c.layout, vertex: c.modules.vertex, primitive: state.primitive, multisample: state.multisample,
-        ...(c.modules.fragment ? { fragment: { ...c.modules.fragment, targets: state.targets } } : {}), ...(state.depthStencil ? { depthStencil: state.depthStencil } : {}) })
+        // without a fragment function nothing is written, but the pass's color attachments are the pipeline's too
+        ...(c.modules.fragment ? { fragment: { ...c.modules.fragment, targets: state.targets } } : state.targets.some(Boolean) ? { fragment: { module: emptyFragment(), entryPoint: 'none', targets: state.targets.map((t) => t && { format: t.format, writeMask: 0 }) } } : {}), ...(state.depthStencil ? { depthStencil: state.depthStencil } : {}) })
         : device.createComputePipelineAsync({ layout: c.layout, compute: c.modules.compute });
       p.pending = made.then((x) => { p.pipeline = x; done(); }, (e) => { p.error = e; stats.pipelineErrors++; done(); });
     } catch (e) { p.error = e; }
     if (!warming) cache?.recordPipeline?.(JSON.stringify({ key: c.key, state }));
     return p;
   }
+  let noFragment = null;
+  const emptyFragment = () => (noFragment ??= device.createShaderModule({ code: '@fragment fn none() {}' }));
   const pipelineOf = (v) => { if (v.state.error) throw new Error(`pipeline: ${v.state.error.message.split('\n')[0].slice(0, 200)}`); return v.state.pipeline; };
   const waitFor = (p) => { const t0 = performance.now(); stats.pipelineWaits++; return p.pending.then(() => { stats.pipelineWaitMs += performance.now() - t0; }); };
   // the pipelines an earlier run made, or the pack names (pretranslate.mjs): compiled before they are drawn with
@@ -1225,7 +1290,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const key = JSON.stringify([tpt, nonUniform, binds]);
     let v = P.variants.get(key);
     if (v) return v;
-    const { blob, mods } = moduleBlob([P.fn]);
+    const { blob, mods } = moduleBlob([P.fn], P.linked);
     const c = compile({ kind: 'compute', threads_per_threadgroup: tpt, non_uniform_grid: nonUniform, modules: mods, bindings: binds,
       threadgroup_memory: cs.tgmem.map((x) => x ?? 0) }, blob);
     v = { ...c, state: startPipeline(c, null) };
@@ -1237,15 +1302,15 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const P = rs.pipeline;
     const binds = bindingsJson(rs.bind, P.fs ? [0, 1] : [0]);
     const fmts = rs.targets.map((t) => t.format);
-    const key = JSON.stringify([prim, index, binds, fmts, rs.ds?.compare, rs.ds?.write, rs.cull, rs.front]);
+    const key = JSON.stringify([prim, index, binds, fmts, rs.depth?.format, rs.ds && [rs.ds.compare, rs.ds.write, rs.ds.front, rs.ds.back], rs.cull, rs.front]);
     let v = P.variants.get(key);
     if (v) return v;
-    const { blob, mods } = moduleBlob(P.fs ? [P.vs, P.fs] : [P.vs]);
+    const { blob, mods } = moduleBlob(P.fs ? [P.vs, P.fs] : [P.vs], P.linked);
     const c = compile({ kind: 'render', modules: mods, bindings: binds, colors: P.colors, depth_format: P.depthFormat,
       stencil_format: P.stencilFormat, sample_count: P.samples, topology_class: TOPOLOGY_CLASS[prim] ?? 3, primitive_type: prim,
       vertex_descriptor: P.vd }, blob);
     v = { ...c, state: startPipeline(c, renderState(P.colors, { features, fmts, prim, samples: P.samples, cull: rs.cull, front: rs.front, index,
-      depth: rs.depth ? { format: rs.depth.format, write: !!rs.ds?.write, compare: rs.ds?.compare ?? 'always' } : null })) };
+      depth: rs.depth ? { format: rs.depth.format, ds: rs.ds } : null })) };
     P.variants.set(key, v);
     return v;
   }

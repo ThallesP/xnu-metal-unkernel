@@ -60,7 +60,7 @@ for (const line of fs.readFileSync(reqFile, 'utf8').split('\n')) {
   const blob = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
   let at = 0;
   // the module records exactly as host/gpu.mjs moduleBlob builds them (the key hashes the JSON text)
-  req.modules = fns.map((f, i) => { const m = { off: at, len: parts[i].length, function: f.function, function_type: f.at.type, constants: f.constants ?? [] }; blob.set(parts[i], at); at += parts[i].length; return m; });
+  req.modules = fns.map((f, i) => { const m = { off: at, len: parts[i].length, function: f.function, function_type: f.at.type, constants: f.constants ?? [], ...(f.link !== undefined ? { link: f.link, stage: f.stage } : {}) }; blob.set(parts[i], at); at += parts[i].length; return m; });
   req.features = caps.features; req.wgsl_language_features = caps.wgsl_language_features; req.limits = caps.limits;
   if (caps.math) { req.math = caps.math; req.fast_math = true; }
   const reqBytes = new TextEncoder().encode(JSON.stringify(req));
@@ -76,7 +76,7 @@ for (const line of fs.readFileSync(reqFile, 'utf8').split('\n')) {
   if (pack) packed[key] = v;
   // the WebGPU pipeline the first draw will want, made ahead by the host (host/gpu.mjs warm): the state QuartzCore and
   // SkyLight draw with (no depth test, no culling)
-  if (req.kind === 'render' && !req.depth_format && JSON.parse(v).ok) {
+  if (req.kind === 'render' && !req.depth_format && !req.stencil_format && JSON.parse(v).ok) {
     const recipe = JSON.stringify({ key, state: renderState(req.colors, { prim: req.primitive_type, samples: req.sample_count, cull: 'none', front: 'cw', depth: null }) });
     cache.recordPipeline(recipe);
     if (pack) packed[`pipeline:${recipe}`] = '1';

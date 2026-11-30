@@ -1,0 +1,86 @@
+diff --git a/src/passes/fold.rs b/src/passes/fold.rs
+index 47439c7..8860ab7 100644
+--- a/src/passes/fold.rs
++++ b/src/passes/fold.rs
+@@ -25,6 +25,34 @@ use crate::ir::{AttrKind, Attribute, BlockId, CastOp, ConstExpr, ConstKind, Glob
+ use super::util::{apply_replacements, const_int, remove_insts, remove_unreachable_blocks, resolve, reverse_postorder};
+ use super::values;
+ 
++/// (xnu-wasm) An `extractvalue` of what `insertvalue`s built, of another `extractvalue`, reads its operand as directly as
++/// it can: past insertions elsewhere, and from the inserted value (InstSimplify's and InstCombine's folds).
++fn aggregates(m: &mut Module, f: usize, i: InstId) {
++    loop {
++        let func = &m.functions[f];
++        let Op::ExtractValue { agg: Value::Inst(a), indices } = &func.inst(i).op else { return };
++        let next = match &func.inst(*a).op {
++            Op::ExtractValue { agg, indices: outer } => {
++                let mut x = outer.clone();
++                x.extend(indices.iter().copied());
++                (*agg, x)
++            }
++            Op::InsertValue { agg, value, indices: at } => {
++                let n = at.len().min(indices.len());
++                if at[..n] != indices[..n] {
++                    (*agg, indices.clone())
++                } else if indices.len() > at.len() {
++                    (*value, indices[at.len()..].to_vec())
++                } else {
++                    return;
++                }
++            }
++            _ => return,
++        };
++        m.functions[f].insts[i.0 as usize].op = Op::ExtractValue { agg: next.0, indices: next.1 };
++    }
++}
++
+ /// Folds what it can in function `f`; returns whether anything changed.
+ #[allow(clippy::result_large_err)]
+ pub fn fold(m: &mut Module, f: usize) -> Result<bool, Refusal> {
+@@ -50,6 +78,7 @@ pub fn fold(m: &mut Module, f: usize) -> Result<bool, Refusal> {
+                         }
+                     }
+                 }
++                aggregates(m, f, i);
+                 if let Some(v) = simplify(m, f, i) {
+                     map.insert(i, v);
+                     dead.insert(i);
+@@ -243,6 +272,10 @@ fn simplify(m: &mut Module, f: usize, i: InstId) -> Option<Value> {
+             }
+             v
+         }
++        Op::ExtractValue { agg: Value::Inst(a), indices } => match &func.inst(*a).op {
++            Op::InsertValue { value, indices: at, .. } if at == indices => Some(*value),
++            _ => None,
++        },
+         Op::Select { cond, t, f: fv, .. } => match const_int(m, *cond) {
+             Some(c) if m.types.int_bits(m.constant(super::util::const_id(*cond)?).ty) == Some(1) => {
+                 Some(if c & 1 != 0 { *t } else { *fv })
+diff --git a/src/passes/sroa.rs b/src/passes/sroa.rs
+index b863bd5..456d9ba 100644
+--- a/src/passes/sroa.rs
++++ b/src/passes/sroa.rs
+@@ -227,8 +227,21 @@ fn analyze(m: &Module, dl: &DataLayout, f: usize, a: InstId, uses: &[Vec<InstId>
+     }
+     parts.sort();
+     if parts.len() == 1 && parts[0] == (0, size) {
+-        // Nothing to split: the object is accessed as one partition. It goes only if lifetime markers can.
+-        return None;
++        // Nothing to split: the object is accessed as one partition. (xnu-wasm) Unless the object's type is an aggregate
++        // around the one type it is always accessed with (a struct holding one pointer): then the part gets that type,
++        // which mem2reg can promote.
++        let mut tys: Vec<TypeId> = slices
++            .iter()
++            .filter_map(|s| match s {
++                Slice::Access { off: 0, size: sz, ty, .. } if *sz == size => Some(Some(*ty)),
++                Slice::Marker(_) => None,
++                _ => Some(None),
++            })
++            .collect::<Option<Vec<_>>>()?;
++        tys.dedup();
++        if tys.len() != 1 || tys[0] == allocated || dl.alloc_size(&m.types, tys[0]) != Some(size) {
++            return None;
++        }
+     }
+     // Alignment: the new objects keep the old one's where their offsets allow, and every access stays aligned.
+     for s in &slices {

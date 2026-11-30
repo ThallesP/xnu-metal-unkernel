@@ -156,8 +156,12 @@ fn request(j: &Value, blob: &[u8]) -> Result<(Vec<AirModule>, PipelineDesc), Str
         let (off, len) = (u(m, "off", 0) as usize, u(m, "len", 0) as usize);
         let bc = blob.get(off..off + len).ok_or("module range outside the blob")?;
         let entry = m.get("function").and_then(Value::as_str).map(|f| EntryPoint {
-            function: f.to_string(),
-            function_type: u(m, "function_type", 3),
+            // a linked visible function ("link": the name the stage refers to it by, "stage"): airwgsl::passes::visible::FUNCTION_TYPE_VISIBLE
+            function: match m.get("link").and_then(Value::as_str) {
+                Some(name) => format!("{f}\u{1f}{name}\u{1f}{}", u(m, "stage", 2)),
+                None => f.to_string(),
+            },
+            function_type: if m.get("link").is_some() { airwgsl::passes::visible::FUNCTION_TYPE_VISIBLE } else { u(m, "function_type", 3) },
             // MTLFunctionConstantValues the guest set: {index, data_type, value: [bytes], name?}
             constants: arr(m, "constants")
                 .iter()

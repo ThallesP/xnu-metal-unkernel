@@ -1,0 +1,44 @@
+diff --git a/src/air/desc.rs b/src/air/desc.rs
+index f39564f..8bb85e0 100644
+--- a/src/air/desc.rs
++++ b/src/air/desc.rs
+@@ -398,6 +398,10 @@ const SIGNATURE_DEPTH: u32 = 32;
+ 
+ pub(super) fn signature(m: &Module, id: MdId) -> Result<Vec<SignatureEntry>, Refusal> {
+     let mut c = Cursor::node(m, id, format!("air.signature !{}", id.0), None)?;
++    // (xnu-wasm) the signature of a stitched module names the modules it was made of: an identity, nothing to lower
++    if head(&c) == Some(b"air.stitching_modules_signature") {
++        return Ok(Vec::new());
++    }
+     expect_head(&mut c, "air.linked_constants_signature")?;
+     linked_constants(m, &mut c, 0)
+ }
+diff --git a/src/mtlb/mod.rs b/src/mtlb/mod.rs
+index 38689dc..a3384d6 100644
+--- a/src/mtlb/mod.rs
++++ b/src/mtlb/mod.rs
+@@ -486,9 +486,8 @@ fn function_entry<'a>(
+             {
+                 return err(start, format!("function {}: no bitcode at its module offset", f.name));
+             }
+-            if sha256(bytes) != f.hash {
+-                return err(start, format!("function {}: HASH is not the SHA-256 of its module", f.name));
+-            }
++            // (xnu-wasm) HASH is an identity, which Metal does not check against the module: CoreImage's kernel libraries
++            // (_ci_aaaa, _radialGradient) carry others and load.
+             f.module = Some(bytes);
+         }
+     }
+diff --git a/src/wgsl/io.rs b/src/wgsl/io.rs
+index d019d29..3e25e26 100644
+--- a/src/wgsl/io.rs
++++ b/src/wgsl/io.rs
+@@ -769,6 +769,8 @@ pub fn lower(cx: &Ctx, layout: &mut Layout) -> Result<Interface, Refusal> {
+                 bind(&mut it, vt.inp.replace("{}", &p));
+             }
+             Role::IndirectBuffer(_) | Role::IndirectConstant(_) if unused => {}
++            // (xnu-wasm) an attribute nothing reads (VideoToolbox's kernels declare simdgroup ones) needs no lowering
++            _ if unused => {}
+             role => return Err(role_refusal(m, fi, role)),
+         }
+     }

@@ -1,0 +1,185 @@
+diff --git a/src/passes/copy.rs b/src/passes/copy.rs
+index aa55a2f..2af50da 100644
+--- a/src/passes/copy.rs
++++ b/src/passes/copy.rs
+@@ -56,6 +56,11 @@ impl<'s> Copier<'s> {
+         }
+     }
+ 
++    /// Where global `g` went, if it was copied or bound.
++    pub fn mapped(&self, g: GlobalId) -> Option<GlobalId> {
++        self.globals.get(&g).copied()
++    }
++
+     /// Maps source global `g` to an existing destination global (linking resolves declarations this way).
+     pub fn bind(&mut self, g: GlobalId, to: GlobalId) {
+         self.globals.insert(g, to);
+diff --git a/src/passes/link.rs b/src/passes/link.rs
+index 179cb91..d823d86 100644
+--- a/src/passes/link.rs
++++ b/src/passes/link.rs
+@@ -9,7 +9,7 @@
+ //! module's are refused.
+ 
+ use crate::api::Refusal;
+-use crate::ir::{GlobalId, Linkage, Module};
++use crate::ir::{GlobalId, Linkage, Metadata, Module, NamedMetadata, Value};
+ 
+ use super::copy::{Copier, Reach};
+ use super::{Item, refusal};
+@@ -54,6 +54,7 @@ pub fn link(stage: &Module, libraries: &[Module], entry: &str) -> Result<Module,
+             m.functions[d].common.linkage = linkage;
+             c.function_body(&mut m, s as u32, d as u32);
+             c.finish(&mut m);
++            sampler_states(&mut c, &mut m);
+             progress = true;
+         }
+         // Global variables declared in the result and defined in a library.
+@@ -92,6 +93,31 @@ pub fn link(stage: &Module, libraries: &[Module], entry: &str) -> Result<Module,
+     }
+ }
+ 
++/// (xnu-wasm) The constant samplers of what was copied: their records (`air.sampler_states`) come along, as the lowering
++/// takes a constant global for a sampler by them.
++fn sampler_states(c: &mut Copier, m: &mut Module) {
++    let src = c.src;
++    for nm in src.named_metadata.iter().filter(|n| n.name == "air.sampler_states") {
++        for &op in &nm.ops {
++            let global = match src.md(op) {
++                Metadata::Tuple { ops, .. } => ops.get(1).copied().flatten().map(|x| src.md(x)),
++                _ => None,
++            };
++            let Some(Metadata::Value { value: Value::Global(g), .. }) = global else { continue };
++            if c.mapped(*g).is_none() {
++                continue;
++            }
++            let Some(record) = c.md(m, op) else { continue };
++            c.finish(m);
++            match m.named_metadata.iter_mut().find(|n| n.name == nm.name) {
++                Some(n) if n.ops.contains(&record) => {}
++                Some(n) => n.ops.push(record),
++                None => m.named_metadata.push(NamedMetadata { name: nm.name.clone(), ops: vec![record] }),
++            }
++        }
++    }
++}
++
+ fn intrinsic(name: &str) -> bool {
+     name.starts_with("llvm.") || name.starts_with("air.")
+ }
+diff --git a/src/passes/mod.rs b/src/passes/mod.rs
+index 039f2ed..996713b 100644
+--- a/src/passes/mod.rs
++++ b/src/passes/mod.rs
+@@ -83,6 +83,7 @@ pub mod sroa;
+ pub mod static_init;
+ pub mod util;
+ pub mod values;
++pub mod visible;
+ 
+ use crate::api::{FunctionConstant, Location, Refusal, RefusalKind};
+ use crate::ir::{GlobalId, Metadata, Module, NamedMetadata, Value};
+diff --git a/src/passes/visible.rs b/src/passes/visible.rs
+new file mode 100644
+index 0000000..c3c1236
+--- /dev/null
++++ b/src/passes/visible.rs
+@@ -0,0 +1,65 @@
++//! (xnu-wasm) Visible functions linked into a pipeline's stages (MTLLinkedFunctions): a stage calls a function it declares
++//! (`air.visible_function_references`) by a name, the pipeline says which function that is, and [`super::link`], the
++//! inliner and the rest of the canonicalization see one program.
++
++use crate::air;
++use crate::api::{AirModule, Refusal};
++use crate::wgsl::tracked;
++
++/// `MTLFunctionTypeVisible`: in a pipeline's modules, a function linked into a stage by the name the stage refers to it
++/// by. Its `EntryPoint::function` is the function's name in its module, the name it is linked as (the descriptor's
++/// `specializedName`, else its own) and the `MTLFunctionType` of the stage, separated by U+001F.
++pub const FUNCTION_TYPE_VISIBLE: u64 = 5;
++
++fn linked_name(name: &str) -> String {
++    format!("aw.linked.{}", name)
++}
++
++/// A linked visible function's module, with its function constants set and the function under its linked name.
++pub struct Linked {
++    /// The `MTLFunctionType` of the stage it is linked into.
++    pub stage: u64,
++    pub module: air::AirModule,
++    /// The name the stage refers to it by.
++    pub name: String,
++}
++
++/// Reads a linked visible function.
++#[allow(clippy::result_large_err)]
++pub fn linked_function(m: &AirModule, e: &crate::api::EntryPoint) -> Result<Linked, Refusal> {
++    let refused = |d: &str| tracked::refuse("linked-module", e.function.clone(), None, d.to_string());
++    let mut parts = e.function.split('\u{1f}');
++    let (Some(own), Some(name), Some(stage)) = (parts.next(), parts.next(), parts.next()) else {
++        return Err(refused("a linked function without its names"));
++    };
++    let stage: u64 = stage.parse().map_err(|_| refused("a linked function without its stage"))?;
++    let mut ir = crate::parse_bitcode(&m.bitcode).map_err(|e| refused(&e.to_string()))?;
++    let records = super::specialize::records(&ir);
++    if !records.is_empty() {
++        super::specialize::specialize(&mut ir, &records, &e.constants)?;
++    }
++    super::static_init::run(&mut ir)?;
++    // what was run is done: the list would be a second run in the stage's module
++    ir.globals.iter_mut().filter(|g| g.common.name == "llvm.global_ctors").for_each(|g| g.initializer = None);
++    let mut decoded = air::AirModule::decode(ir).map_err(tracked::name_item)?;
++    let f = decoded
++        .ir
++        .function_by_name(own)
++        .filter(|&i| !decoded.ir.functions[i].is_declaration())
++        .ok_or_else(|| refused("its module does not define it"))?;
++    let f = &mut decoded.ir.functions[f].common;
++    f.name = linked_name(name);
++    f.linkage = crate::ir::Linkage::External;
++    Ok(Linked { stage, module: decoded, name: name.to_string() })
++}
++
++/// The module's references to the linked functions (`air.visible_function_references`) under their linked names.
++pub fn name_references(m: &mut air::AirModule, names: &[&str]) {
++    for r in m.visible_function_references.clone() {
++        let f = &mut m.ir.functions[r.function as usize];
++        if names.contains(&r.name.as_str()) && f.is_declaration() {
++            f.common.name = linked_name(&r.name);
++        }
++    }
++}
++
+diff --git a/src/wgsl/mod.rs b/src/wgsl/mod.rs
+index d23b652..0496fa8 100644
+--- a/src/wgsl/mod.rs
++++ b/src/wgsl/mod.rs
+@@ -612,9 +612,26 @@ pub fn compile_with(
+     for m in stage_modules.iter().filter(|m| m.entry.is_none()) {
+         libraries.push(decode(m)?);
+     }
++    use crate::passes::visible;
++    // (xnu-wasm) Linked visible functions (MTLLinkedFunctions), each for one stage: an entry of MTLFunctionTypeVisible.
++    let mut linked = Vec::new();
++    for m in stage_modules.iter() {
++        if let Some(e) = m.entry.as_ref().filter(|e| e.function_type == visible::FUNCTION_TYPE_VISIBLE) {
++            linked.push(visible::linked_function(m, e)?);
++        }
++    }
+     let mut inputs = Vec::new();
+-    for m in stage_modules.iter().filter(|m| m.entry.is_some()) {
+-        inputs.push(input(m, &libraries)?);
++    for m in stage_modules.iter() {
++        let Some(e) = m.entry.as_ref().filter(|e| e.function_type != visible::FUNCTION_TYPE_VISIBLE) else { continue };
++        let mut libs: Vec<air::AirModule> = libraries.clone();
++        libs.extend(linked.iter().filter(|l| l.stage == e.function_type).map(|l| l.module.clone()));
++        let names: Vec<&str> = linked.iter().filter(|l| l.stage == e.function_type).map(|l| l.name.as_str()).collect();
++        for l in libs.iter_mut() {
++            visible::name_references(l, &names);
++        }
++        let mut module = decode(m)?;
++        visible::name_references(&mut module, &names);
++        inputs.push(canonical_input(&module, &libs, &e.function, e.function_type, &e.constants)?);
+     }
+     let by = |s: MetalStage| inputs.iter().filter(|i| i.stage == s).collect::<Vec<_>>();
+     let order: Vec<&Input> = match &desc.kind {

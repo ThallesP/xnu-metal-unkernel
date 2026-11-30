@@ -2521,3 +2521,24 @@ of tests/gpu 100 in default, no tier1, no float32-filterable, exact; Chromium pr
 not run on this Mac even for an empty program, so the new locking has no race detector run. The kernel builds and links (work/gpu-night/bi); boot-iter.sh then ran it
 without a disk for 120 s (that is what it does; I had not meant to start anything): it waits for its root device.
 Not proven: any boot with a disk; IOSurface writes and arenas of a real guest through the new rule.
+
+## 2026-11-30: boot 11's drops: linked functions, stencil, MPS and CoreImage kernels, VideoToolbox's kernel, cast views
+
+AirWgsl is vendored (5801f98, third_party/AirWgsl; upstream's main is our pin, nothing newer). Its canonicalization is the link-and-lower stage
+(link, specialize, static init, inline, SROA, mem2reg, fold, DCE) and runs in the page; no LLVM needed for what was missing:
+- custom_fn.MTL_VISIBLE_FN_REF (icons): the guest dropped MTLLinkedFunctions and specializedName. Now sent (guest library, protocol), linked by
+  name, inlined. Boot 11's 39 requests with IconRendering's own functions: 234 of 234 combinations of the right signature translate.
+- "No attachment": the protocol had no stencil at all (attachment, states, reference): RenderBox fills paths by stencil and cover. Now carried;
+  a pipeline without a fragment function gets an empty one with write mask 0. Stencil fills equal Metal's pixels.
+- pointer-in-memory (MPS F7V...), pointer-aggregate (CoreImage samplers), stitching signature, HASH: passes and grammar. thread_index_in_simdgroup
+  (wallpaper, VTMTSComputeFunction1x1): the attribute is declared and not read. Native write rounding: toward zero (measured on an M4 by upstream).
+- cast views (RG16Float, RGBA8Unorm as R32Uint): a texture of their own kept equal by texel copies (stats.castCopies).
+Every refused request and dropped batch of boot 11 passes offline (drop.test.mjs now replays the objects' own commands); requests saved without their links are
+only covered as said above. Pixel gate tests/gpu/gate.test.mjs: own shaders per class against real Metal, all equal.
+Scan of all 296 metallibs (gpu/metal2webgpu/scan/scan.sh, baseline.tsv, fails if a kind grows): stage functions 10783 -> 11133 of 15180
+translate (visible functions, 8740, are not stages); none that worked stopped, 9155 of 9269 unchanged to the byte; the 436 changed or new were run through
+upstream's refinement check: 340 hold on all seeds, 59 undefined inputs, 37 not checkable, no mismatch. It caught 47 regressions of mine before this commit.
+Empty bindings (361777): all from RenderBox's uber_fragment textures 0, 1, 3 in the recorded requests; a general shader that branches on
+the kind of draw. Not yet checked against RenderBox on the Mac.
+Timing of boot 11: pipelineMs (111.9 s) is the sum over 977 pipelines of the wall time from asking to the promise, overlapping and including waits for the event
+loop; what the guest waited is pipelineWaitMs, 22.1 s in 777 waits; translation 8.6 s.

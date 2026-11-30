@@ -15,6 +15,11 @@ Nothing outside this directory contains its code; `gpu/metal2webgpu/airwgsl-js` 
   - `0001-macos26.patch` macOS 26's AIR (metadata, names)
   - `0002-gaps.patch` what QuartzCore's shaders needed (constants by name, removed arguments, texture calls)
   - `0003-host-math-formats-filtering.patch` the host's arithmetic, pixel formats, filtering by fetches, constant globals
+  - `0004-aggregates-and-single-slices.patch` passes: extractvalue folds, SROA of an object accessed as one type
+  - `0005-linked-visible-functions.patch` `src/passes/visible.rs`: functions linked into a stage by name (the pipeline's
+    linked functions; `link.rs` brings a linked module's constant samplers along)
+  - `0006-accept-stitched-hash-unused.patch` stitched modules' signature, HASH as an identity, attributes nothing reads
+  - `0007-native-write-rounding.patch` float writes to half-float textures round as Apple silicon does
 - `intrinsics.toml`: the table of `air.*` names and their families that `upstream/build.rs` asks for, made by
   `gpu/metal2webgpu/tools/intrinsics_table.py` from `upstream/tables/gen/families.toml` and the names in macOS's metallibs.
 

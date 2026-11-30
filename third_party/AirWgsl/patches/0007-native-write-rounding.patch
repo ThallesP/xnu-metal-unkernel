@@ -1,0 +1,28 @@
+diff --git a/src/tex/lower.rs b/src/tex/lower.rs
+index a410063..5e10cf7 100644
+--- a/src/tex/lower.rs
++++ b/src/tex/lower.rs
+@@ -664,21 +664,11 @@ fn store_value(cx: &mut dyn RuleCx, t: &Tex, n: &Name, v: &str, c: &str) -> R<St
+             cx.prelude("nm_f16_to_f32")?;
+             match n.round {
+                 Some(true) => lanes(cx, "nm_f32_to_f16", &|x| format!("nm_f16_to_f32(nm_f32_to_f16({}))", x))?,
+-                Some(false) => {
++                // (xnu-wasm) the native mode: toward zero, as Apple silicon does (measured, above)
++                Some(false) | None => {
+                     cx.module_item("aw_tex_f16_rtz", F16_RTZ.into());
+                     lanes(cx, "nm_f16_to_f32", &|x| format!("nm_f16_to_f32(aw_tex_f16_rtz({}))", x))?
+                 }
+-                None => {
+-                    return Err(refuse(
+-                        "texture-write-rounding",
+-                        c,
+-                        format!(
+-                            "a float write to {} with the native rounding mode: the A10X's native rounding of texture \
+-                             writes is not measured",
+-                            f.name
+-                        ),
+-                    ));
+-                }
+             }
+         }
+         "r8unorm" | "rg8unorm" | "rgba8unorm" | "bgra8unorm" => unorm(cx, [255; 4])?,

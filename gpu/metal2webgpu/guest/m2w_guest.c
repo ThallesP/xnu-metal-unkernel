@@ -590,9 +590,11 @@ EXPORT size_t xm2v_library_function_name_at(const Lib *l, size_t i, char *out, s
 }
 EXPORT size_t xm2v_library_extern_function_count(const Lib *l) { (void)l; return 0; }
 EXPORT size_t xm2v_library_extern_function_name_at(const Lib *l, size_t i, char *o, size_t s) { (void)l; (void)i; (void)o; (void)s; return 0; }
-static Fn *fn_make_c(Lib *l, const char *name, const Constant *c, uint32_t nc);
+static Fn *fn_make_named(Lib *l, const char *name, const char *link, const Constant *c, uint32_t nc);
+static Fn *fn_make_c(Lib *l, const char *name, const Constant *c, uint32_t nc) { return fn_make_named(l, name, NULL, c, nc); }
 static Fn *fn_make(Lib *l, const char *name) { return fn_make_c(l, name, NULL, 0); }
-static Fn *fn_make_c(Lib *l, const char *name, const Constant *c, uint32_t nc) {
+/* link: the name other functions call it by when it is linked into a pipeline (specializedName), else its own */
+static Fn *fn_make_named(Lib *l, const char *name, const char *link, const Constant *c, uint32_t nc) {
 	if (!l || !name) return NULL;
 	uint32_t ty = 0; bool found = false;
 	for (uint32_t i = 0; i < l->n; i++) if (!strcmp(l->names[i], name)) { ty = l->types[i]; found = true; break; }
@@ -607,6 +609,7 @@ static Fn *fn_make_c(Lib *l, const char *name, const Constant *c, uint32_t nc) {
 		putbytes(&g_pre, c[i].name ? c[i].name : "", c[i].name ? strlen(c[i].name) : 0);
 		putbytes(&g_pre, c[i].bytes, c[i].bytes ? c[i].length : 0);
 	}
+	putbytes(&g_pre, link ? link : "", link ? strlen(link) : 0);
 	cmd_end(&g_pre, at);
 	pthread_mutex_unlock(&g_pre_lock);
 	return f;
@@ -618,7 +621,7 @@ EXPORT Fn *xm2v_library_new_function_specialized(Lib *l, const char *name, const
 }
 EXPORT Fn *xm2v_library_new_function_specialized_zero_rest(Lib *l, const char *name, const Constant *c, uint32_t n) { return xm2v_library_new_function_specialized(l, name, c, n); }
 EXPORT Fn *xm2v_library_new_function_with_descriptor(Lib *l, const char *name, const char *sn, const Constant *c, uint32_t n, uint64_t o) {
-	(void)sn; (void)o; return xm2v_library_new_function_specialized(l, name, c, n);
+	(void)o; return fn_make_named(l, name, sn, c, n);
 }
 EXPORT void xm2v_function_release(Fn *f) { if (f) { PRE(M2W_OBJECT_FREE, f->id); free(f); } }
 EXPORT uint32_t xm2v_function_type(const Fn *f) { return f ? f->type : 0; }
@@ -641,14 +644,20 @@ EXPORT ArgEnc *xm2v_argument_encoder_new_nested(const ArgEnc *e, uint32_t i) { (
 
 /* ---- pipelines, states ---- */
 typedef struct Obj { uint32_t id; } Obj;
+/* MTLLinkedFunctions: the functions a stage (an MTLFunctionType) may call by name */
+static void put_linked(Vec *v, uint64_t stage, Fn *const *l, uint32_t n) { for (uint32_t i = 0; i < n; i++) { put(v, stage); put(v, l[i] ? l[i]->id : 0); } }
+EXPORT Obj *xm2v_compute_pipeline_new_with_linked(Dev *d, Fn *f, Fn *const *l, uint32_t ln, Fn *const *p, uint32_t pn);
 EXPORT Obj *xm2v_compute_pipeline_new(Dev *d, Fn *f) {
-	(void)d; if (!f) return NULL;
-	Obj *o = calloc(1, sizeof *o); o->id = new_id(); PRE(M2W_COMPUTE_PIPELINE_NEW, o->id, f->id); return o;
+	return xm2v_compute_pipeline_new_with_linked(d, f, NULL, 0, NULL, 0);
 }
 EXPORT Obj *xm2v_compute_pipeline_new_with_linked(Dev *d, Fn *f, Fn *const *l, uint32_t ln, Fn *const *p, uint32_t pn) {
-	(void)l; (void)p;
-	if ((ln || pn) && tracing()) fprintf(stderr, "m2w: linked functions not passed yet\n");
-	return xm2v_compute_pipeline_new(d, f);
+	(void)d; if (!f) return NULL;
+	Obj *o = calloc(1, sizeof *o); o->id = new_id();
+	pthread_mutex_lock(&g_pre_lock);
+	Vec *v = &g_pre; size_t at = cmd_begin(v, M2W_COMPUTE_PIPELINE_NEW);
+	put(v, o->id); put(v, f->id); put(v, ln + pn); put_linked(v, 3, l, ln); put_linked(v, 3, p, pn);
+	cmd_end(v, at); pthread_mutex_unlock(&g_pre_lock);
+	return o;
 }
 EXPORT void xm2v_compute_pipeline_release(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o->id); free(o); } }
 EXPORT uint64_t xm2v_compute_pipeline_max_threads(const Obj *o) { (void)o; return 256; }
@@ -677,6 +686,11 @@ EXPORT Obj *xm2v_render_pipeline_new(Dev *dv, const RPDesc *d) {
 	for (uint32_t i = 0; i < d->vertex_layout_count; i++) {
 		const VLayout *l = &d->vertex_layouts[i]; put(v, l->index); put(v, l->stride); put(v, l->step_function); put(v, l->step_rate);
 	}
+	put(v, d->vertex_linked_function_count + d->vertex_private_linked_function_count + d->fragment_linked_function_count + d->fragment_private_linked_function_count);
+	put_linked(v, 1, d->vertex_linked_functions, d->vertex_linked_function_count);
+	put_linked(v, 1, d->vertex_private_linked_functions, d->vertex_private_linked_function_count);
+	put_linked(v, 2, d->fragment_linked_functions, d->fragment_linked_function_count);
+	put_linked(v, 2, d->fragment_private_linked_functions, d->fragment_private_linked_function_count);
 	cmd_end(v, at);
 	pthread_mutex_unlock(&g_pre_lock);
 	return o;
@@ -697,7 +711,9 @@ EXPORT void xm2v_sampler_release(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o->id);
 EXPORT uint64_t xm2v_sampler_gpu_resource_id(const Obj *o) { return o ? o->id : 0; }
 EXPORT Obj *xm2v_depth_stencil_new(Dev *dv, const DSDesc *d) {
 	(void)dv; Obj *o = calloc(1, sizeof *o); o->id = new_id();
-	PRE(M2W_DEPTH_STENCIL_NEW, o->id, d->depth_compare_function, d->depth_write_enabled); return o;
+#define FACE(f) d->f.enabled, d->f.cmp, d->f.fail, d->f.dfail, d->f.pass, d->f.rmask, d->f.wmask
+	PRE(M2W_DEPTH_STENCIL_NEW, o->id, d->depth_compare_function, d->depth_write_enabled, FACE(front), FACE(back)); return o;
+#undef FACE
 }
 EXPORT void xm2v_depth_stencil_release(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o->id); free(o); } }
 
@@ -971,6 +987,7 @@ EXPORT Enc *xm2v_render_encoder_new(CB *cb, const PassDesc *d) {
 		putd(v, c->r); putd(v, c->g); putd(v, c->b); putd(v, c->a);
 	}
 	put(v, d->depth_texture ? d->depth_texture->id : 0); put(v, d->depth_load_action); put(v, d->depth_store_action); putd(v, d->clear_depth);
+	put(v, d->stencil_texture ? d->stencil_texture->id : 0); put(v, d->stencil_load_action); put(v, d->stencil_store_action); put(v, d->clear_stencil);
 	cmd_end(v, at);
 	return e;
 }
@@ -984,7 +1001,7 @@ EXPORT bool xm2v_render_encoder_set_viewport(Enc *e, double x, double y, double 
 EXPORT bool xm2v_render_encoder_set_scissor(Enc *e, uint64_t x, uint64_t y, uint64_t w, uint64_t h) { E(e, M2W_SET_SCISSOR, x, y, w, h); }
 EXPORT bool xm2v_render_encoder_set_cull_mode(Enc *e, uint64_t m) { E(e, M2W_SET_CULL, m); }
 EXPORT bool xm2v_render_encoder_set_front_facing_winding(Enc *e, uint64_t w) { E(e, M2W_SET_WINDING, w); }
-EXPORT bool xm2v_render_encoder_set_stencil_reference_values(Enc *e, uint32_t f, uint32_t b) { (void)e; (void)f; (void)b; return true; }
+EXPORT bool xm2v_render_encoder_set_stencil_reference_values(Enc *e, uint32_t f, uint32_t b) { E(e, M2W_SET_STENCIL_REFERENCE, f, b); }
 EXPORT bool xm2v_render_encoder_set_blend_color(Enc *e, float r, float g, float b, float a) {
 	if (!e) return false;
 	Vec *v = &e->cb->v; size_t at = cmd_begin(v, M2W_SET_BLEND_COLOR); putd(v, r); putd(v, g); putd(v, b); putd(v, a); cmd_end(v, at);
