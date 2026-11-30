@@ -1781,3 +1781,13 @@ is in ps. (The guest's console log has no Dock or Finder spawn and ps never list
 The last launchd console lines (20:37, 21:22, 21:43) are
 unrelated daemons: the console log stops, so what loginwindow waits for after SecurityAgent
 is not in these logs.
+- Login chain, from loginwindow's own strings and the runs (no boots): autologin is asked of
+  com.apple.logind ("LoginDServer autologinPW", plist RunAtLoad); logind is on the image and
+  was spawned (pid 92) in runs 1, 3 and 4. loginwindow's steps before that are "do_autologin_check"
+  and "invokeAuthPlugin_NORMAL_LOGIN_WAITING_ON_AUTHENTICATION"; the class names also have
+  "dismissSecurityAgentLoginProgressWindow" (SecurityAgent owns a login progress window: possibly
+  the Apple logo + bar of run 3, not checked). Their os_log texts ("%s | ...") are what says where it
+  stops: next boot on the fixed kernel should run `log stream --level debug` for loginwindow,
+  logind, SecurityAgent, authd and opendirectoryd, and keep every frame (XNU_FB keeps only the last;
+  a host loop that copies the file on change is enough). desktop-user.sh's chown job for /Users/xnu
+  ran (org.xnu-wasm.home) in the runs' log; ls -ln /Users/xnu inside the guest has not been read.
