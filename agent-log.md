@@ -1826,3 +1826,37 @@ is not in these logs.
   TestDextRematch::Dispatch and ::MetaClass::Dispatch (iig test class),
   vm_swapout_thread_running (zero data read by wasm_vmwatch.c: its line
   always prints 0 for it).
+
+## Login boot 1 on bi-site3 (1edbd24): ended by the guest's idle sleep, not by login (GUI fork, 2026-11-30 01:10-01:18)
+One boot; clone of work/isa-login.img (kept unbooted); host files frozen at 1edbd24; 2 GiB;
+lavapipe path; logs to /tmp/ls.log by `log stream --level debug` and every frame copied.
+Before booting, checked: 91e4a14, eaf2fe9, 3977c66 in history; wasm_amfi.c at 1edbd24 has the
+corrected comment, the HID fork's entitlement objects and the trust cache; the binary is
+Darwin 25.6.0 with IOHIDFamily and VirtualMac2,1; kwemu_layout.py passes.
+1. Boot and multi-user came up; opendirectoryd, logind, loginwindow, authd and WindowServer ran at
+   both snapshots (01:12:59, 01:16:51). None crashed. Crashes were cloudd 15, apsd 13,
+   mobileactivationd 3, AmbientDisplayAgent 2.
+2. WindowServer's first frame: RGhA (52476841) at ~01:14; wasm_scanout.h converts it. Frames kept: 4
+   (colour bars from boot, black, black + cursor, black). Nothing else was drawn. Not a sign that
+   login stalled: it ran only about 5 min past first frame.
+3. SecurityAgent had not started at 01:16:51 (it came at the later check in A/B runs 1, 3 and 4).
+4. At 01:17-01:18 the guest went to sleep: iopmrd "Sleep Reason: Idle Sleep" twice, then
+   ON_STATE->SLEEP_STATE, IOCPUSleepKernel, machine_processor_shutdown, and ml_arm_sleep, a trap
+   here: the run ends "xnu_wasm_start() -> unreachable" after about 7.5 min. The script's log dumps
+   and the dscl test never ran, so this boot says nothing about where login stops or about dscl.
+   The same machine profile kept no boot alive for longer? Not measured: other forks' boots
+   on this base have not been compared. The old-kernel A/B boots ran 928-1500 s without it.
+5. opendirectoryd under the trust cache with the interposer: launchd's job has
+   DYLD_INSERT_LIBRARIES; pid 71 lived (at least ~6 min, 19 s CPU) without a crash. That the
+   dylib was loaded was not checked (no vmmap), and no password check was tried: not a test of
+   the interposer, only no crash so far. In the A/B the two signing-on runs crashed it at an
+   earlier/later point of the login; this run did not reach that.
+6. /Users/xnu was 0:0 at 01:13 in the guest; org.xnu-wasm.home (chown) had spawned at
+   01:11:17. Whether it finished is unknown (see 7).
+7. Correction: launchd's console lines are a delayed backlog ("Flushed 30 logs [limit: 20]"; lines of
+   01:11 printed at 01:18). My "the console log stops at 20:37/21:22/21:43" in the Signing
+   A/B section means last line flushed by then, not that things stopped. The same may apply to
+   "no loginwindow line in launchd's log" in g2-g5.
+Next: keep the guest from sleeping in a login boot without a kernel change (`caffeinate -dims &` as the
+first input line, or pmset -a sleep 0 in the image), then repeat. For the kernel: idle sleep of a
+machine with nobody at it should return from ml_arm_sleep (or not be offered), not trap.
