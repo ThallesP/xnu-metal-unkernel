@@ -2192,9 +2192,16 @@ measured that as no gain; not tried here.
 Correctness, all equal to base: `zig build test` with the 20000-program fuzz 192/202 (7 skipped, the 3
 failures 0003-0005 bring), wasm+JIT units 138/138 (SIMD and not), kwemu-harness native/--ref/--lockstep
 on pactest, ldapr, dot, ldapur, tbi, fnbench and the Darwin hello. Mutations of TPIDRRO are caught.
-NOT covered: the guest probe ran on base, tls and tlb (262/262 classes) but not on the exact combined
-tree (no image clones allowed): it differs from tls by the threshold constant. No multi-user, GUI, browser, memory32
-or other-machine run. Not applied to work/unkernel: the shared builds change when
+Guest probe (262 classes, tools/xnu-isa, one clone of macos-cli.img, deleted): base, tls, tlb, and on
+work/bi-site5 the exact final tree (0001-0009 from upstream, tree 314eda37...) and the base kwemu: 262/262,
+no difference line. tests/browser/bench.spec.mjs (Chromium, chromium project = the page's default build;
+that the 32-bit kernel was loaded I did not see from a request log), private server and build dirs, kernel
+bi-site5-kva4, kwemu lowered with the same flags as lower32.sh: base against final, 6 runs a side after
+discarding round 1 (another fork used my server), load 5.6-7.0: JIT on 35 ms against 35 ms, off 232 against
+229: no difference, but the bench is a ~35 ms guest, so it could only show a regression.
+The kernel my timings used (work/bi-hidfix) has since been deleted by its owner and my frozen copy by me:
+those numbers cannot be repeated bit for bit. NOT covered: no multi-user or GUI run, other-machine run,
+JIT-on memory32 workload of any size. Not applied to work/unkernel: the shared builds change when
 someone applies 0007-0009 there (setup.sh picks them up).
 Also found: upstream's stats-build generic-word table indexed past its end (9-bit hash, 256
 entries: reads, could write, into the read TLB; stats builds only, 0007).
@@ -2249,3 +2256,20 @@ has the same rule and is not in our bundle: left.
 IOSurfaceYCbCrMatrix: on lavapipe the string goes to metal2vulkan's SurfaceYCbCrMatrix::from_attachment (BT.601, 709, 2020,
 SMPTE 240M as 709, else 601), so a surface with a matrix is now converted with it instead of as BT.601: right by the source,
 no pixel compared. On the host GPU backend YCbCr surface textures are still refused (nil), matrix or not.
+
+## Multi-user on the fixed kernel: what existing logs support (perf fork, 2026-11-30 ~08:00, no boots)
+Sources: work/bi-site3-mu.log (01:25), bi-site4a-mu.log (01:49), bi-site5-sd.log (02:01), all
+after eaf2fe9 (the stack fix). No profile or kwemu counters exist for multi-user on that kernel; the
+49/22/21/4 % host split above is pre-fix and single-machine-load-90, so nothing here measures where multi-user time goes
+now. The single-user profile (21:45) says kwemu interpreter+dispatch ~45 %, kernel 21 %, JIT ~25 %, but single-user.
+Supported by the logs:
+- The crash loops are NOT off in the newest multi-user logs: cloudd, apsd, mobileactivationd, cryptexd crash
+  16-17 times each in site3/site4a (about 70 of 71 crash lines), site5-sd has 8 (3 cloudd, 2 apsd). I
+  cannot see from a log whether XNU_VM_PROFILE=1 was set.
+- Process ids reach 1613 in site4a and 1088 in site3 (no bound on the share that is crash churn; the crash pids
+  named are ~67 and ~60).
+- Compiles: 39147 modules (14.9 s of main-thread compile) in site3, 64799 (25.2 s) in site4a, over
+  1357 s of wall for site4a's input: 1.9 % main thread. Helper-thread CPU is not in that. Hypothesis, unmeasured: at
+  the ~40 M host instructions per module seen in single-user (2^15 ABBA), 64.8 k modules are ~2.6 T
+  instructions, so 0009 could matter more in multi-user than in the churn workload. It needs the A/B the coordinator
+  planned (same kernel and image, quiet machine).
