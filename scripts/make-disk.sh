@@ -147,6 +147,23 @@ if [ "$PROFILE" != full ]; then
 	( cd / && find System/Library/Frameworks System/Library/PrivateFrameworks \( -type l -o -type f -size -512k \( -name '*.plist' -o -name '*.strings' -o -name '*.json' -o -name '*.sb' -o -name '*.xml' -o -name '*.conf' -o -name '*.cer' -o -name '*.der' -o -name '*.pem' -o -name '*.db' -o -name '*.mds' -o -name '*.mdsinfo' \) \) ! -path '*.lproj/*' 2>/dev/null \
 		| tar -c --no-mac-metadata -f - -T - 2>/dev/null | tar -x --no-mac-metadata -f - -C "$MNT" 2>>"$WORK/copy-errors.txt" ) || true
 fi
+# Frameworks whose real home is outside /System: /System/Library/PrivateFrameworks/
+# MobileDevice.framework is a symlink to /Library/Apple/System/Library/
+# PrivateFrameworks/MobileDevice.framework (AirTrafficHost, DeviceLink, Mercury
+# likewise: ~25 MB). The symlinks come along above; without what they point at
+# AMPDeviceDiscoveryAgent died 19 times a boot ("Library not loaded:
+# .../MobileDevice.framework/Versions/A/MobileDevice"). The rule is the
+# structure, not the names: every framework symlink whose target lies outside
+# /System (the OS cryptex's ones are copied above) gets its target copied, and
+# so does that directory's whole framework folder, because the programs there
+# name each other by absolute path (/usr/libexec/dtfetchsymbolsd links Mercury).
+# scripts/check-disk-deps.py verifies the result: every hard dependency of
+# every program the image can start is on it or in the shared cache.
+for l in /System/Library/Frameworks/*.framework /System/Library/PrivateFrameworks/*.framework; do
+	[ -L "$l" ] || continue
+	t=$(cd -P "$l" 2>/dev/null && pwd) || continue
+	case "$t" in /System/*) ;; *) copy "$t"; copy "$(dirname "$t")" ;; esac
+done
 # The local directory (users and groups) opendirectoryd serves: dslocal itself
 # is root-only, so rebuild its system part from what dscl shows any user:
 # root, daemon, nobody and the _ service accounts, their groups; no passwords,
