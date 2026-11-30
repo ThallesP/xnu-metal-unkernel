@@ -19,7 +19,7 @@ need, and how disks reach small devices.
 | module Worker + sync APIs | the kernel is synchronous (Asyncify fibers, sync disk calls) | very old browsers | blocked with a message |
 | OPFS sync access handles | importing an image | private windows, WebKit's ephemeral contexts | images are read in place by default (lazy disks), so OPFS is only needed for the write overlay; without OPFS, changes stay in memory |
 | linear memory up to the kernel's VA top | linear memory grows to `VM_MAX_KERNEL_ADDRESS` at boot | old 32-bit-only engines; Windows CI runners couldn't commit two 8 GiB memories | the 4 GiB layout halves it; host/kernel.mjs checks it against a known limit |
-| WebGPU | `?gpu=1`, the guest's Metal on the host GPU | Firefox and Safari without flags, many phones | the in-guest CPU renderer (lavapipe) draws everything |
+| WebGPU | `?gpu=1`, the guest's Metal on the host GPU | Firefox and Safari without flags, many phones | the in-guest CPU renderer (lavapipe) draws everything; its compiles can be prefilled (docs/metal-device.md, a plan) |
 | JIT (runtime wasm compiles) | kwemu's JIT tier | nowhere relevant; iOS Lockdown Mode turns wasm off entirely | the w32 build's blocks import a memory32 (cap_mem32); Lockdown Mode gets a message |
 
 The checks are in `web/compat.mjs`:

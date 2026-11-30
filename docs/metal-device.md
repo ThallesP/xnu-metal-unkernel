@@ -44,6 +44,60 @@ metal2vulkan + llvmpipe JIT of every pipeline), and every draw (llvmpipe's
 JIT code runs in kwemu). The guest clock ran ~10x ahead of wall time in this
 run (device open "81 s" in a 9.5 s boot): check mach_absolute_time's timebase.
 
+## Without WebGPU: a prefilled shader cache for lavapipe (plan; 2026-11-30)
+
+Where the browser has no WebGPU, lavapipe draws everything, and its first draw
+with each shader runs LLVM under kwemu: 0.8-3.5 s per shader in
+tests/darwin/probes/fsbench.m (six UI-like shaders: 10.5-13.5 s; with Mesa's disk
+cache filled 0.64-0.75 s; agent-log 2026-11-30). Measured in the guest, single-user.
+
+**Tested:**
+- A cache filled in the guest, copied, keeps working: in another directory, owned
+  by another uid, after touching the driver files, after a reboot. 2.2 MB and 23 files
+  for the six shaders (about 370 KB each), plus 164 KB of metal2vulkan's own (`v1`,
+  next to `mesa`). With `v1` too 677 ms, without 956-1236 ms.
+- The process must be able to write the directory: root-owned and readable only, it
+  is ignored (10.1 s). So: a copy per user.
+- `GALLIVM_PERF=nopt` (no LLVM optimization): 4.7-5.8 s cold instead of 10.5-13.5 s,
+  same pixels, and the second draws are no slower (10-63 ms against 12-60 ms). The
+  draws are 64x64; a full-screen one with nopt was not timed. Entries of the two
+  modes are not shared, so a seed is for one of them.
+
+**What invalidates it** (read in Mesa 26.3.1's source, lp_screen.c and disk_cache.h;
+the second and last lines also seen): the cache's key is
+- the LC_UUID of libvulkan_lvp.dylib (and of LLVM, linked into it), so any rebuild
+  of lavapipe that changes the code; not the mtime, the path, the signature or
+  make-disk's arm64e relabel;
+- `GALLIVM_PERF`;
+- Mesa's CPU description: the number of CPUs, the feature flags (a guest with more
+  CPUs or other FEAT_* bits misses), and the native vector width;
+- per entry, the shader's NIR and the draw state compiled in. New metallibs (another
+  macOS) or another metal2vulkan give misses, and the old entries are only unused.
+A miss costs one compile. metal2vulkan's `v1` key was not read.
+
+**The plan:**
+1. *nopt by default* in the plugin (`configureLavapipeEnv`: `setenv("GALLIVM_PERF", "nopt", 0)`).
+   Independent of the rest, about half of the cold cost. First time a blur-heavy frame both ways.
+2. *The seed lives in the bundle*, not in user directories: make-disk puts `mesa/` and `v1/` in
+   `XnuCpuMetal.bundle/Contents/Resources/seed` (root, readable). The plugin, when its own
+   cache directory is new, copies the seed there: the copy is then the user's and writable. make-disk
+   cannot do it itself: DARWIN_USER_CACHE_DIR does not exist before the user's first process runs, and
+   every uid (WindowServer, loginwindow, SecurityAgent, the user, sandboxed apps) has another. Cost: the seed's
+   size once per uid.
+   Alternative without copies, not tried: Mesa's read-only Fossilize databases
+   (`MESA_DISK_CACHE_COMBINE_RW_WITH_RO_FOZ`, `MESA_DISK_CACHE_READ_ONLY_FOZ_DBS`); the names are
+   relative to the cache directory, so each directory needs a link.
+3. *Filling it*: the shaders that matter are those WindowServer, RenderBox and AppKit use, so a run
+   collects them: after a login boot (Node, on the Mac that makes the disk), take the cache directories
+   of all users (/private/var/folders/*/*/C/xnu-cpu-metal-m2v), merge the files (content-named; the index
+   file is not merged), and write them as the next disk's seed. It must run in the guest: a fill by the
+   Mac's own lavapipe has another CPU description. Expected size: not measured for a login; at ~370 KB per
+   shader, 100 shaders are about 37 MB (the plugin caps it at 256 MB).
+4. *Not distributable*: the entries are machine code of Apple's shaders. Made on each user's Mac, never
+   committed, never on the site. So a visitor without the Mac step fills it themselves, once.
+It does not help the rest of a process's start on lavapipe: 2.7-6.8 s for the device and 1.7-3.2 s for
+a library from source.
+
 ## Next: the host renders (the fast path)
 
 The plugin already selects its Vulkan driver at device open

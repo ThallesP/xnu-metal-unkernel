@@ -2103,3 +2103,41 @@ share entries. **A prefilled cache works**: copied aside and back 677-956 ms, fr
 owned by uid 501 907 ms, after touching every driver dylib 855 ms, after a reboot 642 ms. Not when the user cannot write the
 directory (root-owned, readable: 10087 ms), so each user needs a copy. Not tried: filling it on the Mac
 instead of in the guest (LLVM's CPU name is likely to differ).
+
+## Login boot 2 on the host GPU: the logo, what the keychain step waits for, the user's session starts (browser/GPU fork, 2026-11-30 07:03-07:50)
+work/gpu-night/boot2: bi-site5 (older than 8ee4a3f), host JS at 69ee719/7ee2a20, clone of isa-login.img (interposer),
+-disable_aslr, 2 GiB, off: apsd, mobileactivationd, cryptexd (disabled.plist), cloudd from 07:14 (its 13 crashes by then).
+Two other VMs, load 5-8. 07:03:54 to 07:38:00. Frames, stacks, logs in boot2/ and boot2/out.
+**Frames**: the Apple logo and the progress bar from the host GPU, first at 07:11:02, 14 frames to 07:11:30. WindowServer 193 draws,
+0 dropped, 0 WebGPU errors. Black before, shown now with 69ee719; which of its two fixes did what is not separated.
+**Keychain step** (two samples 60 s apart, 07:19:16 and 07:20:17, the same; also at 07:22 and 07:24 no change was seen in ps):
+loginwindow main: SecKeychainLogin -> DbCreate -> Mach reply from securityd. securityd's main thread:
+applekeystored_xpc_client_kb_load -> xpc_connection_send_message_with_reply_sync, i.e. a reply of com.apple.applekeystored.
+launchd: that service launched 07:11:31 ("ipc (mach)"), exit 0 after 644 ms, again every 10 s, 81 runs by 07:25. It is make-disk's
+stand-in (a copy of /usr/bin/true): it never receives the message, so the sender waits forever.
+**Test in the same boot** (the queued input lines changed through the inspector): launchctl bootout system/com.apple.applekeystored.
+securityd in the same second (07:25:20.82): "applekeystored not available", "creating keychain
+/Users/xnu/Library/Keychains/login.keychain-db"; the file 0 -> 20460 bytes, then secd ran for uid 501. So the chain is shown,
+not inferred. That the earlier boot (02:30) waited for the same is inferred from the same loginwindow stack.
+**The next wait**: loginwindow main in syslog()'s mutex (from AppleKeyStore's "not available" message), held by its thread 0x707
+in asl_log -> _asl_mt_shim_send_message -> an XPC pipe: com.apple.analyticsd.messagetracer (the only such name in libsystem_asl's strings:
+inferred). syslogd was idle. analyticsd exits 1 at every launch: "[Sandboxing] failed to resolve user's home directory: [2: No such
+file or directory]"; the Mac's home of _analyticsd is /var/db/analyticsd (that the image lacks the directory was not looked at).
+bootout of com.apple.analyticsd (07:29:20): loginwindow's main thread in its event loop by 07:30:12 and launchd starts
+gui/501 (07:29:17: the two clocks are the guest's echo and launchd's) with about 40 agents by 07:34; no Dock or Finder spawn was seen in the log up to 07:31:25 (the console
+is behind; the panic came before the rest).
+**End**: panic 07:38:00 "no memory for the fiber of thread ... @wasm_cswitch.c:175" while a work queue created a thread; 8ee4a3f
+(02:13, after bi-site5 was built at 01:54) is the fix that should answer it: not run here.
+**A cost of framebuffer fetch**: WindowServer's 3:18 of CPU and a guest that stood still from 07:07:54 to 07:11:02: the host built
+one pipeline (pipelineMs 185986). Its fragment WGSL is 4.4 MB. Offline on this Mac: 95 s when its content is new to Metal, 1.1 s the second time
+(Metal's own cache), so a page's first login stops for minutes. c6b32dbb..., the pipeline of 69ee719's fetching draws.
+**iconservicesagent** (uid 501) opened the GPU: 59 batches, 12 dispatches dropped, CoreImage's ci_stdlib and ci_filters refused
+("HASH is not the SHA-256 of its module"; refused as files on the Mac too, so not guest corruption).
+**Ownership**: /Users/xnu is 0:0 in isa-login.img itself (read with owners on, before any boot) and 501:20 at 07:13 and after
+(/Users/xnu/Library, Keychains, the uid 501 folders under /private/var/folders too). What changed it: not seen.
+/private/var/db/mds: 0:0, messages/se_SecurityMessages; messages/501 exists after the first bootout.
+launchctl: securityd (75), securityd_system (120), syslogd (64), authd (160), opendirectoryd (71) all runs = 1, never exited; no
+crash lines of theirs. Crashes: cloudd 15 (13 before it was off), NotificationCenter 18, routined 16, axassetsd 14,
+ScreenTimeAgent 15: routined, axassetsd, NotificationCenter and AmbientDisplayAgent at the same pc, _libsecinit_appsandbox's cold path.
+**cloudd**: its stream ends at "Welcome to cloudd, running on version <private>... running as user 0" with no sandbox line (log
+stream also said messages were dropped); abort: bt 0x180405978 0x10000ab18 0x1801344e4. So its sandbox error string is still not known.

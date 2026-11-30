@@ -33,12 +33,19 @@ History and how-tos: agent-log.md (read its last sections first).
 - [x] Guest Metal on the host GPU in the page (?gpu=1, tests/browser/gpu.spec.mjs; 0.5 ms/frame).
 - [ ] WindowServer on the host GPU path: starts, composites and swaps frames (cursor on black); draws are still
       refused or dropped and no frame was compared with lavapipe. The login boot of 2026-11-30 was black: textures
-      over guest memory were never uploaded for sampling, and 2 draws fetched the framebuffer; both fixed with
-      host-side tests, not yet seen in a boot (agent-log).
+      over guest memory were never uploaded for sampling, and 2 draws fetched the framebuffer; both fixed
+      (the next boot shows the logo and the progress bar, 193 draws, 0 dropped; agent-log). Not seen: anything after them.
+- [ ] Host GPU: a WebGPU pipeline from 4.4 MB of WGSL (QuartzCore's generic fragment function with framebuffer fetch)
+      took 95-186 s the first time and stops the whole guest meanwhile (1.1 s once the host's Metal has it cached).
+      Compile before boot or asynchronously, or make the WGSL smaller.
+- [ ] CoreImage's ci_stdlib and ci_filters metallibs: AirWgsl refuses the files ("HASH is not the SHA-256 of its
+      module"); iconservicesagent drops 12 dispatches (these and stitching_modules_signature).
 - [ ] lavapipe path: a prefilled Mesa shader cache at make-disk time (12 s -> 1 s for 6 shaders; must be writable by
       each user; agent-log), and its Metal plugin's missing completionHandler: pipeline forms.
-- [ ] Login after SecurityAgent: loginwindow waits in SecKeychainLogin -> DbCreate for securityd (one boot, no
-      securityd stack yet).
+- [ ] Login after SecurityAgent: securityd waits for com.apple.applekeystored, whose stand-in (make-disk: /usr/bin/true)
+      exits without answering. Booted out of launchd, the login keychain was made at once. Then loginwindow waits
+      (through syslog's lock) for analyticsd, which exits 1: no /private/var/db/analyticsd. Booted out too, gui/501
+      starts. make-disk: applekeystored disabled instead of the stand-in, analyticsd's home directory (or it off); both untested.
 - [x] Shader coverage scan of all system metallibs (gpu/metal2webgpu/scan; "compiled" = valid WGSL, not checked
       pixels: tests/gpu/shaders.test.mjs compares some with Metal); translation cache, pre-translation.
 - [x] Framebuffer fetch (PerPrimitive pass plan): one primitive per pass from a snapshot (tests/gpu/shaders.test.mjs).
