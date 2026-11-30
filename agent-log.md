@@ -1334,3 +1334,64 @@ on any device. docs/any-host.md has the matrix, numbers and how-tos.
   com.apple.loginwindow (EPERM), and Installer Progress "still an active connection".
   Next: `log stream` loginwindow from its start (do_autologin_check, the authref
   password) to see which credential it verifies and what it waits on.
+
+## Any host, any browser (any-host fork, 2026-11-29 ~19:00-20:00)
+Owner: one macOS version (this Mac's 26.6), but the page must run in any browser
+on any device. docs/any-host.md has the matrix, numbers and how-tos.
+- web/compat.mjs: feature checks.
+  - The page runs probePage().
+  - probeInWorker() runs in a Worker that is thrown away.
+  - plan() picks the kernel build; blockers get a clear message.
+  - pickDram(): 512 MiB on Chromium devices reporting <= 2 GiB.
+  - web/compat.html is a browser check for visitors.
+  - host/kernel.mjs reads the kernel's VA top (vm_max_kernel_address) and clamps
+    XNU_DRAM_MIB to fit (memoryLimitMiB if known).
+- Safari 26.6's JSC has memory64 only behind a flag (the system `jsc` with
+  --useWasmMemory64=1), so every iOS browser can't run a wasm64 kernel.
+  - Fix: patches/xnu/0046 XNU_WASM_KVA_GIB (default 8). At 4: zone map 1 GiB VA,
+    IOKit pageable 384 MiB, single-page kmem metadata populated once.
+  - Then binaryen --memory64-lowering (tools/xnu-link/lower32.sh) gives
+    xnu32.wasm/kwemu32.wasm.
+  - Build: XNU_EXTRA_CFLAGS=-DXNU_WASM_KVA_GIB=4 XNU_EXTRA_REBUILD=port/kva4-rebuild.txt
+    boot-iter.sh (new knobs), ~2 min.
+  - The 32-bit build is also faster where memory64 is slow:
+    - mem_static: Firefox 153 vs 3807 ms, WebKit 274 vs 3373 ms;
+    - macOS single-user to a shell: Firefox 5.4 vs 10.7 s, WebKit 12.4 vs 16.5 s,
+      Chromium 9.4 vs 10.1 s.
+  - So the page loads it by default (?w32=0 or XNU_DRAM_MIB > 1024: memory64;
+    automatic fallback when a build lacks xnu32.wasm). kwemu's JIT is off there:
+    its modules import a memory64.
+  - tools/xnu-jsc/run.mjs boots it under this Mac's real Safari 26.6 engine
+    (the system jsc shell): mem_static matches the Mac.
+- Lazy disks (web/lazydisk.mjs), now the default:
+  - What: a picked file or ?disk=URL (synchronous XHR + Range) read in place.
+    A .dmg goes by its UDIF block table: only touched ~1 MiB chunks are inflated
+    (fflate vendored in web/lib, sync), LRU 64 MiB.
+  - Writes: 4 KiB overlay in OPFS (or memory).
+  - Fallbacks: ?import=1 is the old import, ?direct=1 the old raw reader.
+    OPFS failure (WebKit ephemeral contexts, private windows) falls back to in place.
+  - Dev server: Range requests and --disks DIR.
+  - Measured: the 3.8 GB cli .dmg boots single-user in 8.4-19 s in all three
+    engines with no import; 233 MB fetched over HTTP. xnu.diskStats() reads
+    counters from a SharedArrayBuffer (the Worker answers no messages while the
+    kernel runs).
+- Tests:
+  - playwright.config.mjs XNU_BROWSERS (chromium, firefox, webkit, mobile, *-w64,
+    all): boot cases 40/40.
+  - CI builds the 32-bit kernel and runs Chromium/Firefox/WebKit + chromium-w64.
+  - Scripts: compat-matrix.mjs, speed-matrix.mjs, macos-speed.mjs, lazy-speed.mjs.
+- Lessons:
+  - Growing a memory64 toward 16 GiB kills WebKit's page; toward 8 GiB it takes
+    ~10 s and the reservation lingers (later boots killed). The memory probe is
+    opt-in (?probe=memory).
+  - Playwright's WebKit has no OPFS sync handles.
+  - bash reads scripts as it runs: another fork editing boot-iter.sh mid-build
+    broke a build (use a private copy for long builds).
+- Part B, a disk without a Mac: docs/disk-from-ipsw.md; tools/ipsw/remote-zip.mjs
+  reads the 19.8 GB 26.6.2 IPSW's zip directory and entries over range requests.
+  - The CDN has no CORS, so a page needs a pass-through proxy.
+  - OS and SystemOS images are AEA profile 1; the key comes from a public PEM via
+    HPKE (blacktop/ipsw does this).
+  - The AppOS cryptex is plain APFS.
+  - Plan: AEA + APFS reader + an HFS+ writer, or a lazily synthesized HFS+, in
+    JS: ~3 weeks for a Node CLI, 4-6 weeks for in-page.
