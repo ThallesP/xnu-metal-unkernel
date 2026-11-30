@@ -39,6 +39,8 @@ t 'F P Bt\tsix\t<02aabbccdd>'
 t 'F P Net\tnote\t"link 02:aa:bb:cc:dd:ee up"'
 t 'F P Net\tSSID\t"quaggawifi"'
 t 'F P Bt\tBluetoothDeviceAddress\t"02-aa-bb-cc-dd-ee"'
+t 'F P Part\tlabel\t"unit ZZTOKEN12345 ok"'
+t 'F P Part\tpath\t"/Users/okapiuser/Library"'
 t 'F P Mail\tcontact\t"quagga.user@example.org"'
 t 'F P Cut\tlong\t{"Serial Number"="FAKECUTVAL...'
 t 'F P Cut\ttail\t"value fakecut-part...'
@@ -47,7 +49,7 @@ t 'F END'
 export XNU_FACTS_KNOWN=$'quaggauser\nzebrahost\nFAKEPANEL00X1\nFAKESER0001'
 perl "$C" --scrub < "$T/in" > "$T/out"
 fail=0; no() { if grep -q -i -F -- "$1" "$T/out"; then echo "FAIL: $1 survived"; fail=1; fi; }
-for v in zebrahost quagga 0A1B2C3D 444455556666 FAKESER0001 1234567890123456 FAKEMLB FAKEPANEL 46414b4550414e454c FAKEBATT FAKEDISK 998877 02aabbccddee 02aabbccdd01 02aabbccdd02 02aabbccdd03 02:aa:bb 02-aa-bb example.org FAKECUTVAL fakecut-part; do no "$v"; done
+for v in zebrahost quagga 0A1B2C3D 444455556666 FAKESER0001 1234567890123456 FAKEMLB FAKEPANEL 46414b4550414e454c FAKEBATT FAKEDISK 998877 02aabbccddee 02aabbccdd01 02aabbccdd02 02aabbccdd03 02:aa:bb 02-aa-bb example.org ZZTOKEN okapiuser FAKECUTVAL fakecut-part; do no "$v"; done
 has() { if ! grep -q -F -- "$(t "$1")" "$T/out"; then echo "FAIL: lost: $1"; fail=1; fi; }
 has 'F S hw.model\tMadeUpMac9,9'; has 'F S hw.memsize\t17179869184'; has 'F S kern.osversion\t99Z99'; has 'F C IOMedia\t3'
 has 'F P IOPlatformExpertDevice\tmodel\t<"MadeUpMac9,9">'; has 'F S hw.optional.arm.caps\t918273645918273645'; has 'F S hw.serialdebugmode\t0'; grep -q "$(printf '^F S kern.nisdomainname\t$')" "$T/out" || { echo 'FAIL: empty value'; fail=1; }; has 'F P Batt\tCycleCount\t12'; has '"CycleCount"=12'; has 'F P IOPlatformExpertDevice\tIOPlatformSerialNumber\t<scrubbed-key>'; has '"Capacity"=5'
