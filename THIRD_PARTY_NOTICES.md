@@ -51,6 +51,30 @@ well). The GPL-2.0 text: unkernel's `LICENSE`.
 | AirWgsl (`airwgsl_js.wasm`, the AIR -> WGSL translator of `?gpu=1`; its own module) | BrowserPorts/AirWgsl + `gpu/metal2webgpu/patches/airwgsl/` | AGPL-3.0-only (linked crates: serde_json, serde_core, itoa, zmij MIT; memchr MIT or Unlicense) |
 | host/, web/, tools/ | this repository | MIT (`LICENSE`) |
 
+## The host-GPU Metal bundle (`gpu-bundle/XnuCpuMetal-bundle.tar.gz`)
+
+A separate archive, apart from the page, the kernel and the modules above; nothing else here depends on it. Built by
+`gpu/metal2webgpu/tools/build-bundle.sh`; each component keeps its own license.
+
+| Component | Upstream | License |
+|---|---|---|
+| `Contents/MacOS/XnuCpuMetal`, the Metal device plugin | AFK-surf/xnulinux at `b180a6a` (`gpu/xnu-cpu-metal`) + `patches/xnulinux/0002` | GPL-2.0-or-later |
+| `XnuCpuMetalShim.h` (compiled into the plugin) | AFK-surf/xnulinux, the same plugin | BSD-2-Clause-Patent |
+| `Contents/Frameworks/libxnu_m2v.dylib` (`gpu/metal2webgpu/guest/`: `m2w_guest.c`, `m2w_proto.h`) | this repository | MIT (`LICENSE`; the sources say "MIT OR Apache-2.0", the bundle uses them under MIT so that they combine with the GPL plugin) |
+| `build-bundle.sh` and the glue scripts in `gpu/metal2webgpu/tools/` | this repository | MIT |
+
+Nothing of Mesa, lavapipe, the Vulkan loader, LLVM or metal2vulkan is in it. The archive carries its license texts
+(`Contents/Resources/LICENSES/`) and a NOTICE; the site serves them under `/licenses/` (GPL-2.0-or-later, BSD-2-Clause-Patent, MIT).
+
+**Source.** The complete corresponding source, with the script that makes exactly this archive, is `/source/xnu-cpu-metal-src.tar.gz`
+on the site that serves the bundle (the plugin and shim header from xnulinux at `b180a6a`, patch 0002, `m2w_guest.c`, `m2w_proto.h`,
+`relabel-arm64e.py`, `build-bundle.sh`, the licenses; unpacked, `build-bundle.sh OUT` makes the same bundle on the same toolchain).
+The same files are in this repository, and xnulinux is at <https://github.com/AFK-surf/xnulinux>.
+
+**Where it runs.** The site never loads the bundle. `scripts/make-disk.sh` (full profile) downloads it, checks its sha256 and unpacks it into
+`/Library/GPUBundles` of the disk image it builds on the user's own Mac; there it is loaded by that disk's own processes (WindowServer).
+The image stays on the user's computer.
+
 ## Not part of what is served
 
 Build and test tools (Zig, LLVM/wasm-ld, Binaryen's wasm-opt, Node,
