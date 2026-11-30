@@ -1553,6 +1553,48 @@ CGEventPost) or hand-made IOHIDSystem. Commits 4586825, fd48391, af426fd.
 - The page: choosing a file only selects it; Boot starts it (tests/browser/ui.spec.mjs). #file stays the test hook.
 - Not done: a deploy, wrangler, the Pages Function in Cloudflare's own runtime, Firefox/WebKit on these changes.
 
+## Multi-user load: where the time goes (perf fork, 2026-11-29 ~19:50-21:15, stopped by the coordinator)
+Setup: clones of work/isa-ws.img (mtime 20:24; the first run's clone is older), 2 GiB,
+`vm_compression_limit=32768` (the 65536 default panicked at boot with 2 GiB in the tree of
+19:51: vm_page_insert_internal from kmem_init; not looked at since), kernel built 19:51-20:02
+from the shared tree BEFORE the 12377.121.6 switch. The Mac was shared: the 1-min load
+average (10 cores) is in [] next to each number; wall time is not comparable across rows.
+New counters: `XNU_KW_STATS=1` prints at exit host CPU time, real sleeps, virtual-clock
+skips, and (kwemu built `-Dkwemu-stats=true`, `KWEMU_O=` for boot-iter.sh) interpreted/
+compiled instructions, decodes, page walks and why code ran outside the JIT.
+Established (each seen in every run it applies to):
+- **The guest is CPU-bound, not waiting**: 0.0 s of real-time sleep in four multi-user runs
+  (86-1200 s), virtual-clock skips 26-30 s in each. The "load ~80" is real runnable threads on one CPU:
+  guest load average 92/61/30 at guest uptime 7 min [90], 68 at 15 min [37], 65 at 19 min [13].
+- 60-61 % of user instructions are interpreted, 39-40 % compiled, in 4 multi-user runs
+  (16.7-82.2 G instructions). 25.9 G user instructions in 700 s [10-64].
+- Host profile of one 1500 s run [10-90] (--cpu-prof, 5 ms): kwemu interpreter/decode 49 %,
+  JIT blocks 22 %, kernel wasm 21 % (flat: nothing above 0.5 %), host JS 4 %.
+  decode + validate + lookupSlow = 11 %; 20.4 M block decodes and 988 nursery resets in 700 s.
+- launchd honours `disabled.plist`: in 2 boots (182 s; 2 min) the 7 listed jobs that the controls'
+  console logs name (airportd, thermalmonitord, apsd, cloudd, bluetoothd, mds, findmydeviced)
+  never appeared, and cloudd/apsd did not crash-loop (without: 16+16 crashes in 25 min; 14+4 in 20 min).
+Single observations, NOT established:
+- Boot to the console prompt 86.5 s, 16.7 G instructions, 82.9 s host CPU [11]; ~400 s and
+  9-10 min in the first two runs [52-90]. Different kernels/instrumentation, so "contention explains it" is
+  likely but not shown. No run reached `loginwindow` under my probe: the one control that
+  looked for it (A1) timed out at 1200 s [9 -> 54]; no boot-to-loginwindow budget exists.
+- The launchd overrides made the one comparable boot SLOWER: 182 s, 23.8 G instructions,
+  197 s host CPU [7-11] against 86.5 s/16.7 G/82.9 s [11]. The images differed (the second
+  had an extra single-user prep boot, killed without unmount). The interleaved A/B meant to
+  settle it was stopped after A1 (no loginwindow) and 2 min of B1. Hence XNU_VM_PROFILE=1 is
+  opt-in and off; its gui/501 list is untested.
+- JIT threshold 16384 instead of 131072, one single-user bench run: host CPU 82 s [12] against
+  49 and 54 s [9-32] (two baseline runs, same work); interpreted share 54 % against 52-53 %.
+Refuted guesses of mine (do not repeat): "the 1024-slot JIT pool thrashes" - 0 evictions, 409
+modules live at the end of the 700 s run (3238 compiled, 2829 freed, 1549 of them grown
+regions); so `npool` is not the limit. "Host process at ~50 % = the guest idles" - no, the
+Mac was oversubscribed. Not shown either way: whether bigger op arenas/block tables help
+(work/perf/uk3-larger-caches.diff: compiles, needs KW_CPU_SIZE 72 MiB in wasm_user.c too, never run).
+Not done: boot-to-loginwindow budget, the A/B, a kwemu or kernel optimisation, SMP and
+snapshot notes. To redo: `tools/xnu-perf/vm-profile.sh`, work/perf/{ab,mu,bench}.sh (local;
+ab.sh's images are deleted), on a quiet machine and the new base.
+
 ## Kernel fork: no build-machine paths in kernel builds; corrections (2026-11-29, ~21:00-21:30)
 - Built kernels held the home path 247 times, all from __FILE__ (236 work/xnu, 11 work/hfs; kwemu none).
   tools/prefix_map.py gives -ffile-prefix-map flags (xnu/, xnugen/, hfs/, libpthread/, libdispatch/,

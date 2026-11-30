@@ -107,6 +107,7 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
       irq = !!s.irq;
     },
     bindDaif(get, set) { daifGet = get; daifSet = set; },
+    skipped() { return skew; },   // ticks the clock jumped while idle (virtual time)
     debug() { return `daif 0x${daifGet().toString(16)} ctl 0x${regs.get('CNTV_CTL_EL0').toString(16)} deadline ${deadline === null ? 'none' : (deadline - counter()).toString() + ' ticks away'} irq ${irq}`; },
     // 0: nothing unmasked is asserted, 1: IRQ, 2: FIQ (timer)
     pending() {

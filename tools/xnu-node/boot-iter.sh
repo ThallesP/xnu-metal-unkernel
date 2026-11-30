@@ -19,10 +19,10 @@ if [ ! -f "$W/hidgen/stamp" ] || [ -n "$(find "$ROOT/tools/xnu-hid" "$ROOT/patch
 { ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; ls "$ROOT"/port/iokit-wasm/*.cpp | sed 's/^/iokit:/'; ls "$ROOT"/port/bsd-wasm/*.c | sed 's/^/bsd:/'; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" ${XNU_EXTRA_REBUILD:+"$XNU_EXTRA_REBUILD"} | grep -v '^#' | grep .; ls "$HFS_SRC"/core/*.c "$HFS_SRC"/core/*.cpp "$HFS_SRC"/hfs_encodings/hfs_encodinghint.c | sed 's/^/kext:/'; ls "$PTHREAD_SRC"/kern/*.c | sed 's/^/pthread:/'; ls "$XNU_GEN"/src/ioconf.c | sed 's/^/bsd:/'; ls "$XNU_GEN"/mig/src/mach/mach_vm_server.c | sed 's/^/osfmk:/'; ls "$W"/libdispatch/src/firehose/firehose_buffer.c | sed 's/^/bsd:/'; bash "$ROOT/tools/xnu-hid/list.sh"; } > "$OUT/port.txt"
 # Incremental (.d files); drop objects whose source left the list (stale duplicates).
 python3 "$ROOT/tools/xnu-node/prune_objs.py" "$OUT/port.txt" "$OUT/port/obj"
-t0=$(date +%s); python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs "$(getconf _NPROCESSORS_ONLN)" --incremental --only-wasm --obj --extra-flags="-O1 -DMOCKFS=1 ${XNU_EXTRA_CFLAGS:-}" "$OUT/port" $(cat "$OUT/port.txt") | tail -1
+t0=$(date +%s); python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs "${XNU_JOBS:-$(getconf _NPROCESSORS_ONLN)}" --incremental --only-wasm --obj --extra-flags="-O1 -DMOCKFS=1 ${XNU_EXTRA_CFLAGS:-}" "$OUT/port" $(cat "$OUT/port.txt") | tail -1
 # port/raw: no XNU headers (the sysreg/WFE hooks the XNU objects call)
 for f in "$ROOT"/port/raw/*.c; do
-  "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc $(python3 "$ROOT/tools/prefix_map.py") -c "$f" \
+  "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc -c "$f" \
     -o "$OUT/port/obj/raw__port__$(basename "$f").o"
 done
 python3 - "$OUT/port/results.json" <<'EOF'
@@ -57,6 +57,7 @@ EMU=$(python3 "$ROOT/tools/xnu-link/export_addr.py" "$OUT/xnu-noasync.wasm" xnu_
 zig wasm-ld -mwasm64 --no-entry --import-memory --global-base="$EMU" -z stack-size=262144 --stack-first --export-table \
   $(for f in kw_cpu_init kw_run kw_set_pgd kw_flush_tlb_all kw_flush_tlb_range kw_clear_reservation \
       kw_abi_version kw_set_pac_keys kw_set_tpidrro kw_set_counter kw_set_isa kw_isa_supported kw_host_reset; do echo "--export=$f"; done) \
+  --export-if-defined=kw_debug_stats --export-if-defined=kw_debug_cpu_of_jit_buf \
   "$KWEMU_O" -o "$OUT/kwemu64.wasm"
 case "$KWEMU_O" in
   *-jit.o) cp "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" ;;

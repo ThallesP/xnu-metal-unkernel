@@ -98,7 +98,10 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   } });
   let interactive = false;
   const realtime = () => interactive || (net && performance.now() - lastNet < Number(env.XNU_NET_REALTIME_MS ?? 3000));
-  const sysregs = makeSysregs({ now24MHz, trace: !!env.XNU_TRACE_SYSREG, log, realtime, sleep });
+  // idle accounting (printed at exit with XNU_KW_STATS): real-time sleeps (interactive or network) and their total
+  const idleT = { sleeps: 0, sleptMs: 0, t0: performance.now() };
+  const sleepAcct = sleep && ((ms) => { const t = performance.now(); const r = sleep(ms); idleT.sleeps++; idleT.sleptMs += performance.now() - t; return r; });
+  const sysregs = makeSysregs({ now24MHz, trace: !!env.XNU_TRACE_SYSREG, log, realtime, sleep: sleepAcct });
   const calls = [];
   const stats = { idleSpins: 0, switches: 0, wfes: 0 };
   const view = (p, n) => new Uint8Array(mem.buffer, Number(p), Number(n));
@@ -514,6 +517,17 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     for (let i = 0; i < 40; i++) if (v(397 + i)) ax.push(`${i}:${v(397 + i)}`);
     log(`[kwemu] outside compiled code by reason (tier.zig Ax index:insns): ${ax.join(' ')}`);
   }
+  let reported = false;
+  function report() {   // XNU_KW_STATS: once (run.mjs also calls it when --input ends the process)
+    if (!env.XNU_KW_STATS || reported) return;
+    reported = true;
+    const wall = performance.now() - idleT.t0;
+    const cpu = globalThis.process?.cpuUsage?.();   // the host process's CPU time: steadier than wall time on a busy machine
+    if (cpu) log(`[host] CPU user ${(cpu.user / 1e6).toFixed(1)} s, system ${(cpu.system / 1e6).toFixed(1)} s`);
+    log(`[idle] ${(wall / 1000).toFixed(1)} s: slept in real time ${(idleT.sleptMs / 1000).toFixed(1)} s (${(100 * idleT.sleptMs / wall).toFixed(1)} %, ${idleT.sleeps} sleeps), ` +
+      `virtual-time skips ${(sysregs.skipped() / 24e6).toFixed(1)} s, idle spins ${stats.idleSpins}`);
+    kwStats();
+  }
   function done(r) {
     if (env.XNU_DEBUG_BLOCKS) {
       const re = new RegExp(env.XNU_DEBUG_BLOCKS);
@@ -524,10 +538,10 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       }
     }
     if (calls.length) log(`machine-layer stubs hit: ${[...new Set(calls)].join(', ')}`);
-    if (env.XNU_KW_STATS) kwStats();
+    report();
     if (stats.jitCompiles || stats.jitFailures) log(`[jit] ${stats.jitCompiles} blocks compiled (${(stats.jitBytes / 1024).toFixed(0)} KiB, ${stats.jitMs.toFixed(0)} ms), ${stats.jitFailures} failed`);
     return r;
   }
 
-  return { exports: ex, memory: mem, stats, calls, selfTest, boot, requestSnapshot, restore, kvaTopMiB, dramMiB, mem32 };
+  return { exports: ex, memory: mem, stats, calls, report, selfTest, boot, requestSnapshot, restore, kvaTopMiB, dramMiB, mem32 };
 }

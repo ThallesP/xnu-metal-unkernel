@@ -215,6 +215,7 @@ kRef = k;
 kMem = k.memory;
 process.on('exit', () => {   // --input exits before the kernel returns: the JIT's counts here too
   const st = k.stats;
+  k.report?.();   // XNU_KW_STATS
   if (st.jitCompiles || st.jitFailures) process.stdout.write(`[run.mjs] jit: ${st.jitCompiles} blocks compiled (${(st.jitMs).toFixed(0)} ms), ${st.jitFailures} failed\n`);
 });
 if (snapHeader) {

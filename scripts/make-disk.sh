@@ -293,6 +293,128 @@ fi
 echo "make-disk: $moved launchd jobs set aside (LaunchDaemons-missing)"
 # ---- end launchd jobs ----
 
+# ---- launchd overrides: a VirtualMac's hardware (opt-in: XNU_VM_PROFILE=1) ----
+# Daemons for hardware and services a VM has none of (Wi-Fi, Bluetooth, NFC, a
+# battery, thermal sensors, Touch ID, iCloud/Find My/push accounts, AirPlay,
+# Spotlight indexing, Time Machine, software update, telemetry), turned off in
+# launchd's own override database (what "launchctl disable" writes); the plists
+# and binaries stay. Observed in single multi-user boots (busy host): airportd
+# 46 s of guest CPU at guest uptime 19 min (fifth of all processes);
+# thermalmonitord 20 s; cloudd and apsd crash-looped (16 crashes each in one
+# 25 min boot, 4 and 14 in another). With the overrides the seven of
+# these jobs that the controls' console logs name never show up there, and
+# neither crash loop occurs (2 boots, 3 min at most).
+# OFF by default: whether boots get faster is NOT established (one run
+# reached the shell in 182 s against 86 s without it; agent-log) and nothing
+# past the shell was tried with it. Uid 501 (the desktop user): the gui/501
+# domain (that list is untested).
+vm_disabled_labels() { cat <<'LABELS'
+com.apple.airportd
+com.apple.wifianalyticsd
+com.apple.wifip2pd
+com.apple.wifivelocityd
+com.apple.wifiFirmwareLoader
+com.apple.bluetoothd
+com.apple.BluetoothUIService
+com.apple.AirPlayXPCHelper
+com.apple.nfcd
+com.apple.rapportd
+com.apple.thermalmonitord
+com.apple.thermald
+com.apple.PerfPowerServices
+com.apple.PerfPowerServicesExtended
+com.apple.perfpowermetricd
+com.apple.powerdatad
+com.apple.powerexperienced
+com.apple.powerlogHelperd
+com.apple.peakpowermanagerd
+com.apple.usbpowerd
+com.apple.biometrickitd
+com.apple.prngseedd
+com.apple.cloudd
+com.apple.apsd
+com.apple.icloud.findmydeviced
+com.apple.icloud.searchpartyd
+com.apple.findmymacd
+com.apple.findmymacmessenger
+com.apple.findmy.findmybeaconingd
+com.apple.locationd
+com.apple.analyticsd
+com.apple.ecosystemanalyticsd
+com.apple.audioanalyticsd
+com.apple.osanalytics.osanalyticshelper
+com.apple.symptomsd
+com.apple.symptomsd-diag
+com.apple.rtcreportingd
+com.apple.spindump
+com.apple.tailspind
+com.apple.triald.system
+com.apple.biomed
+com.apple.coreduetd
+com.apple.mobileassetd
+com.apple.softwareupdated
+com.apple.mobile.softwareupdated
+com.apple.metadata.mds
+com.apple.metadata.mds.index
+com.apple.metadata.mds.index.readonly
+com.apple.metadata.mds.scan
+com.apple.metadata.mds.spindump
+com.apple.backupd
+com.apple.backupd-helper
+com.apple.mobileactivationd
+org.cups.cupsd
+org.cups.cups-lpd
+LABELS
+}
+vm_user_disabled_labels() { cat <<'LABELS'
+com.apple.photoanalysisd
+com.apple.photolibraryd
+com.apple.suggestd
+com.apple.knowledge-agent
+com.apple.cloudd
+com.apple.bird
+com.apple.triald
+com.apple.tipsd
+com.apple.gamed
+com.apple.Siri.agent
+com.apple.assistantd
+com.apple.assistant_service
+com.apple.corespeechd
+com.apple.imagent
+com.apple.homed
+com.apple.remindd
+com.apple.routined
+com.apple.weatherd
+com.apple.newsd
+com.apple.sportsd
+com.apple.passd
+com.apple.parentalcontrols.check
+com.apple.ScreenTimeAgent
+com.apple.icloud.searchpartyuseragent
+com.apple.findmymacmessenger
+com.apple.AirPlayUIAgent
+com.apple.BTServer.cloudpairing
+com.apple.rapportd
+com.apple.ContextStoreAgent
+com.apple.amp.mediasharingd
+com.apple.appleseed.seedusaged.postinstall
+LABELS
+}
+disabled_plist() {
+	echo '<?xml version="1.0" encoding="UTF-8"?>'
+	echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+	echo '<plist version="1.0"><dict>'
+	while read -r l; do [ -n "$l" ] && printf '\t<key>%s</key><true/>\n' "$l"; done
+	echo '</dict></plist>'
+}
+if [ "${XNU_VM_PROFILE:-0}" = 1 ]; then
+	mkdir -p "$MNT/private/var/db/com.apple.xpc.launchd"
+	vm_disabled_labels | disabled_plist > "$MNT/private/var/db/com.apple.xpc.launchd/disabled.plist"
+	vm_user_disabled_labels | disabled_plist > "$MNT/private/var/db/com.apple.xpc.launchd/disabled.501.plist"
+	echo "make-disk: $(vm_disabled_labels | wc -l | tr -d ' ') launchd jobs off for this machine (disabled.plist)"
+fi
+# ---- end launchd overrides ----
+
 # ---- Metal device (tools/xnu-gpu): a built XnuCpuMetal.bundle, if any ----
 # XNU_WASM_GPU_BUNDLE, else the repo's build output. The kernel's IOAccelerator
 # names it; WindowServer needs a Metal device. Relabeled arm64e (kwemu runs PAC

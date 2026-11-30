@@ -57,6 +57,9 @@ History and how-tos: agent-log.md (read its last sections first).
       docs/metal-device.md); Node: Venus/virglrenderer on MoltenVK as an interim.
 - [ ] Profile kwemu (JIT coverage, PAC ops) and the kernel (sha256 code signing, idle);
       boot-to-desktop time budget; snapshots in the browser.
+- [ ] Multi-user load: the guest is CPU-bound, ~60 % of user instructions interpreted
+      (agent-log perf section; XNU_KW_STATS=1). Open: boot-to-loginwindow budget, an A/B of
+      the launchd overrides (XNU_VM_PROFILE=1, off: one boot was slower), kwemu cache sizes.
 - [ ] SMP: one CPU now (kwemu supports several; one Worker per CPU).
 
 ## 4. Networking in multi-user
