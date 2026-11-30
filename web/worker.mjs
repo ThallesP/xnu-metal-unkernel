@@ -256,12 +256,15 @@ self.onmessage = async ({ data: m }) => {
     const t0 = performance.now();
     // what this browser can do (web/compat.mjs): stop with a clear message, pick the guest's RAM
     // (the page ran probeWorker() in a throwaway Worker: m.caps; web/main.mjs)
-    const { workerBlockers, pickDram } = await import('./compat.mjs');
+    const { workerBlockers, pickDram, fullBoot, moduleMemory64, gpu32Notice } = await import('./compat.mjs');
     const caps = m.caps || {};
     const why = caps.error || !Object.keys(caps).length ? [] : workerBlockers(caps, { disk: !!(m.diskFile || m.diskName || m.diskUrl), direct: !!m.direct });
     if (why.length) throw new Error(`this browser cannot run the kernel: ${why.join('; ')}`);
-    const dram = pickDram(m.env, m.compat || {});
-    m.env.XNU_DRAM_MIB = String(dram.mib);
+    if (m.fallback?.full && fullBoot(m)) {   // a Full boot goes on the memory64 kernel where it runs (web/compat.mjs plan)
+      m.kernelUrl = m.fallback.kernelUrl; m.kwemuUrl = m.fallback.kwemuUrl;
+      post({ type: 'build', build: m.fallback.build });
+      m.fallback = null;
+    }
     post({ type: 'status', text: 'downloading the kernel' });
     const got = new Map(); let lastShown = 0;
     const progress = (url) => (at, total) => {
@@ -279,6 +282,10 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'build', build: m.fallback.build });
     }
     const tFetch = performance.now();
+    const mem64 = moduleMemory64(kernel);
+    m.env.XNU_DRAM_MIB = String(pickDram(m.env, m.compat || {}, { desktop: mem64 && (!!m.gpu || fullBoot(m)) }).mib);
+    const gpuNotice = m.gpu && !mem64 ? gpu32Notice(m.compat || {}) : null;
+    if (gpuNotice) print(`[gpu] ${gpuNotice}\n`);
     const ro = !!m.env.XNU_DISK_RO;
     if (m.diskFile || m.diskName || m.diskUrl) post({ type: 'status', text: 'opening the disk', progress: { phase: 'disk' } });
     if (m.diskFile && m.direct) raw = fileDisk(m.diskFile, ro);
@@ -344,6 +351,7 @@ self.onmessage = async ({ data: m }) => {
     gpuMem = k.memory;
     const tInst = performance.now();
     post({ type: 'status', text: 'booting' });
+    if (gpuNotice) post({ type: 'status', text: gpuNotice, progress: { phase: 'boot' } });
     k.selfTest();
     const result = await k.boot();
     flush(); fbFlush();

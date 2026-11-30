@@ -1943,3 +1943,17 @@ Source, tests and single-user probes; no GUI boot. work/gpu-night, kernel work/b
   boot-arg processor_exit=1 (board_config.h: only a T6000 development build sets
   XNU_ENABLE_PROCESSOR_EXIT); "Halt/Restart Timed Out" fires only if a PM client
   blocks 30 s during shutdown. Not exercised.
+
+## Which kernel the page picks (any-host fork, 2026-11-30 ~01:45-02:00)
+Source and browser tests, Chromium, kernel work/bi-site3, HEAD d419b50 plus this change; no GUI boot, no image writes.
+- web/compat.mjs plan()/pickDram(), web/worker.mjs: memory64 for ?gpu=1 and Full boot (2 GiB of RAM where the device
+  reports >= 8 GiB), 32-bit for Shell, devices <= 2 GiB, no memory64. The Worker switches for a Full boot (plan's
+  fallback.full), because the page's engine does not pass plan() the mode. ?gpu=1 on 32-bit says so.
+- tests/browser/compat-plan.spec.mjs 10/10 (the rules; the page with an empty HFS+ disk: build and RAM really used).
+  boot.spec 10/10 (default and ?w32=0); fb, present, ui pass.
+- macos-cli.img read in place, the host-GPU bundle and probes typed into the page's RAM overlay: ?gpu=1 alone gives
+  memory64 and 2048 MiB, the GPU opens, fill and clear are right; ?gpu=1&w32=1 prints the message and the probes
+  find no Metal device.
+- gpu.spec itself was NOT run (no staged image; clones were off limits). Its steps stop on the cli image at newLibraryWithSource:
+  Apple's MTLCompiler aborts (report_fatal_error, reason not read) in all three probes. Same on the unchanged page
+  with ?w32=0, so not this change. compute, metalbench and metalscanout are therefore unmeasured here.

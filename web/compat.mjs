@@ -108,28 +108,28 @@ export async function probeWorker({ memory = false } = {}) {
 }
 
 // Which kernel build the page loads, from probePage() and the query:
-//   w32: build/xnu32.wasm + kwemu32.wasm (tools/xnu-link/lower32.sh: binaryen's --memory64-lowering
-//        of a kernel built with a 4 GiB kernel VA top): the default. It is the
-//        only one where memory64 is missing (Safari 26, so every iOS browser),
-//        and no slower elsewhere: the mem_static guest's kernel boots ~0.5 s
-//        faster in Firefox and WebKit, about equal in Chromium; a macOS boot to
-//        a shell is ~20% faster in Firefox and undecided in WebKit (docs/any-host.md;
-//        earlier single-run numbers overstated this). kwemu's JIT tier
-//        emits memory32 blocks for it (host/kernel.mjs cap_mem32). Up to 2 GiB
-//        of guest RAM (patches/xnu/0047 sizes the kernel map to fit).
-//   w64: build/xnu.wasm + kwemu.wasm (memory64): with ?w32=0, or for
-//        more guest RAM than 2 GiB (XNU_DRAM_MIB > 2048 needs the 8 GiB VA layout),
-//        and the fallback when a build has no xnu32.wasm.
-// ?kernel=/?kwemu= still pick any module by URL.
+//   w64: build/xnu.wasm + kwemu.wasm (memory64, the 8 GiB VA layout). Where memory64 works: for ?gpu=1, for a Full
+//        boot of a disk and for more than 2 GiB of guest RAM. The desktop work runs on it, and the 32-bit kernel
+//        cannot open the host GPU (gpu32Notice).
+//   w32: build/xnu32.wasm + kwemu32.wasm (tools/xnu-link/lower32.sh: binaryen's --memory64-lowering of a kernel with
+//        a 4 GiB VA top, up to 2 GiB of RAM): everything else (Shell, guests), small devices, and browsers without
+//        memory64. In Chrome the two run at the same speed (docs/any-host.md).
+// ?w32=1 / ?w32=0 pick one; ?kernel=/?kwemu= any module by URL.
+// The boot mode is the Worker's to act on (fullBoot below): fallback carries the memory64 URLs, used when the site
+// has no xnu32.wasm or, with fallback.full, when the boot is a Full one.
+const small = (p) => !!p.deviceMemoryGiB && p.deviceMemoryGiB <= 2;
+const has64 = (p) => !!p.memory64 && !!p.table64;
 export function plan(q, env, p) {
   const bigRam = Number(env.XNU_DRAM_MIB || 0) > 2048;
-  const w32 = q.get('w32') === '1' || (q.get('w32') !== '0' && p.wasm && (!p.memory64 || !bigRam));
+  const want64 = has64(p) && (bigRam || (q.get('gpu') === '1' && !small(p)));
+  const w32 = q.get('w32') === '1' || (q.get('w32') !== '0' && p.wasm && !want64);
+  const custom = !!(q.get('kernel') || q.get('kwemu'));
   const out = {
     build: w32 ? 'w32' : 'w64',
     kernelUrl: q.get('kernel') || (w32 ? 'build/xnu32.wasm' : 'build/xnu.wasm'),
     kwemuUrl: q.get('kwemu') || (w32 ? 'build/kwemu32.wasm' : 'build/kwemu.wasm'),
-    // a build without xnu32.wasm: the memory64 modules, where they can run
-    fallback: w32 && p.memory64 && !q.get('kernel') ? { build: 'w64', kernelUrl: 'build/xnu.wasm', kwemuUrl: 'build/kwemu.wasm' } : null,
+    fallback: w32 && has64(p) && !custom
+      ? { build: 'w64', kernelUrl: 'build/xnu.wasm', kwemuUrl: 'build/kwemu.wasm', full: q.get('w32') !== '1' && !small(p) } : null,
     env: { ...env },
     blockers: [],
   };
@@ -161,12 +161,37 @@ export function workerBlockers(w, { disk = false, direct = false } = {}) {
   return out;
 }
 
-// The guest's RAM in MiB: XNU_DRAM_MIB if given, else 1024, or 512 on small
-// devices (Chromium's deviceMemory <= 2 GiB). host/kernel.mjs then lowers it
-// to what the kernel's VA layout and this browser's memory limit allow.
-export function pickDram(env, p) {
+// Is this boot a Full one, or one that may become it ('auto': known only once the disk is open)? m: the Worker's boot message
+export const fullBoot = (m) => !!(m.diskFile || m.diskName || m.diskUrl) && (m.mode === 'multi' || m.mode === 'auto');
+
+// Does a wasm module define a 64-bit memory? (the memory section's limits flag)
+export function moduleMemory64(b) {
+  let p = 8;
+  const leb = () => { let r = 0, s = 0, x; do { x = b[p++]; r += (x & 0x7f) * 2 ** s; s += 7; } while (x & 0x80); return r; };
+  while (p < b.length) {
+    const id = b[p++], size = leb(), end = p + size;
+    if (id === 5) { leb(); return !!(leb() & 4); }
+    p = end;
+  }
+  return false;
+}
+
+// The guest's RAM in MiB: XNU_DRAM_MIB if given; 512 on small devices (Chromium's deviceMemory <= 2 GiB); 2048 for
+// desktop work (Full boot or ?gpu=1) on the memory64 kernel where the device reports at least 8 GiB; else 1024.
+// host/kernel.mjs then lowers it to what the kernel's VA layout and this browser's memory limit allow.
+export function pickDram(env, p, { desktop = false } = {}) {
   const asked = Number(env.XNU_DRAM_MIB || 0);
   if (asked) return { mib: asked, why: 'XNU_DRAM_MIB' };
-  if (p.deviceMemoryGiB && p.deviceMemoryGiB <= 2) return { mib: 512, why: `device memory ${p.deviceMemoryGiB} GiB` };
+  if (small(p)) return { mib: 512, why: `device memory ${p.deviceMemoryGiB} GiB` };
+  if (desktop && p.deviceMemoryGiB >= 8) return { mib: 2048, why: `desktop, device memory ${p.deviceMemoryGiB} GiB` };
   return { mib: 1024, why: 'default' };
+}
+
+// ?gpu=1 on the 32-bit kernel: the guest's IOServiceOpen of the GPU fails there (a 64 MiB arena; in Chromium
+// 0xe00002c7, 2026-11-30), so say it, and why this boot is on that kernel
+export function gpu32Notice(p) {
+  const why = !has64(p) ? 'this browser has no WebAssembly memory64, which the other kernel needs'
+    : small(p) ? `this device reports ${p.deviceMemoryGiB} GiB of memory, so the 32-bit kernel was chosen; ?w32=0 uses the memory64 one`
+    : 'remove ?w32=1 (or ?kernel=) to use the memory64 kernel';
+  return `No host GPU: the guest can't open it on the 32-bit-memory kernel (${why})`;
 }

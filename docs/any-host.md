@@ -89,9 +89,18 @@ vs 3373 ms; macOS 5.4 vs 10.7 s and 12.4 vs 16.5 s) were single runs at unrecord
 load. They overstated the w64 side by up to 10x. Any claim that memory64 is
 slow because of missing guard pages was a guess and is withdrawn.
 
-`plan()` loads `build/xnu32.wasm` by default, everywhere. It falls back to
-the memory64 kernel when a build has no xnu32.wasm, and uses it with `?w32=0`
-or for `XNU_DRAM_MIB` above 2048, which needs the 8 GiB layout.
+Which one the page loads (`plan()`, and the Worker for a Full boot; since
+2026-11-30): where memory64 works, the memory64 kernel for `?gpu=1`, for a Full
+boot of a disk and for `XNU_DRAM_MIB` above 2048. The 32-bit kernel
+for everything else (Shell, guests), for devices reporting 2 GiB or less, and
+for browsers without memory64; a site without xnu32.wasm falls back to
+memory64. `?w32=0/1` override. RAM for Full boot and `?gpu=1` on memory64 is 2048
+MiB where the device reports 8 GiB or more (a chosen threshold, not a measured
+one). `?auto=1` counts as Full: it is known only once the disk is open.
+
+The guest cannot open the host GPU on the 32-bit kernel (GPU fork: 64 MiB arena,
+0xe00002c7 in Chromium), so `?gpu=1` there prints "No host GPU: ..." with the
+reason on the console and in the status line.
 
 Safari's own engine: `tools/xnu-jsc/run.mjs` runs the w32 kernel in this Mac's
 system `jsc` shell (Safari 26.6's JavaScriptCore, no memory64). mem_static
