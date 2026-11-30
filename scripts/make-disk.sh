@@ -46,7 +46,7 @@ if [ -z "${1:-}" ] && [ -z "${XNU_WASM_YES:-}" ] && { : </dev/tty; } 2>/dev/null
 	printf "Which? [1] "; read -r answer </dev/tty || answer=
 	case "$answer" in 2) PROFILE=dev ;; *) PROFILE=cli ;; esac
 fi
-need_gb=$([ "$PROFILE" = dev ] && echo 30 || echo 20)
+need_gb=$([ "$PROFILE" = dev ] && echo 30 || { [ "$PROFILE" = full ] && echo 22 || echo 20; })   # full: + ~1.9 GB of apps
 free_gb=$(df -g "${TMPDIR:-/tmp}" | awk 'NR==2 {print $4}')
 if [ "${free_gb:-0}" -lt "$need_gb" ]; then
 	echo "make-disk: needs about $need_gb GB free while it works (has ${free_gb} GB)" >&2; exit 1
@@ -301,6 +301,27 @@ if [ "$PROFILE" = full ]; then
 	for p in HIDPlugins CoreImage Components Audio "Input Methods" ExtensionKit QuickLook PreferencePanes Wallpapers UserNotifications Video; do
 		copy "/System/Library/$p"
 	done
+fi
+
+# ---- Apple's apps (full profile): what the Dock and Launchpad point at ----
+# /System/Applications (all, incl. Utilities; 0.7 GB on this APFS volume, which compresses, ~1.3 GB copied), Safari from the App
+# cryptex (macOS 26: /Applications/Safari.app is a symlink to
+# ../System/Cryptexes/App/System/Applications/Safari.app, the same path here),
+# and /System/iOSSupport (~0.6 GB copied): the resources and plug-ins of the iOS
+# frameworks the Catalyst apps (Podcasts, News, Books, Home, ...) link; their
+# code is in the shared cache. Before the static trust cache, so their cdhashes
+# are in it. Not copied: /Applications' other contents (user-installed apps).
+copy_apps() {
+	copy /System/Applications
+	copy /System/Cryptexes/App/System/Applications
+	copy /System/iOSSupport
+	mkdir -p "$MNT/Applications"
+	[ -e "$MNT/System/Cryptexes/App/System/Applications/Safari.app" ] && ln -sfn ../System/Cryptexes/App/System/Applications/Safari.app "$MNT/Applications/Safari.app"
+	return 0
+}
+if [ "$PROFILE" = full ]; then
+	echo "make-disk: Apple's apps (/System/Applications, Safari, iOSSupport; ~1.9 GB)"
+	copy_apps
 fi
 
 # ---- launchd jobs that cannot run here (networking agent) ----
@@ -628,8 +649,9 @@ fi
 # cache file on the disk, in Apple's trust cache format (version 2, sorted);
 # the kernel loads it at boot and treats that code as platform code
 # (CS_PLATFORM_BINARY), as AMFI does. Last, so it covers everything above.
-echo "make-disk: static trust cache"
-mkdir -p "$MNT/System/Library/xnu-wasm"
+# static_trust_cache ROOT OUT: scan the tree at ROOT, write the cache file OUT
+# (also used by hand on a mounted image: sed -n '/^static_trust_cache()/,/^}/p')
+static_trust_cache() {
 perl -MDigest::SHA=sha1,sha256,sha384 -e '
 	use strict; my ($root, $out) = @ARGV; my %tc; my $files = 0;
 	my %H = (1 => \&sha1, 2 => \&sha256, 3 => \&sha256, 4 => \&sha384);
@@ -679,7 +701,11 @@ perl -MDigest::SHA=sha1,sha256,sha384 -e '
 	print $o pack("V a16 V", 2, join("", map { chr(int(rand(256))) } 1 .. 16), scalar @k);
 	print $o pack("a20 C4", $_, $tc{$_}, 0, 0, 0) for @k;
 	printf "make-disk: trust cache: %d cdhashes from %d signed files\n", scalar @k, $files;
-' "$MNT" "$MNT/System/Library/xnu-wasm/StaticTrustCache"
+' "$1" "$2"
+}
+echo "make-disk: static trust cache"
+mkdir -p "$MNT/System/Library/xnu-wasm"
+static_trust_cache "$MNT" "$MNT/System/Library/xnu-wasm/StaticTrustCache"
 # ---- end static trust cache ----
 
 sw_vers > "$MNT/.xnu-wasm-source"
