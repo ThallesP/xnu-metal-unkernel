@@ -2587,3 +2587,20 @@ Translation keys change (the feature list is in them): the pack must be rebuilt.
 Patch 0012, guest objects M2WFunctionTable and M2WFunctionHandle (a table is a buffer: no wire change). Four workloads equal real Metal (tests/gpu/tables.test.mjs: bound, in an argument buffer,
 other types and no result, passed on; functions with constants); the guest's table object is made and released in the built plugin natively, the handles and setters are compiled only.
 Scan 11670 -> 11917, calls through tables counted as lowered (no functions are linked in the scan): CoreImage's uber shaders 240 of 300, the other 60 want barrier operands. Not offered.
+
+## 2026-11-30: the desktop in Chrome; boots 11 to 14 (lead)
+
+Experiments (nothing here is on the live site, which is still 7f22d0a / bi-d3, 13:09):
+- Boot 11 (Node, bi-d5): Dock with icons, menus, a text window; 82 crashes of four kinds; my disk-floor guard killed it at 60 min (I first reported a
+  clean shutdown; wrong). Causes: sandbox state (34), MRS DIT (20), MobileDevice missing (19), Skywalk mapping (9). All four fixed below.
+- Boot 12 (Node, bi-d6, fresh disk): Dock after ~15 min; the Dock's icons complete (linked functions, stencil); 4 crashes in 58 min, all
+  VTDecoderXPCService (profile path longer than the 64-byte buffer; fixed in 121d0ef); 1 refused draw; "abc", Shift-D, backspace reach an AppKit text
+  field; clean halt. Kept as work/isa-warm12.img.
+- Second boot of that disk hung at a black screen (boot 13, also an earlier unclean one): launchd's dirs_cleaner could not clear /var/run on HFS+
+  (EINVAL for ATTR_CMN_DATA_PROTECT_FLAGS, then no RENAME_SWAP), so logind saw the old didRunThisBoot marker. Fixed in patches/hfs/0001.
+- Boot 14 (Node, bi-d9, second boot of warm12): Dock after ~6.5 min at load ~10 (cold was ~15).
+- Pointer: positions were zero because our generated event layout had fixed-point where macOS 26 has doubles (2387814); guest-test 0.0977/0.5004/0.9775.
+- Chrome (local preview on 8798, bi-d8, HEAD host and guest bundle, fresh login14 image, pack of 200 shaders): boot logo at 5 min, loginwindow
+  frames at ~24 min, Finder desktop with menus, disk icon and full Dock by ~31 min; 0 page errors; loaded machine (other boots, 6-7 GB of swap).
+  No frame rate yet (nothing was moving).
+Kernel classes fixed on the way: kernel-visible memory of user/pageable mappings and Mach OOL copies over 32 KiB (patch 0109).
