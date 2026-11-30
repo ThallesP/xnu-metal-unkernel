@@ -2018,3 +2018,40 @@ Not known, and not found by this boot:
 - /Users/xnu was still 0:0 at 01:34.
 Next boot: sample loginwindow's stacks (sysctl kern.wasm_ustack=$(pgrep loginwindow), -disable_aslr) once it has
 been idle at 38 % for a few minutes, and read /tmp/ls.log out with base64 before the image goes away.
+
+## What loginwindow waits for at the install-phase screen: the blocking chain, from stacks (GUI fork, 2026-11-30 ~02:20)
+Source: the HID fork's logo boot on bi-site3 (its boot.log, stacks by kern.wasm_ustack, -disable_aslr, two samples
+02:09-02:12 and 02:13-02:17 guest time); no boot of mine. Addresses of loginwindow, authd and the shared cache
+are symbolized against this Mac's binaries (the image copies them from this Mac, same 26.6.2 build).
+1. **loginwindow (pid 109)**: a thread is in -[LoginApp invokeAuthPlugin_NORMAL_LOGIN_WAITING_ON_AUTHENTICATION] ->
+   -[LoginAuthRefMgr login] -> AuthorizationCopyRights -> xpc_connection_send_message_with_reply_sync (mach_msg2).
+   It waits for **authd's reply** (Security.framework to com.apple.authd). The main thread idles in the run loop.
+   Both samples identical. This is the "waiting on authentication" stage, after its log "Login Window Started Security
+   Agent". The install-phase bar's phase names are read: IASCurrentInstallPhase = "loginwindow Boot" (16 bytes),
+   the first was 10 bytes ("IOKit boot" in the log text of startLoginProgress). needsBootInstall is
+   [[installationManager queuedPackages] count] != 0 (disassembly); no boot install was seen.
+2. **authd (pid 170)**: the thread serving the request is in its mechanism runner (function at 0x10001300c: strings
+   builtin:authenticate, "Agent Event Queue", "Agent Action Queue", com.apple.security.agent(.login),
+   com.apple.security.authhost, "engine: running mechanism") in dispatch_semaphore_wait (0x100013d5c): it
+   waits for the **agent's mechanism result**. Both samples identical. (Function names are inferred from strings;
+   authd has no symbols.)
+3. **SecurityAgent (pid 581)** is that agent: 22 threads, 21 identical in both samples. Main thread 0xa36 is in a
+   Core Animation commit (CA::Transaction::flush_as_runloop_observer -> prepare_image -> copy_image) waiting in
+   RenderBox (RB::ImageProvider::wait_phase, pthread_cond_wait, under copy_iosurface). One other thread, 0xfb2, is
+   running in a library outside the shared cache (unidentified: 0x115..., called from 0x1165... and 0x1141...,
+   presumably the CPU Metal path; the rest of that thread's chain is the same in both samples). ps: 2:41 CPU at
+   the first reading, 8:47 at the second: about 6 min of CPU in a bit over 9 min. So the login window's UI is being
+   rendered, slowly: a guess at "slow, not stuck". Not shown: whether it ends, or what it compiles or draws.
+   opendirectoryd crashed on that image (no interposer) with the known SEGV signature and was respawned (pid 612).
+4. Not blocking (from the same stacks): logind (run loop), coreauthd (run loop), Installer Progress (condition waits,
+   run loop), WindowServer (run loops, one request wait in CGXRunOneServicesPass).
+The answer to "what is loginwindow blocked on, and where is it": the reply of authd (Mach/XPC service com.apple.authd)
+to AuthorizationCopyRights. authd in turn waits for SecurityAgent, which is waiting for its own UI rendering.
+Boot 2 of mine (interposer, no SecurityAgent by 02:07): whether the same chain, I have no stacks to say.
+Login2's missing loginwindow log lines, as far as I can tell: the predicate (process IN {"WindowServer","loginwindow",...})
+matches on this Mac (27 lines in 6 s); loginwindow's 3569 os_log checks are 3518 at default level, so
+--level debug includes them. My `log stream` started at the first shell prompt, after loginwindow's
+prepareForSession; that explains the early lines, not the later ones. Whether the guest's logd drops them is not
+shown (my file was lost; the HID fork's counts at the end of its boot will say).
+Next (cheap): one ustack sample of SecurityAgent on another kernel/host path (the host GPU route) to see whether its
+rendering finishes; and the interposer in the HID image to see whether opendirectoryd's crash changes the sequence.
