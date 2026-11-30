@@ -1334,3 +1334,51 @@ on any device. docs/any-host.md has the matrix, numbers and how-tos.
   - The AppOS cryptex is plain APFS.
   - Plan: AEA + APFS reader + an HFS+ writer, or a lazily synthesized HFS+, in
     JS: ~3 weeks for a Node CLI, 4-6 weeks for in-page.
+
+## Rebase onto xnu-12377.121.6 (rebase fork, 2026-11-29 ~18:40-20:10)
+Why: the guest's user space is this Mac's 26.6; the kernel was xnu-12377.1.9
+(26.0). Version skew already cost the WindowServer crash (deferred reclaim,
+patch 0039). The host runs xnu-12377.161.14 (`uname -v`), unpublished; the
+newest public tag is 12377.121.6 (closest). Owner: emulate one version (26.6).
+Measured skew (tools/xnu-port/abidiff.sh WORKDIR OLD NEW; run it per new tag):
+- 26.0 -> 121.6, in place (break the older side): deferred-reclaim replies
+  (+next_deadline), ring offsets, trap 63 args 2->3; exception messages carry a
+  UserAuditToken; processor_set_threads gone from the kernel server;
+  mach_vm_offset_list_t 512->1024; vm.compressor_* sysctls became the
+  vm.compressor.* node (host has vm.compressor.mode, not vm.compressor_mode).
+- 26.0 -> 121.6, added (26.6's libsystem_kernel exports and calls them; our
+  12377.1.9 answered MIG_BAD_ID): mach_vm_reallocate/vm_reallocate,
+  thread_suspend2/resume2, mach_memory_info_redacted; comm page text gains
+  the PFZ TPIDR_EL0 update (jump-table entry 2); new CAP bits (SME2p1, MTE*).
+- 15.6 (11417.140.69) -> 26.0: additive at the call level (funmount 164, trap
+  63, io_connect_map_shared_memory, memory_entry page counts).
+State: staged, not switched. work/w121 = a W with its own xnu (branch wasm =
+patches/xnu-121, numeric order verified to give the same tree), xnugen,
+migcom, triage; build dir work/bi-121 (work/w121/rebuild.sh: incremental
+objects + port + link; port built with work/w121/compat121.h, which defines
+XNU_WASM_BASE_121). Full object build: 58 s (10 cores, loaded machine);
+995/1003 wasm-clean.
+New-base fixes: patches 0101-0104 (NEON typedefs, ipc_port size assert, the
+new B-tree vm_map_store's NEON search, ledger templates vs __DATA_CONST);
+port/ under XNU_WASM_BASE_121 (ledger API, boot_cpu_id, Shareable names,
+corecrypto sha512, IOLib allocators, kext aliases); seed 256 bytes; comm page
+regenerated; stub-defaults ml_device_is_prod_fused / x86_64 requirements.
+Tests on bi-121 (frozen pre-HID boot-iter, work/w121/boot-iter-nohid.sh):
+shell-basics, tools, net-basics, net-download (clone), net-apps: pass;
+tests/guests 5/5; reclaimprobe identical to the Mac WITHOUT 0039 (natively).
+memory-pressure hangs past RAM on both bases (the open swap-overcommit
+livelock, TODO), not rebase-specific.
+BLOCKER before switching: with the HID component built in (current
+boot-iter), bi-121 never mounts root: IOKit queues a kext load for
+"com.apple.iokit.IOHIDFamily" (kextlog=0xfff: "Recorded kext ... candidate for
+inclusion in prelinked kernel", "queued load request to user space"), the
+IOResources/IOBSD match never completes ("!BSD" after 30 s, HFS never starts,
+"cannot mount root, errno = 19"). The old base with the same HID build never
+requests that kext. Repro: BOOTITER=boot-iter.sh work/w121/rebuild.sh; then
+XNU_BOOTARGS="io=0x1e kextlog=0xfff" XNU_DISK_RO=1 python3 tests/macos/run.py
+work/bi-121 shell-basics. Not found yet: which dictionary carries that bundle
+ID (no string in the kernel, IOHIDFamily's code, or our generated
+personalities; IOPersonalityPublisher is set in OSKext's personality
+publishing, OSKext.cpp ~15009).
+Switch-over: tools/xnu-port/switch-to-121.sh --check (lists patches added or
+changed since staging), then without --check when no one builds.
