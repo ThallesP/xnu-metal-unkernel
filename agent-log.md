@@ -1667,3 +1667,26 @@ still granted to all. Test: tools/xnu-ent/guest-test.sh KERNEL OUTDIR [BOOTARGS]
 - One multi-user boot (clone of isa-base.img): WindowServer runs = 1, never exited, after ~10 min;
   9 frames, the last all black (not the colour bars, no content). No
   without-the-fix GUI control on that image; input never tried.
+
+## Switched to xnu-12377.121.6 (55b328e, 2026-11-29 ~21:36)
+- CORRECTION to 55b328e's message: "two boots without it on 0105" should read
+  "boots with 0105 do not show that panic" (gui-switch2, new1, gui1).
+- The shared objects were rebuilt after it (JOBS=4 xnu-triage-all, 99 s, load 8-12):
+  977 of 978 compile (vm_map_user.c: mach_msg undeclared, as before). It does
+  not rewrite work/triage/objects/obj/libkern__...__xnugen__src__version.c.o
+  (20:32): that object still holds the home path; it is not in the link list.
+  The .o.d dependency files hold paths too (local build data).
+- work/bi-121f (new directory; the HID fork's uncommitted boot-iter.sh hunk
+  was used): check_build_paths on xnu.wasm, xnu-noasync.wasm, kwemu.wasm: 0 of
+  3 with hits. tests/guests 5/5; tests/macos shell-basics, tools, net-basics
+  pass; memory-pressure's lines (run by hand on a kept clone, not through
+  run.py): 0 bad words, "after-pressure exec ok", 16.4 s, 1 GiB pool. Not run
+  on it: WindowServer, the 32-bit build, the browser. work/bi is still the
+  20:43 build.
+- WindowServer without the HID entitlement fix (91e4a14): exit 1 in a loop on
+  both bases, one finished run each (launchctl runs: new base 51, 92;
+  12377.1.9 38, 60). "Cannot open the HID and display/cursor system." was not
+  in either log.
+- apsd's abort on the new base (signal 6, an ObjC exception from
+  -[__NSDictionaryM setObject:forKey:]) is not od/run4.log's crash (signal 11
+  in objc_release); whether it is new is open.
