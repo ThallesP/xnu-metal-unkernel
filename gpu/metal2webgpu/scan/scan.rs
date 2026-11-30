@@ -75,6 +75,11 @@ fn translate(bc: &[u8], name: &str, rules: &hooks::Rules, host: &HostCaps) -> (&
     if kind == "visible" {
         return (kind, "ok".into(), String::new());
     }
+    // calls through function tables, of which none is linked here: the rest of the function is what is measured
+    let mut air = air.clone();
+    if airwgsl::passes::tables::used(&air.ir) {
+        airwgsl::passes::tables::lower(&mut air.ir, &[]);
+    }
     let made = || wgsl::canonical_input(&air, &[], &e.name, e.stage.function_type(), &zero_constants(&air));
     let mut inp = match made() {
         Ok(i) => i,

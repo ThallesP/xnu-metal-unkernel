@@ -110,8 +110,8 @@ enum { M2W_STAGE_VERTEX = 0, M2W_STAGE_FRAGMENT = 1, M2W_STAGE_KERNEL = 2 };
  * C(selector, answer, probes). No probe: not a matter of shaders. "~probe": translates, but is not offered.
  */
 #define M2W_CAPS(C) \
-	C(supportsFunctionPointers, 0, "fnTable") \
-	C(supportsFunctionPointersFromRender, 0, "fnTableFragment") \
+	C(supportsFunctionPointers, 0, "~fnTable")                /* not seen in a boot; CoreImage chooses its 300 uber shaders by it */ \
+	C(supportsFunctionPointersFromRender, 0, "~fnTableFragment") \
 	C(supportsFunctionPointersFromMesh, 0, "") \
 	C(supportsDynamicLibraries, 0, "") \
 	C(supportsRenderDynamicLibraries, 0, "") \

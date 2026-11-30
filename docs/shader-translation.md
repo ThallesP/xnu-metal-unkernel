@@ -39,17 +39,17 @@ first draw is made, so that is when a pipeline is translated.
 compiler, translated, and run on real Metal and on ours. Gate: `table.tsv` may not get worse. And by weight: `scan/scan.sh`, every function of every
 metallib of macOS 26.6.2, `baseline.tsv`.
 
-Second full run (2026-11-30, 25G83, M-series Mac): 47387 forms, 15098 of them MSL (the compiler takes them).
+Latest full run (2026-11-30, 25G83, M-series Mac): 47387 forms, 15098 of them MSL (the compiler takes them).
 
 | state | forms | |
 |---|---|---|
-| exact | 6926 | bytes equal to real Metal |
-| close | 473 | every element within 64 units in the last place of Metal's (half: 6), or 2^-20 (half 2^-10; a texel filtered in the shader 2^-12); `table.tsv` has the most of each row (`ulp=`): over 12 only for determinant, sinh, cosh, one packed format read and filtered border texels |
-| bounded | 39 | not near Metal's result, which is a fast formula's: ours is within 4 units of the true value (half 1; refract of half 4 of its terms). tanh, tan, asinh, acosh of large arguments (Metal: NaN or noise), sRGB decoding (Metal: 2e-4 off), ulong2..4 to bool (Metal: always 0) |
+| exact | 9057 | bytes equal to real Metal |
+| close | 514 | every element within 64 units in the last place of Metal's (half: 6), or 2^-20 (half 2^-10; a texel filtered in the shader 2^-12); `table.tsv` has the most of each row (`ulp=`): over 12 only for determinant, sinh, cosh, one packed format read and filtered border texels |
+| bounded | 40 | not near Metal's result, which is a fast formula's: ours is within 4 units of the true value (half 1; refract of half 4 of its terms). tanh, tan, asinh, acosh of large arguments (Metal: NaN or noise), sRGB decoding (Metal: 2e-4 off), ulong2..4 to bool (Metal: always 0) |
 | approximate | 1 | anisotropy with the nearest mipmap level, below |
 | differ | 0 | |
-| translated | 118 | valid WGSL, not run: 48 `is_null_texture` of multisampled arrays (such textures are refused), 9 simdgroup barriers, 61 functions of other shapes (several buffers, vertex functions, tessellation) |
-| refused | 7451 | below |
+| translated | 824 | valid WGSL, not run: 712 SIMD and quad shuffles, broadcasts and votes in fragment functions (which pixel is which lane is not stated), 48 `is_null_texture` of multisampled arrays (such textures are refused), and functions of other shapes (several buffers, vertex functions, tessellation) |
+| refused | 4572 | below |
 | Metal refuses, aborts | 90 | no pipeline on the Mac either |
 
 What the first run called "differ" (139), by cause. Not defined by MSL, now run as defined (the tool rewrites the form): bit ranges past the width (49),
@@ -76,10 +76,10 @@ Shape of support of what is refused (a capability that is not offered is answere
 | icb-layout | 89 | not expressible | commands encoded by shaders |
 | unbounded-pointer-provenance, pointer-in-memory | 45 | emulated | a tag per buffer and an index; not built |
 | (argument buffers) | 0 | exact, with a limit | below |
-| ray-tracing, mesh-object, function-tables-dynamic | 21 | not expressible natively | ray tracing and mesh stages by compute, tables by a switch over the pipeline's functions; answered no |
+| ray-tracing, mesh-object | 20 | not expressible natively | ray tracing and mesh stages by compute; answered no |
 | pack-unpack, atomic-float, atomic-int64, rasterization-rate, others | 40 | mixed | atomic float by compare-exchange; 64-bit atomics not expressible |
 
-By weight (all functions of all 296 metallibs): 11234 of 15180 stage functions translate (10783 before this work, 11133 before argument buffers), `scan/baseline.tsv` has the rest by kind.
+By weight (all functions of all 296 metallibs): 11917 of 15180 stage functions translate (10783 before this work, 11133 before argument buffers, 11234 before SIMD-groups, 11670 before function tables), `scan/baseline.tsv` has the rest by kind.
 
 **Not expressible in WebGPU: unoffered, refused, and no object of it** (`tests/gpu/caps.test.mjs` checks all three columns against the built plugin and the translator)
 
@@ -101,6 +101,12 @@ Framebuffer fetch draws a primitive at a time with a copy before each, 55 micros
 code assumes. That is Apple silicon (Dawn says 4 to 32 there and makes 32), or an adapter with no other width. Elsewhere the feature is not requested and the
 functions are refused loudly: documented, since `Mac2` implies them and no query can deny them. Operations act on the active threads as in Metal (WGSL's uniformity
 diagnostic is off); quads are lanes four by four; shuffles by an inactive or out-of-range lane are undefined in both. Sums of floats are in the host's order. 2120 forms equal real Metal, 41 close, 1 bounded, none differ.
+
+**Function tables** (`passes::tables`): a table is memory, its size and then 1 + each function's place among the stage's linked functions; a call through an entry is a
+switch over the linked functions of its type, inlined (the pipeline states the known set: MTLLinkedFunctions). An entry that names no linked function of the type gives zero
+(undefined in Metal). Tables bound, in argument buffers, and passed to functions work and equal real Metal (`tests/gpu/tables.test.mjs`); the guest has the objects
+(`M2WFunctionTable`). Not offered yet (`supportsFunctionPointers` 0): no boot has shown it, and CoreImage chooses 300 uber shaders by the answer. A function that
+reaches itself through a table is refused (inlining), as is a function pointer kept in memory.
 
 **Argument buffers** (both tiers' code; `argumentBuffersSupport` says tier 1). A handle in one is 8 bytes of guest memory: a buffer's `gpuAddress`, a
 texture's or sampler's object id. The translator (`passes::arguments`) makes each handle a stage loads an argument of its own and gives the path

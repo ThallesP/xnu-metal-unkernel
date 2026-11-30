@@ -56,6 +56,10 @@ static void make(id d, int k) {
 		N(20, "newBinaryArchiveWithDescriptor:error:", o = [d newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:&e]);
 		N(21, "newRenderPipelineStateWithDescriptor: tessellated", MTLRenderPipelineDescriptor *x = [MTLRenderPipelineDescriptor new]; x.maxTessellationFactor = 4; o = [d newRenderPipelineStateWithDescriptor:x error:&e]);
 		N(22, "counterSets", o = [[d counterSets] firstObject]);
+		case 23: {   // a function table's object, by itself: made, set, read, released
+			id p = [NSClassFromString(@"XcmComputePipeline") alloc]; MTLVisibleFunctionTableDescriptor *x = [MTLVisibleFunctionTableDescriptor visibleFunctionTableDescriptor]; x.functionCount = 3;
+			id<MTLVisibleFunctionTable> t = [(id<MTLComputePipelineState>)p newVisibleFunctionTableWithDescriptor:x]; [t setFunction:nil atIndex:1]; id<MTLFunctionHandle> none[3] = { nil, nil, nil }; [t setFunctions:none withRange:NSMakeRange(0, 3)]; [t setFunction:nil atIndex:99]; t.label = @"a table";
+			printf("table %s %s %lu %s %s\n", class_getName(object_getClass(t)), t.gpuResourceID._impl ? "has an id" : "no id", t.allocatedSize, t.label.UTF8String, [t conformsToProtocol:@protocol(MTLVisibleFunctionTable)] && ![(id<MTLComputePipelineState>)p functionHandleWithFunction:nil] ? "conforms" : "no"); t = nil; return; }
 		default: return;
 	}
 	if (called == -2) { called = -1; dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)); printf("make %s: handler %s\n", name, called < 0 ? "never" : called == 2 ? "object" : called == 1 ? "error" : "nothing"); }

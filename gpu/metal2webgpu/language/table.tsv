@@ -116,7 +116,7 @@ command_buffer	set_vertex_buffer:device:float:stride	compiler:icb-layout=1
 command_buffer	set_vertex_buffer:device:uchar	compiler:icb-layout=1
 command_buffer	set_vertex_buffer:device:uchar:stride	compiler:icb-layout=1
 command_buffer	size	compiler:icb-layout=1
-compute	simdgroup_barrier	translated=9
+compute	simdgroup_barrier	exact=9
 compute	threadgroup_barrier	exact=9
 conversion	convert_as_type	close=46	exact=318	family:bfloat=46	not MSL=66
 conversion	convert_static_cast	bounded=3	exact=481	family:bfloat=92
@@ -161,7 +161,7 @@ interface	msl_argument_buffers	translated=6
 interface	msl_llvm_idioms	translated=10
 interface	msl_llvm_idioms__fno-fast-math	translated=10
 interface	msl_stage_fragment	compiler:early-fragment-tests=1	compiler:pointer-in-memory=1	family:builtins-above-family=2	refusals:stencil-export=1	translated=7
-interface	msl_stage_kernel	family:simdgroup-attributes=3	not MSL=1	translated=6
+interface	msl_stage_kernel	not MSL=1	translated=9
 interface	msl_stage_vertex	family:builtins-above-family=1	family:mesh-object=1	refusals:clip-distances=1	refusals:vertex-stage-writes=1	translated=5
 interpolation	interpolants	not MSL=320	refusals:pull-model-interpolation=64
 math	abs	exact=69	family:bfloat=2	not MSL=73
@@ -299,35 +299,35 @@ pack	unpack_unorm4x8_to_half	exact=4
 pack	unpack_unorm565_to_float	close=4	ulp=1
 pack	unpack_unorm565_to_half	exact=4
 pixel	pixel_formats	bounded=1	close=1	exact=8	family:pack-unpack=16	not MSL=742	ulp=50
-quadgroup	quad_active_threads_mask	family:simd-quad-functions=2
-quadgroup	quad_all	family:simd-quad-functions=2
-quadgroup	quad_and	family:simd-quad-functions=48	not MSL=48
-quadgroup	quad_any	family:simd-quad-functions=2
-quadgroup	quad_ballot	family:simd-quad-functions=2
-quadgroup	quad_broadcast	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_broadcast_first	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_is_first	family:simd-quad-functions=2
+quadgroup	quad_active_threads_mask	exact=1	translated=1
+quadgroup	quad_all	exact=2
+quadgroup	quad_and	exact=48	not MSL=48
+quadgroup	quad_any	exact=2
+quadgroup	quad_ballot	exact=1	translated=1
+quadgroup	quad_broadcast	exact=32	not MSL=32	translated=32
+quadgroup	quad_broadcast_first	exact=64	not MSL=32
+quadgroup	quad_is_first	exact=2
 quadgroup	quad_is_helper_thread	family:simd-quad-functions=2
-quadgroup	quad_max	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_min	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_or	family:simd-quad-functions=48	not MSL=48
-quadgroup	quad_prefix_exclusive_product	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_prefix_exclusive_sum	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_prefix_inclusive_product	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_prefix_inclusive_sum	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_product	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_shuffle	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_shuffle_and_fill_down	family:simd-quad-functions=128	not MSL=64
-quadgroup	quad_shuffle_and_fill_up	family:simd-quad-functions=128	not MSL=64
-quadgroup	quad_shuffle_down	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_shuffle_rotate_down	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_shuffle_rotate_up	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_shuffle_up	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_shuffle_xor	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_sum	family:simd-quad-functions=64	not MSL=32
-quadgroup	quad_vote_all	family:simd-quad-functions=2
-quadgroup	quad_vote_any	family:simd-quad-functions=2
-quadgroup	quad_xor	family:simd-quad-functions=48	not MSL=48
+quadgroup	quad_max	exact=64	not MSL=32
+quadgroup	quad_min	exact=64	not MSL=32
+quadgroup	quad_or	exact=48	not MSL=48
+quadgroup	quad_prefix_exclusive_product	exact=64	not MSL=32
+quadgroup	quad_prefix_exclusive_sum	close=16	exact=48	not MSL=32
+quadgroup	quad_prefix_inclusive_product	exact=64	not MSL=32
+quadgroup	quad_prefix_inclusive_sum	exact=64	not MSL=32
+quadgroup	quad_product	close=15	exact=49	not MSL=32	ulp=1
+quadgroup	quad_shuffle	exact=32	not MSL=32	translated=32
+quadgroup	quad_shuffle_and_fill_down	exact=64	not MSL=64	translated=64
+quadgroup	quad_shuffle_and_fill_up	exact=64	not MSL=64	translated=64
+quadgroup	quad_shuffle_down	exact=32	not MSL=32	translated=32
+quadgroup	quad_shuffle_rotate_down	exact=32	not MSL=32	translated=32
+quadgroup	quad_shuffle_rotate_up	exact=32	not MSL=32	translated=32
+quadgroup	quad_shuffle_up	exact=32	not MSL=32	translated=32
+quadgroup	quad_shuffle_xor	exact=32	not MSL=32	translated=32
+quadgroup	quad_sum	bounded=1	close=10	exact=53	not MSL=32	ulp=4
+quadgroup	quad_vote_all	exact=1	translated=1
+quadgroup	quad_vote_any	exact=1	translated=1
+quadgroup	quad_xor	exact=48	not MSL=48
 raytracing	abort()	not MSL=64
 raytracing	bounding_box	family:ray-tracing=1
 raytracing	commit_bounding_box_intersection(1.0f)	not MSL=64
@@ -388,42 +388,42 @@ raytracing	is_null_instance_acceleration_structure	family:ray-tracing=1
 raytracing	is_null_intersection_function_table	family:ray-tracing=1
 raytracing	is_null_primitive_acceleration_structure	family:ray-tracing=1
 raytracing	next()	not MSL=64
-raytracing	null_acceleration_structures	family:function-tables-dynamic=1
+raytracing	null_acceleration_structures	family:ray-tracing=1
 raytracing	raytracing_intersector	not MSL=2560
 raytracing	reset(rr, as, params)	not MSL=64
 raytracing	resource_id	not MSL=1
 raytracing	resource_id_instance	family:ray-tracing=1
 raytracing	resource_id_primitive	family:ray-tracing=1
 raytracing	triangle	family:ray-tracing=1
-simdgroup	simd_active_threads_mask	family:simd-quad-functions=2
-simdgroup	simd_all	family:simd-quad-functions=2
-simdgroup	simd_and	family:simd-quad-functions=48	not MSL=48
-simdgroup	simd_any	family:simd-quad-functions=2
-simdgroup	simd_ballot	family:simd-quad-functions=2
-simdgroup	simd_broadcast	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_broadcast_first	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_is_first	family:simd-quad-functions=2
+simdgroup	simd_active_threads_mask	exact=1	translated=1
+simdgroup	simd_all	exact=2
+simdgroup	simd_and	exact=48	not MSL=48
+simdgroup	simd_any	exact=2
+simdgroup	simd_ballot	exact=1	translated=1
+simdgroup	simd_broadcast	exact=32	not MSL=32	translated=32
+simdgroup	simd_broadcast_first	exact=64	not MSL=32
+simdgroup	simd_is_first	exact=2
 simdgroup	simd_is_helper_thread	family:simd-quad-functions=2
-simdgroup	simd_max	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_min	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_or	family:simd-quad-functions=48	not MSL=48
-simdgroup	simd_prefix_exclusive_product	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_prefix_exclusive_sum	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_prefix_inclusive_product	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_prefix_inclusive_sum	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_product	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_shuffle	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_shuffle_and_fill_down	family:simd-quad-functions=128	not MSL=64
-simdgroup	simd_shuffle_and_fill_up	family:simd-quad-functions=128	not MSL=64
-simdgroup	simd_shuffle_down	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_shuffle_rotate_down	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_shuffle_rotate_up	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_shuffle_up	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_shuffle_xor	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_sum	family:simd-quad-functions=64	not MSL=32
-simdgroup	simd_vote_all	family:simd-quad-functions=2
-simdgroup	simd_vote_any	family:simd-quad-functions=2
-simdgroup	simd_xor	family:simd-quad-functions=48	not MSL=48
+simdgroup	simd_max	exact=64	not MSL=32
+simdgroup	simd_min	exact=64	not MSL=32
+simdgroup	simd_or	exact=48	not MSL=48
+simdgroup	simd_prefix_exclusive_product	exact=64	not MSL=32
+simdgroup	simd_prefix_exclusive_sum	exact=64	not MSL=32
+simdgroup	simd_prefix_inclusive_product	exact=64	not MSL=32
+simdgroup	simd_prefix_inclusive_sum	exact=64	not MSL=32
+simdgroup	simd_product	exact=64	not MSL=32
+simdgroup	simd_shuffle	exact=32	not MSL=32	translated=32
+simdgroup	simd_shuffle_and_fill_down	exact=64	not MSL=64	translated=64
+simdgroup	simd_shuffle_and_fill_up	exact=64	not MSL=64	translated=64
+simdgroup	simd_shuffle_down	exact=32	not MSL=32	translated=32
+simdgroup	simd_shuffle_rotate_down	exact=32	not MSL=32	translated=32
+simdgroup	simd_shuffle_rotate_up	exact=32	not MSL=32	translated=32
+simdgroup	simd_shuffle_up	exact=32	not MSL=32	translated=32
+simdgroup	simd_shuffle_xor	exact=32	not MSL=32	translated=32
+simdgroup	simd_sum	exact=64	not MSL=32
+simdgroup	simd_vote_all	exact=1	translated=1
+simdgroup	simd_vote_any	exact=1	translated=1
+simdgroup	simd_xor	exact=48	not MSL=48
 simdgroup_matrix	simdgroup_matrix	family:bfloat=1	family:simdgroup-matrix=5	not MSL=4
 simdgroup_matrix	simdgroup_matrix_mixed	family:bfloat=27	family:simdgroup-matrix=54
 tessellation	tessellation	translated=4

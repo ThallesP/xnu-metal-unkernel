@@ -2581,3 +2581,9 @@ guess; 4154 primitives take 0.23 to 0.29 s: now 65536. Guest bundle must be rebu
 Patch 0011 (AirWgsl src/sync/subgroup.rs), host/gpu.mjs requests 'subgroups' when they are 32 wide. Scan 11234 -> 11670; the 1032 refused for SIMD attributes or functions are gone, none that worked stopped; what is
 behind them: bfloat 195 more, barrier uniformity 157, pointers 78. Language table, simd and quad chapters: 2120 exact, 41 close, 1 bounded, 0 differ (the rewritten forms give lanes in range).
 Translation keys change (the feature list is in them): the pack must be rebuilt.
+
+## 2026-11-30: function tables
+
+Patch 0012, guest objects M2WFunctionTable and M2WFunctionHandle (a table is a buffer: no wire change). Four workloads equal real Metal (tests/gpu/tables.test.mjs: bound, in an argument buffer,
+other types and no result, passed on; functions with constants); the guest's table object is made and released in the built plugin natively, the handles and setters are compiled only.
+Scan 11670 -> 11917, calls through tables counted as lowered (no functions are linked in the scan): CoreImage's uber shaders 240 of 300, the other 60 want barrier operands. Not offered.

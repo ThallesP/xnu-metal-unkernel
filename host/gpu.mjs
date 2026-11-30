@@ -1277,7 +1277,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       for (const m of l.members) {
         let nested = 0;
         if (m.nested) { tables.push({ index: 0xffffffff, l: m.nested }); nested = tables.length - 1; }
-        out.push(m.id, m.count, KIND.indexOf(m.kind) + 1, m.offset, m.stride, nested);   // kind 0: another
+        out.push(m.id, m.count, KIND.indexOf(m.kind === 'table' ? 'buffer' : m.kind) + 1, m.offset, m.stride, nested);   // kind 0: another
       }
     }
     return [tables.length, ...out];

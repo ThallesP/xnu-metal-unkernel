@@ -70,6 +70,8 @@ test('the plugin answers the table, and yes to nothing else', { skip: fs.existsS
     assert.deepEqual(list('samples'), [1]); assert.deepEqual(list('amplification'), [1]); assert.deepEqual(list('counters'), []); assert.deepEqual(list('rateMap'), []);
     assert.match(out, /^value sparseTileSizeInBytes 0$/m);
     // the objects of what is not offered: none, with an error where there is a place for one, and no handler left uncalled
+    const ftable = execFileSync(path.join(d, 'q'), [path.join(d, 'b/XnuCpuMetal.bundle'), '23'], { ...q, env: { ...process.env, DYLD_INSERT_LIBRARIES: path.join(d, 'i.dylib') } }).toString().trim();
+    assert.equal(ftable, 'table M2WFunctionTable has an id 16 a table conforms');
     const made = Array.from({ length: 23 }, (_, k) => execFileSync(path.join(d, 'q'), [path.join(d, 'b/XnuCpuMetal.bundle'), String(k)], { ...q, env: { ...process.env, DYLD_INSERT_LIBRARIES: path.join(d, 'i.dylib') } }).toString().trim());
     for (const m of made) assert.match(m, /^make newBinaryArchive\S+: object$|: (nil|error|handler error)$/);
     for (const m of made.filter((x) => /rror:: |Handler:: /.test(x) && !/BinaryArchive/.test(x))) assert.match(m, /error$/);

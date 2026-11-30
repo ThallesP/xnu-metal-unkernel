@@ -1,0 +1,380 @@
+diff --git a/src/passes/arguments.rs b/src/passes/arguments.rs
+index 4967e13..8f6accb 100644
+--- a/src/passes/arguments.rs
++++ b/src/passes/arguments.rs
+@@ -67,6 +67,7 @@ fn resource(info: &StructInfo, off: u64) -> Option<(Argument, u64, u32)> {
+             let count = match &a.role {
+                 Role::Texture { location, .. } | Role::Sampler(location) => slot_count(location),
+                 Role::Buffer(b) | Role::IndirectBuffer(b) => slot_count(&b.location),
++                Role::VisibleFunctionTable(location, _) => slot_count(location),
+                 _ => return None,
+             };
+             let count = count.max(m.array_length.max(1)).max((m.size / 8).max(1) * m.array_length.max(1));
+@@ -98,6 +99,11 @@ fn at_slot(role: &Role, slot: u32) -> Option<(Role, Kind)> {
+             b.location = l;
+             (Role::Buffer(b), Kind::Buffer)
+         }
++        Role::VisibleFunctionTable(_, a) => {
++            let access = a.unwrap_or(crate::air::Access::Read);
++            let b = crate::air::Buffer { location: l, access, address_space: Some(1), buffer_size: None, struct_info: None, raster_order_group: None };
++            (Role::Buffer(b), Kind::Buffer)
++        }
+         _ => return None,
+     })
+ }
+diff --git a/src/passes/mod.rs b/src/passes/mod.rs
+index 39b3b69..745eb1d 100644
+--- a/src/passes/mod.rs
++++ b/src/passes/mod.rs
+@@ -82,6 +82,7 @@ pub mod reflection;
+ pub mod specialize;
+ pub mod sroa;
+ pub mod static_init;
++pub mod tables;
+ pub mod util;
+ pub mod values;
+ pub mod visible;
+diff --git a/src/passes/tables.rs b/src/passes/tables.rs
+new file mode 100644
+index 0000000..f6b3743
+--- /dev/null
++++ b/src/passes/tables.rs
+@@ -0,0 +1,246 @@
++//! (xnu-wasm) Calls through visible function tables, over the pipeline's linked functions (MTLLinkedFunctions): a table is memory, its
++//! first word the number of entries, then a handle for each: 0 for none, or 1 + the place of the function among the stage's linked
++//! functions. A call through an entry is a switch over the handles of the functions of its type; another handle (no
++//! function, undefined in Metal) gives zero. Works on a module before it is linked: the functions are declared, and linked by name.
++
++use crate::ir::layout::DataLayout;
++use crate::ir::{Block, BlockId, CastOp, FastMath, Function, GepFlags, GlobalId, InstId, Module, Op, Type, TypeId, Value};
++
++use super::util::{int_const, new_inst, null_const, operands_mut};
++
++/// A linked function: the name it is linked under, its type as text, its handle.
++#[derive(Clone, Debug)]
++pub struct Candidate {
++    pub name: String,
++    pub ty: String,
++    pub handle: u32,
++}
++
++/// A type as text, for comparing types of two modules.
++pub fn type_text(m: &Module, t: TypeId) -> String {
++    match m.types.get(t) {
++        Type::Function { ret, params, vararg } => {
++            let p: Vec<String> = params.iter().map(|&p| type_text(m, p)).collect();
++            format!("{} ({}{})", type_text(m, *ret), p.join(", "), if *vararg { ", ..." } else { "" })
++        }
++        Type::LiteralStruct { packed, elems } => {
++            let e: Vec<String> = elems.iter().map(|&e| type_text(m, e)).collect();
++            format!("{}{{{}}}", if *packed { "p" } else { "" }, e.join(", "))
++        }
++        Type::Struct { packed, body, .. } => {
++            let e: Vec<String> = body.iter().flatten().map(|&e| type_text(m, e)).collect();
++            format!("{}{{{}}}", if *packed { "p" } else { "" }, e.join(", "))
++        }
++        Type::Array { len, elem } => format!("[{} x {}]", len, type_text(m, *elem)),
++        Type::Vector { len, elem, .. } => format!("<{} x {}>", len, type_text(m, *elem)),
++        other => format!("{:?}", other),
++    }
++}
++
++fn callee_name<'a>(m: &'a Module, f: usize, i: InstId) -> Option<&'a str> {
++    match &m.functions[f].inst(i).op {
++        Op::Call { callee: Value::Global(GlobalId::Function(g)), .. } => Some(&m.functions[*g as usize].common.name),
++        _ => None,
++    }
++}
++
++const POINTER: &str = "air.get_function_pointer_visible_function_table";
++const SIZE: &str = "air.get_size_visible_function_table";
++const IS_NULL: &str = "air.is_null_visible_function_table";
++
++/// Whether the module has table functions.
++pub fn used(m: &Module) -> bool {
++    m.functions.iter().any(|f| f.common.name.starts_with(POINTER) || f.common.name.starts_with(SIZE))
++}
++
++pub fn lower(m: &mut Module, candidates: &[Candidate]) {
++    if DataLayout::parse(&m.datalayout).is_err() {
++        return;
++    }
++    for f in 0..m.functions.len() {
++        if m.functions[f].is_declaration() {
++            continue;
++        }
++        while step(m, f, candidates) {}
++    }
++}
++
++fn find(m: &Module, f: usize) -> Option<InstId> {
++    m.functions[f].blocks.iter().flat_map(|b| b.insts.iter().copied()).find(|&i| {
++        callee_name(m, f, i).is_some_and(|n| n.starts_with(SIZE) || n.starts_with(IS_NULL) || n.starts_with(POINTER))
++            && (!callee_name(m, f, i).unwrap().starts_with(POINTER) || calls_of(m, f, i).is_some())
++    })
++}
++
++/// The calls through pointer `i` (and the casts it goes through), if that is all it is used for.
++fn calls_of(m: &Module, f: usize, i: InstId) -> Option<(Vec<InstId>, Vec<InstId>)> {
++    let (mut calls, mut casts, mut todo) = (Vec::new(), Vec::new(), vec![i]);
++    while let Some(p) = todo.pop() {
++        for u in super::util::users(&m.functions[f], Value::Inst(p)) {
++            match &m.functions[f].inst(u).op {
++                Op::Cast { op: CastOp::BitCast, .. } => {
++                    casts.push(u);
++                    todo.push(u);
++                }
++                Op::Call { callee, args, .. } if *callee == Value::Inst(p) && !args.contains(&Value::Inst(p)) => calls.push(u),
++                _ => return None,
++            }
++        }
++    }
++    Some((calls, casts))
++}
++
++fn insert_before(m: &mut Module, f: usize, at: InstId, new: InstId) {
++    for b in &mut m.functions[f].blocks {
++        if let Some(k) = b.insts.iter().position(|&i| i == at) {
++            b.insts.insert(k, new);
++            return;
++        }
++    }
++}
++
++/// The word at `index` (a value, or the size at none) of the table.
++fn word(m: &mut Module, f: usize, at: InstId, table: Value, index: Option<Value>) -> Value {
++    let (i32t, i64t) = (m.types.int(32), m.types.int(64));
++    let pt = m.value_type(f, table);
++    let n = match index {
++        None => int_const(m, i64t, 0),
++        Some(ix) => {
++            let one = int_const(m, i32t, 1);
++            let add = Op::Binary { op: crate::ir::BinOp::Add, lhs: ix, rhs: one, flags: 0, fmf: FastMath::default() };
++            let a = new_inst(&mut m.functions[f], i32t, add);
++            insert_before(m, f, at, a);
++            let z = new_inst(&mut m.functions[f], i64t, Op::Cast { op: CastOp::ZExt, value: Value::Inst(a), flags: 0, fmf: FastMath::default() });
++            insert_before(m, f, at, z);
++            Value::Inst(z)
++        }
++    };
++    let g = new_inst(&mut m.functions[f], pt, Op::Gep { source: i32t, ptr: table, indices: vec![n], flags: GepFlags::default() });
++    insert_before(m, f, at, g);
++    let l = new_inst(&mut m.functions[f], i32t, Op::Load { ptr: Value::Inst(g), align: 4, volatile: false, atomic: None });
++    insert_before(m, f, at, l);
++    Value::Inst(l)
++}
++
++fn step(m: &mut Module, f: usize, candidates: &[Candidate]) -> bool {
++    let Some(i) = find(m, f) else { return false };
++    let name = callee_name(m, f, i).unwrap().to_string();
++    let Op::Call { args, .. } = m.functions[f].inst(i).op.clone() else { return false };
++    let ret = m.functions[f].inst(i).ty;
++    if !name.starts_with(POINTER) {
++        let n = word(m, f, i, args[0], None);
++        let v = if name.starts_with(SIZE) {
++            n
++        } else {
++            let i32t = m.types.int(32);
++            let zero = int_const(m, i32t, 0);
++            let c = new_inst(&mut m.functions[f], ret, Op::ICmp { pred: crate::ir::IntPredicate::Eq, lhs: n, rhs: zero, samesign: false });
++            insert_before(m, f, i, c);
++            Value::Inst(c)
++        };
++        super::util::replace_uses(&mut m.functions[f], Value::Inst(i), v);
++        super::util::remove_inst(&mut m.functions[f], i);
++        return true;
++    }
++    let Some((calls, casts)) = calls_of(m, f, i) else { return false };
++    let h = word(m, f, i, args[0], Some(args[1]));
++    for c in calls {
++        switch(m, f, c, h, candidates);
++    }
++    for x in casts {
++        super::util::remove_inst(&mut m.functions[f], x);
++    }
++    super::util::remove_inst(&mut m.functions[f], i);
++    true
++}
++
++/// The function of `name` with type `ty`, declared in the module.
++fn declared(m: &mut Module, like: usize, name: &str, ty: TypeId) -> usize {
++    if let Some(i) = m.function_by_name(name) {
++        return i;
++    }
++    let params = match m.types.get(ty) {
++        Type::Function { params, .. } => params.clone(),
++        _ => Vec::new(),
++    };
++    let mut d: Function = m.functions[like].clone();
++    d.common.name = name.to_string();
++    d.ty = ty;
++    d.args = params.iter().map(|&t| crate::ir::Argument { ty: t, name: None }).collect();
++    d.attrs = Default::default();
++    d.blocks.clear();
++    d.insts.clear();
++    d.md.clear();
++    d.bitcode_type = None;
++    m.functions.push(d);
++    m.functions.len() - 1
++}
++
++/// Call `c` through handle `h`.
++fn switch(m: &mut Module, f: usize, c: InstId, h: Value, candidates: &[Candidate]) {
++    let inst = m.functions[f].inst(c).clone();
++    let Op::Call { fn_ty, args, cc, fmf, .. } = inst.op else { return };
++    let text = type_text(m, fn_ty);
++    let same: Vec<Candidate> = candidates.iter().filter(|x| x.ty == text).cloned().collect();
++    let Some(b) = m.functions[f].blocks.iter().position(|x| x.insts.contains(&c)) else { return };
++    let like = (0..m.functions.len()).find(|&k| m.functions[k].is_declaration()).unwrap_or(0);
++    let void = m.types.void();
++    let is_void = m.types.is_void(inst.ty);
++    let k = m.functions[f].blocks[b].insts.iter().position(|&i| i == c).unwrap();
++    let rest = m.functions[f].blocks[b].insts.split_off(k);
++    let tail = m.functions[f].blocks.len();
++    m.functions[f].blocks.push(Block { insts: rest[1..].to_vec(), ..Default::default() });
++    for s in m.functions[f].inst(*rest.last().unwrap()).op.successors() {
++        for p in m.functions[f].blocks[s.0 as usize].insts.clone() {
++            if let Op::Phi { incoming, .. } = &mut m.functions[f].insts[p.0 as usize].op {
++                for (_, from) in incoming.iter_mut() {
++                    if from.0 as usize == b {
++                        *from = BlockId(tail as u32);
++                    }
++                }
++            }
++        }
++    }
++    let i32t = m.types.int(32);
++    let mut cases = Vec::new();
++    let mut incoming = Vec::new();
++    if !is_void {
++        incoming.push((null_const(m, inst.ty), BlockId(b as u32)));
++    }
++    for x in &same {
++        let g = declared(m, like, &x.name, fn_ty);
++        let op = Op::Call {
++            callee: Value::Global(GlobalId::Function(g as u32)),
++            fn_ty,
++            args: args.clone(),
++            attrs: Default::default(),
++            cc,
++            tail: crate::ir::TailKind::default(),
++            fmf,
++            bundles: Vec::new(),
++        };
++        let call = new_inst(&mut m.functions[f], inst.ty, op);
++        let go = new_inst(&mut m.functions[f], void, Op::Br { dest: BlockId(tail as u32) });
++        let at = m.functions[f].blocks.len();
++        m.functions[f].blocks.push(Block { insts: vec![call, go], ..Default::default() });
++        if let Value::Const(n) = int_const(m, i32t, x.handle as u128) {
++            cases.push((n, BlockId(at as u32)));
++        }
++        if !is_void {
++            incoming.push((Value::Inst(call), BlockId(at as u32)));
++        }
++    }
++    let sw = new_inst(&mut m.functions[f], void, Op::Switch { cond: h, default: BlockId(tail as u32), cases });
++    m.functions[f].blocks[b].insts.push(sw);
++    if !is_void {
++        let phi = new_inst(&mut m.functions[f], inst.ty, Op::Phi { incoming, fmf: FastMath::default() });
++        m.functions[f].blocks[tail].insts.insert(0, phi);
++        for i in m.functions[f].blocks.iter().flat_map(|x| x.insts.clone()).collect::<Vec<_>>() {
++            for o in operands_mut(&mut m.functions[f].insts[i.0 as usize].op) {
++                if *o == Value::Inst(c) {
++                    *o = Value::Inst(phi);
++                }
++            }
++        }
++    }
++}
+diff --git a/src/passes/visible.rs b/src/passes/visible.rs
+index c3c1236..da22e0b 100644
+--- a/src/passes/visible.rs
++++ b/src/passes/visible.rs
+@@ -11,7 +11,7 @@ use crate::wgsl::tracked;
+ /// `specializedName`, else its own) and the `MTLFunctionType` of the stage, separated by U+001F.
+ pub const FUNCTION_TYPE_VISIBLE: u64 = 5;
+ 
+-fn linked_name(name: &str) -> String {
++pub fn linked_name(name: &str) -> String {
+     format!("aw.linked.{}", name)
+ }
+ 
+diff --git a/src/wgsl/mod.rs b/src/wgsl/mod.rs
+index 50dcad7..fb0e633 100644
+--- a/src/wgsl/mod.rs
++++ b/src/wgsl/mod.rs
+@@ -260,6 +260,21 @@ pub fn input(m: &AirModule, libraries: &[air::AirModule]) -> R<Input> {
+     canonical_input(&module, libraries, &ep.function, ep.function_type, &ep.constants)
+ }
+ 
++/// (xnu-wasm) The functions a stage's function tables may hold: those linked into it, in the pipeline's order.
++fn candidates(linked: &[crate::passes::visible::Linked], stage: u64) -> Vec<crate::passes::tables::Candidate> {
++    linked
++        .iter()
++        .filter(|l| l.stage == stage)
++        .enumerate()
++        .filter_map(|(k, l)| {
++            let name = crate::passes::visible::linked_name(&l.name);
++            let f = l.module.ir.function_by_name(&name)?;
++            let ty = crate::passes::tables::type_text(&l.module.ir, l.module.ir.functions[f].ty);
++            Some(crate::passes::tables::Candidate { name, ty, handle: k as u32 + 1 })
++        })
++        .collect()
++}
++
+ /// (xnu-wasm) The handles a stage loads from argument buffers, as arguments of their own ([`crate::passes::arguments`]); an
+ /// array has as many elements as the bindings name slots for.
+ pub fn flatten_arguments(inp: &mut Input, bindings: &[StageBindings]) -> R<Vec<crate::passes::arguments::Path>> {
+@@ -273,6 +288,14 @@ pub fn flatten_arguments(inp: &mut Input, bindings: &[StageBindings]) -> R<Vec<c
+             *c = (*c).max(n + 1);
+         }
+     }
++    // a function table is a buffer (crate::passes::tables)
++    for a in inp.entry.arguments.iter_mut() {
++        if let air::Role::VisibleFunctionTable(location, _) = a.role {
++            let access = air::Access::Read;
++            let b = air::Buffer { location, access, address_space: Some(1), buffer_size: None, struct_info: None, raster_order_group: None };
++            a.role = air::Role::Buffer(b);
++        }
++    }
+     let f = inp.entry.function as usize;
+     let paths = crate::passes::arguments::flatten(&mut inp.module.ir, &mut inp.entry, &counts);
+     if !paths.is_empty() {
+@@ -303,11 +326,18 @@ pub fn arguments(
+         let mut libs: Vec<air::AirModule> = libraries.clone();
+         libs.extend(linked.iter().filter(|l| l.stage == e.function_type).map(|l| l.module.clone()));
+         let names: Vec<&str> = linked.iter().filter(|l| l.stage == e.function_type).map(|l| l.name.as_str()).collect();
++        let candidates = candidates(&linked, e.function_type);
+         for l in libs.iter_mut() {
+             visible::name_references(l, &names);
++            if crate::passes::tables::used(&l.ir) {
++                crate::passes::tables::lower(&mut l.ir, &candidates);
++            }
+         }
+         let mut module = decode(m)?;
+         visible::name_references(&mut module, &names);
++        if crate::passes::tables::used(&module.ir) {
++            crate::passes::tables::lower(&mut module.ir, &candidates);
++        }
+         // declared, and worth canonicalizing only then
+         let declared: Vec<(u32, u64, u64, air::StructInfo)> = module
+             .entry_point(&e.function)
+@@ -703,11 +733,18 @@ pub fn compile_with(
+         let mut libs: Vec<air::AirModule> = libraries.clone();
+         libs.extend(linked.iter().filter(|l| l.stage == e.function_type).map(|l| l.module.clone()));
+         let names: Vec<&str> = linked.iter().filter(|l| l.stage == e.function_type).map(|l| l.name.as_str()).collect();
++        let candidates = candidates(&linked, e.function_type);
+         for l in libs.iter_mut() {
+             visible::name_references(l, &names);
++            if crate::passes::tables::used(&l.ir) {
++                crate::passes::tables::lower(&mut l.ir, &candidates);
++            }
+         }
+         let mut module = decode(m)?;
+         visible::name_references(&mut module, &names);
++        if crate::passes::tables::used(&module.ir) {
++            crate::passes::tables::lower(&mut module.ir, &candidates);
++        }
+         let mut inp = canonical_input(&module, &libs, &e.function, e.function_type, &e.constants)?;
+         flatten_arguments(&mut inp, &desc.bindings)?;
+         inputs.push(inp);

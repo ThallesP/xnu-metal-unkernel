@@ -628,7 +628,7 @@ EXPORT Fn *xm2v_library_new_function_with_descriptor(Lib *l, const char *name, c
 EXPORT void xm2v_function_release(Fn *f) { if (f) { PRE(M2W_OBJECT_FREE, f->id); free(f); } }
 EXPORT uint32_t xm2v_function_type(const Fn *f) { return f ? f->type : 0; }
 
-typedef struct Obj { uint32_t id; } Obj;
+typedef struct Obj { uint32_t id, nlinked; struct linked { uint32_t stage, fn; } *linked; } Obj;   /* linked: a pipeline's functions, in the order the host has them */
 /* ---- argument encoders: the layout is the host's (it reads the shader), what is encoded is the guest's memory. A handle is 8 bytes:
  * a buffer's gpuAddress, a texture's or sampler's gpuResourceID; the host follows them when a draw or dispatch uses the buffer ---- */
 typedef struct ArgEnc { struct m2w_args *a; uint32_t table; uint8_t *p, *end; } ArgEnc;
@@ -690,7 +690,12 @@ EXPORT ArgEnc *xm2v_argument_encoder_new_nested(const ArgEnc *e, uint32_t i) {
 
 /* ---- pipelines, states ---- */
 /* MTLLinkedFunctions: the functions a stage (an MTLFunctionType) may call by name */
-static void put_linked(Vec *v, uint64_t stage, Fn *const *l, uint32_t n) { for (uint32_t i = 0; i < n; i++) { put(v, stage); put(v, l[i] ? l[i]->id : 0); } }
+static void put_linked(Vec *v, Obj *o, uint64_t stage, Fn *const *l, uint32_t n) {
+	if (!n) return;
+	o->linked = realloc(o->linked, (o->nlinked + n) * sizeof *o->linked);
+	for (uint32_t i = 0; i < n; i++) { uint32_t id = l[i] ? l[i]->id : 0; put(v, stage); put(v, id); o->linked[o->nlinked++] = (struct linked){ (uint32_t)stage, id }; }
+}
+static void pipeline_free(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o->id); free(o->linked); free(o); } }
 EXPORT Obj *xm2v_compute_pipeline_new_with_linked(Dev *d, Fn *f, Fn *const *l, uint32_t ln, Fn *const *p, uint32_t pn);
 EXPORT Obj *xm2v_compute_pipeline_new(Dev *d, Fn *f) {
 	return xm2v_compute_pipeline_new_with_linked(d, f, NULL, 0, NULL, 0);
@@ -700,11 +705,11 @@ EXPORT Obj *xm2v_compute_pipeline_new_with_linked(Dev *d, Fn *f, Fn *const *l, u
 	Obj *o = calloc(1, sizeof *o); o->id = new_id();
 	pthread_mutex_lock(&g_pre_lock);
 	Vec *v = &g_pre; size_t at = cmd_begin(v, M2W_COMPUTE_PIPELINE_NEW);
-	put(v, o->id); put(v, f->id); put(v, ln + pn); put_linked(v, 3, l, ln); put_linked(v, 3, p, pn);
+	put(v, o->id); put(v, f->id); put(v, ln + pn); put_linked(v, o, 3, l, ln); put_linked(v, o, 3, p, pn);
 	cmd_end(v, at); pthread_mutex_unlock(&g_pre_lock);
 	return o;
 }
-EXPORT void xm2v_compute_pipeline_release(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o->id); free(o); } }
+EXPORT void xm2v_compute_pipeline_release(Obj *o) { pipeline_free(o); }
 EXPORT uint64_t xm2v_compute_pipeline_max_threads(const Obj *o) { (void)o; return 256; }
 EXPORT uint64_t xm2v_compute_pipeline_thread_width(const Obj *o) { (void)o; return 32; }
 EXPORT uint64_t xm2v_compute_pipeline_static_tg_mem(const Obj *o) { (void)o; return 0; }
@@ -732,15 +737,15 @@ EXPORT Obj *xm2v_render_pipeline_new(Dev *dv, const RPDesc *d) {
 		const VLayout *l = &d->vertex_layouts[i]; put(v, l->index); put(v, l->stride); put(v, l->step_function); put(v, l->step_rate);
 	}
 	put(v, d->vertex_linked_function_count + d->vertex_private_linked_function_count + d->fragment_linked_function_count + d->fragment_private_linked_function_count);
-	put_linked(v, 1, d->vertex_linked_functions, d->vertex_linked_function_count);
-	put_linked(v, 1, d->vertex_private_linked_functions, d->vertex_private_linked_function_count);
-	put_linked(v, 2, d->fragment_linked_functions, d->fragment_linked_function_count);
-	put_linked(v, 2, d->fragment_private_linked_functions, d->fragment_private_linked_function_count);
+	put_linked(v, o, 1, d->vertex_linked_functions, d->vertex_linked_function_count);
+	put_linked(v, o, 1, d->vertex_private_linked_functions, d->vertex_private_linked_function_count);
+	put_linked(v, o, 2, d->fragment_linked_functions, d->fragment_linked_function_count);
+	put_linked(v, o, 2, d->fragment_private_linked_functions, d->fragment_private_linked_function_count);
 	cmd_end(v, at);
 	pthread_mutex_unlock(&g_pre_lock);
 	return o;
 }
-EXPORT void xm2v_render_pipeline_release(Obj *o) { if (o) { PRE(M2W_OBJECT_FREE, o->id); free(o); } }
+EXPORT void xm2v_render_pipeline_release(Obj *o) { pipeline_free(o); }
 EXPORT Obj *xm2v_sampler_new(Dev *dv, const SampDesc *d) {
 	(void)dv; Obj *o = calloc(1, sizeof *o); o->id = new_id();
 	pthread_mutex_lock(&g_pre_lock);
@@ -1012,6 +1017,102 @@ static id m2w_heap(id self, SEL cmd, id d) {   /* MTLHeapTypeSparse */
 	if (d && ((uint64_t (*)(id, SEL))objc_msgSend)(d, sel_registerName("type")) == 2) { m2w_unoffered(cmd); return nil; }
 	return g_heap ? g_heap(self, cmd, d) : nil;
 }
+/*
+ * Visible function tables: memory the shader reads (a word of its size, then a word a function: 1 + its place among the linked functions of
+ * its stage, 0 for none; AirWgsl's passes::tables), so binding one is binding a buffer. Classes of our own: the plugin has none.
+ */
+typedef struct FnTable { void *isa; Buf *b; uint64_t n; id device, label; } FnTable;
+typedef struct FnHandle { void *isa; uint64_t place, type; id fn; } FnHandle;
+extern id objc_retain(id); extern void objc_release(id);
+static void *handle_of(id o) { Ivar iv = o ? class_getInstanceVariable(object_getClass(o), "_handle") : NULL; return iv ? *(void **)((char *)o + ivar_getOffset(iv)) : NULL; }
+static id super_dealloc(id self, Class c) { struct objc_super s = { self, class_getSuperclass(c) }; ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&s, sel_registerName("dealloc")); return nil; }
+static Class g_table, g_fnhandle;
+static void table_dealloc(id self, SEL cmd) { (void)cmd; FnTable *t = (FnTable *)self; xm2v_buffer_release(t->b); objc_release(t->device); objc_release(t->label); super_dealloc(self, g_table); }
+static void table_set(id self, SEL cmd, id h, uint64_t i) {
+	(void)cmd; FnTable *t = (FnTable *)self;
+	if (!t->b || i >= t->n) return;
+	((uint32_t *)(void *)t->b->ptr)[1 + i] = h && object_getClass(h) == g_fnhandle ? (uint32_t)((FnHandle *)h)->place : 0;
+}
+static void table_set_range(id self, SEL cmd, const id *h, uint64_t at, uint64_t n) { for (uint64_t i = 0; i < n; i++) table_set(self, cmd, h ? h[i] : nil, at + i); }
+static uint64_t table_id(id self, SEL cmd) { (void)cmd; return xm2v_buffer_gpu_address(((FnTable *)self)->b); }
+static uint64_t table_size(id self, SEL cmd) { (void)cmd; return xm2v_buffer_length(((FnTable *)self)->b); }
+static id table_device(id self, SEL cmd) { (void)cmd; return ((FnTable *)self)->device; }
+static id table_label(id self, SEL cmd) { (void)cmd; return ((FnTable *)self)->label; }
+static void table_set_label(id self, SEL cmd, id l) { (void)cmd; FnTable *t = (FnTable *)self; id c = l ? ((id (*)(id, SEL))objc_msgSend)(l, sel_registerName("copy")) : nil; objc_release(t->label); t->label = c; }
+static void fnhandle_dealloc(id self, SEL cmd) { (void)cmd; objc_release(((FnHandle *)self)->fn); super_dealloc(self, g_fnhandle); }
+static id fnhandle_name(id self, SEL cmd) { return ((id (*)(id, SEL))objc_msgSend)(((FnHandle *)self)->fn, cmd); }
+static uint64_t fnhandle_type(id self, SEL cmd) { (void)cmd; return ((FnHandle *)self)->type; }
+static id pso_handle(id self, uint64_t stage, id fn) {
+	Obj *o = handle_of(self); Fn *f = handle_of(fn); uint32_t place = 0;
+	if (!o || !f) return nil;
+	for (uint32_t i = 0; i < o->nlinked; i++) if (o->linked[i].stage == stage) { place++; if (o->linked[i].fn == f->id) { FnHandle *h = (FnHandle *)class_createInstance(g_fnhandle, 0); h->place = place; h->type = 5; h->fn = objc_retain(fn); return ((id (*)(id, SEL))objc_msgSend)((id)h, sel_registerName("autorelease")); } }
+	return nil;
+}
+static id pso_table(id self, id desc) {
+	uint64_t n = desc ? ((uint64_t (*)(id, SEL))objc_msgSend)(desc, sel_registerName("functionCount")) : 0;
+	if (!n || n > 65536) return nil;
+	Buf *b = xm2v_buffer_new(NULL, 4 * (n + 1), 0, NULL);
+	if (!b) return nil;
+	*(uint32_t *)(void *)b->ptr = (uint32_t)n;
+	FnTable *t = (FnTable *)class_createInstance(g_table, 0); t->b = b; t->n = n;
+	t->device = objc_retain(((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("device")));
+	return (id)t;
+}
+static id c_handle(id self, SEL cmd, id f) { (void)cmd; return pso_handle(self, 3, f); }
+static id c_table(id self, SEL cmd, id d) { (void)cmd; return pso_table(self, d); }
+/* MTLRenderStages vertex 1, fragment 2: MTLFunctionType's numbers */
+static id r_handle(id self, SEL cmd, id f, uint64_t stage) { (void)cmd; return pso_handle(self, stage, f); }
+static id r_table(id self, SEL cmd, id d, uint64_t stage) { (void)cmd; (void)stage; return pso_table(self, d); }
+static Buf *table_buf(id self, id t) {   /* (kept until the command buffer is done, as the plugin keeps resources) */
+	if (!t || object_getClass(t) != g_table) return NULL;
+	Ivar iv = class_getInstanceVariable(object_getClass(self), "_cmdBuf"); id cb = iv ? object_getIvar(self, iv) : nil;
+	if (cb) ((void (*)(id, SEL, id))objc_msgSend)(cb, sel_registerName("retainResource:"), t);
+	return ((FnTable *)t)->b;
+}
+struct Enc;
+EXPORT bool xm2v_compute_encoder_set_buffer(struct Enc *e, Buf *b, uint64_t o, uint32_t i);
+EXPORT bool xm2v_render_encoder_set_vertex_buffer(struct Enc *e, Buf *b, uint64_t o, uint32_t i);
+EXPORT bool xm2v_render_encoder_set_fragment_buffer(struct Enc *e, Buf *b, uint64_t o, uint32_t i);
+static void ce_table(id self, SEL cmd, id t, uint64_t i) { (void)cmd; xm2v_compute_encoder_set_buffer(handle_of(self), table_buf(self, t), 0, (uint32_t)i); }
+static void ce_tables(id self, SEL cmd, const id *t, uint64_t at, uint64_t n) { for (uint64_t i = 0; i < n; i++) ce_table(self, cmd, t[i], at + i); }
+static void re_vtable(id self, SEL cmd, id t, uint64_t i) { (void)cmd; xm2v_render_encoder_set_vertex_buffer(handle_of(self), table_buf(self, t), 0, (uint32_t)i); }
+static void re_vtables(id self, SEL cmd, const id *t, uint64_t at, uint64_t n) { for (uint64_t i = 0; i < n; i++) re_vtable(self, cmd, t[i], at + i); }
+static void re_ftable(id self, SEL cmd, id t, uint64_t i) { (void)cmd; xm2v_render_encoder_set_fragment_buffer(handle_of(self), table_buf(self, t), 0, (uint32_t)i); }
+static void re_ftables(id self, SEL cmd, const id *t, uint64_t at, uint64_t n) { for (uint64_t i = 0; i < n; i++) re_ftable(self, cmd, t[i], at + i); }
+static void ae_table(id self, SEL cmd, id t, uint64_t i) { (void)cmd; xm2v_argument_encoder_set_buffer(handle_of(self), t && object_getClass(t) == g_table ? ((FnTable *)t)->b : NULL, 0, (uint32_t)i); }
+static void ae_tables(id self, SEL cmd, const id *t, uint64_t at, uint64_t n) { for (uint64_t i = 0; i < n; i++) ae_table(self, cmd, t[i], at + i); }
+static void add_catch_all(const char *name);
+static Class plain_class(const char *name, const char *proto, size_t size) {
+	Class c = objc_allocateClassPair(objc_getClass("NSObject"), name, 0);
+	if (!c) return objc_getClass(name);
+	for (size_t at = sizeof(void *), k = 0; at < size; at += 8, k++) { char iv[8]; snprintf(iv, sizeof iv, "w%zu", k); class_addIvar(c, iv, 8, 3, "Q"); }
+	Protocol *p = objc_getProtocol(proto); if (p) class_addProtocol(c, p);
+	return c;
+}
+static void add_function_tables(void) {
+	if (!g_table) {
+		g_table = plain_class("M2WFunctionTable", "MTLVisibleFunctionTable", sizeof(FnTable)); g_fnhandle = plain_class("M2WFunctionHandle", "MTLFunctionHandle", sizeof(FnHandle));
+		static const struct { bool handle; const char *sel; IMP imp; const char *types; } m[] = {
+			{ 0, "dealloc", (IMP)table_dealloc, "v16@0:8" }, { 0, "setFunction:atIndex:", (IMP)table_set, "v32@0:8@16Q24" }, { 0, "setFunctions:withRange:", (IMP)table_set_range, "v40@0:8^@16{_NSRange=QQ}24" },
+			{ 0, "gpuResourceID", (IMP)table_id, "{MTLResourceID=Q}16@0:8" }, { 0, "allocatedSize", (IMP)table_size, "Q16@0:8" }, { 0, "device", (IMP)table_device, "@16@0:8" },
+			{ 0, "label", (IMP)table_label, "@16@0:8" }, { 0, "setLabel:", (IMP)table_set_label, "v24@0:8@16" },
+			{ 1, "dealloc", (IMP)fnhandle_dealloc, "v16@0:8" }, { 1, "name", (IMP)fnhandle_name, "@16@0:8" }, { 1, "device", (IMP)fnhandle_name, "@16@0:8" }, { 1, "functionType", (IMP)fnhandle_type, "Q16@0:8" },
+		};
+		for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) class_addMethod(m[i].handle ? g_fnhandle : g_table, sel_registerName(m[i].sel), m[i].imp, m[i].types);
+		if (g_table) objc_registerClassPair(g_table);
+		if (g_fnhandle) objc_registerClassPair(g_fnhandle);
+		add_catch_all("M2WFunctionTable"); add_catch_all("M2WFunctionHandle");
+	}
+	static const struct { const char *cls, *sel; IMP imp; const char *types; } m[] = {
+		{ "XcmComputePipeline", "functionHandleWithFunction:", (IMP)c_handle, "@24@0:8@16" }, { "XcmComputePipeline", "newVisibleFunctionTableWithDescriptor:", (IMP)c_table, "@24@0:8@16" },
+		{ "XcmRenderPipeline", "functionHandleWithFunction:stage:", (IMP)r_handle, "@32@0:8@16Q24" }, { "XcmRenderPipeline", "newVisibleFunctionTableWithDescriptor:stage:", (IMP)r_table, "@32@0:8@16Q24" },
+		{ "XcmComputeEncoder", "setVisibleFunctionTable:atBufferIndex:", (IMP)ce_table, "v32@0:8@16Q24" }, { "XcmComputeEncoder", "setVisibleFunctionTables:withBufferRange:", (IMP)ce_tables, "v40@0:8^@16{_NSRange=QQ}24" },
+		{ "XcmRenderEncoder", "setVertexVisibleFunctionTable:atBufferIndex:", (IMP)re_vtable, "v32@0:8@16Q24" }, { "XcmRenderEncoder", "setVertexVisibleFunctionTables:withBufferRange:", (IMP)re_vtables, "v40@0:8^@16{_NSRange=QQ}24" },
+		{ "XcmRenderEncoder", "setFragmentVisibleFunctionTable:atBufferIndex:", (IMP)re_ftable, "v32@0:8@16Q24" }, { "XcmRenderEncoder", "setFragmentVisibleFunctionTables:withBufferRange:", (IMP)re_ftables, "v40@0:8^@16{_NSRange=QQ}24" },
+		{ "XcmArgumentEncoder", "setVisibleFunctionTable:atIndex:", (IMP)ae_table, "v32@0:8@16Q24" }, { "XcmArgumentEncoder", "setVisibleFunctionTables:withRange:", (IMP)ae_tables, "v40@0:8^@16{_NSRange=QQ}24" },
+	};
+	for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) { Class c = objc_getClass(m[i].cls); if (c) class_replaceMethod(c, sel_registerName(m[i].sel), m[i].imp, m[i].types); }
+}
 static void refuse_unoffered(Class dc) {
 	static const struct { const char *sel; IMP imp; const char *types; } m[] = {
 		{ "newAccelerationStructureWithSize:", (IMP)m2w_nil, "@24@0:8Q16" }, { "newAccelerationStructureWithDescriptor:", (IMP)m2w_nil, "@24@0:8@16" },
@@ -1049,6 +1150,7 @@ static void add_device_methods(void) {
 	class_replaceMethod(dc, sel_registerName("supportsFamily:"), (IMP)m2w_supports_family, "B24@0:8q16");
 	class_replaceMethod(dc, sel_registerName("supportsFeatureSet:"), (IMP)m2w_supports_feature_set, "B24@0:8Q16");
 	refuse_unoffered(dc);
+	add_function_tables();
 #define C(sel, value, probes) answer(dc, #sel, value);
 	M2W_CAPS(C)
 #undef C
