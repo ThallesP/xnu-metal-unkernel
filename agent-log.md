@@ -2424,3 +2424,28 @@ Not proven: anything in a guest; a frame compared with the Mac's; multisampled t
 (WebGPU forbids it: reported, not solved); stencil load actions and stencil copies; blocks' partial edges. AirWgsl's own tex test the_rule_claims_the_texture_families_only fails before and after.
 Default translator rebuilt: source ec4175191d8d6247, sha256 de9259f9bc532e989ea6a4ec48f7d416e919f1501d24f62c92598dccb612d856 (older caches and packs do not apply: the module and the
 device's features are in the keys; the features grew by the texture formats).
+
+## Desktop boot: what its data shows, and -O1 after asyncify (perf fork, 2026-11-30 ~12:15-12:35)
+Data: scratchpad hid/ginput/v3/out1 (kernel bi-sbx, kwemu 0001-0009, 2 GiB, -disable_aslr, host GPU,
+XNU_FB_KEEP at 250 ms, two `log stream --level debug` in the guest, load 5-6). No profile, kwemu counters or JIT
+counts in it: the split into interpreter/JIT/kernel/host and modules per minute are UNKNOWN for that boot.
+- The guest thread is saturated: 33:01 user of 34:38 wall; V8's four helper threads 2:25 in all (7 %).
+- The screen changed only in 20x20 px at (0,0), the spinning wait cursor, in all nine frame pairs
+  compared (11:54-12:27). WindowServer submits 5428 batches a minute (90/s, 12-16 commands each) all that time.
+  One ps sample (11:57:39): WindowServer 2:12.7 CPU, the next highest printed securityd 9.5 s, Finder 5.3 s. Estimate, not
+  measured: 2:12.7 / 31716 batches = 4.2 ms each (an upper bound: it includes start-up), so up to ~38 % of one CPU.
+- Most other processes' CPU was not printed (the script's ps is filtered). Launchd's console timestamps
+  stop at 11:52 while the log goes on: minutes after that cannot be dated from it.
+- In the window launchd spawned inputd 30, xprotectd 26, sharingd 25 times; AMPDeviceDiscoveryAgent crashed 17, rapportd 13.
+- 209817 IOSurface selector lines (12 MB log; 7c7c0cb since limits them). PNG writing is ~2 ms per kept frame on this Mac:
+  not the problem.
+-O1 after asyncify (kernel only, post-link, bi-sbx; unoptimized reproduced byte for byte): ABBA, 4 runs a side,
+load 5.5-6.2, all separate unless "~": churn wall -10 %, CPU -19 %, instructions -11 %; shell mix wall -16 %, CPU
+-29 %; CPU-bound CPU -9 %, cycles -9 %, wall ~. -O2 (1 run each) is no better. Correctness: tests/guests 5/5 on both;
+tests/memory rodata unchanged; the guest transcripts differ only in timings, pointers and line interleaving as far
+as I compared (not proof). Not tested: multi-user, GUI, browser/memory32, snapshots. wasm-opt -O3 on kwemu.wasm: -3..-4 %,
+ranges overlap: dropped.
+Candidates by measured or bounded gain: (1) -O1 (measured above); (2) the wait cursor: a display cursor plane or
+pacing of WindowServer's swaps (bounded by the ~38 % estimate); (3) a persistent JIT cache: main-thread compile was
+1.9 % of a 22 min multi-user run and 3 % of churn, helper CPU 7 % here: bounded by that. Interpreted classes: none refused;
+generic calls left: CNTVCT_EL0 (hand-back), DC ZVA, barriers.

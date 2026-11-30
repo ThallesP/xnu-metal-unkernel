@@ -443,6 +443,28 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   }
   function requestSnapshot(cb) { snapRequest = cb; }
 
+  // XNU_STATS_MS=N: a line every N ms with what the last interval cost (Node): CPU of the process and of
+  // this thread (the guest's), kwemu modules compiled and the time that took here, thread switches and,
+  // with a -Dkwemu-stats kwemu, instructions interpreted and compiled. Nothing is read or written when unset.
+  const statEvery = Number(env.XNU_STATS_MS || 0);
+  let statNext = statEvery ? performance.now() + statEvery : 0, statLast = null;
+  function statLine() {
+    const t = performance.now(), P = globalThis.process, sec = (u) => (u ? (u.user + u.system) / 1e6 : 0);
+    const c = { t, cpu: sec(P?.cpuUsage?.()), thr: sec(P?.threadCpuUsage?.()), n: stats.jitCompiles, ms: stats.jitMs, sw: stats.switches, kw: kwCounts() };
+    const l = statLast ?? { t: idleT.t0, cpu: 0, thr: 0, n: 0, ms: 0, sw: 0, kw: null }, d = (c.t - l.t) / 1000, per = (x) => (100 * x / d).toFixed(0);
+    log(`[stat] ${(t / 1000).toFixed(0)} s: process ${per(c.cpu - l.cpu)} % CPU, guest thread ${per(c.thr - l.thr)} %, compiled ${c.n - l.n} modules in ${(c.ms - l.ms).toFixed(0)} ms, ` +
+      `switches ${c.sw - l.sw}` + (c.kw ? `, Minsn interpreted ${((c.kw[0] - (l.kw?.[0] ?? 0)) / 1e6).toFixed(0)} compiled ${((c.kw[1] - (l.kw?.[1] ?? 0)) / 1e6).toFixed(0)}` : ''));
+    statLast = c; statNext = t + statEvery;
+  }
+  // [interpreted, compiled] so far (a stats kwemu), copied into the free end of kwemu's area
+  function kwCounts() {
+    const f = kw?.exports.kw_debug_stats, cpuOf = kw?.exports.kw_debug_cpu_of_jit_buf, area = ex.xnu_wasm_emu_area;
+    if (!f || !cpuOf || stats.jitBuf === undefined || !area) return null;
+    const n = 11 + 192 + 2 + 192 + 40 + 64 + 3 * 256, at = Number(area.value) + (1 << 20) - n * 8;
+    f(cpuOf(stats.jitBuf), typeof stats.jitBuf === 'bigint' ? BigInt(at) : at);
+    const w = new BigUint64Array(mem.buffer, at, n), v = (i) => Number(w[i]);
+    return [v(397) + v(398) + v(399) + v(400) + v(6), v(203)];
+  }
   async function fiberLoopAsync() { return fiberLoop(true); }
   function fiberLoop(yielding = false) {
     if (yielding) return fiberLoopYielding();
@@ -450,6 +472,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     resumeTo = null;
     const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();   // XNU_TIMEOUT=0: no limit
     for (;;) {
+      if (statEvery && performance.now() >= statNext) statLine();
       if (limit && performance.now() - t0 > limit) return `stopped after ${limit / 1000} s (XNU_TIMEOUT), ${stats.switches} switches`;
       let to = null;
       try {
@@ -476,6 +499,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     for (;;) {
       // every ~8 ms; at once while the host GPU waits on a readback (mapAsync completes in the event loop)
       if (performance.now() - lastYield > 8 || gpu?.busy?.()) { await macrotask(); lastYield = performance.now(); }
+      if (statEvery && performance.now() >= statNext) statLine();
       if (limit && performance.now() - t0 > limit) return `stopped after ${limit / 1000} s (XNU_TIMEOUT), ${stats.switches} switches`;
       let to = null;
       try {

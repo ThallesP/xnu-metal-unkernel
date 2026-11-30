@@ -42,7 +42,9 @@ node "$ROOT/tools/xnu-link/arm64_div.mjs" "$OUT/xnu-noasync.wasm" "$OUT/xnu-noas
 # address-taken function a thunk of one uniform signature (16 x i64 -> i64).
 # Asyncify: kernel threads are fibers the host switches (wasm_cswitch.c). Only
 # needed where JSPI is missing (Node 22); the browser build can skip it.
-# Unoptimized by default: 45 s instead of ~6 min (ASYNCIFY_OPT=-O1 for size).
+# Unoptimized by default (seconds). ASYNCIFY_OPT=-O1: about a minute on 2 cores, 51.8 -> 29.6 MB, and
+# host CPU -19..-29 % on single-user command mixes (agent-log, perf fork, 2026-11-30); off until a desktop
+# boot is measured with it. For a finished build: tools/xnu-link/opt-kernel.sh.
 t2=$(date +%s); "$WASM_OPT" --enable-memory64 --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
   --enable-nontrapping-float-to-int --fpcast-emu --pass-arg=max-func-params@16 \
   --asyncify --pass-arg=asyncify-imports@xnu_host.fiber_switch \
