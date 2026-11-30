@@ -2308,3 +2308,10 @@ type 5 through the check is one line and not enough: the 3 kernels iconservicesa
 air.linked_constants_signature with air.stitching_modules_signature, and their library lacks _lanczosDownH/_lanczosDownV. Either the kernels' AIR is whole
 and the metadata can be ignored (to be read from a saved metallib of the next boot: not kept so far), or the host has to link
 stitched graphs (newLibraryWithStitchedDescriptor), which AirWgsl does not do. Not estimated further without that metallib.
+
+## Coordinator: goal and reporting rules from the owner (2026-11-30 ~08:50)
+- Goal: full macOS 26.6 in the live page at ~30 fps (measured), Chrome, Mac host is enough.
+- Keep logging here: each fork appends its own dated section; results are claims until checked, and say
+  measured / inferred / not tested. State whether a result is production (live site) or an experiment.
+- The owner will ask about the GPU path: two separate paths, see TODO.md's production-vs-experiments list.
+- Owner's tweet draft claims not true yet: "full macOS", "26.2" (it is 26.6.2), "30 fps".

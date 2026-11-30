@@ -1,5 +1,18 @@
 # TODO: the whole macOS desktop, performant, in the browser
 
+Ultimate goal (owner, 2026-11-30): full macOS 26.6 running in the page at xnu-wasm.lucasgelfond.online
+at about 30 fps (measured there, not under Node), in Chrome; a Mac host is enough. Nothing of Apple's
+closed software served. Keep production (what the site serves) apart from experiments, and say which a
+result is from.
+
+Production (live site) vs experiments, as of 2026-11-30 08:50:
+- Live (deployed 02:20, commit ed09088): Shell and Full boot to a text console, from a disk image made on
+  the user's Mac. `?gpu=1` is served but untested live with a desktop.
+- Experiments, Node only: WindowServer drawing, login (gui/501), HID input reaching WindowServer, the host
+  GPU path (AirWgsl -> WebGPU) and the software path (xnulinux's Metal driver + metal2vulkan + lavapipe
+  inside the guest). No Dock, Finder or desktop frame yet; no frame rate measured.
+- Built, not deployed: patch 0106, the machine facts, the IOSurface fixes, kwemu 0007-0009.
+
 Goal (owner): `curl -fsSL https://xnu-wasm.lucasgelfond.online/make-disk.sh | bash`, drop
 the .dmg on the page, and get standard macOS: its windows on screen, keyboard and mouse
 working, and any Mac program runnable (Terminal, Ghostty, Chrome, Docker/Postgres...),
