@@ -3,13 +3,13 @@
 # block: one list) for an existing image.
 #   tools/xnu-perf/vm-profile.sh plist system|user|failing   print the plist
 #   tools/xnu-perf/vm-profile.sh lines > prep.txt    --input lines (single-user, root) that write both files
-#   tools/xnu-perf/vm-profile.sh lines failing > prep.txt    only make-disk's default (mobileactivationd, cryptexd),
+#   tools/xnu-perf/vm-profile.sh lines failing > prep.txt    only make-disk's default (applekeystored, mobileactivationd, cryptexd),
 #       and only if the image has no disabled.plist
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd)
-eval "$(awk '/^vm_disabled_labels\(\)/{p=1} p{print} /^disabled_plist\(\)/{d=1} d&&/^}/{exit}' "$R/scripts/make-disk.sh")"
+eval "$(awk '/^vm_no_answer_labels\(\)/{print; next} /^vm_disabled_labels\(\)/{p=1} p{print} /^disabled_plist\(\)/{d=1} d&&/^}/{exit}' "$R/scripts/make-disk.sh")"
 case "${1:-}" in
-plist) case "${2:-}" in system) { vm_failing_labels; vm_disabled_labels; } | disabled_plist ;; failing) vm_failing_labels | disabled_plist ;; user) vm_user_disabled_labels | disabled_plist ;; *) exit 2 ;; esac ;;
+plist) case "${2:-}" in system) { vm_no_answer_labels; vm_failing_labels; vm_disabled_labels; } | disabled_plist ;; failing) { vm_no_answer_labels; vm_failing_labels; } | disabled_plist ;; user) vm_user_disabled_labels | disabled_plist ;; *) exit 2 ;; esac ;;
 lines)
 	if [ "${2:-}" = failing ]; then
 		f=/private/var/db/com.apple.xpc.launchd/disabled.plist

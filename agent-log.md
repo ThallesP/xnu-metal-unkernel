@@ -2198,3 +2198,32 @@ or other-machine run. Not applied to work/unkernel: the shared builds change whe
 someone applies 0007-0009 there (setup.sh picks them up).
 Also found: upstream's stats-build generic-word table indexed past its end (9-bit hash, 256
 entries: reads, could write, into the read TLB; stats builds only, 0007).
+
+## Stand-ins that never answer, account homes, the desktop user's home (GUI fork, 2026-11-30 ~08:00; no GUI boot)
+After 16bec9e (securityd waited for com.apple.applekeystored; analyticsd without a home directory).
+1. **applekeystored**: Apple's binary is NOT put back. launchd's embedded boot task keystore-init runs
+   /usr/libexec/applekeystored --init itself, and Apple's faults there: signal 11 in single-user on bi-hidsurf (rc 139),
+   which is what stopped multi-user before (line "strcmp()s a NULL preboot mount point"). So the stand-in stays for the boot
+   task and the JOB is off in launchd's override (vm_no_answer_labels: make-disk every profile, XNU_VM_PROFILE=0 none;
+   vm-profile.sh; multiuser-prep.sh and multiuser-standins.sh through plutil). launches of the job in GUI logs: 154 (login boot 2), 81.
+   **watchdogd**: the same kind of stand-in, holding com.apple.unblock and com.apple.watchdogd.optin.registration; launched
+   once per boot in three GUI boots' logs, so nothing messaged it. Left as it is. Apple's watchdogd exits 0 in single-user
+   (no IOWatchdog); under launchd not tried.
+2. **Account homes**: of the 50 accounts launchd jobs name (UserName) on isa-login.img, 26 have a home on this Mac and not on the image,
+   none has one there (analyticsd, locationd, securityagent, hidd, timed, biome, ctkd...). make-disk creates the home of
+   every /etc/passwd account that this Mac has as a folder (45), empty, with this Mac's mode. Not covered: directories a
+   job names otherwise (WorkingDirectory and the like); jobs of user "mobile" (no such account here).
+3. **Owners**: make-disk cannot chown, and the import made everything root's. It now writes a list
+   (/System/Library/xnu-wasm/xnu-wasm-owners) that host/hfs-rootown.mjs applies after its root pass, in the page's import
+   and in the node tool (314k records: 0.5 s). It wins over a later --from run. tests/disk/owners.test.mjs: macOS reads the
+   owners and enforces them, fsck_hfs is clean; fails without the change.
+   **/Users/xnu**: 0:0 in the image because the import makes the host user's files (uid 501 too) root's; 501:20 later because of
+   desktop-user.sh's first-boot chown job (org.xnu-wasm.home), which took 180 s (GPU boot) and 239 s (login boot 2). The job is
+   gone; the list has the home (recursive).
+4. **work/isa-login2.img**: clone of isa-login.img (still unbooted, 11-29 21:46), edited in a single-user guest (bi-site5) and
+   halted. From the host: fsck_hfs OK; 46 of 46 folders of the list have owner and mode; all of /Users/xnu 501:20;
+   disabled.plist = applekeystored, mobileactivationd, cryptexd (make-disk's default, so a GUI boot tests all three at once);
+   interposer and trust cache as before; org.xnu-wasm.home.plist removed. It differs from a new make-disk image in nothing else meant.
+NOT tested: the job off through disabled.plist in any multi-user boot (that launchd then has no such service name is inferred from
+a bootout); any daemon with its home present; a whole make-disk run, the page's import of one, multiuser-standins.sh; of multiuser-prep.sh
+only the awk line (read-only, 41 homes) and the plutil edit on the Mac; _logd's /private/var/db/diagnostics with 0:80 0750.

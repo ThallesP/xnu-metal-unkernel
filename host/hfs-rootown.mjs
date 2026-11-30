@@ -15,6 +15,14 @@ const be = (u8) => new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
 // result's `found` says whether a catalog record of that name exists.
 // from: { uid, gid } to convert instead of the root folder's (files added to
 // an image whose root is already root's).
+//
+// Then the owners the image names itself: make-disk.sh (no sudo, so it cannot
+// chown) lists the folders that are not root's in a file called OWNERS_FILE
+// (/System/Library/xnu-wasm): system accounts' homes, the desktop user's home.
+// A line: uid gid mode|- R|- /absolute/folder   (mode octal, - = as it is;
+// R = everything below it too). Applied on every full walk, so a later --from
+// run does not give them back to root.
+const OWNERS_FILE = 'xnu-wasm-owners';
 export function hfsRootOwn(vol, find = null, from = null) {
   const vh = new Uint8Array(512);
   vol.read(vh, 1024);
@@ -58,7 +66,8 @@ export function hfsRootOwn(vol, find = null, from = null) {
 
   // BSDInfo at offset 32 of a folder (type 1) or file (type 2) record
   const records = [];
-  let found = false;
+  const folders = new Map();   // folder id -> { parent, name }
+  let found = false, ownersFork = null;
   for (let n = firstLeaf; n; ) {
     const node = readNode(n, nodeSize), d = be(node);
     const next = d.getUint32(0), kind = d.getInt8(8), num = d.getUint16(10);
@@ -68,15 +77,22 @@ export function hfsRootOwn(vol, find = null, from = null) {
       const keyLen = d.getUint16(off);
       const rec = off + 2 + keyLen;
       const type = d.getInt16(rec);
-      if (find && !found && type === 2) {
-        const len = d.getUint16(off + 6);   // key: keyLength, parentID, name (length, UTF-16BE)
-        if (len === find.length) {
-          let name = '';
-          for (let i = 0; i < len; i++) name += String.fromCharCode(d.getUint16(off + 8 + 2 * i));
-          found = name === find;
-        }
+      const nameIs = (want) => {   // key: keyLength, parentID, name (length, UTF-16BE)
+        if (d.getUint16(off + 6) !== want.length) return false;
+        for (let i = 0; i < want.length; i++) if (d.getUint16(off + 8 + 2 * i) !== want.charCodeAt(i)) return false;
+        return true;
+      };
+      if (find && !found && type === 2) found = nameIs(find);
+      if (type === 2 && !ownersFork && nameIs(OWNERS_FILE)) {   // its data fork: logicalSize, clump, blocks, extents[8]
+        ownersFork = { size: d.getUint32(rec + 92), extents: [] };
+        for (let i = 0; i < 8; i++) ownersFork.extents.push({ start: d.getUint32(rec + 104 + 8 * i), count: d.getUint32(rec + 108 + 8 * i) });
       }
-      if (type === 1 || type === 2) records.push({ n, at: rec + 32, parent: d.getUint32(off + 2), id: d.getUint32(rec + 8) });
+      if (type === 1 || type === 2) records.push({ n, type, at: rec + 32, parent: d.getUint32(off + 2), id: d.getUint32(rec + 8) });
+      if (type === 1) {
+        let name = '';
+        for (let i = 0, len = d.getUint16(off + 6); i < len; i++) name += String.fromCharCode(d.getUint16(off + 8 + 2 * i));
+        folders.set(d.getUint32(rec + 8), { parent: d.getUint32(off + 2), name });
+      }
     }
     n = next;
   }
@@ -99,7 +115,50 @@ export function hfsRootOwn(vol, find = null, from = null) {
       if (dirty) writeNode(n, nodeSize, node);
     }
   }
-  return { records: records.length, changed, uid, gid, found };
+  const owners = ownersFork ? applyOwners() : 0;
+  return { records: records.length, changed, uid, gid, found, owners };
+
+  function applyOwners() {
+    let text = '', left = ownersFork.size;
+    for (const { start, count } of ownersFork.extents) {
+      if (left <= 0 || !count) break;
+      const u8 = new Uint8Array(Math.min(left, count * blockSize));
+      const raw = new Uint8Array(count * blockSize);   // whole blocks, as every other read here
+      vol.read(raw, start * blockSize);
+      u8.set(raw.subarray(0, u8.length));
+      text += new TextDecoder().decode(u8);
+      left -= u8.length;
+    }
+    if (left > 0) throw new Error(`${OWNERS_FILE}: in more than 8 extents`);
+    const byKey = new Map();   // "parent/name" -> folder id
+    for (const [id, f] of folders) byKey.set(`${f.parent}/${f.name}`, id);
+    const children = new Map();
+    for (const x of records) (children.get(x.parent) ?? children.set(x.parent, []).get(x.parent)).push(x);
+    const set = new Map();     // record -> { uid, gid, mode }
+    for (const line of text.split('\n')) {
+      const m = /^(\d+) (\d+) ([0-7]{3,4}|-) (R|-) (\/.+)$/.exec(line);
+      if (!m) { if (line.trim() && !line.startsWith('#')) throw new Error(`${OWNERS_FILE}: cannot read "${line}"`); continue; }
+      let id = 2;
+      for (const name of m[5].split('/').filter(Boolean)) { id = byKey.get(`${id}/${name}`); if (id === undefined) break; }
+      if (id === undefined || id === 2) continue;   // not on this image
+      const who = { uid: Number(m[1]), gid: Number(m[2]) };
+      const self = records.find((x) => x.type === 1 && x.id === id);
+      set.set(self, { ...who, mode: m[3] === '-' ? null : parseInt(m[3], 8) });
+      if (m[4] === 'R') for (const todo = [id]; todo.length;) for (const x of children.get(todo.pop()) ?? []) { set.set(x, { ...who, mode: null }); if (x.type === 1) todo.push(x.id); }
+    }
+    const nodes = new Map();
+    for (const [x, o] of set) (nodes.get(x.n) ?? nodes.set(x.n, []).get(x.n)).push([x, o]);
+    for (const [n, xs] of nodes) {
+      const node = readNode(n, nodeSize), d = be(node);
+      for (const [x, o] of xs) {
+        d.setUint32(x.at, o.uid); d.setUint32(x.at + 4, o.gid);
+        // BSDInfo: owner, group, admin flags, owner flags, fileMode (type bits kept)
+        if (o.mode !== null) d.setUint16(x.at + 10, ((d.getUint16(x.at + 10) & 0xf000) || 0x4000) | o.mode);
+      }
+      writeNode(n, nodeSize, node);
+    }
+    return set.size;
+  }
 }
 
 // The quick look the page takes at a disk before every boot, instead of

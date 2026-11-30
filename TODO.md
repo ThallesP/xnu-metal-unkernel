@@ -45,7 +45,7 @@ History and how-tos: agent-log.md (read its last sections first).
 - [ ] Login after SecurityAgent: securityd waits for com.apple.applekeystored, whose stand-in (make-disk: /usr/bin/true)
       exits without answering. Booted out of launchd, the login keychain was made at once. Then loginwindow waits
       (through syslog's lock) for analyticsd, which exits 1: no /private/var/db/analyticsd. Booted out too, gui/501
-      starts. make-disk: applekeystored disabled instead of the stand-in, analyticsd's home directory (or it off); both untested.
+      starts. make-disk: applekeystored's job off and the account homes are in (work/isa-login2.img has both); no multi-user boot of them yet.
 - [x] Shader coverage scan of all system metallibs (gpu/metal2webgpu/scan; "compiled" = valid WGSL, not checked
       pixels: tests/gpu/shaders.test.mjs compares some with Metal); translation cache, pre-translation.
 - [x] Framebuffer fetch (PerPrimitive pass plan): one primitive per pass from a snapshot (tests/gpu/shaders.test.mjs).

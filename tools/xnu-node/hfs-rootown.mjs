@@ -14,4 +14,4 @@ const raw = {
 const fi = process.argv.indexOf('--from');
 const from = fi > 0 ? (([u, g]) => ({ uid: Number(u), gid: Number(g ?? u) }))(process.argv[fi + 1].split(':')) : null;
 const r = hfsRootOwn(hfsVolume(raw, file, (s) => process.stdout.write(s)), null, from);
-console.log(`${file}: ${r.records} catalog records, files of uid ${r.uid}/gid ${r.gid} -> root:wheel (${r.changed} owners changed)`);
+console.log(`${file}: ${r.records} catalog records, files of uid ${r.uid}/gid ${r.gid} -> root:wheel (${r.changed} owners changed)${r.owners ? `, ${r.owners} owners from the image's list` : ''}`);

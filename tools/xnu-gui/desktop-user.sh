@@ -7,8 +7,8 @@
 #   always has it; python3 may be a Command Line Tools stub)
 # - loginwindow autologin (autoLoginUser + /etc/kcpassword, Apple's XOR key)
 # - no Setup Assistant (/var/db/.AppleSetupDone)
-# - a first-boot job that gives the home to the user (files made here are
-#   the host user's, and hfs-rootown.mjs turns those into root's)
+# - the home's owner in the image's owners list (files made here are the host
+#   user's; hfs-rootown.mjs turns those into root's, then applies the list)
 set -euo pipefail
 MNT=$1; NAME=${2:-xnu}; PASS=${3:-xnu}
 UID_=501; GID_=20
@@ -79,14 +79,11 @@ plutil -create xml1 "$MNT/Users/$NAME/Library/Preferences/com.apple.SetupAssista
 for k in DidSeeCloudSetup DidSeeSiriSetup DidSeePrivacy DidSeeTouchIDSetup DidSeeScreenTime DidSeeAppearanceSetup DidSeeAccessibility DidSeeActivationLock DidSeeTermsOfAddress DidSeeApplePaySetup; do
 	plutil -replace "$k" -bool true "$MNT/Users/$NAME/Library/Preferences/com.apple.SetupAssistant.plist"
 done
-cat > "$MNT/System/Library/LaunchDaemons/org.xnu-wasm.home.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>Label</key><string>org.xnu-wasm.home</string>
-<key>ProgramArguments</key><array><string>/usr/sbin/chown</string><string>-R</string><string>$UID_:$GID_</string><string>/Users/$NAME</string></array>
-<key>RunAtLoad</key><true/>
-<key>LaunchOnlyOnce</key><true/>
-</dict></plist>
-EOF
+# the home is the user's from the import on (host/hfs-rootown.mjs reads this
+# list; tools/xnu-node/hfs-rootown.mjs for an image attached on the host). A
+# first-boot "chown" job did it before: 180-240 s into a GUI boot, after the
+# login had begun.
+mkdir -p "$MNT/System/Library/xnu-wasm"
+echo "$UID_ $GID_ - R /Users/$NAME" >> "$MNT/System/Library/xnu-wasm/xnu-wasm-owners"
+rm -f "$MNT/System/Library/LaunchDaemons/org.xnu-wasm.home.plist"
 echo "desktop-user: $NAME (uid $UID_, admin), autologin"

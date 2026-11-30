@@ -228,11 +228,41 @@ mkdir -p "$MNT/System/Volumes/VM"
 # world-readable /etc/passwd has the same accounts; no password is copied.
 awk -F: '/^[^#]/ && NF >= 7 { printf "%s:*:%s:%s::0:0:%s:%s:%s\n", $1, $3, $4, $5, $6, $7 }' /etc/passwd > "$MNT/private/etc/master.passwd"
 chmod 600 "$MNT/private/etc/master.passwd"
+# System accounts' home folders (/etc/passwd), which a Mac creates at install
+# and daemons need ("failed to resolve user's home directory": analyticsd exits
+# at every launch, and others block on it): each one this Mac has and the disk
+# lacks, empty, with this Mac's mode. Who owns it goes into the list the import
+# applies after making the files root's (host/hfs-rootown.mjs; nothing here can
+# chown). No contents are copied.
+account_homes() {   # "uid gid mode /folder" of every account's home on this Mac
+	awk -F: '/^[^#]/ && NF >= 7 && $6 ~ /^\// { print $6 }' /etc/passwd | sort -u | while read -r h; do
+		case $h in /|/var/empty|/var/root|/dev/*|/Users/*) continue ;; esac
+		case $h in /var/*) h=/private$h ;; esac
+		[ -d "$h" ] && [ ! -L "$h" ] && stat -f "%u %g %Mp%Lp $h" "$h" 2>/dev/null || true
+	done
+}
+OWNERS="$MNT/System/Library/xnu-wasm/xnu-wasm-owners"
+mkdir -p "${OWNERS%/*}"
+echo "# uid gid mode|- R|- folder: not root's (make-disk; host/hfs-rootown.mjs)" > "$OWNERS"
+homes=0
+while read -r u g m h; do
+	if [ ! -e "$MNT$h" ]; then mkdir -p "$MNT$h" && chmod "$m" "$MNT$h" && homes=$((homes + 1)); fi
+	if [ -d "$MNT$h" ] && [ ! -L "$MNT$h" ]; then echo "$u $g $m - $h" >> "$OWNERS"; fi
+done < <(account_homes)
+echo "make-disk: $homes system accounts' home folders"
 # Multi-user boot on this kernel (see web/multiuser-prep.sh, which does the
 # same to older images from single-user): stand-ins for daemons that need
 # hardware a browser tab does not have, a root shell on the console, and
 # configd's InterfaceNamer not waiting minutes for a network driver family.
 echo "make-disk: multi-user setup"
+# applekeystored: launchd's boot task keystore-init runs the program itself
+# ("--init"), and Apple's faults there (no Secure Enclave, no Preboot): the
+# stand-in is for that. Its launchd job is off (vm_no_answer_labels below): a
+# stand-in that exits never answers com.apple.applekeystored's messages, so
+# securityd waited for ever in the login's keychain step.
+# watchdogd (IOWatchdog): its stand-in holds com.apple.unblock and
+# com.apple.watchdogd.optin.registration the same way; launched once per boot
+# in the GUI boots' logs, so nothing messaged it there. Left as it is.
 for n in applekeystored watchdogd; do   # Secure Enclave keybags; the hardware watchdog
 	[ -e "$MNT/usr/libexec/$n" ] && mv "$MNT/usr/libexec/$n" "$MNT/usr/libexec/$n.apple"
 	cp /usr/bin/true "$MNT/usr/libexec/$n"
@@ -294,8 +324,12 @@ echo "make-disk: $moved launchd jobs set aside (LaunchDaemons-missing)"
 # ---- end launchd jobs ----
 
 # ---- launchd overrides: a VirtualMac's hardware (XNU_VM_PROFILE) ----
-# unset: cli and full turn off vm_failing_labels (below); 1: the long list too,
-# any profile; 0: nothing.
+# unset: cli and full turn off vm_failing_labels (below), every profile
+# vm_no_answer_labels; 1: the long list too, any profile; 0: nothing.
+# vm_no_answer_labels: applekeystored. Shown in one GUI boot: "launchctl bootout"
+# of it let securityd go on ("applekeystored not available"). NOT tested: the
+# job off through disabled.plist (that launchd then has no such service name,
+# as after a bootout, is inferred).
 # vm_failing_labels: two jobs that abort again and again here, 12-18 times
 # each in five GUI boots' logs, for want of something this machine does not have:
 # mobileactivationd validates an owner certificate from BootPolicy ("Failed to
@@ -415,6 +449,8 @@ com.apple.amp.mediasharingd
 com.apple.appleseed.seedusaged.postinstall
 LABELS
 }
+# Jobs whose program here is a stand-in that cannot answer (make-disk's multi-user setup).
+vm_no_answer_labels() { echo com.apple.applekeystored; }
 disabled_plist() {
 	echo '<?xml version="1.0" encoding="UTF-8"?>'
 	echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
@@ -423,8 +459,9 @@ disabled_plist() {
 	echo '</dict></plist>'
 }
 case "${XNU_VM_PROFILE:-default}:$PROFILE" in
-1:*) off="$(vm_failing_labels; vm_disabled_labels)" ;;
-default:cli|default:full) off="$(vm_failing_labels)" ;;
+1:*) off="$(vm_no_answer_labels; vm_failing_labels; vm_disabled_labels)" ;;
+default:cli|default:full) off="$(vm_no_answer_labels; vm_failing_labels)" ;;
+default:*) off="$(vm_no_answer_labels)" ;;
 *) off= ;;
 esac
 if [ -n "$off" ]; then

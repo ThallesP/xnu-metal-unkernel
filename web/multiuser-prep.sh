@@ -1,5 +1,11 @@
 mount -uw /
 for n in applekeystored watchdogd; do [ -e /usr/libexec/$n.apple ] || mv /usr/libexec/$n /usr/libexec/$n.apple; cp /usr/bin/true /usr/libexec/$n; done
+# applekeystored's stand-in is for launchd's boot task (Apple's "--init" faults here); as a service it never answers (securityd waits for ever at login): job off
+D=/private/var/db/com.apple.xpc.launchd/disabled.plist; mkdir -p "${D%/*}"; [ -e $D ] || plutil -create xml1 $D; plutil -replace 'com\.apple\.applekeystored' -bool true $D
+# system accounts' homes the image lacks (analyticsd exits without its): owner from master.passwd, mode 0750 (make-disk has this Mac's modes)
+awk -F: '$9 ~ /^\/var\/(db\/|networkd$|ma$)/ {print $3":"$4" /private"$9}' /etc/master.passwd | while read o h; do [ -e $h ] || { mkdir -p $h; chown $o $h; chmod 750 $h; }; done
+# the desktop user's home is the user's before the login starts (the first-boot chown job took minutes)
+[ -d /Users/xnu ] && chown -R 501:20 /Users/xnu; rm -f /System/Library/LaunchDaemons/org.xnu-wasm.home.plist
 mkdir -p /private/var/log/com.apple.xpc.launchd /private/var/folders
 cat > /System/Library/LaunchDaemons/org.xnu-wasm.console.plist <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

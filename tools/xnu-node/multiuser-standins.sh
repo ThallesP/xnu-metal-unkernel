@@ -5,6 +5,7 @@
 # a VM does not have. The originals are kept as NAME.apple.
 #   applekeystored: AppleKeyStore / Secure Enclave keybags (keystore-init
 #   boot task): a program that exits 0 (tests/darwin/mac-built/hello_static).
+#   Its launchd job is off (disabled.plist): as a service it would never answer.
 #   watchdogd: the hardware watchdog (closed IOWatchdog driver); it traps when
 #   the service is missing and launchd panics on its consecutive crashes;
 #   an exit-0 stand-in is not restarted (KeepAlive SuccessfulExit = false).
@@ -22,6 +23,15 @@ for n in applekeystored watchdogd; do
   [ -e "$d/$n.apple" ] || mv "$d/$n" "$d/$n.apple"
   cp "$ROOT/tests/darwin/mac-built/hello_static" "$d/$n"
 done
+f=$mnt/private/var/db/com.apple.xpc.launchd/disabled.plist
+mkdir -p "${f%/*}"; [ -e "$f" ] || plutil -create xml1 "$f"
+plutil -replace 'com\.apple\.applekeystored' -bool true "$f"
+# system accounts' homes and the owners list (make-disk.sh's block); then run
+# tools/xnu-node/hfs-rootown.mjs IMAGE, which applies the list
+MNT=$mnt
+eval "$(awk '/^account_homes\(\)/{p=1} p{print} /system accounts.* home folders"$/{exit}' "$ROOT/scripts/make-disk.sh")"
+[ -d "$mnt/Users/xnu" ] && echo "501 20 - R /Users/xnu" >> "$OWNERS"
+rm -f "$mnt/System/Library/LaunchDaemons/org.xnu-wasm.home.plist"
 mkdir -p "$mnt/System/Library/LaunchDaemons"
 # launchd logs to the console when its log file cannot be opened (floods the shell)
 mkdir -p "$mnt/private/var/log/com.apple.xpc.launchd"
