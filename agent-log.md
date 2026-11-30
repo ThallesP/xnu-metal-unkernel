@@ -1178,3 +1178,43 @@ boot it with XNU_DRAM_MIB=2048.
   Output in work/facts/ (local only: it has this Mac's serial numbers).
 - Lesson: work/xnu is shared; `git commit --amend` there amended another fork's
   commit (fixed by rebuilding the commits with commit-tree). Never amend in work/xnu.
+
+## OD authentication: the "hang" was an opendirectoryd crash (OD fork, 2026-11-29 ~17:30-19:40)
+- `dscl . -authonly xnu xnu` never hung on a lost reply: every step was answered,
+  just slowly (multi-user full image: load average ~80, lsd 1.5 CPU-minutes,
+  crash loopers; node-open 2 s, the query 39 s, the whole command 7-10 min).
+  The fatal part: with the right password, opendirectoryd **died** (SIGSEGV at 0)
+  right after the hash check, launchd restarted it, dscl got eServerError
+  (-14910, rc 62). Wrong passwords answered eDSAuthFailed normally.
+- Root cause (crash bt + PlistFile.bundle disassembly): after a successful
+  verify, PlistFile's post-authentication step ("add first user SEP credential",
+  record type users) calls sepCredential_list_credentials -> 
+  securetoken_helpers_list_unlockrecords(ctx), which does os_unfair_lock_lock(ctx)
+  *before* its NULL check. ctx is NULL because securetoken_helpers_initialize
+  needs, in order: libodaccesstoken's odaccesstoken_get_token_path (realpath +
+  statfs, f_fstypename must be "apfs"), AppleKeyStore (aks_fv_get_verifier_size,
+  aks_fv_get_access_token_size: the SEP's FileVault keybag), and an IOKit
+  AppleAPFSVolume for the volume's BSD name, then APFSVolumeListUUIDsOfUnlockRecords
+  (APFS fsctl). On a real macOS 26 Mac all three always exist (the root is always
+  APFS; there is always a SEP or T2-less AKS), so Apple never hits a NULL context.
+  Here none can be answered truthfully: the root is HFS+ (no APFS in the open
+  sources), and there is no SEP. Claiming "apfs" in statfs would only move the
+  failure into AKS/APFS fsctls (and lie to every statfs caller). So the fault is
+  inside Apple's code under a condition a real Mac never reaches, and the fix is
+  the smallest possible correction of that code: tools/guest/od-nullsafe-lock.c,
+  interposed into opendirectoryd only (DYLD_INSERT_LIBRARIES in its plist; make-disk
+  builds it). The functions behind the lock already handle NULL (no unlock records,
+  "SEP credential not supported", ShadowHash result used).
+  Verified: authonly rc 0, OD stays up, post-auth adds the SRP hash and rehashes
+  (iterations 1000 -> 10000), the next authonly takes 4 s.
+- Ruled out on the way (single-user probes, ~2 s boots): CommonCrypto SHA-1/256/512,
+  MD5, HMAC, PBKDF2 (tests/darwin/probes-style probe vs this Mac: identical), AES
+  ECB/CBC/GCM; the record's PBKDF2 hash (perl = python = OD); logind's kcpassword
+  decode (same 11-byte key, XOR, NUL-terminated: our /etc/kcpassword decodes to "xnu").
+- How to see OD's reasons: `log stream --level debug --predicate 'process ==
+  "opendirectoryd"'` in the guest (OS_ACTIVITY_DT_MODE prints only default level;
+  OS_ACTIVITY_MODE=debug and Logging/Subsystems plists did not change that).
+- "Load failed: 5: Input/output error / Try running launchctl bootstrap" in every
+  dscl's output comes from libxpc in dscl's process (cosmetic, not chased).
+- dscl -passwd as root: eDSAuthPasswordQualityCheckFailed (UpdateSettingsTool sets
+  global password policies: "xnu" is too short) - expected macOS behaviour.
