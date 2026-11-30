@@ -11,6 +11,11 @@ Production (live site) vs experiments, as of 2026-11-30 08:50:
 - Experiments, Node only: WindowServer drawing, login (gui/501), HID input reaching WindowServer, the host
   GPU path (AirWgsl -> WebGPU) and the software path (xnulinux's Metal driver + metal2vulkan + lavapipe
   inside the guest). No Dock, Finder or desktop frame yet; no frame rate measured.
+- Graphics decision (owner, 2026-11-30): WebGPU only. No WebGPU: the page says so and stops (no software
+  rendering). The software path (xnulinux's Metal front-end over metal2vulkan + lavapipe, in the guest) is
+  parked, not deleted: docs/metal-device.md, tools/xnu-gpu, patches/xnulinux/0001, the shader-cache and
+  GALLIVM_PERF=nopt measurements. Shared by both: xnulinux's Metal front-end (the XnuCpuMetal plugin,
+  patches/xnulinux/0002), which the fast path keeps, with our host backend in place of metal2vulkan.
 - Built, not deployed: patch 0106, the machine facts, the IOSurface fixes, kwemu 0007-0009.
 
 Goal (owner): `curl -fsSL https://xnu-wasm.lucasgelfond.online/make-disk.sh | bash`, drop
