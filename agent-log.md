@@ -1273,6 +1273,13 @@ boot it with XNU_DRAM_MIB=2048.
   / SecurityAgent are the GUI-lead fork's).
 - Load note: 20+ run.mjs boots from other forks made multi-user boots 5x
   slower at times (one run never reached WindowServer in 600 s).
+- (~19:55, 3018d75) The uber shader translates (static_init fix), the cursor is
+  drawn by it; ws10/ws11: 10 min each, 300-600 draws, ~100-250 frames shown from
+  the GPU, no WindowServer death. The device now claims Mac1-2/Common1-3 (an
+  Intel Mac's families; XnuCpuMetal said Apple1-2 itself): with Apple families
+  CA used framebuffer fetch (AirWgsl's PerPrimitive pass plan, not in the
+  executor). Still refused in those runs: fixed_frag_lph_cpf with points drawn
+  ([[point_coord]]: needs point sprites expanded to quads, plan 5.7).
 
 ## Any host, any browser (any-host fork, 2026-11-29 ~19:00-20:00)
 Owner: one macOS version (this Mac's 26.6), but the page must run in any browser
