@@ -293,7 +293,18 @@ fi
 echo "make-disk: $moved launchd jobs set aside (LaunchDaemons-missing)"
 # ---- end launchd jobs ----
 
-# ---- launchd overrides: a VirtualMac's hardware (opt-in: XNU_VM_PROFILE=1) ----
+# ---- launchd overrides: a VirtualMac's hardware (XNU_VM_PROFILE) ----
+# unset: cli and full turn off vm_failing_labels (below); 1: the long list too,
+# any profile; 0: nothing.
+# vm_failing_labels: two jobs that abort again and again here, 12-18 times
+# each in five GUI boots' logs, for want of something this machine does not have:
+# mobileactivationd validates an owner certificate from BootPolicy ("Failed to
+# validate OIC"; not something to make up), cryptexd opens the Preboot volume
+# and then lists the system cryptexes grafted on APFS. Tested: the disabled.plist
+# mechanism, with the long list (mobileactivationd in it, cryptexd not), in two
+# multi-user boots of 3 min at most. NOT tested: cryptexd off, these two alone,
+# a GUI boot or a login with either off.
+# The long list:
 # Daemons for hardware and services a VM has none of (Wi-Fi, Bluetooth, NFC, a
 # battery, thermal sensors, Touch ID, iCloud/Find My/push accounts, AirPlay,
 # Spotlight indexing, Time Machine, software update, telemetry), turned off in
@@ -304,7 +315,7 @@ echo "make-disk: $moved launchd jobs set aside (LaunchDaemons-missing)"
 # 25 min boot, 4 and 14 in another). With the overrides the seven of
 # these jobs that the controls' console logs name never show up there, and
 # neither crash loop occurs (2 boots, 3 min at most).
-# OFF by default: whether boots get faster is NOT established (one run
+# The long list is OFF by default: whether boots get faster is NOT established (one run
 # reached the shell in 182 s against 86 s without it; agent-log) and nothing
 # past the shell was tried with it. Uid 501 (the desktop user): the gui/501
 # domain (that list is untested).
@@ -361,9 +372,13 @@ com.apple.metadata.mds.scan
 com.apple.metadata.mds.spindump
 com.apple.backupd
 com.apple.backupd-helper
-com.apple.mobileactivationd
 org.cups.cupsd
 org.cups.cups-lpd
+LABELS
+}
+vm_failing_labels() { cat <<'LABELS'
+com.apple.mobileactivationd
+com.apple.security.cryptexd
 LABELS
 }
 vm_user_disabled_labels() { cat <<'LABELS'
@@ -407,11 +422,18 @@ disabled_plist() {
 	while read -r l; do [ -n "$l" ] && printf '\t<key>%s</key><true/>\n' "$l"; done
 	echo '</dict></plist>'
 }
-if [ "${XNU_VM_PROFILE:-0}" = 1 ]; then
+case "${XNU_VM_PROFILE:-default}:$PROFILE" in
+1:*) off="$(vm_failing_labels; vm_disabled_labels)" ;;
+default:cli|default:full) off="$(vm_failing_labels)" ;;
+*) off= ;;
+esac
+if [ -n "$off" ]; then
 	mkdir -p "$MNT/private/var/db/com.apple.xpc.launchd"
-	vm_disabled_labels | disabled_plist > "$MNT/private/var/db/com.apple.xpc.launchd/disabled.plist"
-	vm_user_disabled_labels | disabled_plist > "$MNT/private/var/db/com.apple.xpc.launchd/disabled.501.plist"
-	echo "make-disk: $(vm_disabled_labels | wc -l | tr -d ' ') launchd jobs off for this machine (disabled.plist)"
+	printf '%s\n' "$off" | disabled_plist > "$MNT/private/var/db/com.apple.xpc.launchd/disabled.plist"
+	if [ "${XNU_VM_PROFILE:-}" = 1 ]; then
+		vm_user_disabled_labels | disabled_plist > "$MNT/private/var/db/com.apple.xpc.launchd/disabled.501.plist"
+	fi
+	echo "make-disk: $(printf '%s\n' "$off" | wc -l | tr -d ' ') launchd jobs off for this machine (disabled.plist; XNU_VM_PROFILE=0: none)"
 fi
 # ---- end launchd overrides ----
 

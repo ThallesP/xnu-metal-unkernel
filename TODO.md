@@ -86,7 +86,14 @@ History and how-tos: agent-log.md (read its last sections first).
       (powerd), AppleVirtualPlatformARMPE (remoted: rename the platform expert?),
       AppleVirtIOEntropy (prng_seedctl), IOGPU (runningboardd), IOEthernetInterface
       (remoted), BootPolicy/AppleImage4/AppleCredentialManager, IOHIDDevice.
-- [ ] cloudd (quarantine), mds (Spotlight dir: image rebuild), cryptexd (Preboot).
+- [ ] cloudd: abort site shared by four causes (sandbox_init_with_parameters, three
+      quarantine calls), not identified; needs a run under launchd (`cloudd --system`).
+- [ ] apsd, IOMFB_bics_daemon: count crashes on a build with 0b5b5c9 (before: 17 and 1 in one GUI boot).
+- [ ] mobileactivationd, cryptexd: off in new cli/full images (make-disk; XNU_VM_PROFILE=0 keeps them);
+      untested alone, with a login, or for cryptexd at all. cryptexd needs an answer for APFS grafts.
+- [ ] mds (Spotlight dir: image rebuild).
+- [ ] opendirectoryd: NULL lock, what the NULL-lock interposer covers; the HID fork's image
+      does not have it (hid/logo, hid/in3: one SIGSEGV each).
 - [ ] Read the boot's `xnu-wasm: unimpl:` lines and tools/xnu-facts/guest-scan.sh's
       report (missing sysctls, IORegistry classes/properties) for the next daemon fixes.
 
