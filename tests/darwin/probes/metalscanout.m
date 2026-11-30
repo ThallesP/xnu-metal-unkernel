@@ -91,6 +91,8 @@ int main(int argc, char **argv) {
 		id<MTLRenderPipelineState> ps = [dev newRenderPipelineStateWithDescriptor:pd error:&e];
 		if (!ps) { printf("metalscanout: pipeline: %s\n", e.description.UTF8String); return 1; }
 		printf("metalscanout: device %s, pipeline %.1f ms\n", dev.name.UTF8String, now_ms() - t0);
+		printf("metalscanout: families Apple1 %d Apple4 %d Mac2 %d Common3 %d\n", [dev supportsFamily:MTLGPUFamilyApple1],
+		    [dev supportsFamily:MTLGPUFamilyApple4], [dev supportsFamily:MTLGPUFamilyMac2], [dev supportsFamily:MTLGPUFamilyCommon3]);
 		{   /* a Metal method the plugin lacks: a logged no-op (m2w_guest.c), not an exception */
 			id<MTLCommandBuffer> cb0 = [q commandBuffer];
 			id<MTLComputeCommandEncoder> ce = [cb0 computeCommandEncoder];

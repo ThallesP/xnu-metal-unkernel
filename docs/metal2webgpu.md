@@ -76,6 +76,27 @@ shared events of the plugin are tied to it (`newSharedEventWithMachPort:`,
 events. That is what WindowServer's CompositorMetal needs per frame; with it
 WindowServer composites and swaps frames on this path (agent-log).
 
+### Coverage, cache, pre-translation
+
+The system's shader libraries are fixed per macOS build, so their coverage is
+measured up front: `gpu/metal2webgpu/scan/scan.sh` runs AirWgsl natively over
+every function of every system metallib (naga validates the WGSL) against the
+host device's caps and ranks refusals by the GUI libraries they block
+(`scan/report-macos-26.6.txt`). Gaps are fixed in that order
+(`patches/airwgsl/airwgsl-xnu-wasm-gaps.patch`).
+
+Translations are cached by (translator build, request with function
+constants, bindings and formats, AIR bytes): `work/gpu-cache` under Node,
+IndexedDB in the page (`?gpucache=PACK.json` adds a pack). The host records
+each request as a template without Apple bytes (`requests.jsonl`);
+`scan/pretranslate.mjs` rebuilds them from the user's own metallibs at
+make-disk time with the same keys (36/36 of a WindowServer run hit). Within a
+run, shader modules and pipelines are reused across equal requests.
+
+The guest's Metal device reports GPU families Mac1-2 and Common1-3 (an Intel
+Mac's), not Apple ones: Apple1+ makes QuartzCore use framebuffer fetch (a
+WebGPU pass per primitive) and Apple4+ imageblock kernels.
+
 Pieces:
 - `gpu/metal2webgpu/guest/m2w_proto.h`: the wire protocol (commands as u64
   fields; object ids; host addresses; header with submit/done sequence numbers).

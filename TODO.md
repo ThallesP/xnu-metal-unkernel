@@ -33,9 +33,11 @@ History and how-tos: agent-log.md (read its last sections first).
 - [x] Guest Metal on the host GPU in the page (?gpu=1, tests/browser/gpu.spec.mjs; 0.5 ms/frame).
 - [x] WindowServer on the host GPU path: composites and swaps frames (cursor + beachball on black,
       work/ws-first-frame-hostgpu.png); shared events/IOMFB fences, scanout from the GPU.
-- [ ] AirWgsl gaps WindowServer hits: function-constant predicates on stage inputs (QuartzCore
-      fixed_frag_*), [[point_coord]], A8Unorm; CA's blur compute pipeline fails to build
-      (WindowServer aborts after ~1 min); cache shader translations (146 compiles = 47 s).
+- [x] Shader coverage scan of all system metallibs (gpu/metal2webgpu/scan); gaps fixed by its
+      ranking (QuartzCore 159/180, SkyLight 30/31); translation cache + pre-translation;
+      WindowServer composites without dying (compute PSO, families, Metal-method catch-all).
+- [ ] Next shader gaps: CoreImage's stitchable functions (45/2218), point sprites
+      ([[point_coord]] with points drawn), QuartzCore's remaining 21 (scan report).
 - [x] Memory-pressure panic fixed; XNU_DRAM_MIB=2048; 8 GiB on branch wasm-16g-va.
 - [ ] Dock, Finder, menu bar, Terminal.app; then the frames in the page (canvas works).
 

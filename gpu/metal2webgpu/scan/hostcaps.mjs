@@ -8,9 +8,11 @@ Object.assign(globalThis, globals);
 const gpu = create([]);
 const adapter = await gpu.requestAdapter();
 const want = ['shader-f16', 'float32-filterable', 'bgra8unorm-storage', 'depth32float-stencil8'];
-const features = want.filter((f) => adapter.features.has(f)).sort();
 const limits = {};
 for (const k in adapter.limits) if (typeof adapter.limits[k] === 'number') limits[k] = adapter.limits[k];
+// the device as host/gpu.mjs creates it: its features include implied ones (core-features-and-limits)
+const device = await adapter.requestDevice({ requiredFeatures: want.filter((f) => adapter.features.has(f)), requiredLimits: limits });
+const features = [...device.features].sort();
 const wgsl = [...(gpu.wgslLanguageFeatures ?? [])].sort();
 process.stdout.write(JSON.stringify({ features, limits, wgsl_language_features: wgsl, adapter: adapter.info?.description ?? '' }, null, 1) + '\n');
 process.exit(0);

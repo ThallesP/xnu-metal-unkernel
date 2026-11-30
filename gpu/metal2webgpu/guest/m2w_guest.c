@@ -272,18 +272,24 @@ EXPORT Dev *xm2v_device_open(const char *a, const char *b, const char *c) { (voi
 static void add_device_methods(void);
 EXPORT Dev *xm2v_device_open_direct(const char *a, void *f, const char *b, const char *c) { (void)a; (void)f; (void)b; (void)c; add_device_methods(); return open_device(); }
 EXPORT void xm2v_device_release(Dev *d) { (void)d; }
+static void add_device_methods(void);
 EXPORT size_t xm2v_device_name(const Dev *d, char *out, size_t size) {
-	(void)d; const char *n = "xnu-wasm host GPU (WebGPU)";
+	(void)d; add_device_methods(); const char *n = "xnu-wasm host GPU (WebGPU)";
 	if (out && size) snprintf(out, size, "%s", n);
 	return strlen(n);
 }
-EXPORT uint64_t xm2v_device_max_buffer_length(const Dev *d) { (void)d; return g_arena_size / 2; }
-EXPORT bool xm2v_device_max_threads_per_threadgroup(const Dev *d, uint64_t out[3]) { (void)d; out[0] = 256; out[1] = 256; out[2] = 64; return true; }
+static void add_device_methods(void);
+/* Metal reads the device's name and limits as it registers it, before any framework asks for families: the class
+ * XnuCpuMetal made for it exists by then, so its methods are completed here */
+EXPORT uint64_t xm2v_device_max_buffer_length(const Dev *d) { (void)d; add_device_methods(); return g_arena_size / 2; }
+EXPORT bool xm2v_device_max_threads_per_threadgroup(const Dev *d, uint64_t out[3]) { (void)d; add_device_methods(); out[0] = 256; out[1] = 256; out[2] = 64; return true; }
 EXPORT bool xm2v_device_supports_family(const Dev *d, int64_t f) {
-	/* what the host's translator implements (AirWgsl's device profile is an A10X: Apple3), so frameworks choose
-	 * paths it can lower: claiming Apple4+ made QuartzCore use imageblock (tile memory) blur kernels, refused */
+	add_device_methods();
+	/* a Mac GPU without Apple-family features (as an Intel Mac's): Mac1-2, Common1-3. Apple families make
+	 * frameworks choose what WebGPU can only emulate slowly or not at all: Apple1+ framebuffer fetch (QuartzCore's
+	 * blending: a WebGPU pass per primitive), Apple4+ imageblocks (QuartzCore's tile blur kernels) */
 	(void)d;
-	return (f >= 1001 && f <= 1003) || (f >= 3001 && f <= 3003) || f == 2002;
+	return f == 2001 || f == 2002 || (f >= 3001 && f <= 3003);
 }
 
 /* ---- buffers ---- */
@@ -708,6 +714,9 @@ static uint32_t m2w_shared_event_port(id self, SEL cmd) {
 	pthread_mutex_unlock(&e->m);
 	return kev ? ((uint32_t (*)(id, SEL))objc_msgSend)(kev, sel_registerName("eventPort")) : 0;
 }
+/* -[MTLDevice supportsFamily:]: ours (xm2v_device_supports_family); XnuCpuMetal's own answers YES for Apple1-2
+ * whatever its backend says (for lavapipe's framebuffer fetch) */
+static BOOL m2w_supports_family(id self, SEL cmd, int64_t f) { (void)self; (void)cmd; return xm2v_device_supports_family(NULL, f); }
 /* -[MTLDevice newComputePipelineStateWithDescriptor:error:] (CA's get_compute_pipeline): the plugin has only the
  * options:reflection: form; Metal's base class sends this one to [self compiler], nil here, so it returned nil
  * ("Metal failed to build compute pipeline", WindowServer's variable blur) */
@@ -753,6 +762,7 @@ static void add_device_methods(void) {
 	if (!dc) return;
 	class_addMethod(dc, sel_registerName("newSharedEventWithMachPort:"), (IMP)m2w_new_shared_event_with_port, "@20@0:8I16");
 	class_addMethod(dc, sel_registerName("newComputePipelineStateWithDescriptor:error:"), (IMP)m2w_compute_pso_desc, "@32@0:8@16^@24");
+	class_replaceMethod(dc, sel_registerName("supportsFamily:"), (IMP)m2w_supports_family, "B24@0:8q16");
 	Class sc = objc_getClass("XcmSharedEvent");
 	if (sc) class_addMethod(sc, sel_registerName("eventPort"), (IMP)m2w_shared_event_port, "I16@0:8");
 	static const char *classes[] = { "XcmBackendDevice", "XcmObject", "XcmCommandBuffer", "XcmComputeEncoder", "XcmRenderEncoder",

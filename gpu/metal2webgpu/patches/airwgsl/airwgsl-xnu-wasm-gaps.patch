@@ -1,3 +1,18 @@
+diff --git a/examples/canon_dump.rs b/examples/canon_dump.rs
+index 02229c0..9dd562b 100644
+--- a/examples/canon_dump.rs
++++ b/examples/canon_dump.rs
+@@ -19,8 +19,8 @@ fn main() {
+         let (hex, ty) = rest.split_once(':').expect("INDEX=HEXBYTES:TYPE");
+         let value = (0..hex.len()).step_by(2).map(|k| u8::from_str_radix(&hex[k..k + 2], 16).unwrap()).collect();
+         constants.push(airwgsl::api::FunctionConstant {
+-            index: i.parse().unwrap(),
+-            name: None,
++            index: i.parse().unwrap_or(0),
++            name: if i.parse::<u64>().is_ok() { None } else { Some(i.to_string()) },
+             data_type: ty.parse().unwrap(),
+             value,
+         });
 diff --git a/examples/wgsl_gate.rs b/examples/wgsl_gate.rs
 index 0f1bf9f..17b2645 100644
 --- a/examples/wgsl_gate.rs
@@ -47,6 +62,32 @@ index 24bd6a1..c7cbd1a 100644
                          _ if is_ptr => unbounded = true,
                          _ => {}
                      }
+diff --git a/src/passes/static_init.rs b/src/passes/static_init.rs
+index 1207c1b..d3393b0 100644
+--- a/src/passes/static_init.rs
++++ b/src/passes/static_init.rs
+@@ -148,6 +148,11 @@ fn writes_constant_space(m: &Module, ctors: &[usize]) -> bool {
+                     Op::Store { ptr, .. } | Op::AtomicRmw { ptr, .. } | Op::CmpXchg { ptr, .. } => {
+                         in_constant_space(*ptr)
+                     }
++                    // (xnu-wasm) a call writes no constant space by itself: a defined callee's stores are checked as
++                    // its own function here, and a declaration is one of AIR's functions, which take constant-space
++                    // pointers (samplers, macOS 26's read sampler, function-constant queries) and write none (MSL's
++                    // constant address space is read-only to all shader code but the static initializers)
++                    Op::Call { callee: Value::Global(GlobalId::Function(_)), .. } => false,
+                     Op::Call { callee, args, attrs, .. } => {
+                         let decl = match callee {
+                             Value::Global(GlobalId::Function(c)) => {
+@@ -161,6 +166,9 @@ fn writes_constant_space(m: &Module, ctors: &[usize]) -> bool {
+                     _ => false,
+                 };
+                 if writes {
++                    if std::env::var_os("AW_DEBUG_SEAL").is_some() {
++                        eprintln!("seal: {} writes constant space: {}", f.common.name, crate::ir::print::print_instruction(m, fi, i));
++                    }
+                     return true;
+                 }
+             }
 diff --git a/src/stage/builtins.rs b/src/stage/builtins.rs
 index b737802..82c57c1 100644
 --- a/src/stage/builtins.rs
