@@ -1,0 +1,67 @@
+From 98b525d8f46e80de3c9b5cc71bb3a8cf157e2bc2 Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Mon, 30 Nov 2026 02:12:58 -0500
+Subject: [PATCH] wasm: a fiber that cannot be allocated fails the thread, not
+ the kernel
+
+A thread's fiber (its 128 KiB wasm stack save area) comes from the kernel's
+data range, whose VA is small: at 2 GiB of RAM, "no memory for the fiber"
+panicked at about 820 threads of a probe. thread_create_internal() makes the
+fiber right after the thread itself and, when there is none, gives the thread
+back and returns KERN_RESOURCE_SHORTAGE (pthread_create then fails with
+EAGAIN). machine_thread_create() no longer makes it. The port's fiber
+(port/osfmk-wasm/wasm_cswitch.c) is 128 KiB in all.
+
+Kernel code that cannot do without its thread still panics, for example
+thread_call.c's "cannot create new thread call thread" when that pool must
+grow while no fiber can be made.
+---
+ osfmk/arm64/pcb.c   |  5 -----
+ osfmk/kern/thread.c | 15 +++++++++++++++
+ 2 files changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
+index e8af1b2..80b07d7 100644
+--- a/osfmk/arm64/pcb.c
++++ b/osfmk/arm64/pcb.c
+@@ -659,11 +659,6 @@ machine_thread_create(thread_t thread, task_t task, bool first_thread)
+ 
+ 	bzero(&thread->machine.perfctrl_state, sizeof(thread->machine.perfctrl_state));
+ 	machine_thread_state_initialize(thread);
+-#if defined(__XNU_WASM__)
+-	/* the thread's wasm stack, switched by the host (port/osfmk-wasm/wasm_cswitch.c) */
+-	extern void xnu_wasm_fiber_create(thread_t thread);
+-	xnu_wasm_fiber_create(thread);
+-#endif
+ }
+ 
+ /*
+diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
+index 25245be..0e80e0b 100644
+--- a/osfmk/kern/thread.c
++++ b/osfmk/kern/thread.c
+@@ -1313,6 +1313,21 @@ thread_create_internal(
+ 		init_thread_from_template(new_thread);
+ 	}
+ 
++#if defined(__XNU_WASM__)
++	/*
++	 * wasm: the thread's fiber (port/osfmk-wasm/wasm_cswitch.c) is the one
++	 * allocation here that can run out (its kernel VA, at the thread limit of a
++	 * big machine). Nothing else is set up yet: give the thread back and fail.
++	 */
++	extern bool xnu_wasm_fiber_create(thread_t thread);
++	if (__improbable(!xnu_wasm_fiber_create(new_thread))) {
++		if (first_thread) {
++			panic("no memory for the first thread's fiber");
++		}
++		zfree(thread_zone, new_thread);
++		return KERN_RESOURCE_SHORTAGE;
++	}
++#endif
+ 	os_ref_init_count_raw(&new_thread->ref_count, &thread_refgrp, 2);
+ 	machine_thread_create(new_thread, parent_task, first_thread);
+ 
+-- 
+2.56.1
+

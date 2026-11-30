@@ -54,7 +54,13 @@ struct wasm_fiber {
 #define MODE_CONTINUATION      1
 #define MODE_USER              2       /* return to user mode (wasm_user.c) */
 
-#define FIBER_SAVE_AREA  (128 * 1024)
+/*
+ * A fiber is one 128 KiB allocation, header included: 8 pages, which a 128 KiB
+ * guard-object slot holds exactly (a slot is a power of two: one byte more
+ * takes a 256 KiB slot, twice the kernel VA per thread; vm_map_store.c).
+ */
+#define FIBER_BYTES      (128 * 1024)
+#define FIBER_SAVE_AREA  (FIBER_BYTES - sizeof(struct wasm_fiber))
 
 __attribute__((import_module("xnu_host"), import_name("fiber_switch")))
 extern void xnu_host_fiber_switch(struct wasm_fiber *from, struct wasm_fiber *to);
@@ -165,14 +171,14 @@ xnu_wasm_call1_int(void *fn, void *a)
 	}
 }
 
-/* pcb.c: machine_thread_create() */
-void
+/* thread.c: thread_create_internal(); false: no kernel VA (or memory) left for it */
+bool
 xnu_wasm_fiber_create(thread_t t)
 {
 	/* > KHEAP_MAX_SIZE, so this is a kmem allocation (Z_NOFAIL is refused there) */
-	struct wasm_fiber *f = kalloc_data(sizeof(*f) + FIBER_SAVE_AREA, Z_WAITOK | Z_ZERO);
+	struct wasm_fiber *f = kalloc_data(FIBER_BYTES, Z_WAITOK | Z_ZERO);
 	if (f == NULL) {
-		panic("xnu-wasm: no memory for the fiber of thread %p", t);
+		return false;
 	}
 	f->thread = t;
 	f->state = FIBER_FRESH;
@@ -180,7 +186,7 @@ xnu_wasm_fiber_create(thread_t t)
 		if (fiber_map[i].thread == NULL || fiber_map[i].thread == (thread_t)-1) {
 			fiber_map[i].thread = t;
 			fiber_map[i].fiber = f;
-			return;
+			return true;
 		}
 	}
 }
@@ -191,7 +197,7 @@ xnu_wasm_fiber_destroy(thread_t t)
 {
 	for (unsigned i = fiber_hash(t), n = 0; n < FIBER_MAP_SIZE; i = (i + 1) & (FIBER_MAP_SIZE - 1), n++) {
 		if (fiber_map[i].thread == t) {
-			kfree_data(fiber_map[i].fiber, sizeof(struct wasm_fiber) + FIBER_SAVE_AREA);
+			kfree_data(fiber_map[i].fiber, FIBER_BYTES);
 			fiber_map[i].thread = (thread_t)-1;     /* tombstone */
 			fiber_map[i].fiber = NULL;
 			return;
