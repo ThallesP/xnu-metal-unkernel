@@ -54,6 +54,7 @@
 #define XNU_WASM_VMM_PRESENT    1   /* kern.hv_vmm_present: a VZ guest knows it is one */
 #define XNU_WASM_HV_SUPPORT     0   /* kern.hv_support: no nested Hypervisor.framework (yet) */
 #define XNU_WASM_EPHEMERAL      0   /* hw.ephemeral_storage */
+#define XNU_WASM_OSENVIRONMENT_LEN 32 /* /chosen osenvironment (iBoot): this many zero bytes in a normal boot */
 #define XNU_WASM_SLEEP_DISABLED 1   /* /defaults sleep-disabled: system sleep is not supported on a virtual Mac
                                      * (cpu.c ml_arm_sleep: "Until sleep is supported on APPLEVIRTUALPLATFORM") */
 

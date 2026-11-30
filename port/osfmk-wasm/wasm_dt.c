@@ -189,6 +189,9 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 	dt_str("apfs-preboot-uuid", XNU_WASM_BOOT_UUID);
 	dt_str("associated-volume-group", XNU_WASM_BOOT_UUID);
 	dt_str("boot-objects-path", "/" XNU_WASM_BOOT_UUID "/boot/" XNU_WASM_BOOT_MANIFEST_HASH);
+	/* IOMFB_bics_daemon takes CFDataGetLength() of it unchecked */
+	static const uint8_t osenvironment[XNU_WASM_OSENVIRONMENT_LEN];
+	dt_prop("osenvironment", osenvironment, sizeof(osenvironment));
 	/* kern_mib.c's device-tree sysctls */
 	dt_u32("ephemeral-storage", XNU_WASM_EPHEMERAL);
 	dt_u32("use-recovery-securityd", 0);
@@ -258,6 +261,8 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 	dt_str("product-description", XNU_WASM_PRODUCT_NAME);
 	dt_str("product-soc-name", "Apple Virtual Machine");
 	dt_str("unique-model", XNU_WASM_MODEL);
+	/* MobileGestalt ProductTypeDescForAnalytics: apsd puts it in a dictionary unchecked */
+	dt_str("sub-product-type", XNU_WASM_MODEL);
 	dt_str("compatible-device-fallback", XNU_WASM_MODEL);
 	dt_end();
 
