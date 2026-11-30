@@ -3,7 +3,6 @@
 # (tools/xnu-link/lower32.sh). Other objects keep the 8 GiB bound only in
 # range checks, which a lower top leaves true.
 osfmk/vm/vm_init.c
-osfmk/vm/vm_kern.c
 osfmk/vm/vm_object.c
 osfmk/vm/vm_map.c
 osfmk/kern/kext_alloc.c
@@ -16,4 +15,3 @@ libkern/gen/OSDebug.cpp
 bsd/dev/mem.c
 bsd/kern/kern_newsysctl.c
 iokit/Kernel/IOKitDebug.cpp
-iokit/Kernel/IOLib.cpp

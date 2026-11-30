@@ -1,0 +1,109 @@
+From 31f3b3e3bd23b535f8445953372d8a96eacbff5b Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Mon, 30 Nov 2026 13:59:05 -0500
+Subject: [PATCH] wasm: the data ranges get the kernel VA the desktop needs
+
+IOSurfaces and GPU arenas come from kmem_data_shared_range, 330 MiB of an
+8 GiB kernel VA with 2 GiB of RAM, and a third of that was usable: data
+allocations above a page took guard-object slots (a power of two) in chunks
+of 4 (16 MiB for a 4 MiB surface, 256 MiB for one 64 MiB GPU arena). There is
+no MMU under this kernel, so a guard catches nothing; above 64 KiB data is
+placed page-granular (VMGO_MAX_KDATA_SIZE, Apple's knob for small VA).
+
+Of the claims, gIOKitPageableFixed had 1.5 GiB of VA (288 MiB now; the 4 GiB
+layout's 192 MiB is unchanged), the three pointer ranges are capped at 176 MiB
+each (165 before with 2 GiB of RAM, 312 with 1), private data at 320 MiB (330,
+624), and shared data gets what is left: 1556 MiB with 2 GiB of RAM, 2587
+with 1. The 4 GiB layout's ranges are unchanged.
+---
+ iokit/Kernel/IOLib.cpp  |  4 ++++
+ osfmk/vm/vm_kern.c      | 19 +++++++++++++++++++
+ osfmk/vm/vm_map_store.c | 10 ++++++++++
+ 3 files changed, 33 insertions(+)
+
+diff --git a/iokit/Kernel/IOLib.cpp b/iokit/Kernel/IOLib.cpp
+index 0550e15..da227fd 100644
+--- a/iokit/Kernel/IOLib.cpp
++++ b/iokit/Kernel/IOLib.cpp
+@@ -133,6 +133,10 @@ enum { kIOPageableMapSize      = 8ULL * kIOPageableMaxAllocSize  };
+ /* wasm, kernel map in a 32-bit memory (mach/arm/vm_param.h XNU_WASM_KVA_GIB): 192 MiB, not 1.5 GiB */
+ enum { kIOPageableMaxAllocSize = 96ULL * 1024 * 1024 };
+ enum { kIOPageableMapSize      = 2ULL * kIOPageableMaxAllocSize  };
++#elif defined(__XNU_WASM__)
++/* wasm: 8 GiB of kernel VA in all: 288 MiB, not 1.5 GiB */
++enum { kIOPageableMaxAllocSize = 96ULL * 1024 * 1024 };
++enum { kIOPageableMapSize      = 3ULL * kIOPageableMaxAllocSize  };
+ #else
+ enum { kIOPageableMaxAllocSize = 96ULL * 1024 * 1024 };
+ enum { kIOPageableMapSize      = 16ULL * kIOPageableMaxAllocSize  };
+diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
+index 39c6efd..24970db 100644
+--- a/osfmk/vm/vm_kern.c
++++ b/osfmk/vm/vm_kern.c
+@@ -3009,6 +3009,11 @@ kmem_readjust_ranges(
+ 	kmem_claims[random] = sp;
+ }
+ 
++#if defined(__XNU_WASM__)
++#define WASM_PTR_RANGE_MAX              ((vm_map_size_t)176 << 20)
++#define WASM_PRIVATE_DATA_RANGE_MAX     ((vm_map_size_t)320 << 20)
++#endif
++
+ __startup_func
+ static void
+ kmem_add_extra_claims(struct mach_vm_range km_range)
+@@ -3057,6 +3062,13 @@ kmem_add_extra_claims(struct mach_vm_range km_range)
+ 	 * divide the available VA by 7.
+ 	 */
+ 	ptr_range_size = free_size / (kmem_ptr_ranges * 2 + 1);
++#if defined(__XNU_WASM__)
++	/*
++	 * wasm: the pointer ranges stay near what a 2 GiB guest has always had;
++	 * what they give up goes to the data ranges (IOSurfaces, GPU arenas).
++	 */
++	ptr_range_size = MIN(ptr_range_size, WASM_PTR_RANGE_MAX);
++#endif
+ 	ptr_range_size = round_page(ptr_range_size);
+ 
+ 	/* Less any necessary allocation padding... */
+@@ -3111,8 +3123,15 @@ kmem_add_extra_claims(struct mach_vm_range km_range)
+ 	 * these sizes to page size, and we need to make sure we never
+ 	 * exceed the remaining allocable space we divided.
+ 	 */
++#if defined(__XNU_WASM__)
++	/* wasm: private data (fibers, large kalloc) gets its half up to a cap, the rest is shared with user space */
++	shared_data_range_size = data_range_size - MIN(trunc_page(data_range_size / 2), WASM_PRIVATE_DATA_RANGE_MAX);
++	shared_data_range_size = trunc_page(shared_data_range_size);
++	data_range_size = trunc_page(data_range_size - shared_data_range_size);
++#else
+ 	shared_data_range_size = data_range_size =
+ 	    trunc_page(data_range_size / 2);
++#endif
+ 
+ 	/* Less any necessary allocation padding... */
+ 	data_range_size = kmem_allocation_to_claim_size(data_range_size);
+diff --git a/osfmk/vm/vm_map_store.c b/osfmk/vm/vm_map_store.c
+index 5cb84c4..ede151a 100644
+--- a/osfmk/vm/vm_map_store.c
++++ b/osfmk/vm/vm_map_store.c
+@@ -63,7 +63,17 @@ static bool vmgo_enabled = false;
+  */
+ #define VMGO_SMALL_CONFIG       1
+ 
++#if defined(__XNU_WASM__)
++/*
++ * wasm: 8 (or 4) GiB of kernel VA in all, and no MMU under the kernel: a guard
++ * here catches nothing. Data allocations above 64 KiB are placed page-granular:
++ * a slot is a power of two and a chunk has 4 (64 MiB: 256 MiB of VA for one
++ * GPU arena, of a 330 MiB range).
++ */
++#define VMGO_MAX_KDATA_SIZE     KiB(64)
++#else
+ #define VMGO_MAX_KDATA_SIZE     MiB(128)
++#endif
+ 
+ #define VMGO_CHUNK_LIMIT_2      MiB(64)
+ #define VMGO_CHUNK_LIMIT_3      MiB(2)
+-- 
+2.56.1
+

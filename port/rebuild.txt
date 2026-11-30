@@ -7,6 +7,9 @@ iokit/KernelConfigTables.cpp
 bsd/netinet/cpu_in_cksum_gen.c
 bsd/dev/dtrace/dtrace.c
 osfmk/kern/thread.c
+osfmk/vm/vm_kern.c
+osfmk/vm/vm_map_store.c
+iokit/Kernel/IOLib.cpp
 osfmk/kern/thread_call.c
 bsd/vfs/vfs_conf.c
 bsd/miscfs/mockfs/mockfs_fsnode.c
