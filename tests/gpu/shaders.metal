@@ -21,3 +21,10 @@ constexpr sampler cpix(coord::pixel, filter::linear, address::clamp_to_edge);
 constexpr sampler crep(filter::linear, address::repeat);
 fragment float4 cpixel(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { return t.sample(cpix, (in.uv * 1.5 - 0.25) * 8); }
 fragment float4 crepeat(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { return t.sample(crep, in.uv * 1.5 - 0.25); }
+// memory-backed (linear, IOSurface) textures: 1:1 reads into the target, a compute write
+fragment float4 rd1(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { return t.read(uint2(in.p.xy)); }
+kernel void wr(texture2d<float, access::write> t [[texture(0)]], uint2 p [[thread_position_in_grid]]) { t.write(float4(float(p.x) / 255, float(p.y) / 255, 1, 1), p); }
+// framebuffer fetch: every fragment sees what the primitives before it left, its own draw's included
+vertex V vs3(uint n [[vertex_id]]) { uint i = n % 3; V o; o.p = float4(float(i & 1) * 4 - 1, float(i >> 1) * 4 - 1, 0, 1); o.uv = 0; return o; }
+vertex V vsq(uint i [[vertex_id]], constant float2 *v [[buffer(0)]]) { V o; o.p = float4(v[i], 0, 1); o.uv = 0; return o; }
+fragment float4 fetch(V in [[stage_in]], float4 c [[color(0)]]) { return c * 0.5 + float4(0.5, 0.25, 0.125, 0.5); }

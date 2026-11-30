@@ -22,6 +22,7 @@
 #include <mach/mach.h>
 #include <IOKit/IOKitLib.h>
 #include <dlfcn.h>
+#include <dispatch/dispatch.h>
 #include <objc/runtime.h>
 #include <objc/message.h>
 #include "m2w_proto.h"
@@ -65,10 +66,11 @@ typedef void (*NotifyFn)(void *ctx, uint64_t value);
 
 /* ---- errors, logging ---- */
 static __thread char g_err[256];
+static void note(uint64_t kind, const char *text);   /* to the host's log (a launchd job's stderr goes nowhere) */
 static void err(const char *fmt, ...) {
 	va_list ap; va_start(ap, fmt); vsnprintf(g_err, sizeof(g_err), fmt, ap); va_end(ap);
 	static int reported;
-	if (getenv("XNU_M2W_TRACE") || reported++ < 100) fprintf(stderr, "m2w: %s\n", g_err);
+	if (getenv("XNU_M2W_TRACE") || reported++ < 100) { fprintf(stderr, "m2w: %s\n", g_err); note(1, g_err); }
 }
 static int tracing(void) { static int t = -1; if (t < 0) t = getenv("XNU_M2W_TRACE") != NULL; return t; }
 EXPORT const char *xm2v_last_error(void) { return g_err[0] ? g_err : NULL; }
@@ -143,6 +145,7 @@ static void cmd_end(Vec *v, size_t at) { uint32_t len = (uint32_t)(v->n - at); m
 /* resource commands not yet sent: they go out ahead of the next batch */
 static Vec g_pre;
 static pthread_mutex_t g_pre_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool g_open;
 static uint32_t g_next_id = 1;
 static uint32_t new_id(void) { return __atomic_fetch_add(&g_next_id, 1, __ATOMIC_RELAXED); }
 #define PRE(op, ...) do { pthread_mutex_lock(&g_pre_lock); CMD(&g_pre, op, __VA_ARGS__); pthread_mutex_unlock(&g_pre_lock); } while (0)
@@ -157,6 +160,11 @@ static uint64_t g_seq;
 static void reap(void);
 
 /* send `cmds` (after the queued resource commands) as one batch; returns its seq, 0 on failure */
+static void note(uint64_t kind, const char *text) {
+	if (!g_open || pthread_mutex_trylock(&g_pre_lock)) return;   /* it goes with the next batch; a busy lock drops it */
+	size_t at = cmd_begin(&g_pre, M2W_NOTE); put(&g_pre, kind); putbytes(&g_pre, text, strlen(text)); cmd_end(&g_pre, at);
+	pthread_mutex_unlock(&g_pre_lock);
+}
 static uint64_t submit(Vec *cmds, Sig *sigs) {
 	pthread_mutex_lock(&g_pre_lock);
 	size_t n = g_pre.n + (cmds ? cmds->n : 0);
@@ -266,6 +274,10 @@ static Dev *open_device(void) {
 	pthread_t t; pthread_create(&t, NULL, reaper, NULL); pthread_detach(t);
 	if (tracing()) fprintf(stderr, "m2w: arena %llu MiB at %p (host 0x%llx)\n", (unsigned long long)(size >> 20), g_arena,
 	    (unsigned long long)g_arena_h);
+	g_open = true;
+	char who[96]; snprintf(who, sizeof who, "%d %s (uid %u)", getpid(), getprogname(), getuid());
+	note(0, who);
+	submit(NULL, NULL);          /* at once: which processes hold the device shows without a command buffer of theirs */
 	return &g_dev;
 }
 EXPORT Dev *xm2v_device_open(const char *a, const char *b, const char *c) { (void)a; (void)b; (void)c; return open_device(); }
@@ -747,7 +759,38 @@ static void m2w_forward(id self, SEL cmd, id inv) {
 	for (int i = 0; i < nseen; i++) if (!strcmp(seen[i], key)) return;
 	if (nseen < 64) snprintf(seen[nseen++], sizeof seen[0], "%s", key);
 	fprintf(stderr, "m2w: unimplemented -[%s] (a no-op returning 0)\n", key);
+	char msg[128]; snprintf(msg, sizeof msg, "unimplemented -[%s]%s", key, strstr(key, "ompletionHandler:") ? " (its caller waits forever)" : "");
+	note(1, msg);
 }
+/*
+ * The asynchronous pipeline calls the plugin lacks (RenderBox uses the first): Metal's base class passes them to
+ * [self compiler], nil here, and the handler was never called: its caller waited forever. The synchronous form, on a
+ * global queue (a caller may hold locks its handler takes), with the descriptor as it is now.
+ */
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *);
+static void async_pso(id self, const char *form, id desc, uint64_t opts, id handler, int nargs) {
+	if (!handler) return;
+	SEL copy = sel_registerName("copy"), rel = sel_registerName("release");
+	id d = desc ? ((id (*)(id, SEL))objc_msgSend)(desc, copy) : NULL, h = ((id (*)(id, SEL))objc_msgSend)(handler, copy);
+	((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("retain"));
+	SEL f = sel_registerName(form);
+	dispatch_async(dispatch_get_global_queue(0, 0), ^{
+		void *pool = objc_autoreleasePoolPush();
+		id e = NULL, r = NULL;
+		id p = ((id (*)(id, SEL, id, uint64_t, id *, id *))objc_msgSend)(self, f, d, opts, &r, &e);
+		if (!p) note(1, e ? "asynchronous pipeline creation failed" : "asynchronous pipeline creation failed without an error");
+		if (nargs == 2) ((void (^)(id, id))h)(p, e); else ((void (^)(id, id, id))h)(p, r, e);
+		if (p) ((void (*)(id, SEL))objc_msgSend)(p, rel);
+		((void (*)(id, SEL))objc_msgSend)(h, rel); if (d) ((void (*)(id, SEL))objc_msgSend)(d, rel); ((void (*)(id, SEL))objc_msgSend)(self, rel);
+		objc_autoreleasePoolPop(pool);
+	});
+}
+#define RENDER_FORM "newRenderPipelineStateWithDescriptor:options:reflection:error:"
+#define COMPUTE_FORM "newComputePipelineStateWithDescriptor:options:reflection:error:"
+static void m2w_render_async(id self, SEL c, id d, id h) { (void)c; async_pso(self, RENDER_FORM, d, 0, h, 2); }
+static void m2w_render_async_opts(id self, SEL c, id d, uint64_t o, id h) { (void)c; async_pso(self, RENDER_FORM, d, o, h, 3); }
+static void m2w_compute_async_opts(id self, SEL c, id d, uint64_t o, id h) { (void)c; async_pso(self, COMPUTE_FORM, d, o, h, 3); }
 static void add_catch_all(const char *name) {
 	Class c = objc_getClass(name);
 	if (!c) return;
@@ -762,6 +805,9 @@ static void add_device_methods(void) {
 	if (!dc) return;
 	class_addMethod(dc, sel_registerName("newSharedEventWithMachPort:"), (IMP)m2w_new_shared_event_with_port, "@20@0:8I16");
 	class_addMethod(dc, sel_registerName("newComputePipelineStateWithDescriptor:error:"), (IMP)m2w_compute_pso_desc, "@32@0:8@16^@24");
+	class_addMethod(dc, sel_registerName("newRenderPipelineStateWithDescriptor:completionHandler:"), (IMP)m2w_render_async, "v32@0:8@16@?24");
+	class_addMethod(dc, sel_registerName("newRenderPipelineStateWithDescriptor:options:completionHandler:"), (IMP)m2w_render_async_opts, "v40@0:8@16Q24@?32");
+	class_addMethod(dc, sel_registerName("newComputePipelineStateWithDescriptor:options:completionHandler:"), (IMP)m2w_compute_async_opts, "v40@0:8@16Q24@?32");
 	class_replaceMethod(dc, sel_registerName("supportsFamily:"), (IMP)m2w_supports_family, "B24@0:8q16");
 	Class sc = objc_getClass("XcmSharedEvent");
 	if (sc) class_addMethod(sc, sel_registerName("eventPort"), (IMP)m2w_shared_event_port, "I16@0:8");

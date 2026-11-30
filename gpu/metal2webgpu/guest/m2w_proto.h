@@ -56,6 +56,7 @@ enum m2w_op {
 	                                  nattr, nattr x {index, format, offset, buffer}, nlayout, nlayout x
 	                                  {index, stride, step, rate} */
 	M2W_DEPTH_STENCIL_NEW = 13, /* id, compare, write */
+	M2W_NOTE = 15,              /* kind (0: this process, "pid name"; 1: a message for the host's log), text */
 	M2W_LIBRARY_DATA = 14,      /* id, offset, total, haddr, len: a piece of a metallib too big for the arena
 	                               (QuartzCore's is 160 MB); LIBRARY_NEW with haddr 0 then takes the pieces */
 

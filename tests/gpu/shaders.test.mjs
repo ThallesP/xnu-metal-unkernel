@@ -78,3 +78,81 @@ for (const [k, [fn, mn, mg, mp, ad, nc, tol]] of CASES.entries()) {
     else assert.ok(worst <= tol, say);
   });
 }
+
+// textures over guest memory (newTextureWithDescriptor:offset:bytesPerRow:, IOSurfaces): what the CPU put there is what
+// a draw samples, each time (WindowServer's window backings: the login screen's logo and progress bar, 84x103 RG8 and
+// 234x18 BGRA8), and what a shader writes is in the memory afterwards
+async function drawRead(tex, w, h) {
+  const [f, p, t] = [ids++, ids++, ids++], bpr = Math.ceil(w * 16 / 256) * 256, out = alloc(bpr * h);
+  const color = [125, 0, 0, 0, 1, 0, 1, 0, 15], none = [0, 0, 0, 0, 1, 0, 1, 0, 15];
+  await cmd([10, f, 1, str('rd1'), 0], [3, t, 2, 125, w, h, 1, 1, 1, 1, 4, 0, 0], [12, p, 2, f, 1, ...color, ...Array(7).fill(none).flat(), 0, 0, 1, 0, 0],
+    [20, 1, t, 0, 0, 2, 1, f64(0), f64(0), f64(0), f64(0), 0, 0, 0, f64(1)], [21, p], [24, 1, 0, tex], [28, 3, 0, 3, 1, 0], [30],
+    [7, t, 0, 0, 0, w, h, 1, 0, 0, bpr, 0, out]);
+  return (x, y, c) => Math.round(dv.getFloat32(out + y * bpr + x * 16 + c * 4, true) * 255);
+}
+for (const [name, fmt, w, h, bpp, order] of [['rg8unorm', 30, 84, 103, 2, [0, 1]], ['bgra8unorm', 80, 234, 18, 4, [2, 1, 0, 3]]]) {
+  for (const view of [false, true]) {
+    test(`a ${name} texture over guest memory is sampled as the memory is now${view ? ', through a view' : ''}`, async () => {
+      const t = ids++, v = ids++, bpr = Math.ceil(w * bpp / 256) * 256, at = alloc(bpr * h);
+      await cmd([3, t, 2, fmt, w, h, 1, 1, 1, 1, 1, at, bpr], ...(view ? [[5, v, t, fmt, 2, 0, 1, 0, 1]] : []));
+      for (const seed of [3, 91]) {   // the second time: the CPU drew again
+        for (let y = 0; y < h; y++) for (let x = 0; x < w * bpp; x++) u8[at + y * bpr + x] = (x * 7 + y * 13 + seed) & 255;
+        const px = await drawRead(view ? v : t, w, h);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) order.forEach((c, k) =>
+          assert.equal(px(x, y, c), u8[at + y * bpr + x * bpp + k], `seed ${seed} pixel ${x},${y} channel ${c}`));
+      }
+    });
+  }
+}
+test('a shader write to a texture over guest memory is in the memory afterwards', async () => {
+  const [f, p, t] = [ids++, ids++, ids++], at = alloc(256 * 16);
+  await cmd([3, t, 2, 70, 16, 16, 1, 1, 1, 1, 3, at, 256], [10, f, 1, str('wr'), 0], [11, p, f],
+    [40], [41, p], [24, 2, 0, t], [42, 16, 16, 1, 16, 16, 1], [44]);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) assert.deepEqual([...u8.subarray(at + y * 256 + x * 4, at + y * 256 + x * 4 + 4)], [x, y, 255, 255], `${x},${y}`);
+});
+
+// framebuffer fetch ([[color(0)]]): WebGPU has none, each primitive draws from a snapshot of the target (gpu.mjs)
+for (const [name, fmt] of [['rgba16float', 115], ['rgba32float', 125], ['bgra8unorm', 80]]) {
+  test(`framebuffer fetch into ${name}: overlapping primitives, instances, strips, indices, scissor`, async () => {
+    const [f, vs3, vsq, p3, pq, t, ib, vb] = Array.from({ length: 8 }, () => ids++), W = 16, bpp = { 115: 8, 125: 16, 80: 4 }[fmt], out = alloc(256 * W);
+    const color = [fmt, 0, 0, 0, 1, 0, 1, 0, 15], none = [0, 0, 0, 0, 1, 0, 1, 0, 15];
+    const rp = (id, vs) => [12, id, vs, f, 1, ...color, ...Array(7).fill(none).flat(), 0, 0, 1, 0, 0];
+    const ix = alloc(64), vx = alloc(256);
+    [0, 0, 0, 0, 1, 2, 3, 4, 5].forEach((v, i) => dv.setUint16(ix + i * 2, v, true));   // the draw starts at byte 6
+    [-1, -1, 1, -1, -1, 1, 1, 1].forEach((v, i) => dv.setFloat32(vx + i * 4, v, true));  // a strip: the whole target once
+    await cmd([10, f, 1, str('fetch'), 0], [10, vs3, 1, str('vs3'), 0], [10, vsq, 1, str('vsq'), 0], [3, t, 2, fmt, W, W, 1, 1, 1, 1, 5, 0, 0], rp(p3, vs3), rp(pq, vsq),
+      [1, ib, 64, ix], [1, vb, 256, vx],
+      [20, 1, t, 0, 0, 2, 1, f64(0), f64(0), f64(0), f64(0), 0, 0, 0, f64(1)],
+      [21, p3], [28, 3, 0, 6, 2, 0],                       // 2 triangles x 2 instances, each over everything
+      [29, 3, 6, 0, ib, 6, 1, 0, 0],                       // 2 more, indexed
+      [21, pq], [22, 0, 0, vb, 0], [28, 4, 0, 4, 1, 0],    // a strip: once per pixel
+      [27, 4, 0, 4, W], [28, 4, 0, 4, 1, 0],               // and once more in columns 4 to 7
+      [30], [7, t, 0, 0, 0, W, W, 1, 0, 0, 256, 0, out]);
+    const px = (x, y) => [0, 1, 2, 3].map((c) => fmt === 115 ? new Float16Array(mem, out + y * 256 + x * 8, 4)[c] : fmt === 125 ? dv.getFloat32(out + y * 256 + x * 16 + c * 4, true)
+      : u8[out + y * 256 + x * 4 + [2, 1, 0, 3][c]] / 255);
+    for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+      const n = x >= 4 && x < 8 ? 8 : 7, want = [1, 0.5, 0.25, 1].map((v) => v * (1 - 2 ** -n));
+      px(x, y).forEach((v, c) => assert.ok(Math.abs(v - want[c]) <= (fmt === 80 ? 2 / 255 : 1e-3), `${x},${y} channel ${c}: ${v} want ${want[c]} (${n} layers)`));
+    }
+    void bpp;
+  });
+}
+
+test('what went wrong is reported for the process it was in; identical libraries are shared', async () => {
+  const B = 2 << 20, n = logs.length; heap = Math.max(heap, B + 4096);   // a second process
+  dv.setUint32(B, 0x4757324d, true); dv.setUint32(B + 4, 1, true);
+  const raw = async (...cmds) => {
+    const b = Buffer.concat(cmds.map(([op, ...f]) => { const body = Buffer.concat(f.map((x) => (Buffer.isBuffer(x) ? x : u64(x)))), h = Buffer.alloc(8); h.writeUInt32LE(op, 0); h.writeUInt32LE(8 + body.length, 4); return Buffer.concat([h, body]); }));
+    const p = alloc(b.length); u8.set(b, p); g.submit(BigInt(p), BigInt(b.length), BigInt(B), ++seq); await g.idle(); await g.device.queue.onSubmittedWorkDone(); await new Promise((r) => setTimeout(r, 20));
+  };
+  const shared = g.stats.librariesShared;
+  await raw([15, 0, str('77 Other (uid 0)')], [9, 1, put(bytes), bytes.length, reply, 65536], [10, 2, 1, str('vs'), 0]);
+  assert.equal(g.stats.librariesShared, shared + 1);
+  await raw([3, 5, 2, 70, 8, 8, 1, 1, 1, 1, 5, 0, 0], [20, 1, 5, 0, 0, 2, 1, f64(0), f64(0), f64(0), f64(0), 0, 0, 0, f64(1)], [27, 0, 0, 99, 99], [30]);   // a scissor outside the target
+  await raw([22, 0, 0, 9, 0]);                                                                                                                      // an argument outside an encoder
+  const rep = g.report().split('\n'), i = rep.findIndex((l) => l.includes('77 Other'));
+  assert.ok(i >= 0 && /"droppedBatches":1\b/.test(rep[i]), rep.join('\n'));
+  assert.ok(rep.some((l) => /problem x1: WebGPU error/.test(l)) && rep.some((l) => /outside an encoder/.test(l)), rep.join('\n'));
+  assert.ok(rep.filter((l) => /report: \S/.test(l) && !l.includes('77 Other') && l.includes('batches')).every((l) => /"droppedBatches":0\b/.test(l)), rep.join('\n'));
+  assert.ok(logs.slice(n).some((l) => l.startsWith('[gpu] 77 Other (uid 0): WebGPU error')), logs.slice(n).join('\n'));
+});

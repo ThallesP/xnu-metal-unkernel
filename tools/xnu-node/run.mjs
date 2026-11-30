@@ -24,6 +24,7 @@
 // Without --boot it only calls a few self-contained kernel routines.
 import fs from 'node:fs';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import { createKernel, hfsVolume } from '../../host/kernel.mjs';
 import { saveSnapshot, readSnapshotHeader, readSnapshotJit, snapshotWriter, restoreDisk, fileHash } from './snapshot.mjs';
 Error.stackTraceLimit = 64;
@@ -117,12 +118,15 @@ if (opt('--wisp')) {   // --wisp ws://...: the browser's path (a Wisp proxy, e.g
 }
 // XNU_FB=FILE.ppm or FILE.png: the display's frames (port/iokit-wasm/XNUWasmDisplay.cpp; with XNU_GPU also
 // those the host GPU shows itself, read back from its texture) at most every XNU_FB_MS (default 1000) ms,
-// and the last one at exit
+// and the last one at exit. XNU_FB_KEEP=DIR keeps every distinct frame seen, named by order and time of day
+// (GPU frames are read back at most every XNU_FB_MS)
 let fb = null, fbGpuPixels = null;
 if (process.env.XNU_FB) {
   const file = process.env.XNU_FB, every = Number(process.env.XNU_FB_MS ?? 1000);
-  let last = -1e9, frames = 0, pending = null;
-  const write = ({ px, w, h, stride }) => {
+  let last = -1e9, frames = 0, pending = null, kept = 0, lastHash = '';
+  const keep = process.env.XNU_FB_KEEP;
+  if (keep) fs.mkdirSync(keep, { recursive: true });
+  const write = ({ px, w, h, stride }, file = process.env.XNU_FB) => {
     const rgb = Buffer.alloc(w * h * 3);
     for (let y = 0; y < h; y++) for (let x = 0, i = y * stride, o = y * w * 3; x < w; x++, i += 4, o += 3) {
       rgb[o] = px[i + 2]; rgb[o + 1] = px[i + 1]; rgb[o + 2] = px[i];
@@ -140,10 +144,19 @@ if (process.env.XNU_FB) {
     fs.writeFileSync(file, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr),
       chunk('IDAT', zlib.deflateSync(raw, { level: 3 })), chunk('IEND', Buffer.alloc(0))]));
   };
-  fbGpuPixels = (bgra, w, h) => { frames++; write({ px: bgra, w, h, stride: w * 4 }); last = performance.now(); pending = null; };
+  const keepFrame = (f, from) => {
+    if (!keep) return;
+    const k = crypto.createHash('md5').update(f.px).digest('hex');
+    if (k === lastHash) return;
+    lastHash = k;
+    const d = new Date(), t = `${[d.getHours(), d.getMinutes(), d.getSeconds()].map((v) => String(v).padStart(2, '0')).join('')}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+    write(f, `${keep}/${String(++kept).padStart(4, '0')}-${t}-${from}.png`);
+  };
+  fbGpuPixels = (bgra, w, h) => { frames++; keepFrame({ px: bgra, w, h, stride: w * 4 }, 'gpu'); write({ px: bgra, w, h, stride: w * 4 }); last = performance.now(); pending = null; };
   fb = (px, w, h, stride) => {
     frames++;
     pending = { px: px.slice(), w, h, stride };
+    keepFrame(pending, 'cpu');
     if (performance.now() - last >= every) { write(pending); pending = null; last = performance.now(); }
   };
   process.on('exit', () => { if (pending) write(pending); process.stdout.write(`[run.mjs] display: ${frames} frames -> ${file}\n`); });
@@ -195,7 +208,11 @@ if (process.env.XNU_GPU) {
   gpu = await createGpu({ gpu: create([]), memory: () => kMem.buffer, airwgsl: fs.existsSync(awPath) ? fs.readFileSync(awPath) : null,
     log: (m) => print(m + '\n'), env: process.env, onPixels: fbGpuPixels, pixelsMs: Number(process.env.XNU_FB_MS ?? 1000),
     cache: cacheDir !== '0' ? nodeShaderCache(fs, cacheDir) : null });
-  process.on('exit', () => process.stdout.write(`[run.mjs] gpu: ${JSON.stringify(gpu.stats)}\n`));
+  process.on('exit', () => process.stdout.write(`${gpu.report()}\n[run.mjs] gpu: ${JSON.stringify(gpu.stats)}\n`));
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));   // the report when a script ends the run
+  // per process, each minute something changed
+  let said = '';
+  setInterval(() => { const r = gpu.report(); if (r !== said) { said = r; process.stdout.write(`\n[gpu] at ${new Date().toTimeString().slice(0, 8)}\n${r}\n`); } }, 60_000).unref();
 }
 const k = await createKernel({
   kernel: kernelBytes,
