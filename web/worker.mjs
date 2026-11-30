@@ -258,7 +258,7 @@ self.onmessage = async ({ data: m }) => {
     const t0 = performance.now();
     // what this browser can do (web/compat.mjs): stop with a clear message, pick the guest's RAM
     // (the page ran probeWorker() in a throwaway Worker: m.caps; web/main.mjs)
-    const { workerBlockers, pickDram, fullBoot, moduleMemory64, gpu32Notice, gpuBlocker, gpuLostNotice } = await import('./compat.mjs');
+    const { workerBlockers, pickDram, fullBoot, moduleMemory64, gpu32Notice } = await import('./compat.mjs');
     const caps = m.caps || {};
     const why = caps.error || !Object.keys(caps).length ? [] : workerBlockers(caps, { disk: !!(m.diskFile || m.diskName || m.diskUrl), direct: !!m.direct });
     if (why.length) throw new Error(`this browser cannot run the kernel: ${why.join('; ')}`);
@@ -335,10 +335,8 @@ self.onmessage = async ({ data: m }) => {
       }
       gpu = await createGpu({ gpu: navigator.gpu, memory: () => gpuMem.buffer, airwgsl: aw, log: (t) => print(t + '\n'), env: m.env,
         canvas: m.gpu.canvas ?? null, cache,
-        onLost: (why) => { const t = gpuLostNotice(why); print(`[gpu] ${t}\n`); flush(); post({ type: 'status', text: t }); },
         // the page counts frames (a message at most every 100 ms: the canvas itself needs none)
-        onPresent: (w, h) => { shown++; const t = performance.now(); if (shown === 1 || t - shownAt > 100) { shownAt = t; post({ type: 'gpuFrame', width: w, height: h, n: shown }); } } })
-        .catch((e) => { throw new Error(gpuBlocker({ state: 'error', detail: e.message })); });   // gone since the page's check
+        onPresent: (w, h) => { shown++; const t = performance.now(); if (shown === 1 || t - shownAt > 100) { shownAt = t; post({ type: 'gpuFrame', width: w, height: h, n: shown }); } } });
       gpuStats = () => ({ ...gpu.stats, frames: gpu.frameRate() });
       post({ type: 'status', text: `host GPU: WebGPU${aw ? '' : ' (no shader translator)'}` });
     }

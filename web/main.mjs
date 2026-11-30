@@ -20,7 +20,7 @@
 // gpuStats(), pendingEvents(), compat, term } for tests (tests/browser). Keyboard: the terminal's input goes to a
 // SharedArrayBuffer ring to the Worker (needs cross-origin isolation, web/serve.mjs).
 import { HID, modifiers } from './keymap.mjs';
-import { probePage, plan, probeInWorker, desktopBoot, gpuBlocker } from './compat.mjs';
+import { probePage, plan, probeInWorker } from './compat.mjs';
 
 const q = new URLSearchParams(location.search);
 const env = { XNU_TIMEOUT: '0', ...Object.fromEntries([...q].filter(([k]) => k.startsWith('XNU_'))) };   // interactive: no time limit
@@ -205,18 +205,6 @@ export function startXnu(ui) {
     }
     setState('running'); setPhase('browser');
     setStatus('Checking this browser', { phase: 'browser' });
-    // a desktop needs WebGPU: stop before anything is downloaded, say what is missing (?force: boot anyway)
-    if (desktopBoot(q) && !q.has('force')) {
-      xnu.compat.gpu = await probeInWorker({ gpu: true });
-      const no = gpuBlocker(xnu.compat.gpu);
-      if (no) {
-        worker?.terminate(); worker = null;
-        Object.assign(xnu, { error: no });
-        setState('error'); setPhase('error');
-        setStatus(no, { phase: 'error' });
-        return;
-      }
-    }
     // ?probe=0: skip the Worker probe; ?probe=memory: also measure how far memory64 grows (slow in WebKit)
     xnu.compat.caps = q.get('probe') === '0' ? {} : await (capsProbe ??= probeInWorker({ memory: q.get('probe') === 'memory' }));
     if (diskStats) new Float64Array(diskStats).fill(0);

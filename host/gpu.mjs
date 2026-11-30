@@ -87,7 +87,7 @@ export const translationKey = (awHash, reqBytes, blob) => `${awHash}-${hash64(re
 // cache: { get(key) -> string | undefined (synchronous), set(key, string) } for shader translations, persistent
 // across runs (Node: a directory, nodeShaderCache; the page: IndexedDB loaded up front, web/worker.mjs)
 export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, env = {}, onFrame = null, canvas = null, onPresent = null,
-  onPixels = null, pixelsMs = 1000, cache = null, onLost = null }) {
+  onPixels = null, pixelsMs = 1000, cache = null }) {
   const adapter = await gpu.requestAdapter();
   if (!adapter) throw new Error('no WebGPU adapter');
   const want = ['shader-f16', 'float32-filterable', 'bgra8unorm-storage', 'depth32float-stencil8'];
@@ -96,7 +96,6 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const requiredLimits = {};
   for (const k in adapter.limits) if (typeof adapter.limits[k] === 'number') requiredLimits[k] = adapter.limits[k];
   const device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
-  device.lost?.then((l) => onLost?.(l.message || l.reason || ''));   // nothing draws after this
   const wgslFeatures = [...(gpu.wgslLanguageFeatures ?? [])].sort(), deviceLimits = requiredLimits;
   const queue = device.queue;
   const trace = !!env.XNU_GPU_TRACE;
