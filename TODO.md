@@ -28,7 +28,8 @@ History and how-tos: agent-log.md (read its last sections first).
       HIDParameters + getService; it composites with CompositorMetal on XnuCpuMetal.
 - [ ] kwemu FEAT_FP16 (and whatever else the ISA coverage scan finds): fork in progress.
 - [ ] First frame on the display; loginwindow (runs) -> autologin user xnu (staged).
-- [ ] OD authentication hangs (dscl -authonly: node-open reply never comes; agent-log).
+- [x] OD authentication: opendirectoryd crashed after each correct password (NULL SecureToken
+      context: no APFS/AKS); tools/guest/od-nullsafe-lock.c. dscl -authonly works.
 - [x] Guest Metal on the host GPU in the page (?gpu=1, tests/browser/gpu.spec.mjs; 0.5 ms/frame).
 - [x] WindowServer on the host GPU path: composites and swaps frames (cursor + beachball on black,
       work/ws-first-frame-hostgpu.png); shared events/IOMFB fences, scanout from the GPU.
