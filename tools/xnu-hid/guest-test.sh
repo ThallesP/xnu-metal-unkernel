@@ -3,7 +3,8 @@
 # tests/darwin/probes/hidprobe hosts its own IOHIDEventSystem in the guest and
 # prints the events the host's records (run.mjs XNU_INPUT_EVENTS) become.
 #   tools/xnu-hid/guest-test.sh KERNEL.wasm [IMAGE]   (IMAGE: default work/macos-full-gpu.img, cloned)
-# Prints the probe's lines; HID_KEEP=DIR keeps the run's files.
+# Prints the probe's lines; HID_KEEP=DIR keeps the run's files; HID_PRE="cmd;cmd" runs
+# commands before the probe (their output is in the log).
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); K=$1; IMG=${2:-$R/work/macos-full-gpu.img}
 S=${HID_KEEP:-$(mktemp -d "${TMPDIR:-/tmp}/hidtest.XXXXXX")}; mkdir -p "$S"; [ -n "${HID_KEEP:-}" ] || trap 'rm -rf "$S"' EXIT
@@ -15,6 +16,7 @@ codesign -s - -f "$S/inj/usr/local/bin/hidprobe" 2>/dev/null
 	printf '%s\n' "mount -uw /"
 	(cd "$S/inj" && tar -czf - usr | base64 -b 72 | sed "s|^|echo |; s|\$| >> /tmp/inject.b64|")
 	printf '%s\n' "base64 -D -i /tmp/inject.b64 | tar -xzf - -C / && echo injected"
+	[ -n "${HID_PRE:-}" ] && printf '%s\n' "$HID_PRE" | tr ';' '\n'
 	printf '%s\n' "/usr/local/bin/hidprobe ${HID_SECS:-40}"
 } > "$S/in.txt"
 # a, shift-a, a pointer path, a left click, a wheel notch down, a right click

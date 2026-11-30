@@ -13,6 +13,7 @@
 #include <IOKit/IOKitLib.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <dirent.h>
 
 typedef struct __IOHIDEvent *IOHIDEventRef;
 typedef struct __IOHIDEventSystem *IOHIDEventSystemRef;
@@ -63,6 +64,27 @@ int main(int argc, char **argv)
 {
 	double secs = argc > 1 ? atof(argv[1]) : 30;
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	/* the kernel side: event services and what the user-space plug-in matches on */
+	io_iterator_t it = 0;
+	if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOHIDEventService"), &it) == KERN_SUCCESS) {
+		io_service_t sv;
+		while ((sv = IOIteratorNext(it))) {
+			io_name_t cls; IOObjectGetClass(sv, cls);
+			CFTypeRef hs = IORegistryEntryCreateCFProperty(sv, CFSTR("HIDServiceSupport"), NULL, 0);
+			CFTypeRef uc = IORegistryEntryCreateCFProperty(sv, CFSTR("IOUserClientClass"), NULL, 0);
+			char ucs[128] = "-";
+			if (uc && CFGetTypeID(uc) == CFStringGetTypeID()) CFStringGetCString(uc, ucs, sizeof ucs, kCFStringEncodingUTF8);
+			printf("hidprobe: kernel service %s HIDServiceSupport=%s IOUserClientClass=%s\n", cls, hs == kCFBooleanTrue ? "yes" : "no", ucs);
+			if (hs) CFRelease(hs);
+			if (uc) CFRelease(uc);
+			IOObjectRelease(sv);
+		}
+		IOObjectRelease(it);
+	}
+	DIR *d = opendir("/System/Library/HIDPlugins/ServicePlugins");
+	struct dirent *de;
+	while (d && (de = readdir(d))) if (de->d_name[0] != '.') printf("hidprobe: plug-in %s\n", de->d_name);
+	if (d) closedir(d); else printf("hidprobe: no /System/Library/HIDPlugins/ServicePlugins\n");
 	IOHIDEventSystemRef sys = IOHIDEventSystemCreate(kCFAllocatorDefault);
 	if (!sys || !IOHIDEventSystemOpen(sys, callback, NULL, NULL, NULL)) {
 		printf("hidprobe: cannot open an event system\n");
