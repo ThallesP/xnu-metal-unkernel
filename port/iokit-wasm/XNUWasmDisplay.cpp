@@ -86,7 +86,7 @@ public:
 	IOWorkLoop *workLoop;
 	IOTimerEventSource *vblTimer;
 	IOMobileFramebufferUserClient *vsyncClient;   /* the client with VSync notifications on (not retained) */
-	uint32_t lastSwap, swaps, presents, lastFormat, lastUnknownFormat;
+	uint32_t lastSwap, swaps, presents, overlaySwaps, lastFormat, lastUnknownFormat;
 	uint64_t lastPresentNs;
 
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
@@ -589,6 +589,25 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		 * (+0x2b8, +0x70) and signal events (4: +0x2bc, +0x78) once the frame is shown (the scanout is done
 		 * with the previous surfaces at once here)
 		 */
+		/*
+		 * Four layers (kern_SwapSetLayer, 25G83): surfaces at +0x9c, two rectangles of four int32 each at
+		 * +0xac and +0x10c, the mask of layers this swap sets at +0x14c, of layers it turns off at +0x150.
+		 * Layer 0 is presented; CoreAnimation's hardware cursor is a swap of another layer, which is not
+		 * drawn. So count the swaps that set one, to see whether a guest asks for it (wasm_fb_trace=1).
+		 */
+		if (a->structureInputSize >= 0x154) {
+			uint32_t set = *(const uint32_t *)(rec + 0x14c), off = *(const uint32_t *)(rec + 0x150);
+			if (((set | off) & 0xe) && (++fb->overlaySwaps & (fb->overlaySwaps - 1)) == 0) {
+				for (int i = 1; i < 4; i++) {
+					if ((set | off) & (1u << i)) {
+						const int32_t *r1 = (const int32_t *)(rec + 0xac + 16 * i), *r2 = (const int32_t *)(rec + 0x10c + 16 * i);
+						FTRACE("IOMFB: swap %u (%u with an overlay layer): layer %d %s surface %u rects %d,%d %dx%d / %d,%d %dx%d\n",
+						    id, fb->overlaySwaps, i, (off & (1u << i)) ? "off" : "set", *(const uint32_t *)(rec + 0x9c + 4 * i),
+						    r1[0], r1[1], r1[2], r1[3], r2[0], r2[1], r2[2], r2[3]);
+					}
+				}
+			}
+		}
 		bool fences = a->structureInputSize >= 0x2d0;
 		for (int i = 0; fences && i < 4; i++) {
 			uint32_t port = *(const uint32_t *)(rec + 0x2a8 + 4 * i);
