@@ -6,7 +6,8 @@
 # The layout is the one web/serve.mjs serves, so the page works unchanged:
 #   /index.html /main.mjs /worker.mjs /multiuser-prep.sh   web/
 #   /host/*.mjs                                            host/ (worker.mjs: ../host/kernel.mjs)
-#   /build/xnu.wasm /build/kwemu.wasm                      $XNU_BUILD (main.mjs: build/xnu.wasm)
+#   /build/xnu.wasm /build/kwemu.wasm                      $XNU_BUILD (web/compat.mjs plan: build/xnu.wasm,
+#   /build/xnu32.wasm /build/kwemu32.wasm                  or the 32-bit-memory ones, tools/xnu-link/lower32.sh)
 #   /vendor/*.mjs                                          work/vendor (worker.mjs: /vendor/net.mjs)
 #   /node_modules/@xterm/xterm/{lib,css}/                  web/node_modules (index.html); stored as
 #                                                          /xterm/ because wrangler never uploads a
@@ -93,7 +94,8 @@ fi
 mkdir -p "$OUT"/{host,build,vendor,xterm/lib,xterm/css,licenses,source}
 
 # ---- the page, host, network stack, terminal ----
-cp web/index.html web/main.mjs web/worker.mjs web/keymap.mjs web/multiuser-prep.sh "$OUT/"
+cp web/index.html web/main.mjs web/worker.mjs web/keymap.mjs web/compat.mjs web/compat-worker.mjs web/compat.html web/compat-page.mjs web/lazydisk.mjs web/multiuser-prep.sh "$OUT/"
+mkdir -p "$OUT/lib" && cp web/lib/*.mjs "$OUT/lib/"
 # the guest's GUI input daemon (our code; make-disk.sh fetches it when it cannot build it)
 mkdir -p "$OUT/guest" && xcrun clang -arch arm64e -O2 -o "$OUT/guest/xnu-inputd" tools/guest/xnu-inputd.c -framework IOKit -framework CoreGraphics -framework CoreFoundation
 # opendirectoryd's NULL-lock interposer (HFS+ root: no SecureToken context; local logins crashed it)
@@ -144,7 +146,10 @@ const lastSection = (b) => {
   return last;
 };
 const split = [];
-for (const [file, note] of [['xnu.wasm', noteXnu], ['kwemu.wasm', noteKwemu]]) {
+// xnu32.wasm/kwemu32.wasm (tools/xnu-link/lower32.sh): the 32-bit-memory kernel web/compat.mjs prefers, when built
+const files = [['xnu.wasm', noteXnu], ['kwemu.wasm', noteKwemu], ['xnu32.wasm', noteXnu], ['kwemu32.wasm', noteKwemu]]
+  .filter(([f], i) => i < 2 || fs.existsSync(path.join(build, f)));
+for (const [file, note] of files) {
   let b = fs.readFileSync(path.join(build, file));
   if (b.readUInt32LE(0) !== 0x6d736100) throw new Error(`${file}: not a wasm module`);
   b = Buffer.concat([b, custom('license', note)]);

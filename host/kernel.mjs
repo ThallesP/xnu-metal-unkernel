@@ -69,7 +69,7 @@ export function hfsVolume(raw, name, print) {
 // to max 16-byte records (web/main.mjs documents them), return how many
 // gpu: the host GPU for the guest's Metal (host/gpu.mjs createGpu): { submit(haddr, len, arena, seq) } (BigInts);
 // it replays asynchronously, so the boot loop yields to the event loop as with net
-export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, events = null, gpu = null }) {
+export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, events = null, gpu = null, memoryLimitMiB = 0 }) {
   const log = (s) => print(s + '\n');
   let mem, ex;
   const dec = new TextDecoder();
@@ -306,9 +306,19 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   }
   // XNU_DRAM_MIB: the machine's RAM (default 1024; multi-user macOS runs ~70
   // daemons and pages into the compressor at 512)
+  // The kernel's VA top (mach/arm/vm_param.h XNU_WASM_KVA_GIB): linear memory grows that far at boot, and DRAM plus
+  // the kernel map's fixed claims (zones, compressor, IOKit, ~3 GiB at 8 GiB, ~2 GiB at 4) must fit below it.
+  // memoryLimitMiB: how far this browser lets memory grow (web/compat.mjs probeMemoryMiB), 0 = unknown.
+  const kvaTopMiB = ex.vm_max_kernel_address ? Number((new DataView(mem.buffer).getBigUint64(Number(ex.vm_max_kernel_address.value), true) + 1n) >> 20n) : 0;
+  if (memoryLimitMiB && kvaTopMiB > memoryLimitMiB) {
+    throw new Error(`this kernel's memory reaches ${kvaTopMiB} MiB, but WebAssembly memory grows only to ${memoryLimitMiB} MiB in this browser (use a kernel built with XNU_WASM_KVA_GIB=4: ?w32=1)`);
+  }
+  let dramMiB = Number(env.XNU_DRAM_MIB || 1024);
+  const dramMax = kvaTopMiB ? (kvaTopMiB <= 4096 ? 1024 : kvaTopMiB - 3072) : Infinity;
+  if (dramMiB > dramMax) { log(`XNU_DRAM_MIB ${dramMiB} -> ${dramMax} (kernel VA top ${kvaTopMiB} MiB)`); dramMiB = dramMax; }
   if (ex.xnu_wasm_dram_size instanceof WebAssembly.Global) {
     const at = Number(ex.xnu_wasm_dram_size.value);
-    new DataView(mem.buffer).setBigUint64(at, BigInt(Number(env.XNU_DRAM_MIB || 1024)) << 20n, true);
+    new DataView(mem.buffer).setBigUint64(at, BigInt(dramMiB) << 20n, true);
   }
   // XNU_POKE=sym=value[,sym=value...]: set 32-bit kernel globals before boot
   // (debug knobs without a boot-arg, e.g. shared_region_trace_level=4)
@@ -485,5 +495,5 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     return r;
   }
 
-  return { exports: ex, memory: mem, stats, calls, selfTest, boot, requestSnapshot, restore };
+  return { exports: ex, memory: mem, stats, calls, selfTest, boot, requestSnapshot, restore, kvaTopMiB, dramMiB };
 }

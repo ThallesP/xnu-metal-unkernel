@@ -4,6 +4,9 @@
 # missing piece. Needs the XNU objects from a previous run (OBJ_DIR) built by
 # LLVM 18 (XNU_CC=clang), see agent-log.md.
 # Usage: boot-iter.sh CFG_DIR OBJ_DIR OUT_DIR
+# XNU_EXTRA_CFLAGS: more compiler flags for the port and rebuilt tree files;
+# XNU_EXTRA_REBUILD: a file listing more tree files to rebuild (port/rebuild.txt format),
+# e.g. port/kva4-rebuild.txt with XNU_EXTRA_CFLAGS=-DXNU_WASM_KVA_GIB=4 (tools/xnu-link/lower32.sh).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CFG=$1; OBJ=$2; OUT=$3
@@ -12,10 +15,10 @@ cp -r "$OBJ/../stubs" "$OUT/port/" 2>/dev/null || true
 . "$ROOT/tools/env.sh"
 # IOHIDFamily built in (tools/xnu-hid): headers, iig output, personalities
 [ -f "$W/hidgen/inc/hid_personalities.gen.h" ] || bash "$ROOT/tools/xnu-hid/prepare.sh" > /dev/null
-{ ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; ls "$ROOT"/port/iokit-wasm/*.cpp | sed 's/^/iokit:/'; ls "$ROOT"/port/bsd-wasm/*.c | sed 's/^/bsd:/'; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" | grep -v '^#' | grep .; ls "$HFS_SRC"/core/*.c "$HFS_SRC"/core/*.cpp "$HFS_SRC"/hfs_encodings/hfs_encodinghint.c | sed 's/^/kext:/'; ls "$PTHREAD_SRC"/kern/*.c | sed 's/^/pthread:/'; ls "$XNU_GEN"/src/ioconf.c | sed 's/^/bsd:/'; ls "$XNU_GEN"/mig/src/mach/mach_vm_server.c | sed 's/^/osfmk:/'; ls "$W"/libdispatch/src/firehose/firehose_buffer.c | sed 's/^/bsd:/'; bash "$ROOT/tools/xnu-hid/list.sh"; } > "$OUT/port.txt"
+{ ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; ls "$ROOT"/port/iokit-wasm/*.cpp | sed 's/^/iokit:/'; ls "$ROOT"/port/bsd-wasm/*.c | sed 's/^/bsd:/'; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" ${XNU_EXTRA_REBUILD:+"$XNU_EXTRA_REBUILD"} | grep -v '^#' | grep .; ls "$HFS_SRC"/core/*.c "$HFS_SRC"/core/*.cpp "$HFS_SRC"/hfs_encodings/hfs_encodinghint.c | sed 's/^/kext:/'; ls "$PTHREAD_SRC"/kern/*.c | sed 's/^/pthread:/'; ls "$XNU_GEN"/src/ioconf.c | sed 's/^/bsd:/'; ls "$XNU_GEN"/mig/src/mach/mach_vm_server.c | sed 's/^/osfmk:/'; ls "$W"/libdispatch/src/firehose/firehose_buffer.c | sed 's/^/bsd:/'; bash "$ROOT/tools/xnu-hid/list.sh"; } > "$OUT/port.txt"
 # Incremental (.d files); drop objects whose source left the list (stale duplicates).
 python3 "$ROOT/tools/xnu-node/prune_objs.py" "$OUT/port.txt" "$OUT/port/obj"
-t0=$(date +%s); python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs "$(getconf _NPROCESSORS_ONLN)" --incremental --only-wasm --obj --extra-flags="-O1 -DMOCKFS=1" "$OUT/port" $(cat "$OUT/port.txt") | tail -1
+t0=$(date +%s); python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs "$(getconf _NPROCESSORS_ONLN)" --incremental --only-wasm --obj --extra-flags="-O1 -DMOCKFS=1 ${XNU_EXTRA_CFLAGS:-}" "$OUT/port" $(cat "$OUT/port.txt") | tail -1
 # port/raw: no XNU headers (the sysreg/WFE hooks the XNU objects call)
 for f in "$ROOT"/port/raw/*.c; do
   "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc -c "$f" \

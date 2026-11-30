@@ -41,6 +41,16 @@ jobs:
         run: |
           W=$PWD/work
           bash tools/xnu-node/boot-iter.sh $W/xnugen/cfg $W/triage/objects/obj $W/bi | tail -5
+      - name: 32-bit-memory kernel (4 GiB kernel VA, binaryen --memory64-lowering; tools/xnu-link/lower32.sh)
+        env:
+          XNU_CC: clang-18
+          XNU_TIMEOUT: '5'
+          XNU_EXTRA_CFLAGS: -DXNU_WASM_KVA_GIB=4
+        run: |
+          W=$PWD/work
+          XNU_EXTRA_REBUILD=$PWD/port/kva4-rebuild.txt bash tools/xnu-node/boot-iter.sh $W/xnugen/cfg $W/triage/objects/obj $W/bi4 | tail -3
+          bash tools/xnu-link/lower32.sh $W/bi4
+          cp $W/bi4/xnu32.wasm $W/bi4/kwemu32.wasm $W/bi/
       - name: Guest regression in Node (tests/guests/run.py)
         run: python3 tests/guests/run.py work/bi
       - uses: actions/upload-artifact@v4
@@ -49,6 +59,8 @@ jobs:
           path: |
             work/bi/xnu.wasm
             work/bi/kwemu.wasm
+            work/bi/xnu32.wasm
+            work/bi/kwemu32.wasm
           retention-days: 7
   chrome:
     needs: build
@@ -79,9 +91,12 @@ jobs:
           # each kernel grows wasm memory to 8 GiB (the kernel VA lives in linear
           # memory); a Windows runner cannot commit two of those at once
           JOBS: '1'
+          # Chrome, Firefox and WebKit (Safari's engine) with the page's default kernel (32-bit
+          # memory, build/xnu32.wasm), and Chrome with the memory64 one too (web/compat.mjs plan)
+          XNU_BROWSERS: chromium,firefox,webkit,chromium-w64
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium firefox webkit
           npx playwright test boot.spec.mjs
       - uses: actions/upload-artifact@v4
         if: always()

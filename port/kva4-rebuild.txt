@@ -1,0 +1,19 @@
+# Tree files whose code depends on the top of kernel VA (VM_MAX_KERNEL_ADDRESS):
+# rebuilt with -DXNU_WASM_KVA_GIB=N for a kernel that fits a 32-bit memory
+# (tools/xnu-link/lower32.sh). Other objects keep the 8 GiB bound only in
+# range checks, which a lower top leaves true.
+osfmk/vm/vm_init.c
+osfmk/vm/vm_kern.c
+osfmk/vm/vm_object.c
+osfmk/vm/vm_map.c
+osfmk/kern/kext_alloc.c
+osfmk/kern/kalloc.c
+osfmk/kern/zalloc.c
+osfmk/kern/printf.c
+osfmk/arm/cpu_common.c
+osfmk/arm64/copyio.c
+libkern/gen/OSDebug.cpp
+bsd/dev/mem.c
+bsd/kern/kern_newsysctl.c
+iokit/Kernel/IOKitDebug.cpp
+iokit/Kernel/IOLib.cpp
