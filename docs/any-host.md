@@ -101,6 +101,9 @@ one). `?auto=1` counts as Full: it is known only once the disk is open.
 The guest cannot open the host GPU on the 32-bit kernel (GPU fork: 64 MiB arena,
 0xe00002c7 in Chromium), so `?gpu=1` there prints "No host GPU: ..." with the
 reason on the console and in the status line.
+(Since 2026-11-30 an arena that does not fit is halved, down to 8 MiB, instead of failing: arenaprobe, single-user
+with a host GPU in Node, opens two 64 MiB arenas on the 32-bit kernel with 1 GiB of RAM with patches/xnu/0108
+(none before either change). Rendering there was not tried, so the sentences above about the page may be out of date.)
 
 Safari's own engine: `tools/xnu-jsc/run.mjs` runs the w32 kernel in this Mac's
 system `jsc` shell (Safari 26.6's JavaScriptCore, no memory64). mem_static

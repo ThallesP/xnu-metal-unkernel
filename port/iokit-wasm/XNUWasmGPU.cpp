@@ -11,7 +11,7 @@
  * 1 submit (host address, length, seq); 2 translate (user address, length)
  * -> the host address of a user range if it is contiguous in host memory
  * (IOSurfaces, arena memory), else 0.
- * Boot-arg wasm_gpu_arena_mb (default 64), wasm_gpu_trace=1.
+ * Boot-arg wasm_gpu_arena_mb (default 64; less, down to 8, where that does not fit), wasm_gpu_trace=1.
  */
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
@@ -32,6 +32,7 @@ extern "C" uint32_t xnu_host_gpu_present(void);
 
 static uint32_t gArenaMB = 64, gTrace;
 static constexpr uint32_t kMagic = 0x4757324du, kVersion = 1;
+static constexpr uint64_t kMinArena = 8ull << 20;
 
 class XNUWasmGPU : public IOService
 {
@@ -84,11 +85,20 @@ XNUWasmGPUUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 t
 	}
 	setProperty(kIOUserClientEntitlementsKey, kOSBooleanFalse);
 	task = owningTask;
-	arenaSize = (uint64_t)gArenaMB << 20;
-	arena = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
-	    kIODirectionInOut | kIOMemoryKernelUserShared, arenaSize, page_size);
+	/* wired memory at one kernel address; half of it as often as it takes (the guest asks for the size) */
+	for (arenaSize = (uint64_t)gArenaMB << 20; arena == NULL && arenaSize >= kMinArena; ) {
+		arena = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
+		    kIODirectionInOut | kIOMemoryKernelUserShared, arenaSize, page_size);
+		if (arena == NULL) {
+			arenaSize >>= 1;
+		}
+	}
 	if (arena == NULL) {
+		xnu_wasm_log("xnu-wasm: gpu: no memory for an arena for pid %d (%u MiB or less)\n", proc_selfpid(), gArenaMB);
 		return false;
+	}
+	if (arenaSize != (uint64_t)gArenaMB << 20) {
+		xnu_wasm_log("xnu-wasm: gpu: arena of %llu MiB, not %u, for pid %d\n", arenaSize >> 20, gArenaMB, proc_selfpid());
 	}
 	uint8_t *p = (uint8_t *)arena->getBytesNoCopy();
 	bzero(p, 4096);
