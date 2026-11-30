@@ -1389,3 +1389,37 @@ personalities; IOPersonalityPublisher is set in OSKext's personality
 publishing, OSKext.cpp ~15009).
 Switch-over: tools/xnu-port/switch-to-121.sh --check (lists patches added or
 changed since staging), then without --check when no one builds.
+
+## Kernel fork: one machine profile, swap under overcommit (2026-11-29, ~19:15-20:15)
+- **Machine profile** (port/include/xnu_wasm_profile.h; owner: one macOS version, a fixed
+  synthetic identity, never the host's): VirtualMac2,1, what Virtualization.framework guests
+  are (compatible VMA2MACOSAP/VirtualMac2,1/AppleVirtualPlatformARM, target-type VMA2MACOS,
+  chip-id 0xFE00, board-id 0x20); macOS 26.6 (kern.osrelease 25.6.0, kern.version of the
+  VMAPPLE kernel: port/bsd-wasm/wasm_version.c replaces newvers' version.c, which put the
+  build user and path in kern.version). Synthetic serial ZXNUWASM01, ECID (IOPlatformUUID),
+  boot volume group UUID (kern.bootuuid, apfsprebootuuid, bootobjectspath); /defaults
+  vmm-present (kern.hv_vmm_present 1); kern.hv_support 0, security.mac.amfi.*/sandbox/qtn
+  (wasm_profile_sysctl.c). XNUWasmPlatform uses IODTPlatformExpert's names (hw.target
+  VMA2MACOSAP, hw.model/product VirtualMac2,1); patch 0045 matches it on
+  AppleVirtualPlatformARM. Multi-user boots as before with it (DHCP, DNS, HTTPS 200).
+- Facts scan before -> after: sysctls this Mac has and the guest lacks 538 -> 501,
+  IORegistry classes 406 -> 397. The rest is mostly this Mac's hardware (a VZ guest lacks
+  it too) or closed kexts (kern.prng 99, vm.compressor.* 78 = the rebase, vm.mte 52, APFS).
+  The useful list is the boot log now: patch 0045 logs user-space IOKit lookups and matching
+  notifications that match nothing (`IOKit lookup|wait ... (nothing matches)`). Ones a VZ
+  guest has: IOMedia (diskarbitrationd waits), AppleKeyStore (launchd, powerd, bluetoothd),
+  IOPMPowerSource (powerd), AppleVirtualPlatformARMPE (remoted), AppleVirtIOEntropy
+  (prng_seedctl), IOGPU (runningboardd), IOEthernetInterface (remoted waits), BootPolicy,
+  AppleImage4, AppleCredentialManager, IOHIDDevice/Interface (work/facts/mu-profile.log).
+- **Swap overcommit hang**: host-side stack samples (an XNU_SAMPLE hook on the host's
+  rsr64/abstime imports, in a scratch copy of host/) showed two kernel threads looping,
+  vm_pageout_iothread_internal (vm_compressor_put -> memorystatus_respond_to_compressor_
+  exhaustion) and vm_pageout_scan; host reads of the kernel's exported counters gave
+  c_segment_count 6553 = c_segments_limit with 46k of 105k pages compressed. The pool
+  (vm_compression_limit=32768 = 512 MiB, half the DRAM) filled before macOS's swap
+  thresholds; neither thread blocks, and the compactor/swapper is woken only by
+  vm_pageout_scan before it blocks. 1 GiB pool (wasm_init.c): single-user memprobe 1700 MiB
+  in 11 s, multi-user memprobe 1100 MiB three times with swap in use (26 min),
+  tests/macos memory-pressure 65 -> 21 s. 2 GiB (KVA past 4 GiB) panics at boot in
+  vm_page_insert (not chased). boot-arg wasm_vmwatch=N prints the VM's state every N s
+  (it starves with the VM threads: hence the host-side reads).

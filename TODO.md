@@ -68,9 +68,15 @@ History and how-tos: agent-log.md (read its last sections first).
 - [x] UserEventAgent, nehelper, syspolicyd (CS_SIGNED), kmutil/warmd (device tree), amfid.
 - [x] launchd malloc trap under memory pressure (wasm_pmap.c kernel refmod), swap
       directory /System/Volumes/VM, unencrypted swap, paging I/O without buf_map.
-- [ ] Swap under overcommit: multi-user memprobe 1100 (past RAM + compressor) hangs
-      at 100 % CPU with no progress; single-user never starts swapping (compressor
-      exhausted, jetsam loop). tests/macos memory-pressure covers the compressor.
+- [x] Swap under overcommit: compressor pool 1 GiB (512 MiB livelocked the pageout
+      threads); multi-user memprobe 1100 MiB passes with swap. A pool past 4 GiB of
+      KVA panics at boot (vm_page_insert assertion): needed for larger DRAM sizes.
+- [x] One machine profile (port/include/xnu_wasm_profile.h): VirtualMac2,1, macOS 26.6.
+- [ ] IOKit classes daemons look up and a VZ guest has (boot log "IOKit lookup|wait"):
+      IOMedia (diskarbitrationd), AppleKeyStore (launchd, powerd), IOPMPowerSource
+      (powerd), AppleVirtualPlatformARMPE (remoted: rename the platform expert?),
+      AppleVirtIOEntropy (prng_seedctl), IOGPU (runningboardd), IOEthernetInterface
+      (remoted), BootPolicy/AppleImage4/AppleCredentialManager, IOHIDDevice.
 - [ ] cloudd (quarantine), mds (Spotlight dir: image rebuild), cryptexd (Preboot).
 - [ ] Read the boot's `xnu-wasm: unimpl:` lines and tools/xnu-facts/guest-scan.sh's
       report (missing sysctls, IORegistry classes/properties) for the next daemon fixes.
