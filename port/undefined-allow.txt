@@ -1,0 +1,8 @@
+# Reviewed symbols that linked objects need and nothing defines ("name | reason"):
+# each is a trap stub, a port/stub-defaults.txt value, or zero data. See check_undefined.py.
+ml_device_is_prod_fused | declared in osfmk/arm/machine_routines.h, no arm definition in the published source; stub-defaults.txt answers 1 (a retail Mac); only kern_mib.c's hw.engineering_sample asks
+stack_overflow_panic_test | osfmk/arm64/platform_tests.c (not built: arm64 asm); only the DEVELOPMENT sysctl debug.panic_test calls it, to panic
+xnu_vs_xnu_panic_test | osfmk/arm64/platform_tests.c (not built: arm64 asm); only the DEVELOPMENT sysctl debug.panic_test calls it, to panic
+TestDextRematch::Dispatch(IORPC) | iig output of iokit/Tests/TestServices/TestDextRematch.iig (new in 12377.121; our iig cache is 12377.1.9's); a DriverKit test class
+TestDextRematch::MetaClass::Dispatch(IORPC) | as above
+vm_swapout_thread_running | data: 12377.121 keeps the extern but no definition; only wasm_vmwatch.c's diagnostic line reads it, which prints 0 (the kernel fork's file: drop it there)

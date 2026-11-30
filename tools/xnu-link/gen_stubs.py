@@ -9,9 +9,11 @@ The stub count is the progress meter for the machine layer: replace stubs
 with real code (port/osfmk-wasm/) and regenerate; names defined elsewhere
 drop out automatically.
 
-Usage: gen_stubs.py imports.json undefined.txt out.c
+Usage: gen_stubs.py imports.json undefined.txt out.c [stub-defaults.txt [aliases.json]]
   imports.json  from wasm_imports.py on an --allow-undefined link
   undefined.txt from link.sh (all undefined names, functions and data)
+  aliases.json  from kernel_aliases.py: names Apple's link makes aliases of
+                another function; each becomes a call to it
 """
 import json, re, sys
 
@@ -25,6 +27,8 @@ if dpath:
         if line:
             name, _, val = line.partition('=')
             defaults[name.strip()] = val.strip() or '0'
+
+aliases = json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}
 
 imps = [x for x in json.load(open(imports_path)) if x['kind'] == 'func' and x['module'] == 'env']
 CT = {'i32': 'int', 'i64': 'long long', 'f32': 'float', 'f64': 'double'}
@@ -53,7 +57,12 @@ for i, (name, x) in enumerate(sorted(funcs.items())):
     # won't let us define under its own name
     ret = CT[x['results'][0]] if x['results'] else 'void'
     params = ', '.join(f'{CT[t]} a{j}' for j, t in enumerate(x['params'])) or 'void'
-    if name in defaults:
+    if name in aliases:
+        # the callers' signature; the final link resolves the target and counts a mismatch
+        args = ', '.join(f'a{j}' for j in range(len(x['params'])))
+        lines.append(f'extern {ret} __xnu_alias_{i}({params}) __asm__("{aliases[name]}");')
+        body = f"{'' if ret == 'void' else 'return '}__xnu_alias_{i}({args});"
+    elif name in defaults:
         body = '' if ret == 'void' else f'return ({ret}){defaults[name]};'
     else:
         body = f'__xnu_wasm_unimplemented("{name}");' + ('' if ret == 'void' else f' return ({ret})0;')
@@ -79,5 +88,6 @@ lines.append('/* data: zero-filled until the machine layer defines them */')
 for d in data:
     lines.append(f'__attribute__((weak, used, aligned(16))) char {d}[4096];')
 open(out, 'w').write('\n'.join(lines) + '\n')
-ndef = sum(1 for n in funcs if n in defaults)
-print(f'{len(funcs) - ndef} trap stubs + {ndef} silent defaults, {len(data)} data stubs, {len(bounds)} section bounds, {len(sets)} empty sets -> {out}')
+nal = sum(1 for n in funcs if n in aliases)
+ndef = sum(1 for n in funcs if n in defaults and n not in aliases)
+print(f'{len(funcs) - ndef - nal} trap stubs + {ndef} silent defaults, {nal} aliases, {len(data)} data stubs, {len(bounds)} section bounds, {len(sets)} empty sets -> {out}')

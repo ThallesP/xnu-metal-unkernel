@@ -1795,3 +1795,34 @@ is not in these logs.
   "stub: mach_vm_deallocate", before any swap: its picture is the start-up colour bars. work/bi-hident
   had the same undefined symbol (162 undefined, 155 on 12377.1.9's bi-crash); its one GUI boot did not reach it.
   Next: tests/darwin/gui/input-boot.sh BUILD_DIR IMG OUTDIR (INPUT_HOST=private copy for the fiber hook).
+
+## 55b328e introduced a trap stub; the kernel link now applies Apple's aliases (2026-11-30 ~01:10)
+- CORRECTION to 55b328e: the switch left `mach_vm_deallocate` undefined, so its
+  first kernel caller (IOMemoryDescriptorMapDealloc, IOSkywalkSupport) stopped
+  the machine: the HID fork's multi-user boot (scratchpad/hid/in1/boot.log,
+  same kernel) ended "stub: mach_vm_deallocate". Its link reported no error. I
+  had hit the same stub while rebasing, aliased it for kexts only, and never
+  compared the undefined lists. Nothing in 55b328e's test list reached it.
+- Also: every result reported with 55b328e and before eaf2fe9 was made on a
+  kwemu whose stack overlaid the kernel's read-only data from 0x4000.
+- Cause: Apple links the kernel with -alias_list all-alias.exp (from
+  config/*.exports "_name:_target"; 121.6: _mach_vm_deallocate:
+  _mach_vm_deallocate_external). Our link did not. 12377.1.9 defined that
+  name itself. mach_vm_remap (kern_stackshot, dtrace_ptss) and vm_allocate
+  (vm_pageout) were trap stubs on 12377.1.9 too, for the same reason.
+  vm_map_user.c (does not compile: mach_msg) is not involved.
+- Fix: tools/xnu-link/kernel_aliases.py reads the lists config/Makefile uses
+  for arm64 macOS; gen_stubs.py makes each alias the link needs a call to its
+  target (4: those three and OSSerialize::binaryWithCapacity).
+- Guard: tools/xnu-link/check_undefined.py fails the link when a linked object
+  needs a symbol that is neither aliased, in port/undefined-baseline.txt (what
+  12377.1.9 left undefined: 153 names, not reviewed) nor in
+  port/undefined-allow.txt (name | reason; needs the owner's review). Checked: it fails on an
+  added symbol, on a missing allow entry and without the aliases.
+- The other symbols newly undefined by the switch, all referenced:
+  ml_device_is_prod_fused (default 1), ml_satisfies_x86_64_requirements (now
+  Apple's own osfmk/arm64/x86_64_compat.c through reuse.txt),
+  stack_overflow_panic_test and xnu_vs_xnu_panic_test (DEVELOPMENT sysctl),
+  TestDextRematch::Dispatch and ::MetaClass::Dispatch (iig test class),
+  vm_swapout_thread_running (zero data read by wasm_vmwatch.c: its line
+  always prints 0 for it).

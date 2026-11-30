@@ -11,7 +11,7 @@ included or served: each user builds a disk image from their own Mac
 
 | Component | Upstream (pinned) | License |
 |---|---|---|
-| XNU | apple-oss-distributions/xnu `f6217f89` (xnu-12377.1.9) + `patches/xnu/` | APSL-2.0 |
+| XNU | apple-oss-distributions/xnu `ac9718fb` (xnu-12377.121.6) + `patches/xnu/` | APSL-2.0 |
 | HFS+ file system | apple-oss-distributions/hfs `124b970f` (hfs-715.120.4) | APSL-2.0 |
 | libpthread, kernel part (`kern/`) | apple-oss-distributions/libpthread `1f4f5265` (539.100.4) + `patches/libpthread/` | APSL-2.0 |
 | IOHIDFamily (the HID kext, built in) | apple-oss-distributions/IOHIDFamily `e31e90a2` (IOHIDFamily-2238.120.5) + our changes in `port/hid-wasm/` | APSL-2.0 |
