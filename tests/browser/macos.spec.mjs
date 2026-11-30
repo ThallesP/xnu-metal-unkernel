@@ -72,7 +72,7 @@ test.beforeEach(() => {
 test('macOS single-user shell', async ({ baseURL }, testInfo) => {
   const x = await macos(baseURL, testInfo, '?XNU_BOOTARGS=-s', ['uname -a', 'sw_vers', 'ls /usr/bin | wc -l', 'echo $((6*7))']);
   expect(x.error).toBeNull();
-  expect(x.output).toContain('Darwin localhost 25.0.0');
+  expect(x.output).toContain('Darwin localhost 25.6.0');
   expect(x.output).toMatch(/ProductName:\s+macOS/);
   expect(x.output).toMatch(/\n42\r*\n/);
 });
@@ -91,7 +91,7 @@ test('macOS from the bare page (no query)', async ({ baseURL }, testInfo) => {
   // an image from the current make-disk.sh boots multi-user (console shell "xnu-wasm# ")
   const x = await macos(baseURL, testInfo, '', ['uname -a', 'echo $((6*7))'], 'xnu-wasm# ');
   expect(x.error).toBeNull();
-  expect(x.output).toContain('Darwin localhost 25.0.0');
+  expect(x.output).toContain('Darwin localhost 25.6.0');
   expect(x.output).not.toContain('panic(');
 });
 

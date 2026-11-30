@@ -115,13 +115,17 @@ uint64_t xnu_wasm_dram_size = 512ULL << 20;
 __attribute__((used, visibility("default")))
 /*
  * vm_compression_limit: the compressor's pool of kernel VA, in pages (macOS
- * reserves 16x DRAM: too much of our 8 GiB); 32768 = 512 MiB.
+ * reserves 16x DRAM: too much of our 8 GiB); 65536 = 1 GiB. All compressed
+ * data, swapped-out segments included, must fit in it: at 512 MiB (half the
+ * default DRAM) the pool filled before macOS's swap thresholds were reached
+ * and the pageout threads livelocked (memprobe past RAM hung at 100 % CPU).
+ * A pool reaching past 4 GiB of KVA panicked at boot (vm_page_insert).
  * kern.compressor_pool_multiplier: how many input pages it may hold per pool
  * page (macOS: 1 at this RAM size). With LZ4 compressing several-fold, 4
  * lets the pool hold 2 GiB of input; at 1 it refused anything past 256 MiB
  * ("vm-compressor-space-shortage" at any compression ratio).
  */
-char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v -noprogress debug=0x8 -enable_kprintf_spam vm_compression_limit=32768 kern.compressor_pool_multiplier=4 wasm_init_console=1";
+char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v -noprogress debug=0x8 -enable_kprintf_spam vm_compression_limit=65536 kern.compressor_pool_multiplier=4 wasm_init_console=1";
 
 static uint64_t
 wasm_dram_setup(uint64_t *base_out)
