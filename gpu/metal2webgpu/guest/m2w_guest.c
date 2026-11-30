@@ -4,7 +4,7 @@
  * into the metal2webgpu protocol (m2w_proto.h) for the host's WebGPU
  * (host/gpu.mjs) instead of running metal2vulkan + lavapipe in the guest.
  * Drop-in: the plugin loads @rpath/libxnu_m2v.dylib from its Frameworks/.
- * MIT OR Apache-2.0 (our code; the ABI is declared here, not included).
+ * Our code; the ABI is declared here, not included.
  *
  * Build (on the Mac, then relabeled arm64e like the rest of the bundle):
  *   clang -arch arm64 -dynamiclib -O2 -install_name @rpath/libxnu_m2v.dylib \

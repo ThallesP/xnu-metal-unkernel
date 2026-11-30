@@ -134,7 +134,7 @@ index 22b2e61..d4434f6 100644
 +    return pack2x16float(vec2<f32>(v, 0.0)) & 0xffffu;
 +}
 diff --git a/src/tex/format.rs b/src/tex/format.rs
-index 41e12cd..f0eb41e 100644
+index 41e12cd..f7ece55 100644
 --- a/src/tex/format.rs
 +++ b/src/tex/format.rs
 @@ -162,6 +162,20 @@ pub const FORMATS: &[Format] = &[
@@ -169,11 +169,13 @@ index 41e12cd..f0eb41e 100644
      f(552, "BGRA10_XR", RGBA, F),
      f(553, "BGRA10_XR_sRGB", RGBA, F),
      f(554, "BGR10_XR", RGB, F),
-@@ -245,13 +261,20 @@ pub fn stored(value: u64, host: &HostCaps) -> Result<Stored, Unavailable> {
+@@ -245,13 +261,22 @@ pub fn stored(value: u64, host: &HostCaps) -> Result<Stored, Unavailable> {
      use Storage::{Always, Feature, Never};
      use Texel::*;
      let native = |webgpu, texel, storage| Ok(st(webgpu, texel, storage, Shim::None));
 -    let tier1 = |webgpu, texel, storage| {
++    // (xnu-wasm) WebGPU does not filter these; the executor binds a float copy of them wherever a layout asks a
++    // filterable float texture (host/gpu.mjs filterable()).
 +    // Without the tier-1 formats the executor stores 16-bit normalized texels as half floats (xnu-wasm
 +    // host/formats.mjs: converted at the boundary, 11 bits of precision near 1).
 +    let tier1 = |webgpu: &'static str, texel, storage| {
@@ -192,7 +194,39 @@ index 41e12cd..f0eb41e 100644
      let etc2 = has(host, "texture-compression-etc2");
      let astc = has(host, "texture-compression-astc");
      let core = Feature("core-features-and-limits");
-@@ -308,6 +331,20 @@ pub fn stored(value: u64, host: &HostCaps) -> Result<Stored, Unavailable> {
+@@ -262,8 +287,8 @@ pub fn stored(value: u64, host: &HostCaps) -> Result<Stored, Unavailable> {
+         12 => native("r8snorm", Float, TIER1),
+         13 => native("r8uint", Uint, TIER1),
+         14 => native("r8sint", Sint, TIER1),
+-        20 => tier1("r16unorm", UnfilterableFloat, Always),
+-        22 => tier1("r16snorm", UnfilterableFloat, Always),
++        20 => tier1("r16unorm", Float, Always),
++        22 => tier1("r16snorm", Float, Always),
+         23 => native("r16uint", Uint, TIER1),
+         24 => native("r16sint", Sint, TIER1),
+         25 => native("r16float", Float, TIER1),
+@@ -279,8 +304,8 @@ pub fn stored(value: u64, host: &HostCaps) -> Result<Stored, Unavailable> {
+         53 => native("r32uint", Uint, Always),
+         54 => native("r32sint", Sint, Always),
+         55 => native("r32float", Float32, Always),
+-        60 => tier1("rg16unorm", UnfilterableFloat, Always),
+-        62 => tier1("rg16snorm", UnfilterableFloat, Always),
++        60 => tier1("rg16unorm", Float, Always),
++        62 => tier1("rg16snorm", Float, Always),
+         63 => native("rg16uint", Uint, TIER1),
+         64 => native("rg16sint", Sint, TIER1),
+         65 => native("rg16float", Float, TIER1),
+@@ -300,14 +325,28 @@ pub fn stored(value: u64, host: &HostCaps) -> Result<Stored, Unavailable> {
+         103 => native("rg32uint", Uint, core),
+         104 => native("rg32sint", Sint, core),
+         105 => native("rg32float", Float32, core),
+-        110 => tier1("rgba16unorm", UnfilterableFloat, Always),
+-        112 => tier1("rgba16snorm", UnfilterableFloat, Always),
++        110 => tier1("rgba16unorm", Float, Always),
++        112 => tier1("rgba16snorm", Float, Always),
+         113 => native("rgba16uint", Uint, Always),
+         114 => native("rgba16sint", Sint, Always),
+         115 => native("rgba16float", Float, Always),
          123 => native("rgba32uint", Uint, Always),
          124 => native("rgba32sint", Sint, Always),
          125 => native("rgba32float", Float32, Always),
@@ -213,7 +247,7 @@ index 41e12cd..f0eb41e 100644
          // Decoded on upload: WebGPU has no PVRTC.
          160..=167 => native(if value % 2 == 1 { "rgba8unorm-srgb" } else { "rgba8unorm" }, Float, Never),
          170 | 172 | 174 | 176 if etc2 => native(
-@@ -341,6 +378,8 @@ pub fn stored(value: u64, host: &HostCaps) -> Result<Stored, Unavailable> {
+@@ -341,6 +380,8 @@ pub fn stored(value: u64, host: &HostCaps) -> Result<Stored, Unavailable> {
          250 => native("depth16unorm", Depth, Never),
          252 => native("depth32float", Depth, Never),
          253 => native("stencil8", Uint, Never),
@@ -222,7 +256,7 @@ index 41e12cd..f0eb41e 100644
          260 | 261 if !has(host, "depth32float-stencil8") => Err(Unavailable::Host("depth32float-stencil8")),
          260 => native("depth32float-stencil8", Depth, Never),
          261 => native("depth32float-stencil8", Uint, Never),
-@@ -433,7 +472,7 @@ mod tests {
+@@ -433,7 +474,7 @@ mod tests {
          host.features.insert("texture-formats-tier1".into());
          assert!(r8.writable(&host));
          assert_eq!(stored(41, &host).unwrap().shim, Shim::Packed(A1BGR5));
@@ -232,7 +266,7 @@ index 41e12cd..f0eb41e 100644
          assert_eq!(stored(186, &host).unwrap().webgpu, "astc-4x4-unorm-srgb");
          assert_eq!(stored(218, &host).unwrap().webgpu, "astc-12x12-unorm");
 diff --git a/src/tex/lower.rs b/src/tex/lower.rs
-index 2224fb4..207008c 100644
+index 2224fb4..a410063 100644
 --- a/src/tex/lower.rs
 +++ b/src/tex/lower.rs
 @@ -327,6 +327,17 @@ fn apply_swizzle(v: &str, sw: Option<[u8; 4]>, e: Elem) -> String {
@@ -283,6 +317,299 @@ index 2224fb4..207008c 100644
      let lod_or_sample = o.next()?;
      let acc = o.next()?;
      o.done()?;
+@@ -854,27 +864,27 @@ fn axes(dim: Dim) -> usize {
+ }
+ 
+ /// Decide the path of a sample or gather: texel fetches when WebGPU cannot sample the texture with the sampler.
+-fn path(t: &Tex, n: &Name, s: &Smp, gather: bool, c: &str) -> R<Path> {
+-    let d = s.desc.unwrap_or_else(default_sampler);
++fn path(t: &Tex, n: &Name, s: &Smp, gather: bool, c: &str, host: &crate::api::HostCaps) -> R<Path> {
++    let mut d = s.desc.unwrap_or_else(default_sampler);
+     check_sampler(&d, axes(n.dim), c)?;
+     let integer = t.component != Component::Float && !gather;
+     let emulated_mode = d.address_modes[..axes(n.dim)].contains(&4);
+-    let fetch = integer || integer_shim(t) || emulated_mode || !d.normalized_coordinates;
++    // (xnu-wasm) what the host cannot filter with this sampler is filtered here, by fetches
++    let filtering = d.min_filter != 0 || d.mag_filter != 0 || d.mip_filter == 2;
++    let unfilterable = filtering
++        && t.component == Component::Float
++        && !n.depth
++        && t.format.as_ref().is_some_and(|(_, st)| !st.filterable(host) || (st.shim == Shim::Srgb8 && !gather));
++    let fetch = integer || integer_shim(t) || emulated_mode || !d.normalized_coordinates || unfilterable;
+     if !fetch {
+-        if shim(t) == Shim::Srgb8 && !gather && (d.min_filter != 0 || d.mag_filter != 0 || d.mip_filter == 2) {
+-            return Err(refuse(
+-                "texture-fetch-filtering",
+-                c,
+-                "linear filtering of R8Unorm_sRGB or RG8Unorm_sRGB: Metal filters after the sRGB conversion (MSL 4.1 \
+-                 section 8.7.7), which the stored codes cannot be filtered for",
+-            ));
+-        }
+         return Ok(Path::Native);
+     }
+     let why = if integer {
+         "an integer texture"
+     } else if integer_shim(t) {
+         "a format stored as integer words"
++    } else if unfilterable {
++        "a format the host does not filter"
+     } else if emulated_mode {
+         "the clampToZero address mode"
+     } else {
+@@ -886,34 +896,10 @@ fn path(t: &Tex, n: &Name, s: &Smp, gather: bool, c: &str) -> R<Path> {
+     if matches!(n.dim, Dim::Cube | Dim::CubeArray) {
+         return Err(refuse("texture-fetch-filtering", c, format!("a cube texture with {}", why)));
+     }
+-    // (xnu-wasm) float 2D textures: linear filtering and mipmaps by fetches (fetch_sample: a bilinear blend of four
+-    // texels at the nearest level; Metal states no filter-weight precision either), instead of a refusal
+-    let fetch_filtered = !integer && !integer_shim(t) && matches!(n.dim, Dim::D2 | Dim::D2Array);
+-    if !gather && fetch_filtered {
+-        return Ok(Path::Fetch(d));
+-    }
+-    if !gather {
+-        if d.mip_filter != 0 || d.max_anisotropy > 1 {
+-            return Err(tracked::refuse_row(
+-                "address-modes-with-mips-or-anisotropy",
+-                RefusalKind::NoExactLowering,
+-                c.to_string(),
+-                None,
+-                format!("{} sampled with a mipmap filter or anisotropy", why),
+-                "WebGPU GPUSamplerDescriptor; plan 5.7",
+-            ));
+-        }
+-        if d.min_filter != 0 || d.mag_filter != 0 {
+-            return Err(refuse(
+-                "texture-fetch-filtering",
+-                c,
+-                format!(
+-                    "{} sampled with linear filtering: Metal states no filter-weight precision (WebMetal formats.toml \
+-                     question 5.7-filter-weight-precision)",
+-                    why
+-                ),
+-            ));
+-        }
++    if integer {   // Metal filters no integer texture: the nearest texel
++        d.min_filter = 0;
++        d.mag_filter = 0;
++        d.mip_filter = d.mip_filter.min(1);
+     }
+     Ok(Path::Fetch(d))
+ }
+@@ -950,9 +936,6 @@ fn fetch_sample(
+     level: &str,
+ ) -> R<String> {
+     cx.module_item("aw_tex_mirror", MIRROR.into());
+-    if (d.min_filter != 0 || d.mag_filter != 0) && matches!(n.dim, Dim::D2 | Dim::D2Array) {
+-        return fetch_linear(cx, t, n, v, d, coord, slice, off, level);
+-    }
+     let p = cx.fresh();
+     let lanes = axes(n.dim);
+     let dims = match n.dim {
+@@ -994,10 +977,11 @@ fn fetch_sample(
+     Ok(format!("{}_r", p))
+ }
+ 
+-/// (xnu-wasm) A linearly filtered sample of a float 2D texture by fetches: the four texels around the sample point at
+-/// `level`, each under the sampler's address modes (clampToZero: zero outside), blended bilinearly in f32.
++/// (xnu-wasm) A sample of a float texture by fetches, for what the host's samplers cannot do: each texel is converted
++/// first (shims), then blended in f32 under the sampler's filters, address modes (clampToZero: the border outside),
++/// levels and LOD clamp. The LOD is Metal's: log2 of the larger of the coordinate's screen derivatives in texels.
+ #[allow(clippy::too_many_arguments)]
+-fn fetch_linear(
++fn fetch_filter(
+     cx: &mut dyn RuleCx,
+     t: &Tex,
+     n: &Name,
+@@ -1006,37 +990,118 @@ fn fetch_linear(
+     coord: &str,
+     slice: Option<String>,
+     off: &Option<Vec<i32>>,
+-    level: &str,
++    lod: &Lod,
+ ) -> R<String> {
++    cx.module_item("aw_tex_mirror", MIRROR.into());
+     let p = cx.fresh();
+-    cx.line(format!("let {}_n = vec2<i32>(textureDimensions({}, {}));", p, v, level));
+-    let scale = if d.normalized_coordinates { format!(" * vec2<f32>({}_n)", p) } else { String::new() };
+-    cx.line(format!("let {}_u = {}{} - vec2<f32>(0.5);", p, coord, scale));
+-    cx.line(format!("let {}_b = floor({}_u);", p, p));
+-    cx.line(format!("let {}_f = {}_u - {}_b;", p, p, p));
++    let lanes = axes(n.dim);
++    let k = if n.dim == Dim::D3 { 3 } else { 2 };
++    let dims = format!("vec{}<i32>", k);
++    let scale = |level: &str| {
++        if d.normalized_coordinates { format!(" * vec{}<f32>({}(textureDimensions({}, {})))", k, dims, v, level) } else { String::new() }
++    };
++    let mips = d.mip_filter != 0 && d.normalized_coordinates && !matches!(n.dim, Dim::D1 | Dim::D1Array);
++    let two = d.min_filter != d.mag_filter;
++    if mips || two {
++        let from = |cx: &mut dyn RuleCx, dx: String, dy: String| {
++            cx.line(format!("let {p}_dx = {dx}{s};", s = scale("0u")));
++            cx.line(format!("let {p}_dy = {dy}{s};", s = scale("0u")));
++            format!("0.5 * log2(max(max(dot({p}_dx, {p}_dx), dot({p}_dy, {p}_dy)), 1e-30))")
++        };
++        let float = |cx: &mut dyn RuleCx, x: Value| -> R<String> { Ok(format!("bitcast<f32>({})", cx.operand(x)?)) };
++        let l = match lod {
++            Lod::Level(l) => float(cx, *l)?,
++            Lod::Implicit | Lod::Bias(_) if fragment(cx) => {
++                cx.derivatives();
++                let e = from(cx, format!("dpdx({})", coord), format!("dpdy({})", coord));
++                match lod {
++                    Lod::Bias(b) => format!("{} + {}", e, float(cx, *b)?),
++                    _ => e,
++                }
++            }
++            Lod::Implicit => "0.0".to_string(),
++            Lod::Bias(b) => float(cx, *b)?,
++            Lod::Grad(x, y) => {
++                let (x, y) = (cx.operand(*x)?, cx.operand(*y)?);
++                let g = |e: String| match (n.dim, k) {
++                    (Dim::D1 | Dim::D1Array, _) => format!("vec2<f32>(bitcast<f32>({}), 0.0)", e),
++                    (_, 3) => format!("bitcast<vec3<f32>>({})", e),
++                    _ => format!("bitcast<vec2<f32>>({})", e),
++                };
++                from(cx, g(x), g(y))
++            }
++        };
++        let max = if d.lod_max_clamp > 1000.0 { 1000.0 } else { d.lod_max_clamp };
++        cx.line(format!("let {p}_l = clamp({l}, f32({min:?}), f32({max:?}));", min = d.lod_min_clamp));
++    }
++    if mips {
++        cx.line(format!("let {p}_m = f32(textureNumLevels({v}) - 1u);"));
++    }
+     let layer = match &slice {
+         Some(s) => format!(", min({}, textureNumLayers({}) - 1u)", s, v),
+         None => String::new(),
+     };
+-    let mut taps = Vec::new();
+-    for (k, (dx, dy)) in [(0, 0), (1, 0), (0, 1), (1, 1)].iter().enumerate() {
+-        let ox = off.as_ref().map(|v| v[0]).unwrap_or(0) + dx;
+-        let oy = off.as_ref().map(|v| v[1]).unwrap_or(0) + dy;
+-        let ix = wrap(&format!("{}_b.x", p), ox, &format!("{}_n.x", p), d.address_modes[0]);
+-        let iy = wrap(&format!("{}_b.y", p), oy, &format!("{}_n.y", p), d.address_modes[1]);
+-        cx.line(format!("let {}_x{} = {};", p, k, ix));
+-        cx.line(format!("let {}_y{} = {};", p, k, iy));
+-        cx.line(format!(
+-            "let {p}_t{k} = select(vec4<f32>(0.0), vec4<f32>(textureLoad({v}, vec2<i32>(max({p}_x{k}, 0), max({p}_y{k}, 0)){layer}, {level})), {p}_x{k} >= 0 && {p}_y{k} >= 0);",
+-            p = p, k = k, v = v, layer = layer, level = level
+-        ));
+-        taps.push(format!("{}_t{}", p, k));
++    let linear = d.min_filter != 0 || d.mag_filter != 0;
++    let border = d.address_modes[..lanes].contains(&4);
++    let one_level = |cx: &mut dyn RuleCx, q: &str, level: &str| -> R<()> {
++        cx.line(format!("let {q}_n = {dims}(textureDimensions({v}, {level}));"));
++        let size = if d.normalized_coordinates { format!(" * vec{}<f32>({}_n)", k, q) } else { String::new() };
++        cx.line(format!("let {q}_u = {coord}{size};"));
++        if two {
++            // minified (LOD above 0) or magnified: the one is linear, the other nearest
++            let lin = if d.min_filter != 0 { format!("{}_l > 0.0", p) } else { format!("{}_l <= 0.0", p) };
++            cx.line(format!("let {q}_b = select(floor({q}_u), floor({q}_u - 0.5), {lin});"));
++            cx.line(format!("let {q}_f = select(vec{k}<f32>(0.0), {q}_u - 0.5 - {q}_b, {lin});"));
++        } else if linear {
++            cx.line(format!("let {q}_b = floor({q}_u - 0.5);"));
++            cx.line(format!("let {q}_f = {q}_u - 0.5 - {q}_b;"));
++        } else {
++            cx.line(format!("let {q}_b = floor({q}_u);"));
++        }
++        let taps = if linear { 1usize << lanes } else { 1 };
++        for tap in 0..taps {
++            let mut idx = Vec::new();
++            for (a, lane) in ["x", "y", "z"].iter().enumerate().take(lanes) {
++                let o = off.as_ref().map(|v| v[a]).unwrap_or(0) + (tap >> a & 1) as i32;
++                let w = wrap(&format!("{}_b.{}", q, lane), o, &format!("{}_n.{}", q, lane), d.address_modes[a]);
++                cx.line(format!("let {q}_i{tap}{a} = {w};"));
++                idx.push(format!("{q}_i{tap}{a}"));
++            }
++            let inside = idx.iter().map(|i| format!("{} >= 0", i)).collect::<Vec<_>>().join(" && ");
++            let mut at: Vec<String> = idx.iter().map(|i| if border { format!("max({}, 0)", i) } else { i.clone() }).collect();
++            if lanes == 1 {
++                at.push("0".into());
++            }
++            cx.line(format!("let {q}_w{tap} = textureLoad({v}, vec{}<i32>({}){layer}, {level});", at.len(), at.join(", ")));
++            let bits = texel_bits(cx, t, &format!("{q}_w{tap}"), Elem::F32)?;
++            let value = format!("bitcast<vec4<f32>>({})", bits);
++            let value = if border { format!("select(bitcast<vec4<f32>>({}), {}, {})", default_bits(t, Elem::F32), value, inside) } else { value };
++            cx.line(format!("let {q}_t{tap} = {value};"));
++        }
++        let mut row: Vec<String> = (0..taps).map(|i| format!("{q}_t{i}")).collect();
++        for lane in ["x", "y", "z"].iter().take(if linear { lanes } else { 0 }) {
++            row = row.chunks(2).map(|c| format!("mix({}, {}, {q}_f.{lane})", c[0], c[1])).collect();
++        }
++        cx.line(format!("let {q}_r = {};", row[0]));
++        Ok(())
++    };
++    let (a, b) = (format!("{p}a"), format!("{p}b"));
++    match if mips { d.mip_filter } else { 0 } {
++        0 => one_level(cx, &a, "0u")?,
++        1 => {
++            cx.line(format!("let {p}_v = u32(clamp(round({p}_l), 0.0, {p}_m));"));
++            one_level(cx, &a, &format!("{p}_v"))?;
++        }
++        _ => {
++            cx.line(format!("let {p}_c = clamp({p}_l, 0.0, {p}_m);"));
++            cx.line(format!("let {p}_v = u32(floor({p}_c));"));
++            cx.line(format!("let {p}_w = min({p}_v + 1u, u32({p}_m));"));
++            one_level(cx, &a, &format!("{p}_v"))?;
++            one_level(cx, &b, &format!("{p}_w"))?;
++            return Ok(format!("mix({a}_r, {b}_r, fract({p}_c))"));
++        }
+     }
+-    cx.line(format!(
+-        "let {p}_t = mix(mix({a}, {b}, {p}_f.x), mix({c}, {e}, {p}_f.x), {p}_f.y);",
+-        p = p, a = taps[0], b = taps[1], c = taps[2], e = taps[3]
+-    ));
+-    texel_bits(cx, t, &format!("{}_t", p), n.elem)
++    Ok(format!("{a}_r"))
+ }
+ 
+ /// The WGSL coordinates of a sample: f32 vectors from the operand's bits; 1D textures sample the middle of their one
+@@ -1105,7 +1170,7 @@ fn sample(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<Stri
+              functions",
+         ));
+     }
+-    let path = path(t, n, &s, false, c)?;
++    let path = path(t, n, &s, false, c, cx.host())?;
+     let v = bind(cx, n, t, c)?;
+     let coord_e = coords(cx, n, coord)?;
+     let slice_e = match slice {
+@@ -1113,15 +1178,20 @@ fn sample(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<Stri
+         None => None,
+     };
+     if let Path::Fetch(d) = path {
+-        // the level fetched: an explicit level(), rounded and clamped (nearest mip), else level 0
+-        let level = match lod {
+-            Lod::Level(l) if d.mip_filter != 0 => {
+-                let e = cx.operand(l)?;
+-                format!("u32(clamp(round(bitcast<f32>({})), 0.0, f32(textureNumLevels({}) - 1u)))", e, v)
+-            }
+-            _ => "0u".to_string(),
++        let bits = if t.component == Component::Float {
++            let f = fetch_filter(cx, t, n, &v, &d, &coord_e, slice_e, &off, &lod)?;
++            float_bits(cx, &f, n.elem)?
++        } else {
++            // the level fetched: an explicit level(), rounded and clamped (nearest mip), else level 0
++            let level = match lod {
++                Lod::Level(l) if d.mip_filter != 0 => {
++                    let e = cx.operand(l)?;
++                    format!("u32(clamp(round(bitcast<f32>({})), 0.0, f32(textureNumLevels({}) - 1u)))", e, v)
++                }
++                _ => "0u".to_string(),
++            };
++            fetch_sample(cx, t, n, &v, &d, &coord_e, slice_e, &off, &level)?
+         };
+-        let bits = fetch_sample(cx, t, n, &v, &d, &coord_e, slice_e, &off, &level)?;
+         let sw = swizzle(cx, t);
+         let out = apply_swizzle(&bits, sw, n.elem);
+         return result(cx, call, out);
+@@ -1309,7 +1379,7 @@ fn gather(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<Stri
+              functions",
+         ));
+     }
+-    let path = path(t, n, &s, true, c)?;
++    let path = path(t, n, &s, true, c, cx.host())?;
+     let v = bind(cx, n, t, c)?;
+     let coord_e = coords(cx, n, coord)?;
+     let slice_e = match slice {
 diff --git a/src/wgsl/mod.rs b/src/wgsl/mod.rs
 index 3f64b60..d23b652 100644
 --- a/src/wgsl/mod.rs

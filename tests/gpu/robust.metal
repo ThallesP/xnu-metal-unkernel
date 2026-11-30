@@ -19,3 +19,8 @@ kernel void tinc(texture2d<float, access::write> o [[texture(0)]], texture2d<flo
 fragment float4 crd(V in [[stage_in]], texturecube<float> t [[texture(0)]]) { return t.read(uint2(0), 4); }
 fragment float4 one(V in [[stage_in]], texture1d<float> t [[texture(0)]]) { return t.read(uint(in.p.x)); }
 fragment float4 vol(V in [[stage_in]], texture3d<float> t [[texture(0)]]) { return t.read(uint3(0, 0, 2)); }
+fragment float4 flt(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, in.p.xy / 16 * 1.2 - 0.1, level(0)); }
+fragment float4 flt3(V in [[stage_in]], texture3d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, float3(0.5), level(0)); }
+fragment float4 msr(V in [[stage_in]], texture2d_ms<float> t [[texture(0)]]) { return t.read(uint2(in.p.xy), 1); }
+fragment float4 smp3(V in [[stage_in]], texture2d<half> t [[texture(3)]], sampler s [[sampler(0)]]) { return float4(t.sample(s, in.p.xy / 16)); }
+fragment float4 solid(V in [[stage_in]]) { return float4(0.5); }

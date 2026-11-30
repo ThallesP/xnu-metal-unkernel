@@ -77,7 +77,8 @@ export function resolveFormat(value, features) {
     const a = o.alt;
     return { name, webgpu: a.webgpu, bytes, hostBytes: HOST_BYTES[a.webgpu], block: [1, 1], render: a.render, store: a.webgpu === 'rgba16float' || has(T1), up: a.up, down: a.down, lossy: true };
   }
-  return { name, webgpu, bytes, hostBytes: bytes, block: o.block ?? [1, 1], render: has(o.render), store: has(o.store), depth: !!o.depth, aspect: o.aspect, up: o.up, down: o.down };
+  return { name, webgpu, bytes, hostBytes: bytes, block: o.block ?? [1, 1], render: has(o.render), store: has(o.store), depth: !!o.depth, aspect: o.aspect, up: o.up, down: o.down,
+    filterCopy: /16(u|s)norm$/.test(webgpu) };   // what WebGPU does not filter though Metal does: sampled from a float copy (gpu.mjs filterable)
 }
 // the features the table can use, for requestDevice
 export const FORMAT_FEATURES = ['float32-filterable', 'float32-blendable', 'bgra8unorm-storage', 'depth32float-stencil8', 'rg11b10ufloat-renderable', T1, 'texture-formats-tier2', BC, ETC, ASTC];

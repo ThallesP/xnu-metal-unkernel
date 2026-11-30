@@ -38,8 +38,7 @@ const CASES = [
   ['lvl0', LIN, LIN, MIP.lin, ZERO, 1, 1 / 200], ['lvl1', LIN, LIN, MIP.near, ZERO, 1, 1 / 200], ['lvl1', LIN, LIN, MIP.lin, EDGE, 1, 1 / 200],
   ['cpixel', NEAR, NEAR, 0, EDGE, 1, 1 / 200], ['crepeat', NEAR, NEAR, 0, EDGE, 1, 1 / 200],
   ...['ma', 'mp', 'mn', 'mt', 'mh', 'mc', 'md'].map((f) => [f, NEAR, NEAR, 0, EDGE, 1, 1 / 200]),
-  ['lvlh', LIN, LIN, MIP.lin, ZERO, 1, null],      // between levels: the fetch path takes the nearest one
-  ['mini', LIN, LIN, MIP.lin, ZERO, 1, null],      // an implicit level: the fetch path takes level 0
+  ['lvlh', LIN, LIN, MIP.lin, ZERO, 1, 1 / 200], ['mini', LIN, LIN, MIP.lin, ZERO, 1, 1 / 200],   // (fetched: between levels, an implicit level)
 ];
 const want = execFileSync(path.join(dir, 'native'), [src, path.join(dir, 't.raw')], { input: CASES.map((c) => c.slice(0, 6).join(' ')).join('\n') + '\n', maxBuffer: 1 << 26 });
 

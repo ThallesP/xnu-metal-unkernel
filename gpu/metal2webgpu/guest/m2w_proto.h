@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * metal2webgpu wire protocol v1 (guest <-> host/gpu.mjs). MIT OR Apache-2.0.
+ * metal2webgpu wire protocol v1 (guest <-> host/gpu.mjs).
  *
  * Transport: one arena per process (XNUWasmGPU user client, memory type 0),
  * host-visible at a linear address the kernel reports. Header at offset 0;

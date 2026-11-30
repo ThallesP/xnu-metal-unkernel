@@ -2449,3 +2449,21 @@ Candidates by measured or bounded gain: (1) -O1 (measured above); (2) the wait c
 pacing of WindowServer's swaps (bounded by the ~38 % estimate); (3) a persistent JIT cache: main-thread compile was
 1.9 % of a 22 min multi-user run and 3 % of churn, helper CPU 7 % here: bounded by that. Interpreted classes: none refused;
 generic calls left: CNTVCT_EL0 (hand-back), DC ZVA, barriers.
+
+## 2026-11-30: textures sampled with filtering (RGBA16Unorm in the Dock's draws)
+
+Boot 2 dropped two draws: NoExactLowering [unorm16-filtering]. WebGPU filters no 16-bit normalized format, 32-bit floats only
+with float32-filterable. Now: those 16-bit textures keep their own format (targets clamp and blend, bytes kept); where a
+layout asks a filterable texture the host samples a float copy (host/gpu.mjs filterable: rgba32float, or 16float without
+float32-filterable), made again when the texture's version changed. AirWgsl filters by fetches what the host cannot
+filter (32-bit floats on such hosts, packed, XR, 8-bit sRGB, clampToZero): min/mag/mip filters, LOD from derivatives,
+gradients, bias, levels, offsets, 1D/2D/3D; no anisotropy; cubes and depth still refused. The old
+"known difference" cases lvlh and mini agree with Metal now.
+Default translator rebuilt: source f43ef8d062d17ac2, sha256 e4c807a8fe505827d810b9b2771f900189740f68fc3c3fa30cec955f8e1a4595 (older caches and packs do not apply).
+Tests: tests/gpu/filter.test.mjs (86 formats, nearest and linear, against the Mac's Metal, five feature masks),
+tests/gpu/drop.test.mjs (XNU_DROPS=translation cache: the two real requests translate and make pipelines; the dropped
+batch runs with synthesized objects and stand-in shaders), four masks each. Whole tests/gpu: 86 pass in each of default, no tier1,
+no float32-filterable, XNU_GPU_MATH=exact; Chromium present and fps specs pass. Found by review, fixed, tested: a copy made for a draw into
+its own target was taken as current by later passes.
+Not proven: a GUI boot; the batch's real textures and shaders together; cost of copies in a desktop (stats.filterCopies counts them).
+Without float32-filterable the copy has 11 bits, also for plain reads of it.
