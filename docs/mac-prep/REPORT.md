@@ -2125,7 +2125,7 @@ Section
 
 ```
 $ codesign -dv hello_dyn
-Executable=/Users/lucasgelfond/xnu-wasm-prep/bin/hello_dyn
+Executable=/Users/you/xnu-wasm-prep/bin/hello_dyn
 Identifier=hello_dyn
 Format=Mach-O thin (arm64e)
 CodeDirectory v=20400 size=386 flags=0x20002(adhoc,linker-signed) hashes=9+0 location=embedded
@@ -2210,7 +2210,7 @@ Section
 
 ```
 $ codesign -dv hello_dyn_arm64
-Executable=/Users/lucasgelfond/xnu-wasm-prep/bin/hello_dyn_arm64
+Executable=/Users/you/xnu-wasm-prep/bin/hello_dyn_arm64
 Identifier=hello_dyn_arm64
 Format=Mach-O thin (arm64)
 CodeDirectory v=20400 size=392 flags=0x20002(adhoc,linker-signed) hashes=9+0 location=embedded
@@ -2377,13 +2377,13 @@ $ log show --last 1m --predicate 'sender == "AppleMobileFileIntegrity" OR eventM
 hello_static: ad-hoc-signed copy also SIGKILLed (137); the host refuses static arm64e binaries, so it has to run on the emulator.
 
 ```
-$ hdiutil create -size 12g -type SPARSE -fs "Case-sensitive HFS+" -volname xnuroot /Users/lucasgelfond/xnu-wasm-prep/xnuroot
-created: /Users/lucasgelfond/xnu-wasm-prep/xnuroot.sparseimage
+$ hdiutil create -size 12g -type SPARSE -fs "Case-sensitive HFS+" -volname xnuroot /Users/you/xnu-wasm-prep/xnuroot
+created: /Users/you/xnu-wasm-prep/xnuroot.sparseimage
 [exit 0]
 ```
 
 ```
-$ hdiutil attach /Users/lucasgelfond/xnu-wasm-prep/xnuroot.sparseimage
+$ hdiutil attach /Users/you/xnu-wasm-prep/xnuroot.sparseimage
 /dev/disk10         	GUID_partition_scheme          	
 /dev/disk10s1       	EFI                            	
 /dev/disk10s2       	Apple_HFS                      	/Volumes/xnuroot
@@ -2466,7 +2466,7 @@ libSystem.B.dylib not present as a file (shared cache only)
 ```
 
 ```
-$ ditto /Users/lucasgelfond/xnu-wasm-prep/bin /Volumes/xnuroot/test
+$ ditto /Users/you/xnu-wasm-prep/bin /Volumes/xnuroot/test
 
 [exit 0]
 ```
@@ -2616,8 +2616,8 @@ $ hdiutil detach /Volumes/xnuroot
 ```
 
 ```
-$ ls -la /Users/lucasgelfond/xnu-wasm-prep/xnuroot.sparseimage
--rw-r--r--@ 1 lucasgelfond  staff  5872050176 Nov 28 15:21 /Users/lucasgelfond/xnu-wasm-prep/xnuroot.sparseimage
+$ ls -la /Users/you/xnu-wasm-prep/xnuroot.sparseimage
+-rw-r--r--@ 1 lucasgelfond  staff  5872050176 Nov 28 15:21 /Users/you/xnu-wasm-prep/xnuroot.sparseimage
 [exit 0]
 ```
 
@@ -2758,11 +2758,11 @@ $ gh repo clone lucasgelfond/xnu-wasm -- -q
 
 ```
 $ du -sh ~/xnu-wasm-prep/src/*
- 12M	/Users/lucasgelfond/xnu-wasm-prep/src/dyld
- 10M	/Users/lucasgelfond/xnu-wasm-prep/src/hfs
-292K	/Users/lucasgelfond/xnu-wasm-prep/src/Libsystem
-109M	/Users/lucasgelfond/xnu-wasm-prep/src/xnu
-956K	/Users/lucasgelfond/xnu-wasm-prep/src/xnu-wasm
+ 12M	/Users/you/xnu-wasm-prep/src/dyld
+ 10M	/Users/you/xnu-wasm-prep/src/hfs
+292K	/Users/you/xnu-wasm-prep/src/Libsystem
+109M	/Users/you/xnu-wasm-prep/src/xnu
+956K	/Users/you/xnu-wasm-prep/src/xnu-wasm
 [exit 0]
 ```
 
