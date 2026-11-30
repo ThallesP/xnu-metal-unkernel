@@ -81,11 +81,27 @@ History and how-tos: agent-log.md (read its last sections first).
       boot panic (2 GiB pool; 2 GiB of RAM with the 1 GiB pool) is 12377.1.9's kmem metadata
       fronts, not 4 GiB of KVA: gone in 121.6 (agent-log). 8 GiB KVA left at 3 GiB of RAM: ~130 MiB.
 - [x] One machine profile (port/include/xnu_wasm_profile.h): VirtualMac2,1, macOS 26.6.
-- [ ] IOKit classes daemons look up and a VZ guest has (boot log "IOKit lookup|wait"):
-      IOMedia (diskarbitrationd), AppleKeyStore (launchd, powerd), IOPMPowerSource
-      (powerd), AppleVirtualPlatformARMPE (remoted: rename the platform expert?),
-      AppleVirtIOEntropy (prng_seedctl), IOGPU (runningboardd), IOEthernetInterface
-      (remoted), BootPolicy/AppleImage4/AppleCredentialManager, IOHIDDevice.
+- [ ] IOKit classes daemons look up and find missing (boot log "IOKit lookup|wait"). Lookups and
+      waits show who asks, not who is blocked: nothing in the logs read so far shows a daemon
+      blocked by one (needs stacks). What a VZ guest has: the personalities of Apple's
+      AppleVirtIO*/AppleVirtualPlatform kexts, not a VM that was run.
+      - Future: the storage stack from Apple's IOStorageFamily (IOMedia, /dev/disk0; 8 processes
+        ask). Of the 9 files tried (about 11,800 lines, 337.100.1) 8 compile against this tree with
+        a stub TargetConditionals.h; IOBlockStorageDriver needs a DriverKit-generated header; not
+        linked or run. Risk: it takes over the root disk's path (rd=wd0), and paging hands it
+        IOMemoryDescriptors made from UPLs, which must follow wasm_disk.c's "current home" rule.
+        Not a bare IOMedia named wd0: no driver beneath it, not what a VM reports.
+      - Skipped: Ethernet (configd's IONetworkInterface is answered by XNUWasmEthernet.cpp;
+        remoted's wait looks like USB-NCM; IONetworkingFamily: 8 of 12 files tried do not compile);
+        IOPMPowerSource, AppleSMC (a desktop VM without a battery has none, as read from the
+        kexts); AppleVirtIOEntropy, IOGPU (one process each; a class with no device behind it would
+        be made up); AppleKeyStore, BootPolicy, AppleCredentialManager, AppleImage4 (state a VM
+        gets from its host: not made up here).
+      - Open, not looked at: IOHIDDevice. AppleVirtualPlatformARMPE (3 processes): renaming the
+        platform expert is being tried in a private build.
+- [ ] launchd SIGSEGV on the kernel without the pmap modified-bit fix (two runs): no fault address in
+      the logs. The kernel wrote a core of pid 1 into the disk image both times; the images are gone.
+      Keep the image of the next such run.
 - [ ] cloudd: abort site shared by four causes (sandbox_init_with_parameters, three
       quarantine calls), not identified; needs a run under launchd (`cloudd --system`).
 - [ ] apsd, IOMFB_bics_daemon: count crashes on a build with 0b5b5c9 (before: 17 and 1 in one GUI boot).
