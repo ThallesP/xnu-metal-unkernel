@@ -1957,3 +1957,26 @@ Source and browser tests, Chromium, kernel work/bi-site3, HEAD d419b50 plus this
 - gpu.spec itself was NOT run (no staged image; clones were off limits). Its steps stop on the cli image at newLibraryWithSource:
   Apple's MTLCompiler aborts (report_fatal_error, reason not read) in all three probes. Same on the unchanged page
   with ?w32=0, so not this change. compute, metalbench and metalscanout are therefore unmeasured here.
+
+## Stackshots are refused, not a trap (2026-11-30 ~02:05)
+- CORRECTION to d04178f: multi-user shutdown did not work on its kernel
+  (bi-site4a): a stackshot during shutdown trapped into the missing debugger
+  (work/bi-site4a-sd.log, 0xdeff; by which process is not known).
+- validation_disables=0x10 in the default boot args (KF_STACKSHOT_OVRD, XNU's
+  own switch; compiled in because DEVELOPMENT is on): both stackshot entry
+  points answer KERN_NOT_SUPPORTED. The same root stack_snapshot_with_config
+  call traps on bi-site4a and returns errno 45 on bi-site5 (work/w121/ss-*.log).
+  Tools that need stackshots (spindump, kernel hang reports) get that error.
+- bi-site5 (kernel of this commit; wasm_init.c's comment was edited after the
+  build, same line count): multi-user shutdown -h now ends "guest shut down"
+  in one run (work/bi-site5-sd.log; another fork's boot overlapped its first
+  minute), single-user halt, shell-basics, memory-pressure. The other lists
+  were run on bi-site4a, not on bi-site5.
+- What can enter the missing debugger (source, not exercised):
+  any kernel panic (DBOP_PANIC), inherent. Stackshots: gated. Root only:
+  sysctl debug.panic_test and the spinlock/simultaneous panic tests;
+  grab_pgo_data(PGO_RESET_ALL) (DBOP_RESET_PGO_COUNTERS, -DPGO is defined);
+  host_reboot(HOST_REBOOT_DEBUGGER) with the host privileged port. An invalid
+  mach trap only if kern_invalid_debug is set (it is 0). PE_enter_debugger only
+  with DB_NMI in debug= (0x8 is not it). Typing the 32-character "automatic
+  NMI" string on the serial console. dtrace's dtrace_debugger glue: not followed.

@@ -124,8 +124,11 @@ __attribute__((used, visibility("default")))
  * page (macOS: 1 at this RAM size). With LZ4 compressing several-fold, 4
  * lets the pool hold 2 GiB of input; at 1 it refused anything past 256 MiB
  * ("vm-compressor-space-shortage" at any compression ratio).
+ * validation_disables=0x10 (KF_STACKSHOT_OVRD): a stackshot traps into the
+ * debugger, which the host has not; XNU then answers KERN_NOT_SUPPORTED. A
+ * multi-user shutdown took one (by which process is not known); the trap ended it.
  */
-char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v -noprogress debug=0x8 -enable_kprintf_spam vm_compression_limit=65536 kern.compressor_pool_multiplier=4 wasm_init_console=1";
+char xnu_wasm_boot_args[BOOT_LINE_LENGTH] = "-v -noprogress debug=0x8 -enable_kprintf_spam vm_compression_limit=65536 kern.compressor_pool_multiplier=4 wasm_init_console=1 validation_disables=0x10";
 
 static uint64_t
 wasm_dram_setup(uint64_t *base_out)
