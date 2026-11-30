@@ -102,6 +102,23 @@ memory64-lowered host (`cap_mem32`: its blocks import a 32-bit memory and table
 and wrap every address). host/kernel.mjs turns that on when the kernel's memory
 is 32-bit (`grow(0n)` throws).
 
+### Chrome: 32-bit or memory64 kernel? (2026-11-29 20:44, load average 10-13)
+
+`tests/browser/chrome-kernel.mjs`: headless Chromium 159 on this Mac, JIT on, both
+kernels from `work/bi-any` (4 GiB VA layout, 1 GiB of RAM), ABBA order, one warm-up
+discarded, 4 runs each. Values in run order; CPU is the browser's processes.
+
+| | 32-bit | memory64 |
+|---|---|---|
+| boot to a shell, wall s | 4.6, 4.0, 3.7, 3.6 | 4.3, 3.9, 3.7, 3.7 |
+| boot, CPU s | 8.0, 7.1, 6.8, 6.5 | 7.7, 7.1, 6.7, 6.9 |
+| command mix, wall s | 4.4, 4.1, 3.9, 4.1 | 4.4, 4.3, 4.0, 4.0 |
+| command mix, CPU s | 6.4, 5.6, 5.4, 5.7 | 6.2, 5.9, 5.6, 5.6 |
+
+No difference beyond the run-to-run spread, so speed does not pick the default.
+Not measured: the 8 GiB-layout memory64 kernel, the GUI, and Windows, Android
+or x86 hosts.
+
 ### The JIT (w32, 2026-11-29 evening, load average 10-80)
 
 bench_static, total ms, single runs at load 60-80 (`tests/browser/bench-matrix.mjs`);
