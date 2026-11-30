@@ -267,7 +267,7 @@ XNUWasmPlatform::start(IOService *provider)
 	xnu_wasm_ethernet_publish(this);     /* XNUWasmEthernet.cpp: en0 for configd */
 	xnu_wasm_iosurface_publish(this);     /* XNUWasmIOSurface.cpp */
 	xnu_wasm_display_publish(this);       /* XNUWasmDisplay.cpp */
-	xnu_wasm_hid_publish(this);           /* XNUWasmHID.cpp */
+	xnu_wasm_hid_publish(this);           /* port/hid-wasm/XNUWasmHID.cpp: IOHIDFamily personalities, the host keyboard and pointer */
 	xnu_wasm_gpu_publish(this);           /* XNUWasmGPU.cpp: the host GPU, when the host has one */
 	gWasmInterrupts = make_child<XNUWasmInterrupts>(this);
 	XNUWasmInterrupts::name = OSSymbol::withCStringNoCopy("XNUWasmInterrupts");

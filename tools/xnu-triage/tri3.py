@@ -22,6 +22,7 @@ ap.add_argument('--only-wasm', action='store_true')
 ap.add_argument('--incremental', action='store_true', help='with --obj: skip files whose object is newer than all its inputs')
 ap.add_argument('--obj', action='store_true', help='wasm side: emit an object (-c) instead of -fsyntax-only')
 ap.add_argument('--extra-flags', default='')
+ap.add_argument('--print-cmd', action='store_true', help='print each file\'s wasm64 command line and exit')
 ap.add_argument('out')
 ap.add_argument('files', nargs='+')
 a = ap.parse_args()
@@ -150,11 +151,11 @@ def cmd(f, t):
         lang = [x if x != '-std=gnu2x' else '-std=gnu++2b' for x in common] + ['-fsized-deallocation', '-fno-exceptions', '-fno-rtti',
                                                                             '-fno-c++-static-destructors']
         lang += ['-fapple-kext'] if t == 'arm64' else ['-fno-use-cxa-atexit']
-    if comp in ('kext', 'pthread'):  # a kext (HFS; libpthread kern/) built into the kernel: KPI view of the headers, as Kernel.framework's PrivateHeaders give
+    if comp in ('kext', 'pthread', 'hid'):  # a kext (HFS; libpthread kern/) built into the kernel: KPI view of the headers, as Kernel.framework's PrivateHeaders give
         # (those are unifdef'd without XNU_KERNEL_PRIVATE, so libpthread's -DXNU_KERNEL_PRIVATE there exposes nothing of the tree's)
         # no meta_features.h (XNU's config options are not a kext's), C17 (K&R definitions in HFS)
-        kd = [x for x in defines if x != '-DXNU_KERNEL_PRIVATE' and not x.startswith('-DCONFIG_')] + os.environ.get('XNU_KEXT_FLAGS' if comp == 'kext' else 'XNU_PTHREAD_FLAGS', '').split()
-        kl = [x if x != '-std=gnu2x' else '-std=gnu17' for x in lang]
+        kd = [x for x in defines if x != '-DXNU_KERNEL_PRIVATE' and not x.startswith('-DCONFIG_') and not (comp == 'hid' and x == '-DIOKITSTATS')] + os.environ.get({'kext': 'XNU_KEXT_FLAGS', 'pthread': 'XNU_PTHREAD_FLAGS', 'hid': 'XNU_HID_FLAGS'}[comp], '').split()
+        kl = [x if x != '-std=gnu2x' else '-std=gnu17' for x in lang]   # (C++ sources keep gnu++2b)
         i = kl.index('meta_features.h'); del kl[i - 1:i + 1]
         kd = ['-include', os.path.join(HERE, '..', '..', 'port', 'include', 'kext_aliases.gen.h')] + kd  # the kext linker's KPI aliases
         return CC + mode + ['-include', TOOLCHAIN_COMPAT] + kl + T[t] + kd + per + ['-I' + os.path.join(GEN, 'options', 'bsd')] + mig_inc(comp) + inc + [path]
@@ -165,6 +166,12 @@ def cmd(f, t):
 
 if a.obj:
     os.makedirs(os.path.join(OUT, 'obj'), exist_ok=True)
+
+if a.print_cmd:
+    import shlex
+    for f_ in a.files:
+        print(shlex.join(cmd(f_, 'wasm64')))
+    sys.exit(0)
 
 
 def objpath(f):

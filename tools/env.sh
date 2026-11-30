@@ -34,3 +34,10 @@ export XNU_PTHREAD_FLAGS=${XNU_PTHREAD_FLAGS:-"-iquote $PTHREAD_SRC -idirafter $
 # libdispatch's firehose_buffer.c, built into the kernel (Apple links it as
 # libfirehose_kernel.a): the kernel half of os_log, which logd maps
 export XNU_FIREHOSE_FLAGS=${XNU_FIREHOSE_FLAGS:-"-iquote $W/libdispatch/src/firehose -I$XNU_SRC/libkern/firehose -DOS_FIREHOSE_SPI=1"}
+# IOHIDFamily (apple-oss-distributions/IOHIDFamily, pinned in setup.sh): the HID
+# kext built into the kernel as tri3.py's "hid" component, with its Xcode
+# project's defines; tools/xnu-hid/prepare.sh lays out its headers in $W/hidgen
+export HID_SRC=${HID_SRC:-$W/IOHIDFamily}
+# public kernel headers of other families it includes (IOGraphicsTypes.h, IOUSBHostFamily.h): the macOS SDK's Kernel.framework, last resort
+export HID_KERNEL_SDK=${HID_KERNEL_SDK:-$(ls -d /Applications/Xcode*.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks/Kernel.framework/Headers /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Kernel.framework/Headers 2>/dev/null | head -1)}
+export XNU_HID_FLAGS=${XNU_HID_FLAGS:-"-iquote $HID_SRC/IOHIDFamily -iquote $HID_SRC/IOHIDFamily/IOFastPath -iquote $HID_SRC/IOHIDSystem -iquote $HID_SRC/IOHIDSystem/IOKit/hidsystem -iquote $HID_SRC/IOHIDSystem/IOHIDDescriptorParser -iquote $W/hidgen/defs -I$W/hidgen/inc -I$ROOT/port/include/hid -include $ROOT/port/include/hid/IOHIDFamily_closed.h -idirafter $ROOT/port/include/external -idirafter $HID_KERNEL_SDK -DAPPLE_KEXT_ASSERTIONS=1 -DIOHIDFAMILY_104187687_HIDE=1 -DRELEASE=1 -DTARGET_OS_DRIVERKIT=0"}

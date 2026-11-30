@@ -1,26 +1,27 @@
-// KeyboardEvent.code (the physical key, layout-independent) -> macOS virtual
-// key code (Carbon's kVK_*, HIToolbox Events.h), what CGEventCreateKeyboardEvent
-// takes (tools/guest/xnu-inputd.c). ANSI layout; the guest's keyboard layout
-// decides the characters, as on a real Mac.
-export const VK = {
-  KeyA: 0x00, KeyS: 0x01, KeyD: 0x02, KeyF: 0x03, KeyH: 0x04, KeyG: 0x05, KeyZ: 0x06, KeyX: 0x07,
-  KeyC: 0x08, KeyV: 0x09, IntlBackslash: 0x0a, KeyB: 0x0b, KeyQ: 0x0c, KeyW: 0x0d, KeyE: 0x0e, KeyR: 0x0f,
-  KeyY: 0x10, KeyT: 0x11, Digit1: 0x12, Digit2: 0x13, Digit3: 0x14, Digit4: 0x15, Digit6: 0x16, Digit5: 0x17,
-  Equal: 0x18, Digit9: 0x19, Digit7: 0x1a, Minus: 0x1b, Digit8: 0x1c, Digit0: 0x1d, BracketRight: 0x1e, KeyO: 0x1f,
-  KeyU: 0x20, BracketLeft: 0x21, KeyI: 0x22, KeyP: 0x23, Enter: 0x24, KeyL: 0x25, KeyJ: 0x26, Quote: 0x27,
-  KeyK: 0x28, Semicolon: 0x29, Backslash: 0x2a, Comma: 0x2b, Slash: 0x2c, KeyN: 0x2d, KeyM: 0x2e, Period: 0x2f,
-  Tab: 0x30, Space: 0x31, Backquote: 0x32, Backspace: 0x33, Escape: 0x35,
-  MetaRight: 0x36, MetaLeft: 0x37, ShiftLeft: 0x38, CapsLock: 0x39, AltLeft: 0x3a, ControlLeft: 0x3b,
-  ShiftRight: 0x3c, AltRight: 0x3d, ControlRight: 0x3e, Fn: 0x3f, F17: 0x40,
-  NumpadDecimal: 0x41, NumpadMultiply: 0x43, NumpadAdd: 0x45, NumLock: 0x47, NumpadDivide: 0x4b,
-  NumpadEnter: 0x4c, NumpadSubtract: 0x4e, F18: 0x4f, F19: 0x50, NumpadEqual: 0x51,
-  Numpad0: 0x52, Numpad1: 0x53, Numpad2: 0x54, Numpad3: 0x55, Numpad4: 0x56, Numpad5: 0x57, Numpad6: 0x58,
-  Numpad7: 0x59, F20: 0x5a, Numpad8: 0x5b, Numpad9: 0x5c,
-  F5: 0x60, F6: 0x61, F7: 0x62, F3: 0x63, F8: 0x64, F9: 0x65, F11: 0x67, F13: 0x69, F16: 0x6a, F14: 0x6b,
-  F10: 0x6d, F12: 0x6f, F15: 0x71, Insert: 0x72, Help: 0x72, Home: 0x73, PageUp: 0x74, Delete: 0x75, F4: 0x76,
-  End: 0x77, F2: 0x78, PageDown: 0x79, F1: 0x7a, ArrowLeft: 0x7b, ArrowRight: 0x7c, ArrowDown: 0x7d, ArrowUp: 0x7e,
+// KeyboardEvent.code (the physical key, layout-independent) -> USB HID usage on
+// the Keyboard/Keypad page (0x07), what the guest's HID keyboard reports
+// (port/hid-wasm/XNUWasmHIDDevice.cpp). The UI Events code values are named
+// after these usages, so the map is 1:1; the guest's keyboard layout decides
+// the characters, as on a real Mac.
+const letters = Object.fromEntries([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c, i) => [`Key${c}`, 0x04 + i]));
+const digits = Object.fromEntries([...'1234567890'].map((c, i) => [`Digit${c}`, 0x1e + i]));
+const fkeys = Object.fromEntries([...Array(12)].map((_, i) => [`F${i + 1}`, 0x3a + i]).concat([...Array(12)].map((_, i) => [`F${i + 13}`, 0x68 + i])));
+const numpad = Object.fromEntries([...'123456789'].map((c, i) => [`Numpad${c}`, 0x59 + i]));
+export const HID = {
+  ...letters, ...digits, ...fkeys, ...numpad,
+  Enter: 0x28, Escape: 0x29, Backspace: 0x2a, Tab: 0x2b, Space: 0x2c, Minus: 0x2d, Equal: 0x2e,
+  BracketLeft: 0x2f, BracketRight: 0x30, Backslash: 0x31, IntlHash: 0x32, Semicolon: 0x33, Quote: 0x34,
+  Backquote: 0x35, Comma: 0x36, Period: 0x37, Slash: 0x38, CapsLock: 0x39,
+  PrintScreen: 0x46, ScrollLock: 0x47, Pause: 0x48, Insert: 0x49, Home: 0x4a, PageUp: 0x4b, Delete: 0x4c,
+  End: 0x4d, PageDown: 0x4e, ArrowRight: 0x4f, ArrowLeft: 0x50, ArrowDown: 0x51, ArrowUp: 0x52,
+  NumLock: 0x53, NumpadDivide: 0x54, NumpadMultiply: 0x55, NumpadSubtract: 0x56, NumpadAdd: 0x57,
+  NumpadEnter: 0x58, Numpad0: 0x62, NumpadDecimal: 0x63, IntlBackslash: 0x64, ContextMenu: 0x65,
+  Power: 0x66, NumpadEqual: 0x67, Help: 0x75, NumpadComma: 0x85, IntlRo: 0x87, KanaMode: 0x88,
+  IntlYen: 0x89, Lang1: 0x90, Lang2: 0x91,
+  ControlLeft: 0xe0, ShiftLeft: 0xe1, AltLeft: 0xe2, MetaLeft: 0xe3,
+  ControlRight: 0xe4, ShiftRight: 0xe5, AltRight: 0xe6, MetaRight: 0xe7,
 };
 
-// modifier bits of a record (port/iokit-wasm/XNUWasmInput.cpp)
+// modifier bits of a record (unused by the HID device: modifier keys are keys)
 export const modifiers = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0) |
   (e.getModifierState?.('CapsLock') ? 16 : 0);

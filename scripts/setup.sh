@@ -9,6 +9,8 @@ XNU_REV=f6217f891ac0bb64f3d375211650a4c1ff8ca1ea        # apple-oss-distribution
 XNULINUX_REV=b180a6a425fb8b67f1a064deadeda5df897bc74c   # AFK-surf/xnulinux
 HFS_REV=124b970fd5390f1c2cd6f985478616a04f6eeb1f       # apple-oss-distributions/hfs, hfs-715.120.4 (built into the kernel)
 PTHREAD_REV=1f4f5265b319111142f1bf3a27d4484ef5a98314   # apple-oss-distributions/libpthread, libpthread-539.100.4 (kern/, built in)
+HID_REV=e31e90a24c27ad6cbe981650d12a1a4124065b03       # apple-oss-distributions/IOHIDFamily, IOHIDFamily-2238.120.5 (the HID kext, built in)
+HID_DEFS_TAG=IOHIDFamily-1915.140.3                     # the last tag with its generated event-definition headers (tools/xnu-hid)
 mkdir -p "$W"
 
 fetch() { # url dir rev
@@ -21,6 +23,13 @@ fetch https://github.com/AFK-surf/xnulinux "$W/xnulinux" $XNULINUX_REV
 fetch https://github.com/apple-oss-distributions/hfs "$W/hfs" $HFS_REV
 fetch https://github.com/apple-oss-distributions/libpthread "$W/libpthread" $PTHREAD_REV
 for p in "$ROOT"/patches/libpthread/*.patch; do git -C "$W/libpthread" apply "$p"; done
+fetch https://github.com/apple-oss-distributions/IOHIDFamily "$W/IOHIDFamily" $HID_REV
+for p in "$ROOT"/patches/IOHIDFamily/*.patch; do git -C "$W/IOHIDFamily" apply "$p"; done
+git -C "$W/IOHIDFamily" fetch -q --depth 1 origin tag $HID_DEFS_TAG
+mkdir -p "$W/IOHIDFamily-defs"
+for f in IOHIDEventTypes.h IOHIDEventStructDefs.h IOHIDEventMacroDefs.h IOHIDEventFieldDefs.h; do
+  git -C "$W/IOHIDFamily" show $HID_DEFS_TAG:IOHIDFamily/$f > "$W/IOHIDFamily-defs/$f"
+done
 
 # zig 0.16 (ziglang.org is often unreachable from sandboxes; PyPI has it)
 if ! command -v zig >/dev/null || [ "$(zig version)" != 0.16.0 ]; then

@@ -7,12 +7,12 @@
 // proxy; ?wisp=wss://... names another), and any XNU_* knob (XNU_TIMEOUT, XNU_BOOTARGS, ...).
 // The guest's display (worker 'fb' frames, RGBA) is drawn on #screen; with
 // #screen focused (click it), keys, the pointer, buttons and the wheel go to
-// the guest as 16-byte records in a SharedArrayBuffer ring (the kernel's
-// XNUWasmInput -> tools/guest/xnu-inputd.c -> CGEventPost).
+// the guest as 16-byte records in a SharedArrayBuffer ring (the kernel's HID
+// keyboard and pointer, port/hid-wasm/XNUWasmHIDDevice.cpp -> Apple's HID stack).
 // window.xnu: { state, output, result, stats, error, type(text), frames, screenStats() } for tests
 // (tests/browser). Keyboard: click the console and type (a SharedArrayBuffer
 // ring to the Worker; needs cross-origin isolation, web/serve.mjs).
-import { VK, modifiers } from './keymap.mjs';
+import { HID, modifiers } from './keymap.mjs';
 const q = new URLSearchParams(location.search);
 const env = { XNU_TIMEOUT: '0', ...Object.fromEntries([...q].filter(([k]) => k.startsWith('XNU_'))) };   // interactive: no time limit
 // a disk boots single-user (a root shell) unless ?multiuser=1: multi-user needs
@@ -128,19 +128,19 @@ const screenPoint = (e) => {
   return [Math.round((e.clientX - r.left) * screen.width / r.width), Math.round((e.clientY - r.top) * screen.height / r.height)];
 };
 screen.addEventListener('keydown', (e) => {
-  const vk = VK[e.code];
-  if (vk === undefined) return;
+  const usage = HID[e.code];
+  if (usage === undefined) return;
   e.preventDefault();
-  sendEvent(1, modifiers(e), vk);   // the page's auto-repeat too (a key down again, as a keyboard's repeat would be)
+  if (!e.repeat) sendEvent(1, modifiers(e), usage);   // the guest's HID stack repeats held keys itself
 });
 screen.addEventListener('keyup', (e) => {
-  const vk = VK[e.code];
-  if (vk === undefined) return;
+  const usage = HID[e.code];
+  if (usage === undefined) return;
   e.preventDefault();
-  sendEvent(2, modifiers(e), vk);
+  sendEvent(2, modifiers(e), usage);
 });
 screen.addEventListener('pointermove', (e) => { const [x, y] = screenPoint(e); sendEvent(3, modifiers(e), 0, x, y); });
-// JS buttons 0 left, 1 middle, 2 right -> 0 left, 1 right, 2 middle (CGMouseButton)
+// JS buttons 0 left, 1 middle, 2 right -> 0 left, 1 right, 2 middle (HID buttons 1, 2, 3)
 const BTN = [0, 2, 1, 3, 4];
 screen.addEventListener('pointerdown', (e) => {
   screen.focus({ preventScroll: true }); screen.setPointerCapture?.(e.pointerId);

@@ -1,0 +1,68 @@
+diff --git a/IOHIDFamily/IOHIDEventService.h b/IOHIDFamily/IOHIDEventService.h
+index 2b139fb..2ae1a11 100644
+--- a/IOHIDFamily/IOHIDEventService.h
++++ b/IOHIDFamily/IOHIDEventService.h
+@@ -25,6 +25,18 @@
+ #ifndef _IOKIT_HID_IOHIDEVENTSERVICE_H
+ #define _IOKIT_HID_IOHIDEVENTSERVICE_H
+ 
++/*
++ * xnu-wasm: the kernel's indirect calls go through binaryen --fpcast-emu
++ * thunks of one signature with at most 16 parameters; these five dispatchers
++ * (17-27 parameters, tablet and extended game controllers, overridden by no
++ * one) are not virtual there, so they stay out of the vtable.
++ */
++#if defined(__XNU_WASM__)
++#define IOHID_WASM_VIRTUAL
++#else
++#define IOHID_WASM_VIRTUAL virtual
++#endif
++
+ #include <TargetConditionals.h>
+ 
+ #include <IOKit/IOService.h>
+@@ -374,7 +386,7 @@ protected:
+                                 SInt32                      deltaAxis3,
+                                 IOOptionBits                options = 0 );
+ 
+-    virtual void            dispatchTabletPointerEvent(
++    IOHID_WASM_VIRTUAL void dispatchTabletPointerEvent(
+                                 AbsoluteTime                timeStamp,
+                                 UInt32                      transducerID,
+                                 SInt32                      x,
+@@ -760,7 +772,7 @@ protected:
+      @param options     Additional options to be defined.
+      */
+     OSMetaClassDeclareReservedUsed(IOHIDEventService,  13);
+-    virtual void            dispatchExtendedGameControllerEvent(
++    IOHID_WASM_VIRTUAL void dispatchExtendedGameControllerEvent(
+                                                                 AbsoluteTime                    timeStamp,
+                                                                 IOFixed                         dpadUp,
+                                                                 IOFixed                         dpadDown,
+@@ -874,7 +886,7 @@ protected:
+     @param options     Additional options to be defined.
+     */
+     OSMetaClassDeclareReservedUsed(IOHIDEventService, 20);
+-    virtual void            dispatchExtendedGameControllerEventWithThumbstickButtons(
++    IOHID_WASM_VIRTUAL void dispatchExtendedGameControllerEventWithThumbstickButtons(
+                                                                 AbsoluteTime                    timeStamp,
+                                                                 IOFixed                         dpadUp,
+                                                                 IOFixed                         dpadDown,
+@@ -981,7 +993,7 @@ protected:
+      @param options     Additional options to be defined.
+      */
+     OSMetaClassDeclareReservedUsed(IOHIDEventService, 27);
+-    virtual void            dispatchExtendedGameControllerEventWithOptionalButtons(
++    IOHID_WASM_VIRTUAL void dispatchExtendedGameControllerEventWithOptionalButtons(
+                                                                 AbsoluteTime                    timeStamp,
+                                                                 IOFixed                         dpadUp,
+                                                                 IOFixed                         dpadDown,
+@@ -1040,7 +1052,7 @@ protected:
+      @param options     Additional options to be defined.
+      */
+     OSMetaClassDeclareReservedUsed(IOHIDEventService, 28);
+-    virtual void            dispatchExtendedGameControllerEventWithOptionalBottomButtons(
++    IOHID_WASM_VIRTUAL void dispatchExtendedGameControllerEventWithOptionalBottomButtons(
+                                                                 AbsoluteTime                    timeStamp,
+                                                                 IOFixed                         dpadUp,
+                                                                 IOFixed                         dpadDown,

@@ -11,7 +11,7 @@ same aliases are applied at compile time, as macros (force-included).
 C++ (mangled) aliases cannot be macros and are left out; none of the
 built-in kexts need them. So are the lock aliases (IOLockLock ->
 lck_mtx_lock): as macros they would retype the kext-view declarations
-(IOLock * vs lck_mtx_t *); a kext that calls them shows up as a stub.
+(IOLock * vs lck_mtx_t *); port/osfmk-wasm/wasm_kpi_locks.c defines them as functions.
 The allocator families (kalloc*, kfree*, _MALLOC, _FREE) are left out too:
 the kext-view headers already map them onto their _external versions.
 """
