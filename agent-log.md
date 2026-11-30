@@ -1505,3 +1505,17 @@ CGEventPost) or hand-made IOHIDSystem. Commits 4586825, fd48391, af426fd.
   pids, except that one abort.
 - opendirectoryd's DYLD_INSERT_LIBRARIES shim as a platform binary: untested (the
   run ended in its dscl under load ~65).
+
+## The page is a Svelte site (UI fork, 2026-11-29 ~20:40)
+- Source: web/ui (Svelte 5 + Vite 8); `cd web && npm install && npm run build` writes web/index.html,
+  web/compat.html and web/assets/ (gitignored). The engine stays plain modules loaded at run time, unbundled:
+  web/main.mjs is now startXnu({ screen, term, emit, mode }) with no DOM of its own (same window.xnu hooks, plus
+  phase, ready, status); editing it, worker.mjs or host/ needs no rebuild. serve.mjs, build-site.sh, CI and the
+  Playwright webServer build or check for the page. build-site.sh itself was only syntax-checked.
+- Boot phases for the page: browser, kernel, disk, boot, ready/done/error. `ready` = a shell prompt at the end of
+  the output ("localhost:/ root# "); a bare "$ " is not one (the single-user banner prints it: false "ready").
+- In Shell mode the display stays hidden while it shows only the colour bars (first frame = baseline).
+- Clear: OPFS handles of a just-terminated Worker stay locked for a moment: removeEntry retries.
+- Tests (host load 20-60): boot + fb specs 24/24 on chromium, firefox, webkit, mobile (before the last UI fixes);
+  6/6 chromium after them. input.spec fails with the IOHIDFamily kernel (it takes the events the spec expects
+  queued, and the spec still has macOS key codes): same failure on the previous page. gpu/macos specs not run.

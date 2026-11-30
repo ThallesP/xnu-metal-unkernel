@@ -12,7 +12,7 @@ There are two pieces, both on Cloudflare:
 |---|---|
 | `build-site.sh` | assembles `site/` (git-ignored) |
 | `wrangler.jsonc`, `functions/build/[name].js` | the Pages project; the Function that serves split files |
-| `preview.mjs` | a local server for `site/` with Pages' `_headers`/`_redirects`/`_routes.json` rules |
+| `preview.mjs` | a local server for `site/` with Pages' `_headers`/`_routes.json` rules |
 | `wisp-worker/` | `src/index.js` (the proxy), `wrangler.jsonc`, `smoke.mjs` (a protocol test) |
 
 ## Decide first
@@ -58,7 +58,7 @@ What lands where (these are the URLs `main.mjs` and `worker.mjs` already use):
 | `/host/*.mjs` | `host/` (`worker.mjs` imports `../host/kernel.mjs`) |
 | `/build/xnu.wasm`, `/build/kwemu.wasm` | the kernel build, each with a `license` custom section appended |
 | `/vendor/*.mjs` | `work/vendor`, unkernel's MIT network stack (`/vendor/net.mjs`, `/vendor/net-wisp.mjs`) |
-| `/node_modules/@xterm/xterm/{lib,css}/…` | stored in `/xterm/` and rewritten there by `_redirects`, because wrangler never uploads a `node_modules` directory |
+| `/assets/…` | the Svelte build (`web/ui`, `npm run build` in `web/`), xterm.js and Svelte bundled in |
 | `/make-disk.sh` | `scripts/make-disk.sh`; with `XNU_SITE_URL`, its default site name becomes the site's host (`Upload me to <host>.dmg`) |
 | `/THIRD_PARTY_NOTICES.md` | the repo's file, plus a generated "Sources for this deployment" section |
 | `/licenses/`, `/source/` | license texts; `unkernel-<rev>.tar.gz`, `xnu-wasm-<commit>.tar.gz` |

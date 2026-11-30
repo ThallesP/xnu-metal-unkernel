@@ -26,7 +26,8 @@ export default defineConfig({
   reporter: [['list']],
   use: { baseURL: `http://localhost:${port}/` },
   webServer: {
-    command: `node ../../web/serve.mjs --port ${port}`,
+    // the page is a Svelte build (web/ui -> web/): rebuild it first (about a second)
+    command: `npm --prefix ../../web run build && node ../../web/serve.mjs --port ${port}`,
     url: `http://localhost:${port}/`,
     reuseExistingServer: true,
   },

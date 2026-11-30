@@ -68,4 +68,5 @@ server.on('upgrade', (req, socket) => {
   if (new URL(req.url, 'http://x').pathname !== '/wisp/') { socket.destroy(); return; }
   upgradeWebSocket(req, socket, (ws) => wispSession(ws, (m) => console.log(m)));
 });
+if (!fs.existsSync(path.join(ROOT, 'web', 'index.html'))) console.log('xnu-wasm: web/index.html is missing: build the page first (cd web && npm install && npm run build)');
 server.listen(port, () => console.log(`xnu-wasm: http://localhost:${port}/ (build ${build})`));

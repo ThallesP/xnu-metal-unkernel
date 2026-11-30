@@ -1,2 +1,6 @@
 work/
 __pycache__/
+# the page's front-end, built by `npm run build` in web/ (source: web/ui)
+web/index.html
+web/compat.html
+web/assets/
