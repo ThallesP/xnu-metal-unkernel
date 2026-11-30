@@ -30,6 +30,8 @@
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/hid/IOHIDDevice.h>
+#include <IOKit/hid/IOHIDInterface.h>
+#include <IOKit/hid/IOHIDElement.h>
 #include <IOKit/hid/IOHIDKeys.h>
 
 extern "C" void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
@@ -134,6 +136,7 @@ class XNUWasmHIDDevice : public IOHIDDevice
 	static void poll(OSObject *owner, IOTimerEventSource *sender);
 	void handleRecord(const uint8_t *r);
 	void send(const void *report, size_t len);
+	void traceElements(const char *when);
 public:
 	bool handleStart(IOService *provider) APPLE_KEXT_OVERRIDE;
 	void handleStop(IOService *provider) APPLE_KEXT_OVERRIDE;
@@ -227,6 +230,40 @@ XNUWasmHIDDevice::send(const void *report, size_t len)
 	}
 }
 
+/* boot-arg wasm_hid_trace=1: after a pointer report, what the kernel's elements of report 2 hold and scale to
+ * (the pointer's absolute X and Y came out 0 in its events, 2026-11-30: is the element's value 0, or its scaling?) */
+void
+XNUWasmHIDDevice::traceElements(const char *when)
+{
+	static int on = -1, left = 12;
+	if (on < 0) {
+		uint32_t v = 0;
+		on = PE_parse_boot_argn("wasm_hid_trace", &v, sizeof(v)) && v;
+	}
+	if (!on || left <= 0) {
+		return;
+	}
+	left--;
+	OSIterator *it = getClientIterator();
+	IOHIDInterface *nub = NULL;
+	for (OSObject *o; it && nub == NULL && (o = it->getNextObject());) {
+		nub = OSDynamicCast(IOHIDInterface, o);
+	}
+	OSArray *els = nub ? nub->createMatchingElements(NULL, 0) : NULL;
+	for (unsigned i = 0; els && i < els->getCount(); i++) {
+		IOHIDElement *e = OSDynamicCast(IOHIDElement, els->getObject(i));
+		if (e == NULL || e->getType() > kIOHIDElementTypeInput_ScanCodes || e->getReportID() != 2) {
+			continue;
+		}
+		xnu_wasm_log("xnu-wasm: HID trace %s: report %u page 0x%x usage 0x%x flags 0x%x bits %u logical %u..%u physical %u..%u value 0x%x calibrated 0x%x physical 0x%x\n",
+		    when, e->getReportID(), e->getUsagePage(), e->getUsage(), (unsigned)e->getFlags(), e->getReportSize(),
+		    e->getLogicalMin(), e->getLogicalMax(), e->getPhysicalMin(), e->getPhysicalMax(), e->getValue(),
+		    (unsigned)e->getScaledFixedValue(kIOHIDValueScaleTypeCalibrated), (unsigned)e->getScaledFixedValue(kIOHIDValueScaleTypePhysical));
+	}
+	OSSafeReleaseNULL(els);
+	OSSafeReleaseNULL(it);
+}
+
 void
 XNUWasmHIDDevice::handleRecord(const uint8_t *r)
 {
@@ -267,6 +304,7 @@ XNUWasmHIDDevice::handleRecord(const uint8_t *r)
 		ptr.y = (uint16_t)((uint64_t)y * 32767 / (dispH > 1 ? dispH - 1 : 1));
 		ptr.wheel = ptr.pan = 0;
 		send(&ptr, sizeof(ptr));
+		traceElements("pointer");
 		break;
 	case 4:
 	case 5:

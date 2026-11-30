@@ -29,6 +29,9 @@ extern uint32_t IOHIDEventGetType(IOHIDEventRef);
 extern CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef, uint32_t);
 extern double IOHIDEventGetFloatValue(IOHIDEventRef, uint32_t);
 extern CFArrayRef IOHIDEventGetChildren(IOHIDEventRef);
+extern uint32_t IOHIDEventGetEventFlags(IOHIDEventRef);
+extern double IOHIDEventGetDoubleValue(IOHIDEventRef, uint32_t);
+extern CFDataRef IOHIDEventCreateData(CFAllocatorRef, IOHIDEventRef);
 
 static int count;
 
@@ -38,6 +41,11 @@ static void show(IOHIDEventRef e, int depth)
 	printf("hidprobe: %*sevent %u", depth * 2, "", t);
 	for (uint32_t i = 0; i < 4; i++) printf(" i%u=%ld", i, (long)IOHIDEventGetIntegerValue(e, (t << 16) | i));
 	for (uint32_t i = 0; i < 2; i++) printf(" f%u=%.4f", i, IOHIDEventGetFloatValue(e, (t << 16) | i));
+	printf(" flags=0x%x d0=%.5f d1=%.5f", IOHIDEventGetEventFlags(e), IOHIDEventGetDoubleValue(e, (t << 16) | 0), IOHIDEventGetDoubleValue(e, (t << 16) | 1));
+	if (t == 17 && depth == 0) {   /* pointer: the serialized bytes */
+		CFDataRef d = IOHIDEventCreateData(NULL, e);
+		if (d) { printf(" raw="); for (CFIndex j = 0; j < CFDataGetLength(d); j++) printf("%02x", CFDataGetBytePtr(d)[j]); CFRelease(d); }
+	}
 	printf("\n");
 	CFArrayRef ch = IOHIDEventGetChildren(e);
 	if (ch) for (CFIndex k = 0; k < CFArrayGetCount(ch); k++) show((IOHIDEventRef)CFArrayGetValueAtIndex(ch, k), depth + 1);
