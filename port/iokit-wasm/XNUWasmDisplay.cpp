@@ -33,6 +33,7 @@
 #include <libkern/c++/OSSharedPtr.h>
 #include <kern/clock.h>
 #include <pexpert/pexpert.h>
+#include "wasm_scanout.h"
 
 extern "C" void xnu_wasm_accelerator_publish(IOService *parent);
 extern "C" void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
@@ -85,7 +86,7 @@ public:
 	IOWorkLoop *workLoop;
 	IOTimerEventSource *vblTimer;
 	IOMobileFramebufferUserClient *vsyncClient;   /* the client with VSync notifications on (not retained) */
-	uint32_t lastSwap, swaps, presents;
+	uint32_t lastSwap, swaps, presents, lastFormat, lastUnknownFormat;
 	uint64_t lastPresentNs;
 
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
@@ -384,7 +385,7 @@ AppleParavirtDisplay::newUserClient(task_t owningTask, void *securityID, UInt32 
 	return kIOReturnSuccess;
 }
 
-/* a 32-bit BGRA (or ARGB, 'BGRA' = 0x42475241) surface into the scanout, then to the host */
+/* a surface into the scanout (wasm_scanout.h converts), then to the host */
 void
 AppleParavirtDisplay::present(uint32_t surfaceID)
 {
@@ -401,8 +402,25 @@ AppleParavirtDisplay::present(uint32_t surfaceID)
 		return;
 	}
 	uint32_t cw = w < gWidth ? w : gWidth, ch = h < gHeight ? h : gHeight;
+	if (!scanout_format_known(fmt) && fmt != lastUnknownFormat) {
+		lastUnknownFormat = fmt;
+		xnu_wasm_log("xnu-wasm: display: surface %u has pixel format %08x, shown as BGRA (wasm_scanout.h)\n", surfaceID, fmt);
+	}
+	if (cw > bpr / scanout_bytes_per_pixel(fmt)) {
+		cw = bpr / scanout_bytes_per_pixel(fmt);
+	}
 	for (uint32_t y = 0; y < ch; y++) {
-		bcopy((const uint8_t *)base + (size_t)y * bpr, gFB + (size_t)y * gWidth * 4, (size_t)cw * 4);
+		uint8_t *dst = gFB + (size_t)y * gWidth * 4;
+		const uint8_t *src = (const uint8_t *)base + (size_t)y * bpr;
+		if (fmt == SCANOUT_RGhA) {
+			scanout_row(dst, src, cw, fmt);
+		} else {
+			bcopy(src, dst, (size_t)cw * 4);
+		}
+	}
+	if (fmt != lastFormat) {
+		xnu_wasm_log("xnu-wasm: display: surfaces of format %08x\n", fmt);
+		lastFormat = fmt;
 	}
 	if (presents++ == 0) {
 		xnu_wasm_log("xnu-wasm: display: first frame (surface %u, %ux%u, format %08x)\n", surfaceID, w, h, fmt);
