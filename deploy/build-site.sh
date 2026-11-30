@@ -288,7 +288,7 @@ License texts: [APSL-2.0]($AT/licenses/APSL-2.0.txt), [GPL-2.0]($AT/licenses/GPL
 [MIT, xnu-wasm]($AT/licenses/MIT-xnu-wasm.txt), [AGPL-3.0]($AT/licenses/AGPL-3.0.txt),
 [AirWgsl's NOTICE]($AT/licenses/AirWgsl-NOTICE.txt), [MIT, the Rust crates in airwgsl_js.wasm]($AT/licenses/MIT-rust-crates.txt),
 [GPL-2.0-or-later, the Metal bundle's plugin]($AT/licenses/GPL-2.0-or-later.txt), [BSD-2-Clause-Patent, its shim header]($AT/licenses/BSD-2-Clause-Patent.txt),
-[MIT, its libxnu_m2v.dylib]($AT/licenses/MIT.txt).
+[MIT, its libxnu_m2v.dylib]($AT/licenses/MIT-xnu-wasm.txt) (the same text, unfilled: [$AT/licenses/MIT.txt]($AT/licenses/MIT.txt)).
 
 **xnu.wasm (APSL-2.0, sections 2.2 and 2.3).** The Source Code of the Covered Code in
 \`build/xnu.wasm\` (XNU, HFS+, libpthread and IOHIDFamily at the revisions above, with this project's
