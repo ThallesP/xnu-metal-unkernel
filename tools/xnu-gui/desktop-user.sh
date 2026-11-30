@@ -93,10 +93,10 @@ mkdir -p "$MNT/Library/Managed Preferences"
 f="$MNT/Library/Managed Preferences/com.apple.SetupAssistant.managed.plist"
 plutil -create xml1 "$f"
 for k in SkipCloudSetup SkipSiriSetup SkipPrivacySetup SkipiCloudStorageSetup SkipTrueTone SkipAppearance SkipTouchIDSetup SkipScreenTime SkipAccessibility SkipUnlockWithWatch; do plutil -replace "$k" -bool true "$f"; done
-# our virtual keyboard (port/hid-wasm/XNUWasmHIDDevice.cpp) is of a known type, 40 (ANSI): PID-VID-0, the key
+# our virtual keyboard (port/hid-wasm/XNUWasmHIDDevice.cpp) is of a known type, 40 (ANSI): PID-VID-country (33), the key
 # KeyboardSetupAssistant writes; without it the assistant opens over the desktop and waits
 plutil -create xml1 "$MNT/Library/Preferences/com.apple.keyboardtype.plist"
-plutil -replace keyboardtype -json '{"1-1575-0": 40}' "$MNT/Library/Preferences/com.apple.keyboardtype.plist"
+plutil -replace keyboardtype -json '{"1-1575-33": 40, "1-1575-0": 40}' "$MNT/Library/Preferences/com.apple.keyboardtype.plist"
 # a VM's desktop has no idle lock: a boot's input is the host's, and a screen
 # saver or lock after 20 minutes hides what the guest does (out1, 2026-11-30:
 # desktop at 12:11:10, black with the input menu and clock at 12:11:36). Forced
