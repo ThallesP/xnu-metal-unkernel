@@ -16,10 +16,19 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 S=${HID_SRC:-$W/IOHIDFamily}; D=${HID_DEFS:-$W/IOHIDFamily-defs}; G=${HID_GEN:-$W/hidgen}
 IIG=${IIG:-$(xcrun -f iig 2>/dev/null || ls /Applications/Xcode*.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/iig | head -1)}
 DKSDK=${DKSDK:-$(ls -d /Applications/Xcode*.app/Contents/Developer/Platforms/DriverKit.platform/Developer/SDKs/DriverKit.sdk | head -1)}
-rm -rf "$G"; mkdir -p "$G/inc/IOKit/hid" "$G/inc/IOKit/hidsystem" "$G/inc/IOKit/hidevent" "$G/inc/HIDDriverKit" "$G/inc/DriverKit" "$G/src"
+# Other builds may be reading $G: everything is made in a staging directory and
+# then published file by file (rename over the old one), only where it changed,
+# so nothing is missing at any moment and unchanged headers keep their times.
+F=$G; G=$F.new.$$; L=$F.lock
+for i in $(seq 1 600); do mkdir "$L" 2>/dev/null && break; [ "$i" = 600 ] && { echo "prepare.sh: $L held for 2 minutes (remove it if no prepare.sh runs)" >&2; exit 1; }; sleep 0.2; done
+trap 'rm -rf "$G" "$G.list" "$L"' EXIT
+mkdir -p "$G/inc/IOKit/hid" "$G/inc/IOKit/hidsystem" "$G/inc/IOKit/hidevent" "$G/inc/HIDDriverKit" "$G/inc/DriverKit" "$G/src"
 link() { # dir files...: first one of a name wins
   local d=$1; shift
-  for f in "$@"; do [ -e "$f" ] && [ ! -e "$d/$(basename "$f")" ] && ln -s "$f" "$d/"; done; true
+  for f in "$@"; do
+    [ -e "$f" ] && [ ! -e "$d/$(basename "$f")" ] || continue
+    case "$f" in "$G"/*) cp "$f" "$d/" ;; *) ln -s "$f" "$d/" ;; esac   # (no links into the staging directory)
+  done; true
 }
 # the event definitions, edited to macOS 26's wire format (defs-macos26.py)
 python3 "$ROOT/tools/xnu-hid/defs-macos26.py" "$D" "$G/defs" > /dev/null
@@ -37,4 +46,22 @@ done
 echo "hidgen: $(find "$G/inc" -type l | wc -l | tr -d ' ') headers, $(ls "$G/src" | wc -l | tr -d ' ') iig sources"
 # the kext's IOKit personalities (port/hid-wasm/XNUWasmHID.cpp registers them)
 python3 "$ROOT/tools/xnu-hid/personalities.py" "$S" "$ROOT/tools/xnu-hid/sources.txt" "$G/inc/hid_personalities.gen.h"
-touch "$G/stamp"
+# publish
+(cd "$G" && find . \( -type f -o -type l \) | sed "s|^\./||") > "$G.list"
+n=0
+while IFS= read -r -d '' f; do
+  r=${f#"$G"/}; t=$F/$r
+  if [ -L "$f" ]; then [ -L "$t" ] && [ "$(readlink "$f")" = "$(readlink "$t")" ] && continue
+  else [ -f "$t" ] && [ ! -L "$t" ] && cmp -s "$f" "$t" && continue; fi
+  mkdir -p "$(dirname "$t")"; mv -f "$f" "$t.pub.$$"; mv -fh "$t.pub.$$" "$t"; n=$((n + 1))
+done < <(find "$G" \( -type f -o -type l \) ! -name '*.log' -print0)
+# what is no longer generated (a stale header could win an #include)
+if [ -d "$F" ]; then
+  while IFS= read -r -d '' f; do
+    r=${f#"$F"/}
+    case "$r" in stamp|*.log|*.pub.*) continue ;; esac
+    [ -e "$G/$r" ] || [ -L "$G/$r" ] || grep -qxF "$r" "$G.list" || { echo "prepare.sh: no longer generated: $r"; rm -f "$f"; }
+  done < <(find "$F" \( -type f -o -type l \) -print0)
+fi
+echo "hidgen: $n files published"
+touch "$F/stamp"
