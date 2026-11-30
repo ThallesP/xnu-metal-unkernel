@@ -75,10 +75,25 @@ fn translate(bc: &[u8], name: &str, rules: &hooks::Rules, host: &HostCaps) -> (&
     if kind == "visible" {
         return (kind, "ok".into(), String::new());
     }
-    let inp = match wgsl::canonical_input(&air, &[], &e.name, e.stage.function_type(), &zero_constants(&air)) {
+    let made = || wgsl::canonical_input(&air, &[], &e.name, e.stage.function_type(), &zero_constants(&air));
+    let mut inp = match made() {
         Ok(i) => i,
         Err(r) => return (kind, item(&tracked::name_item(r)), String::new()),
     };
+    // argument buffers: the handles as arguments, two elements of an array indexed at run time
+    let paths = match wgsl::flatten_arguments(&mut inp, &[]) {
+        Ok(p) => p,
+        Err(r) => return (kind, item(&r), String::new()),
+    };
+    if paths.iter().any(|p| !p.array.is_empty()) {
+        let buffers = paths.iter().filter(|p| !p.array.is_empty()).map(|p| airwgsl::api::BufferSlot { index: p.slot as u64 + 1, alias_group: None, also_vertex_or_index_buffer: false }).collect();
+        let b = airwgsl::api::StageBindings { stage: inp.stage, buffers, textures: vec![], samplers: vec![], argument_buffers: vec![] };
+        let Ok(i) = made() else { unreachable!() };
+        inp = i;
+        if let Err(r) = wgsl::flatten_arguments(&mut inp, &[b]) {
+            return (kind, item(&r), String::new());
+        }
+    }
     match wgsl::compile_entry(&inp, host, rules, [64, 1, 1], &[4096; 31]) {
         Ok((src, _)) => {
             let mut caps = naga::valid::Capabilities::default() | naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32;

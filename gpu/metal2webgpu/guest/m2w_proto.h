@@ -60,6 +60,11 @@ enum m2w_op {
 	M2W_NOTE = 15,              /* kind (0: this process, "pid name"; 1: a message for the host's log), text */
 	M2W_LIBRARY_DATA = 14,      /* id, offset, total, haddr, len: a piece of a metallib too big for the arena
 	                               (QuartzCore's is 160 MB); LIBRARY_NEW with haddr 0 then takes the pieces */
+	M2W_FUNCTION_ARGUMENTS = 16, /* function, reply haddr, reply capacity: the layouts of its argument buffers (u32 words): number of
+	                               tables, then each: buffer index (0xffffffff: one a pointer leads to), size, alignment, n, n x {id,
+	                               count, kind (1 buffer, 2 texture, 3 sampler, 4 constant, 0 another), offset, stride, table of what
+	                               it points to or 0}. A handle in an argument buffer is 8 bytes: a buffer's gpuAddress (its host
+	                               address plus the offset), a texture's or sampler's object id (gpuResourceID); 0: none */
 
 	M2W_RENDER_BEGIN = 20,      /* ncolor, ncolor x {texture, level, slice, load, store, r, g, b, a (f64)},
 	                               depth texture, depth load, depth store, clear depth (f64), stencil texture, load, store, clear */
@@ -127,7 +132,7 @@ enum { M2W_STAGE_VERTEX = 0, M2W_STAGE_FRAGMENT = 1, M2W_STAGE_KERNEL = 2 };
 	C(supportsProgrammableBlending, 1, "fetch") \
 	C(isFramebufferReadSupported, 1, "fetch") \
 	C(readWriteTextureSupport, 0, "rwR32f rwR32u")        /* MTLReadWriteTextureTierNone */ \
-	C(argumentBuffersSupport, 0, "arg2")                   /* Tier1, the API's least: arg1 does not translate either */ \
+	C(argumentBuffersSupport, 0, "~arg2")                  /* Tier1; what tier 2 adds translates with a limit (arrays of 128) */ \
 	C(supportsTextureCubeArray, 0, "cubeArray") \
 	C(supportsTexture2DMultisampleArray, 0, "msArray") \
 	C(supportsTextureSwizzle, 0, "")                       /* the plugin drops the swizzle */ \

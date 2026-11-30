@@ -26,6 +26,7 @@
 #include <objc/runtime.h>
 #include <objc/message.h>
 #include "m2w_proto.h"
+#include "m2w_args.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -427,7 +428,8 @@ EXPORT void xm2v_buffer_release(Buf *b) {
 }
 EXPORT void *xm2v_buffer_contents(const Buf *b) { return b ? b->user ? b->user : b->ptr : NULL; }
 EXPORT uint64_t xm2v_buffer_length(const Buf *b) { return b ? b->len : 0; }
-EXPORT uint64_t xm2v_buffer_gpu_address(const Buf *b) { return b ? b->h : 0; }
+/* a buffer whose address is known may be used by any command buffer without being named */
+EXPORT uint64_t xm2v_buffer_gpu_address(const Buf *b) { if (b && b->user) ((Buf *)b)->linear = true; return b ? b->h : 0; }
 EXPORT void xm2v_buffer_did_modify_range(const Buf *b, uint64_t loc, uint64_t len) { (void)b; (void)loc; (void)len; }
 
 /* ---- textures ---- */
@@ -626,24 +628,67 @@ EXPORT Fn *xm2v_library_new_function_with_descriptor(Lib *l, const char *name, c
 EXPORT void xm2v_function_release(Fn *f) { if (f) { PRE(M2W_OBJECT_FREE, f->id); free(f); } }
 EXPORT uint32_t xm2v_function_type(const Fn *f) { return f ? f->type : 0; }
 
-/* ---- argument encoders: not yet (argument buffers need the host's flattening) ---- */
-typedef struct ArgEnc ArgEnc;
-EXPORT ArgEnc *xm2v_function_new_argument_encoder(Fn *f, uint32_t i) { (void)f; (void)i; err("argument buffers: not yet"); return NULL; }
-EXPORT void xm2v_argument_encoder_release(ArgEnc *e) { (void)e; }
-EXPORT uint64_t xm2v_argument_encoder_encoded_length(const ArgEnc *e) { (void)e; return 0; }
-EXPORT uint64_t xm2v_argument_encoder_alignment(const ArgEnc *e) { (void)e; return 16; }
-EXPORT bool xm2v_argument_encoder_set_argument_buffer(ArgEnc *e, Buf *b, uint64_t o) { (void)e; (void)b; (void)o; return false; }
-EXPORT bool xm2v_argument_encoder_set_argument_buffer_array_element(ArgEnc *e, Buf *b, uint64_t o, uint64_t i) { (void)e; (void)b; (void)o; (void)i; return false; }
-EXPORT bool xm2v_argument_encoder_set_buffer(const ArgEnc *e, Buf *b, uint64_t o, uint32_t i) { (void)e; (void)b; (void)o; (void)i; return false; }
-EXPORT bool xm2v_argument_encoder_set_texture(const ArgEnc *e, Tex *t, uint32_t i) { (void)e; (void)t; (void)i; return false; }
-EXPORT bool xm2v_argument_encoder_set_sampler(const ArgEnc *e, void *s, uint32_t i) { (void)e; (void)s; (void)i; return false; }
-EXPORT bool xm2v_argument_encoder_set_compute_pipeline(const ArgEnc *e, void *p, uint32_t i) { (void)e; (void)p; (void)i; return false; }
-EXPORT bool xm2v_argument_encoder_set_render_pipeline(const ArgEnc *e, void *p, uint32_t i) { (void)e; (void)p; (void)i; return false; }
-EXPORT void *xm2v_argument_encoder_constant_data(const ArgEnc *e, uint32_t i) { (void)e; (void)i; return NULL; }
-EXPORT ArgEnc *xm2v_argument_encoder_new_nested(const ArgEnc *e, uint32_t i) { (void)e; (void)i; return NULL; }
+typedef struct Obj { uint32_t id; } Obj;
+/* ---- argument encoders: the layout is the host's (it reads the shader), what is encoded is the guest's memory. A handle is 8 bytes:
+ * a buffer's gpuAddress, a texture's or sampler's gpuResourceID; the host follows them when a draw or dispatch uses the buffer ---- */
+typedef struct ArgEnc { struct m2w_args *a; uint32_t table; uint8_t *p, *end; } ArgEnc;
+static ArgEnc *argenc_make(struct m2w_args *a, uint32_t table) { ArgEnc *e = calloc(1, sizeof *e); e->a = a; e->table = table; return e; }
+EXPORT void xm2v_argument_encoder_release(ArgEnc *e) {
+	if (!e) return;
+	if (!__atomic_sub_fetch(&e->a->refs, 1, __ATOMIC_ACQ_REL)) free(e->a);
+	free(e);
+}
+EXPORT ArgEnc *xm2v_function_new_argument_encoder(Fn *f, uint32_t index) {
+	if (!f) return NULL;
+	uint64_t cap = 65536; uint8_t *reply = arena_alloc(cap, 256);
+	if (!reply) return NULL;
+	memset(reply, 0, 8);
+	Vec v = {0}; CMD(&v, M2W_FUNCTION_ARGUMENTS, f->id, h_of(reply), cap);
+	struct m2w_args *a = roundtrip(&v) ? m2w_args_parse((const uint32_t *)(const void *)reply, cap / 4) : NULL;
+	free(v.p); arena_free(reply, cap);
+	for (uint32_t t = 0; a && t < a->ntables; t++) if (a->t[t].index == index) return argenc_make(a, t);
+	free(a); err("no argument buffer at index %u", index); return NULL;
+}
+EXPORT uint64_t xm2v_argument_encoder_encoded_length(const ArgEnc *e) { return e ? e->a->t[e->table].size : 0; }
+EXPORT uint64_t xm2v_argument_encoder_alignment(const ArgEnc *e) { return e ? e->a->t[e->table].align : 1; }
+EXPORT bool xm2v_argument_encoder_set_argument_buffer(ArgEnc *e, Buf *b, uint64_t o) {
+	if (!e) return false;
+	e->p = e->end = NULL;
+	if (!b) return true;
+	if (o > b->len) return err("an argument buffer at %llu of %llu bytes", (unsigned long long)o, (unsigned long long)b->len), false;
+	uint8_t *c = b->user ? b->user : b->ptr;
+	e->p = c + o; e->end = c + b->len; return true;
+}
+EXPORT bool xm2v_argument_encoder_set_argument_buffer_array_element(ArgEnc *e, Buf *b, uint64_t o, uint64_t i) {
+	return e && xm2v_argument_encoder_set_argument_buffer(e, b, o + i * e->a->t[e->table].size);
+}
+static uint8_t *argenc_at(const ArgEnc *e, uint32_t index, uint32_t kind, uint32_t bytes) {
+	uint64_t o; const struct m2w_arg *m = e && e->p ? m2w_args_find(e->a, e->table, index, &o) : NULL;
+	if (!m || (kind && m->kind != kind) || o + bytes > (uint64_t)(e->end - e->p)) return NULL;
+	return e->p + o;
+}
+static bool argenc_handle(const ArgEnc *e, uint32_t index, uint32_t kind, uint64_t handle) {
+	uint8_t *p = argenc_at(e, index, kind, 8);
+	if (!p) return err("argument %u of an argument buffer: not such a one", index), false;
+	memcpy(p, &handle, 8); return true;
+}
+EXPORT bool xm2v_argument_encoder_set_buffer(const ArgEnc *e, Buf *b, uint64_t o, uint32_t i) {
+	return argenc_handle(e, i, M2W_ARG_BUFFER, b ? xm2v_buffer_gpu_address(b) + o : 0);
+}
+EXPORT bool xm2v_argument_encoder_set_texture(const ArgEnc *e, Tex *t, uint32_t i) { return argenc_handle(e, i, M2W_ARG_TEXTURE, t ? t->id : 0); }
+EXPORT uint64_t xm2v_sampler_gpu_resource_id(const Obj *o);
+EXPORT bool xm2v_argument_encoder_set_sampler(const ArgEnc *e, Obj *s, uint32_t i) { return argenc_handle(e, i, M2W_ARG_SAMPLER, xm2v_sampler_gpu_resource_id(s)); }
+EXPORT bool xm2v_argument_encoder_set_compute_pipeline(const ArgEnc *e, void *p, uint32_t i) { (void)e; (void)p; (void)i; return err("pipelines in argument buffers: not translated"), false; }
+EXPORT bool xm2v_argument_encoder_set_render_pipeline(const ArgEnc *e, void *p, uint32_t i) { (void)e; (void)p; (void)i; return err("pipelines in argument buffers: not translated"), false; }
+EXPORT void *xm2v_argument_encoder_constant_data(const ArgEnc *e, uint32_t i) { return argenc_at(e, i, 0, 1); }
+EXPORT ArgEnc *xm2v_argument_encoder_new_nested(const ArgEnc *e, uint32_t i) {
+	uint64_t o; const struct m2w_arg *m = e ? m2w_args_find(e->a, e->table, i, &o) : NULL;
+	if (!m || !m->table) { err("argument %u points to no argument buffer", i); return NULL; }
+	__atomic_add_fetch(&e->a->refs, 1, __ATOMIC_ACQ_REL);
+	return argenc_make(e->a, m->table);
+}
 
 /* ---- pipelines, states ---- */
-typedef struct Obj { uint32_t id; } Obj;
 /* MTLLinkedFunctions: the functions a stage (an MTLFunctionType) may call by name */
 static void put_linked(Vec *v, uint64_t stage, Fn *const *l, uint32_t n) { for (uint32_t i = 0; i < n; i++) { put(v, stage); put(v, l[i] ? l[i]->id : 0); } }
 EXPORT Obj *xm2v_compute_pipeline_new_with_linked(Dev *d, Fn *f, Fn *const *l, uint32_t ln, Fn *const *p, uint32_t pn);
@@ -832,6 +877,25 @@ static uint32_t m2w_shared_event_port(id self, SEL cmd) {
 	pthread_mutex_unlock(&e->m);
 	return kev ? ((uint32_t (*)(id, SEL))objc_msgSend)(kev, sel_registerName("eventPort")) : 0;
 }
+/* -[MTLDevice newArgumentEncoderWithArguments:], an NSArray of MTLArgumentDescriptor */
+static id m2w_new_argument_encoder(id self, SEL cmd, id list) {
+	(void)cmd;
+	uint64_t n = list ? ((uint64_t (*)(id, SEL))objc_msgSend)(list, sel_registerName("count")) : 0;
+	Class c = objc_getClass("XcmArgumentEncoder");
+	if (!n || n > 65536 || !c) return nil;
+	struct m2w_arg_desc *d = calloc(n, sizeof *d);
+	for (uint64_t i = 0; i < n; i++) {
+		id x = ((id (*)(id, SEL, uint64_t))objc_msgSend)(list, sel_registerName("objectAtIndex:"), i);
+#define GET(name) ((uint64_t (*)(id, SEL))objc_msgSend)(x, sel_registerName(name))
+		d[i] = (struct m2w_arg_desc){ GET("dataType"), GET("index"), GET("arrayLength"), GET("constantBlockAlignment") };
+#undef GET
+	}
+	struct m2w_args *a = m2w_args_describe(d, (uint32_t)n);
+	free(d);
+	if (!a) return nil;
+	id e = ((id (*)(id, SEL))objc_msgSend)((id)c, sel_registerName("alloc"));
+	return ((id (*)(id, SEL, void *, id))objc_msgSend)(e, sel_registerName("initWithHandle:device:"), argenc_make(a, 0), self);
+}
 /* -[MTLDevice supportsFamily:]: ours (xm2v_device_supports_family); XnuCpuMetal's own answers YES for Apple1-2
  * whatever its backend says (for lavapipe's framebuffer fetch) */
 static BOOL m2w_supports_family(id self, SEL cmd, int64_t f) { (void)self; (void)cmd; return xm2v_device_supports_family(NULL, f); }
@@ -921,6 +985,7 @@ static void add_device_methods(void) {
 	class_addMethod(dc, sel_registerName("newRenderPipelineStateWithDescriptor:completionHandler:"), (IMP)m2w_render_async, "v32@0:8@16@?24");
 	class_addMethod(dc, sel_registerName("newRenderPipelineStateWithDescriptor:options:completionHandler:"), (IMP)m2w_render_async_opts, "v40@0:8@16Q24@?32");
 	class_addMethod(dc, sel_registerName("newComputePipelineStateWithDescriptor:options:completionHandler:"), (IMP)m2w_compute_async_opts, "v40@0:8@16Q24@?32");
+	class_replaceMethod(dc, sel_registerName("newArgumentEncoderWithArguments:"), (IMP)m2w_new_argument_encoder, "@24@0:8@16");
 	class_replaceMethod(dc, sel_registerName("supportsFamily:"), (IMP)m2w_supports_family, "B24@0:8q16");
 	class_replaceMethod(dc, sel_registerName("supportsFeatureSet:"), (IMP)m2w_supports_feature_set, "B24@0:8Q16");
 #define C(sel, value, probes) answer(dc, #sel, value);
@@ -967,7 +1032,7 @@ EXPORT bool xm2v_compute_encoder_set_bytes(Enc *e, const void *b, size_t n, uint
 EXPORT bool xm2v_compute_encoder_set_texture(Enc *e, Tex *t, uint32_t i) { E(e, M2W_SET_TEXTURE, M2W_STAGE_KERNEL, i, t ? t->id : 0); }
 EXPORT bool xm2v_compute_encoder_set_sampler(Enc *e, Obj *s, uint32_t i) { E(e, M2W_SET_SAMPLER, M2W_STAGE_KERNEL, i, s ? s->id : 0); }
 EXPORT bool xm2v_compute_encoder_set_threadgroup_memory_length(Enc *e, uint32_t n, uint32_t i) { E(e, M2W_SET_THREADGROUP_MEMORY, i, n); }
-EXPORT bool xm2v_compute_encoder_use_buffer(Enc *e, Buf *b, uint64_t u) { (void)e; (void)b; (void)u; return true; }
+EXPORT bool xm2v_compute_encoder_use_buffer(Enc *e, Buf *b, uint64_t u) { (void)u; if (e) shadow_use(&e->cb->shadows, b); return true; }
 EXPORT bool xm2v_compute_encoder_use_texture(Enc *e, Tex *t, uint64_t u) { (void)e; (void)t; (void)u; return true; }
 EXPORT bool xm2v_compute_encoder_dispatch_threadgroups(Enc *e, uint64_t gx, uint64_t gy, uint64_t gz, uint64_t tx, uint64_t ty, uint64_t tz) { E(e, M2W_DISPATCH_GROUPS, gx, gy, gz, tx, ty, tz); }
 EXPORT bool xm2v_compute_encoder_dispatch_threads(Enc *e, uint64_t gx, uint64_t gy, uint64_t gz, uint64_t tx, uint64_t ty, uint64_t tz) { E(e, M2W_DISPATCH_THREADS, gx, gy, gz, tx, ty, tz); }
@@ -1017,7 +1082,7 @@ EXPORT bool xm2v_render_encoder_set_fragment_bytes(Enc *e, const void *b, size_t
 EXPORT bool xm2v_render_encoder_set_fragment_texture(Enc *e, Tex *t, uint32_t i) { E(e, M2W_SET_TEXTURE, M2W_STAGE_FRAGMENT, i, t ? t->id : 0); }
 EXPORT bool xm2v_render_encoder_set_fragment_sampler(Enc *e, Obj *s, uint32_t i) { E(e, M2W_SET_SAMPLER, M2W_STAGE_FRAGMENT, i, s ? s->id : 0); }
 EXPORT bool xm2v_render_encoder_set_fragment_sampler_lod(Enc *e, Obj *s, float a, float b, uint32_t i) { (void)a; (void)b; return xm2v_render_encoder_set_fragment_sampler(e, s, i); }
-EXPORT bool xm2v_render_encoder_use_buffer(Enc *e, Buf *b, uint64_t u, uint64_t s) { (void)e; (void)b; (void)u; (void)s; return true; }
+EXPORT bool xm2v_render_encoder_use_buffer(Enc *e, Buf *b, uint64_t u, uint64_t s) { (void)u; (void)s; if (e) shadow_use(&e->cb->shadows, b); return true; }
 EXPORT bool xm2v_render_encoder_use_texture(Enc *e, Tex *t, uint64_t u, uint64_t s) { (void)e; (void)t; (void)u; (void)s; return true; }
 EXPORT bool xm2v_render_encoder_draw_primitives(Enc *e, uint64_t prim, uint64_t vs, uint64_t vc, uint64_t ic, uint64_t bi) { E(e, M2W_DRAW, prim, vs, vc, ic, bi); }
 EXPORT bool xm2v_render_encoder_draw_indexed_primitives(Enc *e, uint64_t prim, uint64_t n, uint64_t it, Buf *ib, uint64_t io, uint64_t ic, int64_t bv, uint64_t bi) {

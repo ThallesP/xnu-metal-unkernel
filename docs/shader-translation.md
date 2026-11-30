@@ -66,11 +66,20 @@ Shape of support of what is refused (a capability that is not offered is answere
 | texture-buffer, texture-null, texture-lod-query, texture-min-lod-clamp | 348 | emulated | buffer-backed textures by buffer reads; LOD query by derivatives; min LOD by clamped explicit levels |
 | icb-layout | 89 | not expressible | commands encoded by shaders |
 | unbounded-pointer-provenance, pointer-in-memory | 45 | emulated | a tag per buffer and an index; not built |
-| argument-buffer-* | 7 (and 150 system functions) | emulated | flattened bindings per known layout; unbounded arrays not expressible. No answer can say no: the next class to do |
+| (argument buffers) | 0 | exact, with a limit | below |
 | ray-tracing, mesh-object, function-tables-dynamic | 21 | not expressible natively | ray tracing and mesh stages by compute, tables by a switch over the pipeline's functions; answered no |
 | pack-unpack, atomic-float, atomic-int64, rasterization-rate, others | 40 | mixed | atomic float by compare-exchange; 64-bit atomics not expressible |
 
-By weight (all functions of all 296 metallibs): 11133 of 15180 stage functions translate (10783 before this work), `scan/baseline.tsv` has the rest by kind.
+By weight (all functions of all 296 metallibs): 11234 of 15180 stage functions translate (10783 before this work, 11133 before argument buffers), `scan/baseline.tsv` has the rest by kind.
+
+**Argument buffers** (both tiers' code; `argumentBuffersSupport` says tier 1). A handle in one is 8 bytes of guest memory: a buffer's `gpuAddress`, a
+texture's or sampler's object id. The translator (`passes::arguments`) makes each handle a stage loads an argument of its own and gives the path
+to it (buffer, offsets, through pointers); the host follows the path in guest memory at each draw or dispatch (what the GPU wrote there first goes
+back to memory) and binds what it finds. `MTLArgumentEncoder` (by function or by descriptors) lays out as real Metal does
+(`guest/m2w_args.h`). An array indexed at run time (one index, or one over structs and one into each) becomes one binding per element present and a
+choice by the index: up to 128 elements, and no more than the device binds in a stage (`maxSampledTexturesPerShaderStage` and the like); more is a
+loud drop of the draw. Not expressible: a pointer made from an integer, a pointer the shader stores to device memory, commands and pipeline states
+in argument buffers (indirect command buffers), a pointer chased through a run-time-indexed element. `tests/gpu/arguments.test.mjs` is the gate against real Metal.
 
 **A refused shader** is a drop with its saved request and batch (`drops/`, `refused/`). A software path for one draw exists in principle: AirWgsl's own
 interpreter runs AIR (it is what the refinement check uses), so a refused compute kernel or fragment function could be run per thread on the CPU over

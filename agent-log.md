@@ -2552,3 +2552,12 @@ run, 7392 refused, 90 Metal does not run. 6752 of the first refusals were names 
 no unregistered lowering is left. scan.sh: unchanged (11133 of 15180).
 Unbound slots (361777 in boot 11, all RenderBox's uber_fragment in the recorded requests): on this Mac, with Metal itself, RenderBox draws its uber pipeline with fragment textures [0], [3],
 [0, 3] and none bound (swizzled draw calls of a SwiftUI view): its own empty slots, zeros in Metal and here. No longer counted as drops: stats.unbound and the report name them.
+
+## 2026-11-30: argument buffers
+
+Patch 0008 (AirWgsl), m2w_args.h (guest encoders), M2W_FUNCTION_ARGUMENTS (op 16, new: the guest asks for a function's layouts), host withArguments. Design and
+limits: docs/shader-translation.md. Encoder layouts (6 functions, a nested one, 4 descriptor lists) and 8 workloads equal real Metal
+(tests/gpu/arguments.test.mjs): every member kind, pointers, by value, constant and run-time indices, per-thread structs, writes, setBytes, GPU-written
+handles, draws with offsets. Scan: 11133 -> 11234; argument-buffer-* (211 functions) is gone, 101 of them translate and the rest are refused for something else (ray
+tracing 18, simdgroup 13, pointers stored to device memory or given to a function to be linked 48, ...). None that worked stopped. The guest bundle must be rebuilt for encoders (an older one returns
+nil as before); an older host ignores op 16. Not checked in a boot.

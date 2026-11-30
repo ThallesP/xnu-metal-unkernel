@@ -45,7 +45,7 @@ test('answered == translatable', async () => {
 });
 test('what the API gives every device and this one lacks is as documented', async () => {
   // no answer can say no to these: the families and Metal's fixed limits imply them. A probe that begins to translate leaves this list
-  const LACKS = { arg1: 'argument buffers (Tier1)', buffers31: 'more storage buffers than the host gives a stage', clipDistance: 'the host feature clip-distances', simdSum: 'SIMD-group functions', primitiveId: '[[primitive_id]]' };
+  const LACKS = { buffers31: 'more storage buffers than the host gives a stage', clipDistance: 'the host feature clip-distances', simdSum: 'SIMD-group functions', primitiveId: '[[primitive_id]]' };
   for (const [f, what] of Object.entries(LACKS)) assert.ok(await refused(f), `${f} (${what}) translates now`);
   for (const f of ['sampleId']) assert.equal(await refused(f), null, f);
 });

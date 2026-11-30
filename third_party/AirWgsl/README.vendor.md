@@ -20,6 +20,8 @@ Nothing outside this directory contains its code; `gpu/metal2webgpu/airwgsl-js` 
     linked functions; `link.rs` brings a linked module's constant samplers along)
   - `0006-accept-stitched-hash-unused.patch` stitched modules' signature, HASH as an identity, attributes nothing reads
   - `0007-native-write-rounding.patch` float writes to half-float textures round as Apple silicon does
+  - `0008-argument-buffers.patch` `src/passes/arguments.rs`: the handles a stage loads from argument buffers as arguments of
+    their own, with the path to each; a shader whose reflection cannot be made is not refused for it
 - `intrinsics.toml`: the table of `air.*` names and their families that `upstream/build.rs` asks for, made by
   `gpu/metal2webgpu/tools/intrinsics_table.py` from `upstream/tables/gen/families.toml` and the names in macOS's metallibs.
 

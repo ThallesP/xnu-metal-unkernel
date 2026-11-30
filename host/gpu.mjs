@@ -32,6 +32,7 @@ const overlap = (a, an, b, bn) => a < b + bn && b < a + an;
 const OP = {
   BUFFER_NEW: 1, OBJECT_FREE: 2, TEXTURE_NEW: 3, TEXTURE_VIEW: 5, TEXTURE_WRITE: 6, TEXTURE_READ: 7, SAMPLER_NEW: 8,
   LIBRARY_NEW: 9, FUNCTION_NEW: 10, COMPUTE_PIPELINE_NEW: 11, RENDER_PIPELINE_NEW: 12, DEPTH_STENCIL_NEW: 13, LIBRARY_DATA: 14, NOTE: 15,
+  FUNCTION_ARGUMENTS: 16,
   RENDER_BEGIN: 20, SET_RENDER_PIPELINE: 21, SET_BUFFER: 22, SET_BYTES: 23, SET_TEXTURE: 24, SET_SAMPLER: 25,
   SET_VIEWPORT: 26, SET_SCISSOR: 27, DRAW: 28, DRAW_INDEXED: 29, RENDER_END: 30, SET_CULL: 31, SET_WINDING: 32,
   SET_DEPTH_STENCIL: 33, SET_BLEND_COLOR: 34, SET_STENCIL_REFERENCE: 35,
@@ -40,6 +41,7 @@ const OP = {
   BLIT_FILL: 50, BLIT_B2B: 51, BLIT_B2T: 52, BLIT_T2B: 53, BLIT_T2T: 54, GENERATE_MIPMAPS: 55,
 };
 const STAGES = ['vertex', 'fragment', 'kernel'];
+const SLOTS = 128;   // elements of an argument buffer's array (airwgsl::passes::arguments::SLOTS)
 const MAGIC = 0x4757324d;
 
 const BLEND_FACTOR = ['zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'dst', 'one-minus-dst',
@@ -591,6 +593,53 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     // a blit stays in its buffer
     const inBuffer = (b, off, n) => { if (!(off >= 0 && n >= 0 && off + n <= b.size)) { stats.memoryRefused++; throw new Drop('memory', `${b.what}: ${n} bytes at ${off} end after it`); } };
     const spanOf = (t, w, hh, d, bpr, bpi) => { const F = t.F, rows = Math.ceil(hh / F.block[1]); return (bpi || bpr * rows) * (Math.max(1, d) - 1) + bpr * (rows - 1) + Math.ceil(w / F.block[0]) * F.bytes; };
+    // the bound arguments with those argument buffers hold: each handle the pipeline's stages use, read from the guest's memory as
+    // it is at this point (what the GPU wrote there first goes back to it), in the slot the translation gave its path
+    const bufferAt = (a) => {
+      if (!a) return null;
+      let in_ = null;
+      for (const o of O.values()) if (o.kind === 'buffer' && a >= o.h && a < o.h + o.size) { if (a === o.h) return { buf: o, off: 0 }; if (!in_ || o.size < in_.buf.size) in_ = { buf: o, off: a - o.h }; }
+      return in_;
+    };
+    function* withArguments(P, bind) {
+      const all = argumentPaths(P);
+      if (!all.length) return bind;
+      const out = bind.map((B) => ({ buffers: new Map(B.buffers), textures: new Map(B.textures), samplers: new Map(B.samplers) }));
+      for (const { stage, paths } of all) for (const path of paths) {
+        const B = out[stage], what = `${P.what}: ${STAGES[stage]} argument buffer ${path.buffer}, ${path.type} at ${path.offsets.join('>')}`;
+        let at = bind[stage].buffers.get(path.buffer);
+        const words = function* (b, off, n) {   // n words of 64 bits, those that are there
+          const have = Math.max(0, Math.min(n, Math.floor((b.buf.size - off) / 8)));
+          if (b.buf.kind === 'bytes') return new DataView(b.buf.data.buffer, b.buf.data.byteOffset + off, have * 8);
+          if (dirty() && (written.has(b.buf) || stale([b.buf]))) yield* sync();
+          const r = bytes(st, b.buf.h + off, have * 8, b.buf.what);
+          return new DataView(r.buffer, r.byteOffset, have * 8);
+        };
+        for (const off of path.offsets.slice(0, -1)) {
+          if (!at) break;
+          const d = yield* words(at, at.off + off, 1);
+          at = d.byteLength ? bufferAt(Number(d.getBigUint64(0, true))) : null;
+        }
+        if (!at) continue;   // nothing bound: zeros, as an empty slot
+        const off = at.off + path.offsets.at(-1), dims = path.array, inner = dims.length > 1 ? dims.at(-1)[1] : 1;   // (elements of the second index's array)
+        // element k: its number runs fastest in the last index
+        const where = (k) => (dims.length > 1 ? Math.floor(k / inner) * dims[0][0] + (k % inner) * dims[1][0] : dims.length ? k * dims[0][0] : 0);
+        let n = 1;
+        if (dims.length) { const outer = dims[0][1] || Math.max(1, Math.ceil((at.buf.size - off) / dims[0][0])); n = Math.min(SLOTS + 1, outer * inner); }
+        const d = yield* words(at, off, Math.floor(where(n - 1) / 8) + 1);
+        for (let k = 0; k < n && where(k) + 8 <= d.byteLength; k++) {
+          const w = Number(d.getBigUint64(where(k), true));
+          if (!w) continue;
+          let o;
+          if (path.kind === 'buffer') o = bufferAt(w);
+          else { o = O.get(w) ?? st.retired.get(w); if (o && (o.refused || !(path.kind === 'texture' ? ['texture', 'view'] : ['sampler']).includes(o.kind))) o = null; }
+          if (!o) { if (n === 1) dropped(st, 'binding', `${what}: 0x${w.toString(16)} names no ${path.kind}, zeros instead`); continue; }
+          if (k >= SLOTS) throw new Drop('binding', `${what}: more than ${SLOTS} elements`);
+          (path.kind === 'buffer' ? B.buffers : path.kind === 'texture' ? B.textures : B.samplers).set(path.slot + k, o);
+        }
+      }
+      return out;
+    }
     const copyPool = new Map();
     // the GPU-written things' read-backs, recorded
     const collect = () => {
@@ -659,7 +708,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     // each in its own pass after a copy of the target, the copy bound as the function's [[color(n)]] (AirWgsl's
     // PassPlan::PerPrimitive)
     const snaps = new Map();   // attachment's shape -> its snapshot texture, for this batch
-    const drawFetching = (v, odd, prim, vstart, count, inst, binst, ib, itype, ioff, bvertex) => {
+    const drawFetching = (v, odd, bind, prim, vstart, count, inst, binst, ib, itype, ioff, bvertex) => {
       const per = [1, 2, 2, 3, 3][prim], strip = prim === 2 || prim === 4;
       const prims = strip ? Math.max(0, count - per + 1) : Math.floor(count / per);
       if (prims * inst > 4096) throw new Drop('pipeline', `framebuffer fetch in ${prims * inst} primitives`);
@@ -682,9 +731,9 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         }
         resume();
         const vv = k & 1 ? odd : v, first = k * (strip ? 1 : per);
-        const sub = hazards(vv, rs.bind, false);
+        const sub = hazards(vv, bind, false);
         pass.setPipeline(pipelineOf(vv));
-        bindGroups(pass, vv, rs.bind, { base_vertex: bvertex || vstart, base_instance: binst }, bound, sub);
+        bindGroups(pass, vv, bind, { base_vertex: bvertex || vstart, base_instance: binst }, bound, sub);
         if (ib) { pass.setIndexBuffer(ib.gpu, itype === 0 ? 'uint16' : 'uint32', ioff); pass.drawIndexed(per, 1, first, bvertex, binst + i); }
         else pass.draw(per, 1, vstart + first, binst + i);
         stats.fetchPrims = (stats.fetchPrims ?? 0) + 1;
@@ -877,6 +926,14 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           keep(id, { kind: 'function', what: name, lib, name, link, f, constants });
           break;
         }
+        case OP.FUNCTION_ARGUMENTS: {   // for an argument encoder, which the guest waits for
+          const fn = obj(gi(), 'function'), reply = gi(), cap = gi();
+          need(st, reply, cap, 'an argument layout\'s reply');
+          const stages = argumentsIn(fn.f.type === 3 ? 'compute' : 'render', [fn]), words = layoutWords(stages[0]?.buffers ?? []);
+          if (words.length * 4 > cap) throw new Drop('shader', `argument buffers of ${fn.what}: ${words.length} words of layout`);
+          write(st, reply, new Uint8Array(new Uint32Array(words).buffer), 'an argument layout\'s reply');
+          break;
+        }
         case OP.COMPUTE_PIPELINE_NEW: {
           const id = gi(), fn = obj(gi(), 'function');
           keep(id, { kind: 'compute', what: fn.name, fn, linked: linkedFunctions(), variants: new Map() });
@@ -983,7 +1040,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             const pad = new Uint8Array(size4); pad.set(bytes);
             queue.writeBuffer(tb, 0, pad);
             post.push(() => tb.destroy());
-            B.buffers.set(index, { buf: { kind: 'bytes', size: bytes.length, size4, gpu: tb }, off: 0 });
+            B.buffers.set(index, { buf: { kind: 'bytes', size: bytes.length, size4, gpu: tb, data: bytes }, off: 0 });
           } else if (op === OP.SET_TEXTURE) {
             const id = gi();
             B.textures.delete(index);   // what cannot be bound leaves the slot empty, not as it was
@@ -1001,18 +1058,19 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           if (op === OP.DRAW) { prim = gi(); vstart = gi(); count = gi(); inst = gi(); binst = gi(); }
           else { prim = gi(); count = gi(); itype = gi(); ib = obj(gi(), 'buffer'); ioff = gi(); inst = gi(); bvertex = Number(BigInt.asIntN(64, g())); binst = gi(); }
           if (!rs?.pipeline) throw new Drop('pipeline', 'a draw without a pipeline (refused earlier)');
-          const format = ib ? (itype === 0 ? 'uint16' : 'uint32') : null, v = renderVariant(rs, prim, format);
+          const bind = yield* withArguments(rs.pipeline, rs.bind);
+          const format = ib ? (itype === 0 ? 'uint16' : 'uint32') : null, v = renderVariant(rs, prim, format, bind);
           if (v.state.pending) yield waitFor(v.state);
-          if (dirty() && stale([...memoryOf(v, rs.bind), ...(ib ? [ib] : [])])) yield* sync();
+          if (dirty() && stale([...memoryOf(v, bind), ...(ib ? [ib] : [])])) yield* sync();
           if (v.fetched.length) {
-            const odd = prim === 4 ? renderVariant({ ...rs, front: rs.front === 'cw' ? 'ccw' : 'cw' }, prim, format) : v;   // a strip's odd triangle alone has the other winding
+            const odd = prim === 4 ? renderVariant({ ...rs, front: rs.front === 'cw' ? 'ccw' : 'cw' }, prim, format, bind) : v;   // a strip's odd triangle alone has the other winding
             if (odd.state.pending) yield waitFor(odd.state);
-            drawFetching(v, odd, prim, vstart, count, inst || 1, binst, ib, itype, ioff, bvertex); stats.draws++; st.n.draws++; break;
+            drawFetching(v, odd, bind, prim, vstart, count, inst || 1, binst, ib, itype, ioff, bvertex); stats.draws++; st.n.draws++; break;
           }
           st.drawing = rs.pipeline.what;
-          const sub = hazards(v, rs.bind, false);
+          const sub = hazards(v, bind, false);
           pass.setPipeline(pipelineOf(v));
-          bindGroups(pass, v, rs.bind, { base_vertex: bvertex || vstart, base_instance: binst }, null, sub);
+          bindGroups(pass, v, bind, { base_vertex: bvertex || vstart, base_instance: binst }, null, sub);
           if (ib) { useBuffer(ib); pass.setIndexBuffer(ib.gpu, itype === 0 ? 'uint16' : 'uint32', ioff); pass.drawIndexed(count, inst || 1, 0, bvertex, binst); }
           else pass.draw(count, inst || 1, vstart, binst);
           stats.draws++; st.n.draws++;
@@ -1033,12 +1091,14 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           const groups = threads ? [Math.ceil(gx / tx), Math.ceil(gy / ty), Math.ceil(gz / tz)] : [gx, gy, gz];
           const nonUniform = threads && (gx % tx || gy % ty || gz % tz);
           if (!cs?.pipeline) throw new Drop('pipeline', 'a dispatch without a pipeline (refused earlier)');
-          const v = computeVariant(cs, [tx, ty, tz], !!nonUniform);
+          const bind = yield* withArguments(cs.pipeline, cs.bind);
+          if (!pass) { pass = E().beginComputePass(); passKind = 'compute'; }
+          const v = computeVariant(cs, [tx, ty, tz], !!nonUniform, bind);
           if (v.state.pending) yield waitFor(v.state);
-          if (dirty() && stale(memoryOf(v, cs.bind))) { yield* sync(); pass = E().beginComputePass(); passKind = 'compute'; }
-          const sub = hazards(v, cs.bind, true);
+          if (dirty() && stale(memoryOf(v, bind))) { yield* sync(); pass = E().beginComputePass(); passKind = 'compute'; }
+          const sub = hazards(v, bind, true);
           pass.setPipeline(pipelineOf(v));
-          bindGroups(pass, v, cs.bind, {}, null, sub);
+          bindGroups(pass, v, bind, {}, null, sub);
           pass.dispatchWorkgroups(...groups);
           stats.dispatches++; st.n.dispatches++;
           break;
@@ -1173,6 +1233,40 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const mods = fns.map((f, i) => { const m = { off: at, len: parts[i].length, function: f.name, function_type: f.f.type, constants: f.constants ?? [], ...(i >= stages.length ? { link: f.link, stage: linked[i - stages.length].stage } : {}) }; blob.set(parts[i], at); at += parts[i].length; return m; });
     return { blob, mods };
   }
+  // ---- argument buffers: where a pipeline's stages find handles in them (AirWgsl's passes::arguments), kept like translations
+  const kIndirect = new TextEncoder().encode('air.indirect_buffer');
+  const declaresArguments = (fn) => {   // a string in the module's metadata
+    if (fn.indirect === undefined) {
+      const b = fn.lib.bytes.subarray(fn.f.off, fn.f.off + fn.f.len); let at = -1; fn.indirect = false;
+      while ((at = b.indexOf(kIndirect[0], at + 1)) >= 0) if (kIndirect.every((x, i) => b[at + i] === x)) { fn.indirect = true; break; }
+    }
+    return fn.indirect;
+  };
+  function argumentsIn(kind, fns, linked = []) {
+    if (!aw?.m2w_arguments || !fns.some(declaresArguments)) return [];
+    const { blob, mods } = moduleBlob(fns, linked), req = new TextEncoder().encode(JSON.stringify({ arguments: true, kind, modules: mods }));
+    const key = translationKey(awHash, req, blob);
+    let r = cache ? cacheGet(key) : null;
+    if (!r) { r = awCall('m2w_arguments', req, blob); cache?.set(key, JSON.stringify(r)); }
+    if (!r.ok) return [];   // the compile says why
+    return r.stages;
+  }
+  const argumentPaths = (P) => (P.arguments ??= argumentsIn(P.fn ? 'compute' : 'render', P.fn ? [P.fn] : P.fs ? [P.vs, P.fs] : [P.vs], P.linked)
+    .filter((s) => s.paths.length).map((s) => ({ stage: STAGES.indexOf(s.stage), paths: s.paths })));
+  // an argument buffer's layout as words: tables (the function's, then those its pointers lead to) of {index or -1, size, align, n, n x member}
+  function layoutWords(buffers) {
+    const KIND = ['buffer', 'texture', 'sampler', 'constant'], tables = buffers.map((b) => ({ index: b.index, l: b })), out = [];
+    for (let i = 0; i < tables.length; i++) {
+      const { index, l } = tables[i];
+      out.push(index, l.size, l.align, l.members.length);
+      for (const m of l.members) {
+        let nested = 0;
+        if (m.nested) { tables.push({ index: 0xffffffff, l: m.nested }); nested = tables.length - 1; }
+        out.push(m.id, m.count, KIND.indexOf(m.kind) + 1, m.offset, m.stride, nested);   // kind 0: another
+      }
+    }
+    return [tables.length, ...out];
+  }
   const recorded = new Set();
   function compile(req, blob) {
     stats.compiles++;
@@ -1286,9 +1380,9 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     stats.warmed = all.length;
     return Promise.all(all);
   }
-  function computeVariant(cs, tpt, nonUniform) {
+  function computeVariant(cs, tpt, nonUniform, bind = cs.bind) {
     const P = cs.pipeline;
-    const binds = bindingsJson(cs.bind, [2]);
+    const binds = bindingsJson(bind, [2]);
     const key = JSON.stringify([tpt, nonUniform, binds]);
     let v = P.variants.get(key);
     if (v) return v;
@@ -1299,10 +1393,10 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     P.variants.set(key, v);
     return v;
   }
-  function renderVariant(rs, prim, indexed = null) {
+  function renderVariant(rs, prim, indexed = null, bind = rs.bind) {
     const index = prim === 2 || prim === 4 ? indexed : null;
     const P = rs.pipeline;
-    const binds = bindingsJson(rs.bind, P.fs ? [0, 1] : [0]);
+    const binds = bindingsJson(bind, P.fs ? [0, 1] : [0]);
     const fmts = rs.targets.map((t) => t.format);
     const key = JSON.stringify([prim, index, binds, fmts, rs.depth?.format, rs.ds && [rs.ds.compare, rs.ds.write, rs.ds.front, rs.ds.back], rs.cull, rs.front]);
     let v = P.variants.get(key);

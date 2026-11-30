@@ -3,6 +3,8 @@
 //!   m2w_alloc(n) -> ptr, m2w_free(ptr, n)
 //!   m2w_metallib(ptr, len) -> result   [{name, type (MTLFunctionType), off, len}] (module ranges in the metallib)
 //!   m2w_compile(json, jlen, blob, blen) -> result
+//!   m2w_arguments(json, jlen, blob, blen) -> result   the argument buffers of a compile request's stages: [{stage, buffers:
+//!                                             declared layouts, paths: where the handles the stage uses are}]
 //!   m2w_probe(), m2w_probe_result(ptr, len)   the self-test of the host's f32 arithmetic ("math", "fast_math" in requests)
 //!   m2w_source()                              what the module is built from
 //!   m2w_result_ptr(), m2w_result_len()  the last result's UTF-8 JSON
@@ -364,6 +366,90 @@ fn dedent(s: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// An argument buffer's layout, for MTLArgumentEncoder: what each `[[id]]` is and where. An array's elements, and those of
+/// arrays of structs, are numbered on; a pointer to a struct of arguments has its own layout ("nested").
+fn layout_json(info: &airwgsl::air::StructInfo, size: u64, align: u64) -> Value {
+    let mut out = Vec::new();
+    members(info, 0, None, &mut out);
+    json!({"size": size, "align": align, "members": out})
+}
+fn members(info: &airwgsl::air::StructInfo, at: u64, base: Option<u64>, out: &mut Vec<Value>) {
+    use airwgsl::air::{IndirectArgument, Role, Slot};
+    // ids of a nested struct's members are its own (from 0 up) when it is reached through an aggregate's id
+    let v = |s: &Slot| match s { Slot::Value(n) => *n as u64, Slot::Constant(_) => 0 };
+    for m in &info.members {
+        let here = at + m.offset as u64;
+        match &m.indirect {
+            Some(IndirectArgument::Resource(a)) => {
+                let (kind, l, nested) = match &a.role {
+                    Role::Buffer(b) => ("buffer", &b.location, None),
+                    Role::IndirectBuffer(b) => ("buffer", &b.location,
+                        b.struct_info.as_ref().map(|s| layout_json(s, a.type_size.unwrap_or(0) as u64, a.type_align.unwrap_or(8) as u64))),
+                    Role::Texture { location, .. } => ("texture", location, None),
+                    Role::Sampler(l) => ("sampler", l, None),
+                    Role::IndirectConstant(l) => ("constant", l, None),
+                    Role::CommandBuffer(l) => ("commands", l, None),
+                    Role::ComputePipelineState(l) | Role::RenderPipelineState(l) => ("pipeline", l, None),
+                    Role::VisibleFunctionTable(l, _) | Role::IntersectionFunctionTable(l, _) => ("table", l, None),
+                    Role::InstanceAccelerationStructure(l, _) | Role::PrimitiveAccelerationStructure(l, _) => ("acceleration", l, None),
+                    _ => continue,
+                };
+                let count = v(&l.count).max(1).max(m.array_length as u64);
+                let total = m.size as u64 * m.array_length.max(1) as u64;
+                let stride = if kind == "constant" { total / count } else { 8 };
+                out.push(json!({"id": base.unwrap_or(0) + v(&l.index), "count": count, "kind": kind, "offset": here, "stride": stride, "nested": nested}));
+            }
+            Some(IndirectArgument::Aggregate(id)) => {
+                if let Some(n) = &m.nested {
+                    let (mut ids, len) = (Vec::new(), m.array_length.max(1) as u64);
+                    members(n, 0, None, &mut ids);
+                    let lo = ids.iter().map(|x| u(x, "id", 0)).min().unwrap_or(0);
+                    let each = ids.iter().map(|x| u(x, "id", 0) + u(x, "count", 1)).max().unwrap_or(0) - lo;
+                    // the members' ids count from the aggregate's when they are not already past it
+                    let shift = base.unwrap_or(0) + if lo >= *id as u64 { 0 } else { *id as u64 - lo };
+                    for k in 0..len {
+                        for x in &ids {
+                            let mut y = x.clone();
+                            y["id"] = json!(u(x, "id", 0) + shift + k * each);
+                            y["offset"] = json!(u(x, "offset", 0) + here + k * m.size as u64);
+                            out.push(y);
+                        }
+                    }
+                }
+            }
+            None => {
+                if let Some(n) = &m.nested {
+                    members(n, here, base, out);
+                }
+            }
+        }
+    }
+}
+
+/// # Safety
+/// `jp`/`jn` and `bp`/`bn` point at readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn m2w_arguments(jp: *const u8, jn: usize, bp: *const u8, bn: usize) -> u32 {
+    let reply = (|| -> Result<Value, String> {
+        let j: Value = serde_json::from_slice(slice(jp, jn)).map_err(|e| e.to_string())?;
+        let (modules, _) = request(&j, slice(bp, bn))?;
+        let stages = airwgsl::wgsl::arguments(&modules).map_err(|r| r.to_string())?;
+        Ok(json!({"ok": true, "stages": stages.iter().map(|(s, paths, buffers)| json!({
+            "stage": stage_name(*s),
+            "buffers": buffers.iter().map(|(i, size, align, info)| { let mut l = layout_json(info, *size, *align); l["index"] = json!(i); l }).collect::<Vec<_>>(),
+            "paths": paths.iter().map(|p| json!({"slot": p.slot, "kind": match p.kind {
+                    airwgsl::passes::arguments::Kind::Texture => "texture", airwgsl::passes::arguments::Kind::Sampler => "sampler",
+                    airwgsl::passes::arguments::Kind::Buffer => "buffer" },
+                "buffer": p.buffer, "offsets": p.offsets, "type": p.type_name,
+                "array": p.array})).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>()}))
+    })();
+    set_result(match reply {
+        Ok(v) => v,
+        Err(e) => json!({"ok": false, "error": e}),
+    })
 }
 
 /// # Safety

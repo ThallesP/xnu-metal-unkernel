@@ -1,0 +1,750 @@
+diff --git a/src/passes/arguments.rs b/src/passes/arguments.rs
+new file mode 100644
+index 0000000..4967e13
+--- /dev/null
++++ b/src/passes/arguments.rs
+@@ -0,0 +1,619 @@
++//! (xnu-wasm) Argument buffers. A handle in one (a texture, a sampler, a pointer to a buffer, 8 bytes each) is loaded from
++//! memory; WebGPU binds resources by slot. So each handle a stage loads becomes an argument of its own, at a slot from
++//! [`FIRST_SLOT`] up, and the [`Path`] the host follows in the guest's memory to find the resource: the argument buffer's index,
++//! then offsets, through further pointers. An array of handles indexed at run time takes a slot per element that the host
++//! says is there: the code that uses the handle is made for each and the index chooses (all are sampled, one result is taken;
++//! a write runs for the one). What cannot be followed stays a load of a handle, which the lowering refuses by name.
++
++use std::collections::{BTreeMap, BTreeSet, HashMap};
++
++use crate::air::types::{IndirectArgument, StructInfo};
++use crate::air::{Argument, EntryPoint, Location, Role, Slot};
++use crate::ir::layout::DataLayout;
++use crate::ir::{BlockId, FastMath, InstId, IntPredicate, Module, Op, Type, TypeId, Value};
++
++use super::util::{const_int, int_const, new_inst};
++
++pub const FIRST_SLOT: u32 = 1000;
++/// Slots of one path: elements of an array at most.
++pub const SLOTS: u32 = 128;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
++pub enum Kind {
++    Texture,
++    Sampler,
++    Buffer,
++}
++
++/// Where a handle is: at `offsets[0]` of the argument buffer at `buffer`; each further offset is in what the pointer found so
++/// far points to. `array`: the last offset is of element 0; (stride, count) of each run-time index, outermost first (count 0, of
++/// the first only: as many as there are). The element's slot is its number, the last index running fastest.
++#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
++pub struct Path {
++    pub slot: u32,
++    pub kind: Kind,
++    pub buffer: u32,
++    pub offsets: Vec<u64>,
++    pub array: Vec<(u64, u32)>,
++    /// The member's MSL type.
++    pub type_name: String,
++}
++
++/// A pointer into an argument buffer: its root, the offsets before, and the layout of what it points to.
++#[derive(Clone)]
++struct Base {
++    buffer: u32,
++    offsets: Vec<u64>,
++    info: StructInfo,
++    size: u64,
++}
++
++/// An address: constant offset and scaled run-time indices.
++struct Address {
++    base: Base,
++    offset: u64,
++    index: Vec<(Value, u64)>,
++}
++
++/// The resource at byte `off` of a struct: its record, the offset of element 0 and the number of elements.
++fn resource(info: &StructInfo, off: u64) -> Option<(Argument, u64, u32)> {
++    for m in &info.members {
++        let n = m.array_length.max(1) as u64;
++        let lo = m.offset as u64;
++        if off < lo || off >= lo + m.size as u64 * n {
++            continue;
++        }
++        if let Some(IndirectArgument::Resource(a)) = &m.indirect {
++            let count = match &a.role {
++                Role::Texture { location, .. } | Role::Sampler(location) => slot_count(location),
++                Role::Buffer(b) | Role::IndirectBuffer(b) => slot_count(&b.location),
++                _ => return None,
++            };
++            let count = count.max(m.array_length.max(1)).max((m.size / 8).max(1) * m.array_length.max(1));
++            return Some(((**a).clone(), lo, count));
++        }
++        if let Some(nested) = &m.nested {
++            let within = (off - lo) % m.size as u64;
++            let (a, at, c) = resource(nested, within)?;
++            return Some((a, off - within + at, c));
++        }
++    }
++    None
++}
++
++fn slot_count(l: &Location) -> u32 {
++    match l.count {
++        Slot::Value(n) => n,
++        Slot::Constant(_) => 1,
++    }
++}
++
++fn at_slot(role: &Role, slot: u32) -> Option<(Role, Kind)> {
++    let l = Location { index: Slot::Value(slot), count: Slot::Value(1) };
++    Some(match role {
++        Role::Texture { access, .. } => (Role::Texture { location: l, access: *access, raster_order_group: None }, Kind::Texture),
++        Role::Sampler(_) => (Role::Sampler(l), Kind::Sampler),
++        Role::Buffer(b) | Role::IndirectBuffer(b) => {
++            let mut b = b.clone();
++            b.location = l;
++            (Role::Buffer(b), Kind::Buffer)
++        }
++        _ => return None,
++    })
++}
++
++/// Makes the handles `entry` loads from its argument buffers arguments; `counts` gives an array's number of elements by its
++/// first slot (none given: one). Returns their paths.
++pub fn flatten(m: &mut Module, entry: &mut EntryPoint, counts: &BTreeMap<u32, u32>) -> Vec<Path> {
++    let Ok(dl) = DataLayout::parse(&m.datalayout) else { return Vec::new() };
++    let f = entry.function as usize;
++    let mut bases: HashMap<Value, Base> = HashMap::new();
++    for a in &entry.arguments {
++        let Role::IndirectBuffer(b) = &a.role else { continue };
++        let (Slot::Value(buffer), Some(info)) = (b.location.index, &b.struct_info) else { continue };
++        bases.insert(
++            Value::Arg(a.position),
++            Base { buffer, offsets: Vec::new(), info: info.clone(), size: a.type_size.unwrap_or(0) as u64 },
++        );
++    }
++    if bases.is_empty() {
++        return Vec::new();
++    }
++    let mut paths: Vec<Path> = Vec::new();
++    // (path without slot) -> first argument number and how many
++    #[allow(clippy::type_complexity)]
++    let mut made: BTreeMap<(u32, Vec<u64>, Vec<(u64, u32)>), (u32, u32)> = BTreeMap::new();
++    let mut refused: BTreeSet<InstId> = BTreeSet::new();
++    loop {
++        let Some((load, addr, record, n)) = find(m, &dl, f, &bases, &refused) else { break };
++        let ty = m.functions[f].inst(load).ty;
++        let array = n;
++        let mut offsets = addr.base.offsets.clone();
++        offsets.push(addr.offset);
++        let key = (addr.base.buffer, offsets.clone(), array.clone());
++        let (arg, count) = match made.get(&key) {
++            Some(x) => *x,
++            None => {
++                let slot = FIRST_SLOT + SLOTS * paths.len() as u32;
++                let Some((_, kind)) = at_slot(&record.role, slot) else {
++                    refused.insert(load);
++                    continue;
++                };
++                let count = if !array.is_empty() { counts.get(&slot).copied().unwrap_or(1).clamp(1, SLOTS) } else { 1 };
++                let arg = m.functions[f].args.len() as u32;
++                for k in 0..count {
++                    m.functions[f].args.push(crate::ir::Argument { ty, name: None });
++                    let (role, _) = at_slot(&record.role, slot + k).unwrap();
++                    let mut r = record.clone();
++                    r.position = arg + k;
++                    r.role = role;
++                    r.unused = false;
++                    r.predicate = None;
++                    r.name = None;
++                    entry.arguments.push(r);
++                }
++                paths.push(Path { slot, kind, buffer: addr.base.buffer, offsets: offsets.clone(), array, type_name: record.type_name.clone().unwrap_or_default() });
++                made.insert(key, (arg, count));
++                (arg, count)
++            }
++        };
++        // a pointer to a struct with handles in it goes on (not through an array's: one slot for each is not enough)
++        if addr.index.is_empty()
++            && let Role::IndirectBuffer(b) = &record.role
++            && let Some(info) = &b.struct_info
++        {
++            bases.insert(
++                Value::Arg(arg),
++                Base { buffer: addr.base.buffer, offsets, info: info.clone(), size: record.type_size.unwrap_or(0) as u64 },
++            );
++        }
++        if count > 1 {
++            let index = number(m, f, load, &addr.index, &made_array(&paths, arg_slot(entry, arg)));
++            choose(m, f, load, &(0..count).map(|k| Value::Arg(arg + k)).collect::<Vec<_>>(), index);
++        } else {
++            super::util::replace_uses(&mut m.functions[f], Value::Inst(load), Value::Arg(arg));
++        }
++        super::util::remove_inst(&mut m.functions[f], load);
++        // (what computed the address of a removed load is dead: it must not keep the pointers it used)
++        super::dce::dce(m, f);
++    }
++    while stacked(m, &dl, f) {}
++    // the function's type
++    let (ret, vararg) = match m.types.get(m.functions[f].ty) {
++        Type::Function { ret, vararg, .. } => (*ret, *vararg),
++        _ => return paths,
++    };
++    let params: Vec<TypeId> = m.functions[f].args.iter().map(|a| a.ty).collect();
++    let t = m.types.intern(Type::Function { ret, params, vararg });
++    m.functions[f].ty = t;
++    // what is left of an argument buffer is memory, if nothing loads a handle from it any more
++    for a in entry.arguments.iter_mut() {
++        if let Role::IndirectBuffer(b) = &a.role
++            && !loads_pointer(m, &dl, f, &bases, Value::Arg(a.position))
++        {
++            a.role = Role::Buffer(b.clone());
++        }
++    }
++    paths
++}
++
++/// Whether a pointer is still loaded through `root`.
++fn loads_pointer(m: &Module, dl: &DataLayout, f: usize, bases: &HashMap<Value, Base>, root: Value) -> bool {
++    let only: HashMap<Value, Base> = bases.iter().filter(|(k, _)| **k == root).map(|(k, v)| (*k, v.clone())).collect();
++    let func = &m.functions[f];
++    func.blocks.iter().flat_map(|b| b.insts.iter()).any(|&i| match &func.inst(i).op {
++        Op::Load { ptr, .. } => m.types.is_ptr(func.inst(i).ty) && address(m, dl, f, &only, *ptr, 0).is_some(),
++        _ => false,
++    })
++}
++
++fn arg_slot(entry: &EntryPoint, arg: u32) -> u32 {
++    entry.arguments.iter().find(|a| a.position == arg).map_or(0, |a| match &a.role {
++        Role::Texture { location, .. } | Role::Sampler(location) => slot_value(location),
++        Role::Buffer(b) => slot_value(&b.location),
++        _ => 0,
++    })
++}
++
++fn slot_value(l: &Location) -> u32 {
++    match l.index {
++        Slot::Value(n) => n,
++        Slot::Constant(_) => 0,
++    }
++}
++
++fn made_array(paths: &[Path], slot: u32) -> Vec<(u64, u32)> {
++    paths.iter().find(|p| p.slot == slot).map(|p| p.array.clone()).unwrap_or_default()
++}
++
++fn own_type(m: &Module, f: usize, v: Value) -> Option<TypeId> {
++    match v {
++        Value::Inst(i) => Some(m.functions[f].inst(i).ty),
++        Value::Arg(a) => Some(m.functions[f].args[a as usize].ty),
++        _ => None,
++    }
++}
++
++/// The element's number, from the indices.
++fn number(m: &mut Module, f: usize, at: InstId, index: &[(Value, u64)], dims: &[(u64, u32)]) -> Value {
++    let mut v = index[0].0;
++    for (k, &(x, _)) in index.iter().enumerate().skip(1) {
++        let t = m.value_type(f, v);
++        let n = int_const(m, t, dims[k].1 as u128);
++        let op = |op, lhs, rhs| Op::Binary { op, lhs, rhs, flags: 0, fmf: FastMath::default() };
++        let mul = new_inst(&mut m.functions[f], t, op(crate::ir::BinOp::Mul, v, n));
++        place_before(m, f, at, mul);
++        let add = new_inst(&mut m.functions[f], t, op(crate::ir::BinOp::Add, Value::Inst(mul), x));
++        place_before(m, f, at, add);
++        v = Value::Inst(add);
++    }
++    v
++}
++
++/// The next load of a handle from a known argument buffer: the load, its address, the member's record, the offset of the array's
++/// first element and the number of elements.
++fn find(m: &Module, dl: &DataLayout, f: usize, bases: &HashMap<Value, Base>, refused: &BTreeSet<InstId>) -> Option<(InstId, Address, Argument, Vec<(u64, u32)>)> {
++    let func = &m.functions[f];
++    for b in &func.blocks {
++        for &i in &b.insts {
++            let Op::Load { ptr, .. } = &func.inst(i).op else { continue };
++            if !m.types.is_ptr(func.inst(i).ty) || refused.contains(&i) {
++                continue;
++            }
++            let Some(a) = address(m, dl, f, bases, *ptr, 0) else { continue };
++            let within = if a.base.size > 0 { a.offset % a.base.size } else { a.offset };
++            let Some((record, first, n)) = resource(&a.base.info, within) else { continue };
++            let Some(_) = at_slot(&record.role, 0) else { continue };
++            // a handle that is merged with others is not one argument
++            if !a.index.is_empty() && super::util::users(func, Value::Inst(i)).iter().any(|&u| matches!(func.inst(u).op, Op::Phi { .. })) {
++                continue;
++            }
++            // one index into the member's own array, one over structs of it (the memory's end is its end), each stepping over the next
++            let rest = n.saturating_sub((within.saturating_sub(first) / 8) as u32).max(1);
++            let mut dims: Vec<(u64, u32)> = a.index.iter().map(|&(_, s)| (s, if s == 8 { rest } else { 0 })).collect();
++            let types: Vec<_> = a.index.iter().map(|&(v, _)| own_type(m, f, v)).collect();
++            if dims.len() > 2 || (dims.len() == 2 && !(dims[0].0 > dims[1].0 && dims[1].1 > 0 && types[0].is_some() && types[0] == types[1])) {
++                continue;
++            }
++            if let Some(d) = dims.first_mut()
++                && d.1 == 0
++                && a.base.size > 8
++                && d.0 % a.base.size != 0
++            {
++                d.1 = ((a.base.size - within) / d.0).max(1) as u32; // (an array of structs inside the struct)
++            }
++            let n = dims;
++            return Some((i, a, record, n));
++        }
++    }
++    None
++}
++
++/// `v` as an address in an argument buffer.
++fn address(m: &Module, dl: &DataLayout, f: usize, bases: &HashMap<Value, Base>, v: Value, depth: u32) -> Option<Address> {
++    if let Some(b) = bases.get(&v) {
++        return Some(Address { base: b.clone(), offset: 0, index: Vec::new() });
++    }
++    if depth > 16 {
++        return None;
++    }
++    let Value::Inst(i) = v else { return None };
++    let func = &m.functions[f];
++    match &func.inst(i).op {
++        Op::Cast { op: crate::ir::CastOp::BitCast, value, .. } => address(m, dl, f, bases, *value, depth + 1),
++        Op::Gep { source, ptr, indices, .. } => {
++            let mut a = address(m, dl, f, bases, *ptr, depth + 1)?;
++            step(m, dl, *source, indices, &mut a)?;
++            Some(a)
++        }
++        _ => None,
++    }
++}
++
++/// `a` moved by a getelementptr's indices.
++fn step(m: &Module, dl: &DataLayout, source: TypeId, indices: &[Value], a: &mut Address) -> Option<()> {
++    let mut cur = source;
++    for (k, &ix) in indices.iter().enumerate() {
++        let (step, next) = if k == 0 {
++            (dl.alloc_size(&m.types, cur)?, cur)
++        } else {
++            match m.types.get(cur) {
++                Type::Struct { .. } | Type::LiteralStruct { .. } => {
++                    let n = const_int(m, ix)? as usize;
++                    a.offset += *dl.struct_layout(&m.types, cur)?.offsets.get(n)?;
++                    cur = m.types.struct_elems(cur)?[n];
++                    continue;
++                }
++                Type::Array { elem, .. } | Type::Vector { elem, .. } => (dl.alloc_size(&m.types, *elem)?, *elem),
++                _ => return None,
++            }
++        };
++        match const_int(m, ix) {
++            Some(n) => a.offset = a.offset.checked_add(step.checked_mul(n as u64)?)?,
++            None => a.index.push((ix, step)),
++        }
++        cur = next;
++    }
++    Some(())
++}
++
++/// Users of `load` run for each of `values`; `index` chooses.
++fn choose(m: &mut Module, f: usize, load: InstId, values: &[Value], index: Value) {
++    let users: Vec<(usize, InstId)> = {
++        let func = &m.functions[f];
++        let uses = |i: InstId| func.inst(i).op.operands().contains(&Value::Inst(load));
++        func.blocks.iter().enumerate().flat_map(|(b, x)| x.insts.iter().map(move |&i| (b, i))).filter(|&(_, i)| uses(i)).collect()
++    };
++    let mut done: BTreeSet<InstId> = BTreeSet::new();
++    for (_, u) in users {
++        if !done.insert(u) {
++            continue;
++        }
++        let Op::Call { .. } = m.functions[f].inst(u).op else {
++            // not a call: a pointer to memory. One of the arguments by the index (the memory model takes it or refuses it)
++            let p = selected(m, f, u, values.to_vec(), index);
++            for o in super::util::operands_mut(&mut m.functions[f].insts[u.0 as usize].op) {
++                if *o == Value::Inst(load) {
++                    *o = p;
++                }
++            }
++            continue;
++        };
++        if m.types.is_void(m.functions[f].inst(u).ty) {
++            branches(m, f, u, load, values, index);
++        } else {
++            results(m, f, u, load, values, index);
++        }
++    }
++}
++
++fn with_handle(m: &Module, f: usize, call: InstId, load: InstId, v: Value) -> Op {
++    let mut op = m.functions[f].inst(call).op.clone();
++    for o in super::util::operands_mut(&mut op) {
++        if *o == Value::Inst(load) {
++            *o = v;
++        }
++    }
++    op
++}
++
++fn place_before(m: &mut Module, f: usize, at: InstId, new: InstId) {
++    for b in &mut m.functions[f].blocks {
++        if let Some(k) = b.insts.iter().position(|&i| i == at) {
++            b.insts.insert(k, new);
++            return;
++        }
++    }
++}
++
++/// `index == k ? values[k] : ...`, before `at`; past the last, the first.
++fn selected(m: &mut Module, f: usize, at: InstId, values: Vec<Value>, index: Value) -> Value {
++    let ity = m.value_type(f, index);
++    let bool_ = m.types.int(1);
++    let mut v = values[0];
++    let vt = m.value_type(f, v);
++    for (k, &x) in values.iter().enumerate().skip(1) {
++        let c = int_const(m, ity, k as u128);
++        let is = new_inst(&mut m.functions[f], bool_, Op::ICmp { pred: IntPredicate::Eq, lhs: index, rhs: c, samesign: false });
++        place_before(m, f, at, is);
++        let s = new_inst(&mut m.functions[f], vt, Op::Select { cond: Value::Inst(is), t: x, f: v, fmf: FastMath::default() });
++        place_before(m, f, at, s);
++        v = Value::Inst(s);
++    }
++    v
++}
++
++/// A call with a result: made for each, and the results chosen where they are taken apart (or whole).
++fn results(m: &mut Module, f: usize, call: InstId, load: InstId, values: &[Value], index: Value) {
++    let ty = m.functions[f].inst(call).ty;
++    let mut calls = Vec::new();
++    for &v in values {
++        let op = with_handle(m, f, call, load, v);
++        let c = new_inst(&mut m.functions[f], ty, op);
++        place_before(m, f, call, c);
++        calls.push(c);
++    }
++    let taken: Vec<InstId> = {
++        let func = &m.functions[f];
++        func.blocks.iter().flat_map(|b| b.insts.iter().copied()).filter(|&i| func.inst(i).op.operands().contains(&Value::Inst(call))).collect()
++    };
++    let parts = taken.iter().all(|&i| matches!(m.functions[f].inst(i).op, Op::ExtractValue { .. }));
++    if m.types.is_aggregate(ty) && parts {
++        for e in taken {
++            let (et, op) = (m.functions[f].inst(e).ty, m.functions[f].inst(e).op.clone());
++            let Op::ExtractValue { indices, .. } = op else { continue };
++            let values: Vec<Value> = calls
++                .iter()
++                .map(|&c| {
++                    let x = new_inst(&mut m.functions[f], et, Op::ExtractValue { agg: Value::Inst(c), indices: indices.clone() });
++                    place_before(m, f, e, x);
++                    Value::Inst(x)
++                })
++                .collect();
++            let v = selected(m, f, e, values, index);
++            super::util::replace_uses(&mut m.functions[f], Value::Inst(e), v);
++            super::util::remove_inst(&mut m.functions[f], e);
++        }
++    } else {
++        let v = selected(m, f, call, calls.iter().map(|&c| Value::Inst(c)).collect(), index);
++        super::util::replace_uses(&mut m.functions[f], Value::Inst(call), v);
++    }
++    super::util::remove_inst(&mut m.functions[f], call);
++}
++
++/// A call without a result (a write): run for the one the index names.
++fn branches(m: &mut Module, f: usize, call: InstId, load: InstId, values: &[Value], index: Value) {
++    let count = values.len() as u32;
++    let ity = m.value_type(f, index);
++    let bool_ = m.types.int(1);
++    let void = m.types.void();
++    let Some(b) = m.functions[f].blocks.iter().position(|x| x.insts.contains(&call)) else { return };
++    let k = m.functions[f].blocks[b].insts.iter().position(|&i| i == call).unwrap();
++    let rest = m.functions[f].blocks[b].insts.split_off(k);
++    let nblocks = m.functions[f].blocks.len();
++    let tail = nblocks; // then a block for each: the call; and the tests between
++    m.functions[f].blocks.push(crate::ir::Block { insts: rest[1..].to_vec(), ..Default::default() });
++    for s in m.functions[f].inst(*rest.last().unwrap()).op.successors() {
++        let phis: Vec<InstId> = m.functions[f].blocks[s.0 as usize].insts.clone();
++        for p in phis {
++            if let Op::Phi { incoming, .. } = &mut m.functions[f].insts[p.0 as usize].op {
++                for (_, from) in incoming.iter_mut() {
++                    if from.0 as usize == b {
++                        *from = BlockId(tail as u32);
++                    }
++                }
++            }
++        }
++    }
++    let mut at = b;
++    for n in 0..count {
++        let c = int_const(m, ity, n as u128);
++        let is = new_inst(&mut m.functions[f], bool_, Op::ICmp { pred: IntPredicate::Eq, lhs: index, rhs: c, samesign: false });
++        let op = with_handle(m, f, call, load, values[n as usize]);
++        let one = new_inst(&mut m.functions[f], void, op);
++        let go = new_inst(&mut m.functions[f], void, Op::Br { dest: BlockId(tail as u32) });
++        let body = m.functions[f].blocks.len();
++        m.functions[f].blocks.push(crate::ir::Block { insts: vec![one, go], ..Default::default() });
++        let next = if n + 1 < count {
++            m.functions[f].blocks.push(crate::ir::Block::default());
++            body + 1
++        } else {
++            tail
++        };
++        let br = new_inst(&mut m.functions[f], void, Op::CondBr { cond: Value::Inst(is), t: BlockId(body as u32), f: BlockId(next as u32) });
++        m.functions[f].blocks[at].insts.extend([is, br]);
++        at = next;
++    }
++}
++
++/// Handles in a stack array taken by a run-time index (a struct of arguments passed by value): the elements are what the entry
++/// block stored there, once each, and the index chooses, as with an argument buffer's. Whether any was.
++fn stacked(m: &mut Module, dl: &DataLayout, f: usize) -> bool {
++    let mut found = None;
++    'all: for b in &m.functions[f].blocks {
++        for &i in &b.insts {
++            let func = &m.functions[f];
++            let Op::Load { ptr, .. } = &func.inst(i).op else { continue };
++            if !m.types.is_ptr(func.inst(i).ty) {
++                continue;
++            }
++            let Some((alloca, off, Some((index, 8)))) = in_alloca(m, dl, f, *ptr, 0) else { continue };
++            if super::util::users(func, Value::Inst(i)).iter().any(|&u| matches!(func.inst(u).op, Op::Phi { .. })) {
++                continue;
++            }
++            // every store into it: of a handle, at a constant offset, in the entry block
++            let mut at: BTreeMap<u64, Vec<Value>> = BTreeMap::new();
++            let mut plain = true;
++            for (k, x) in func.blocks.iter().enumerate() {
++                for &j in &x.insts {
++                    match &func.inst(j).op {
++                        Op::Store { value, ptr, .. } => match in_alloca(m, dl, f, *ptr, 0) {
++                            Some((a, o, None)) if a == alloca => {
++                                if k != 0 {
++                                    plain = false;
++                                }
++                                at.entry(o).or_default().push(*value);
++                            }
++                            Some((a, ..)) if a == alloca => plain = false,
++                            _ => {}
++                        },
++                        Op::Call { args, .. } if m.types.is_void(func.inst(j).ty) => {
++                            // (memory intrinsics; lifetime markers say nothing)
++                            let Op::Call { callee, .. } = &func.inst(j).op else { continue };
++                            let marker = matches!(callee, Value::Global(crate::ir::GlobalId::Function(g)) if m.functions[*g as usize].common.name.starts_with("llvm.lifetime"));
++                            if !marker && args.iter().any(|&a| matches!(in_alloca(m, dl, f, a, 0), Some((x, ..)) if x == alloca)) {
++                                plain = false;
++                            }
++                        }
++                        _ => {}
++                    }
++                }
++            }
++            let mut values = Vec::new();
++            while let Some(v) = at.get(&(off + 8 * values.len() as u64)) {
++                if v.len() != 1 || !matches!(v[0], Value::Arg(_)) {
++                    break;
++                }
++                values.push(v[0]);
++            }
++            if plain && !values.is_empty() {
++                found = Some((i, values, index));
++                break 'all;
++            }
++        }
++    }
++    let Some((load, values, index)) = found else { return false };
++    if values.len() == 1 {
++        super::util::replace_uses(&mut m.functions[f], Value::Inst(load), values[0]);
++    } else {
++        choose(m, f, load, &values, index);
++    }
++    super::util::remove_inst(&mut m.functions[f], load);
++    super::dce::dce(m, f);
++    // a stack object only stored to
++    let allocas: Vec<InstId> = live(m, f).into_iter().filter(|&i| matches!(m.functions[f].inst(i).op, Op::Alloca { .. })).collect();
++    for a in allocas {
++        let mut uses = vec![a];
++        let mut dead = Vec::new();
++        let mut only = true;
++        while let Some(u) = uses.pop() {
++            for x in super::util::users(&m.functions[f], Value::Inst(u)) {
++                match &m.functions[f].inst(x).op {
++                    Op::Gep { .. } => uses.push(x),
++                    Op::Store { value, .. } if *value != Value::Inst(u) => dead.push(x),
++                    Op::Call { callee: Value::Global(crate::ir::GlobalId::Function(g)), .. }
++                        if m.functions[*g as usize].common.name.starts_with("llvm.lifetime") => dead.push(x),
++                    _ => only = false,
++                }
++            }
++        }
++        if only {
++            super::util::remove_insts(&mut m.functions[f], &dead.into_iter().collect());
++        }
++    }
++    super::dce::dce(m, f);
++    true
++}
++
++fn live(m: &Module, f: usize) -> Vec<InstId> {
++    m.functions[f].blocks.iter().flat_map(|b| b.insts.iter().copied()).collect()
++}
++
++/// `v` in a stack object: the object, the constant offset, at most one scaled run-time index.
++#[allow(clippy::type_complexity)]
++fn in_alloca(m: &Module, dl: &DataLayout, f: usize, v: Value, depth: u32) -> Option<(InstId, u64, Option<(Value, u64)>)> {
++    let Value::Inst(i) = v else { return None };
++    match &m.functions[f].inst(i).op {
++        Op::Alloca { .. } => Some((i, 0, None)),
++        Op::Gep { source, ptr, indices, .. } if depth < 16 => {
++            let (a, offset, index) = in_alloca(m, dl, f, *ptr, depth + 1)?;
++            let base = Base { buffer: 0, offsets: Vec::new(), info: StructInfo { members: Vec::new() }, size: 0 };
++            let mut to = Address { base, offset, index: index.into_iter().collect() };
++            step(m, dl, *source, indices, &mut to)?;
++            if to.index.len() > 1 {
++                return None;
++            }
++            Some((a, to.offset, to.index.pop()))
++        }
++        _ => None,
++    }
++}
++
++/// The instructions that are in blocks alone, in their order (what reads the arena takes them all for the function's).
++pub fn compact(m: &mut Module, f: usize) {
++    let func = &mut m.functions[f];
++    let order: Vec<InstId> = func.blocks.iter().flat_map(|b| b.insts.iter().copied()).collect();
++    let to: HashMap<InstId, InstId> = order.iter().enumerate().map(|(k, &i)| (i, InstId(k as u32))).collect();
++    let mut insts: Vec<_> = order.iter().map(|&i| func.inst(i).clone()).collect();
++    for i in insts.iter_mut() {
++        for o in super::util::operands_mut(&mut i.op) {
++            if let Value::Inst(x) = o {
++                *x = to[x];
++            }
++        }
++    }
++    for i in func.blocks.iter_mut().flat_map(|b| b.insts.iter_mut()) {
++        *i = to[i];
++    }
++    func.insts = insts;
++}
+diff --git a/src/passes/mod.rs b/src/passes/mod.rs
+index 996713b..39b3b69 100644
+--- a/src/passes/mod.rs
++++ b/src/passes/mod.rs
+@@ -71,6 +71,7 @@
+ //!   share one callee's scopes between its copies); other metadata attachments stay; `!dbg` locations of inlined
+ //!   instructions are dropped.
+ 
++pub mod arguments;
+ pub mod copy;
+ pub mod dce;
+ pub mod fold;
+diff --git a/src/wgsl/mod.rs b/src/wgsl/mod.rs
+index 0496fa8..50dcad7 100644
+--- a/src/wgsl/mod.rs
++++ b/src/wgsl/mod.rs
+@@ -260,6 +260,83 @@ pub fn input(m: &AirModule, libraries: &[air::AirModule]) -> R<Input> {
+     canonical_input(&module, libraries, &ep.function, ep.function_type, &ep.constants)
+ }
+ 
++/// (xnu-wasm) The handles a stage loads from argument buffers, as arguments of their own ([`crate::passes::arguments`]); an
++/// array has as many elements as the bindings name slots for.
++pub fn flatten_arguments(inp: &mut Input, bindings: &[StageBindings]) -> R<Vec<crate::passes::arguments::Path>> {
++    use crate::passes::arguments::{FIRST_SLOT, SLOTS};
++    let mut counts = BTreeMap::new();
++    for b in bindings.iter().filter(|b| b.stage == inp.stage) {
++        let all = b.buffers.iter().map(|x| x.index).chain(b.textures.iter().map(|x| x.index)).chain(b.samplers.iter().map(|x| x.index));
++        for k in all.filter(|&k| k >= FIRST_SLOT as u64) {
++            let n = (k as u32 - FIRST_SLOT) % SLOTS;
++            let c = counts.entry(k as u32 - n).or_insert(0);
++            *c = (*c).max(n + 1);
++        }
++    }
++    let f = inp.entry.function as usize;
++    let paths = crate::passes::arguments::flatten(&mut inp.module.ir, &mut inp.entry, &counts);
++    if !paths.is_empty() {
++        crate::passes::simplify(&mut inp.module.ir, f)?;
++        crate::passes::arguments::compact(&mut inp.module.ir, f);
++    }
++    Ok(paths)
++}
++
++/// (xnu-wasm) The paths of a stage's argument-buffer handles, and its argument buffers as they are declared.
++#[allow(clippy::type_complexity)]
++pub fn arguments(
++    stage_modules: &[AirModule],
++) -> R<Vec<(MetalStage, Vec<crate::passes::arguments::Path>, Vec<(u32, u64, u64, air::StructInfo)>)>> {
++    use crate::passes::visible;
++    let mut linked = Vec::new();
++    let mut libraries = Vec::new();
++    for m in stage_modules {
++        match &m.entry {
++            None => libraries.push(decode(m)?),
++            Some(e) if e.function_type == visible::FUNCTION_TYPE_VISIBLE => linked.push(visible::linked_function(m, e)?),
++            _ => {}
++        }
++    }
++    let mut out = Vec::new();
++    for m in stage_modules {
++        let Some(e) = m.entry.as_ref().filter(|e| e.function_type != visible::FUNCTION_TYPE_VISIBLE) else { continue };
++        let mut libs: Vec<air::AirModule> = libraries.clone();
++        libs.extend(linked.iter().filter(|l| l.stage == e.function_type).map(|l| l.module.clone()));
++        let names: Vec<&str> = linked.iter().filter(|l| l.stage == e.function_type).map(|l| l.name.as_str()).collect();
++        for l in libs.iter_mut() {
++            visible::name_references(l, &names);
++        }
++        let mut module = decode(m)?;
++        visible::name_references(&mut module, &names);
++        // declared, and worth canonicalizing only then
++        let declared: Vec<(u32, u64, u64, air::StructInfo)> = module
++            .entry_point(&e.function)
++            .map(|x| x.arguments.clone())
++            .unwrap_or_default()
++            .iter()
++            .filter_map(|a| match &a.role {
++                air::Role::IndirectBuffer(b) => match (b.location.index, &b.struct_info) {
++                    (air::Slot::Value(i), Some(s)) => {
++                        Some((i, a.type_size.unwrap_or(0) as u64, a.type_align.unwrap_or(0) as u64, s.clone()))
++                    }
++                    _ => None,
++                },
++                _ => None,
++            })
++            .collect();
++        let indirect = module
++            .entry_point(&e.function)
++            .is_some_and(|x| x.arguments.iter().any(|a| matches!(a.role, air::Role::IndirectBuffer(_))));
++        if !indirect {
++            continue;
++        }
++        let mut inp = canonical_input(&module, &libs, &e.function, e.function_type, &e.constants)?;
++        let paths = flatten_arguments(&mut inp, &[])?;
++        out.push((inp.stage, paths, declared));
++    }
++    Ok(out)
++}
++
+ /// Refuse a function that is not in canonical form.
+ fn check_canonical(m: &Module, fi: usize, function_constants: &[air::FunctionConstant]) -> R<()> {
+     let f = &m.functions[fi];
+@@ -631,7 +708,9 @@ pub fn compile_with(
+         }
+         let mut module = decode(m)?;
+         visible::name_references(&mut module, &names);
+-        inputs.push(canonical_input(&module, &libs, &e.function, e.function_type, &e.constants)?);
++        let mut inp = canonical_input(&module, &libs, &e.function, e.function_type, &e.constants)?;
++        flatten_arguments(&mut inp, &desc.bindings)?;
++        inputs.push(inp);
+     }
+     let by = |s: MetalStage| inputs.iter().filter(|i| i.stage == s).collect::<Vec<_>>();
+     let order: Vec<&Input> = match &desc.kind {
+@@ -739,8 +818,11 @@ pub fn compile_with(
+             },
+             _ => crate::reflect::StageInput::None,
+         };
+-        stages_reflection
+-            .push(crate::reflect::stage(&i.module, &i.entry, inputs, stage_input).map_err(tracked::name_item)?);
++        // (xnu-wasm) Reflection has no part in what the stage computes: one that cannot be made (argument buffers' members
++        // have rules for some kinds only) is left out, not a refusal of the shader.
++        if let Ok(r) = crate::reflect::stage(&i.module, &i.entry, inputs, stage_input) {
++            stages_reflection.push(r);
++        }
+     }
+     let reflection = Reflection { stages: stages_reflection };
+     let layout = layout.binding_layout();
