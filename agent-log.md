@@ -2235,3 +2235,17 @@ shaders + present-format 33/33, replay 4/4. The number is a hash of the AirWgsl 
 source-id.mjs). shaders.test, replay.test, gpu.spec and pretranslate refuse a module that has another or none
 (seen with the old one); run.mjs and the page do not check. Limit: cargo run on work/m2w/AirWgsl itself with older patches would carry
 the number of the patches, not of that tree; use default.sh.
+
+## The Metal plugin's IOSurface copies and a write in progress (browser/GPU fork, 2026-11-30 ~08:20)
+The plugin copies a surface into its texture when the seed changed; the seed advances at the write lock (96e209d, and on this Mac), so
+a copy during a write was final. Reproduced on the Mac with the arm64 plugin (tests/darwin/probes/surfcopy.m: writer in two halves
+around a copy, around two, and around a GPU write): 3 of 4 wrong; Apple's own device 0 wrong. patches/xnulinux/0002: the
+copies are keyed on the seed and the write-unlock count (the word after the seed in the client's shared page, found where the
+exported IOSurfaceClientGetSeed reads the seed; if that code is not of the known form, the seed alone as before), and after the
+plugin's own write-back on what it would be had nobody else written. 0 wrong with it, metalprobe as before.
+Not run in the guest; two processes not tried; work/xnulinux and its dist are not rebuilt (my build: work/gpu-night/plug/b). build.sh
+now applies each patch on its own (with an older tree it skipped all of them silently). src/AdrenoMetal/OfflineMetalFrontend.mm
+has the same rule and is not in our bundle: left.
+IOSurfaceYCbCrMatrix: on lavapipe the string goes to metal2vulkan's SurfaceYCbCrMatrix::from_attachment (BT.601, 709, 2020,
+SMPTE 240M as 709, else 601), so a surface with a matrix is now converted with it instead of as BT.601: right by the source,
+no pixel compared. On the host GPU backend YCbCr surface textures are still refused (nil), matrix or not.

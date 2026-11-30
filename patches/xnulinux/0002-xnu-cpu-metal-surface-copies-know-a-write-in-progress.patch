@@ -1,0 +1,116 @@
+--- a/gpu/xnu-cpu-metal/src/xnu-cpu-metal-bundle/XnuCpuMetalPlugin.mm
++++ b/gpu/xnu-cpu-metal/src/xnu-cpu-metal-bundle/XnuCpuMetalPlugin.mm
+@@ -358,6 +358,38 @@
+ 
+ /* ======================== Texture (with IOSurface bidirectional sync) ======================== */
+ 
++// Which contents a surface has: its seed counts the locks for writing (macOS 26: at the lock, not the unlock), so
++// alone it cannot tell a copy taken during a write from one taken after it. The word after the seed in the page
++// every client maps counts the unlocks; it has no accessor, so it is read where IOSurfaceClientGetSeed (exported)
++// reads the seed: ldr x8, [client, #page]; ldr w0, [x8, #0xc]. Elsewhere: not known, the seed alone.
++struct XcmSurfaceVersion {
++    uint32_t seed, unlocks;
++    bool operator==(const XcmSurfaceVersion &o) const { return seed == o.seed && unlocks == o.unlocks; }
++};
++struct XcmSurfacePage { ptrdiff_t impl; size_t page; };
++static XcmSurfacePage xcmSurfacePage() {
++    static XcmSurfacePage where = [] {
++        XcmSurfacePage none = {0, 0};
++        Ivar impl = class_getInstanceVariable(objc_getClass("IOSurface"), "_impl");
++        void *fn = dlsym(RTLD_DEFAULT, "IOSurfaceClientGetSeed");
++        const uint32_t *code = (const uint32_t *)((uintptr_t)fn & 0x7fffffffffffull);   // without a pointer signature
++        if (!impl || !code) return none;
++        if ((code[0] & 0xffc003ff) != 0xf9400008 || code[1] != 0xb9400d00) return none;
++        return XcmSurfacePage{ivar_getOffset(impl), (size_t)((code[0] >> 10) & 0xfff) * 8};
++    }();
++    return where;
++}
++static bool xcmSurfaceUnlocksKnown() { return xcmSurfacePage().page != 0; }
++static XcmSurfaceVersion xcmSurfaceVersion(IOSurfaceRef surface) {
++    XcmSurfacePage w = xcmSurfacePage();
++    uint32_t seed = IOSurfaceGetSeed(surface);
++    if (!w.page) return {seed, 0};
++    const char *client = *(const char *const *)((const char *)(const void *)surface + w.impl);
++    const volatile uint32_t *page = *(const volatile uint32_t *const *)(client + w.page);
++    uint32_t unlocks = page[4];   // after the seed was read: a write that ends in between only costs one more copy
++    return {seed, unlocks};
++}
++
+ @interface XcmTexture : XcmObject {
+ @public
+     Xm2vTexture *_handle;
+@@ -370,7 +402,7 @@
+     MTLPurgeableState _purgeable;
+     IOSurfaceRef _iosurface;
+     NSUInteger _iosurfacePlane;
+-    uint32_t _iosurfaceSeed;
++    XcmSurfaceVersion _iosurfaceVersion;   // of the surface contents the texture holds
+     BOOL _iosurfaceSyncedIn;
+     BOOL _iosurfaceIsYCbCrBacking;
+     XcmBuffer *_buffer;
+@@ -514,8 +546,8 @@
+     xcmFlushIOSurfaceWriter(_iosurface);
+     @synchronized(self) {
+         if (!_iosurface || !_handle) return;
+-        uint32_t seed = IOSurfaceGetSeed(_iosurface);
+-        if (_iosurfaceSyncedIn && seed == _iosurfaceSeed) return;
++        XcmSurfaceVersion version = xcmSurfaceVersion(_iosurface);   // before the copy: a later write makes another
++        if (_iosurfaceSyncedIn && version == _iosurfaceVersion) return;
+         if (IOSurfaceLock(_iosurface, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess) {
+             if (_iosurfaceIsYCbCrBacking && _buffer && _buffer->_handle) {
+                 void *src = IOSurfaceGetBaseAddress(_iosurface);
+@@ -531,7 +563,7 @@
+                 }
+             }
+             IOSurfaceUnlock(_iosurface, kIOSurfaceLockReadOnly, nullptr);
+-            _iosurfaceSeed = seed;
++            _iosurfaceVersion = version;
+             _iosurfaceSyncedIn = YES;
+         }
+     }
+@@ -539,6 +571,7 @@
+ - (void)syncToIOSurface {
+     @synchronized(self) {
+         if (!_iosurface || !_handle) return;
++        XcmSurfaceVersion version = xcmSurfaceVersion(_iosurface);
+         if (IOSurfaceLock(_iosurface, 0, nullptr) == kIOReturnSuccess) {
+             void *base = nullptr;
+             size_t bpr = 0;
+@@ -566,7 +599,9 @@
+                 }
+             }
+             IOSurfaceUnlock(_iosurface, 0, nullptr);
+-            _iosurfaceSeed = IOSurfaceGetSeed(_iosurface);
++            // what the surface's version is if ours was the only write; another writer's in between (or still going)
++            // makes it differ, and the next use copies again
++            _iosurfaceVersion = {version.seed + 1, version.unlocks + (xcmSurfaceUnlocksKnown() ? 1u : 0u)};
+             _iosurfaceSyncedIn = YES;
+         }
+     }
+@@ -663,7 +698,7 @@
+         CFRetain(_iosurface);
+         view->_iosurface = _iosurface;
+         view->_iosurfacePlane = _iosurfacePlane;
+-        view->_iosurfaceSeed = _iosurfaceSeed;
++        view->_iosurfaceVersion = _iosurfaceVersion;
+         view->_iosurfaceSyncedIn = _iosurfaceSyncedIn;
+     }
+     if (view && _buffer && levelRange.location == 0 && sliceRange.location == 0) {
+@@ -2684,7 +2719,7 @@
+                 }
+                 CFRelease(matRef);
+             }
+-            uint32_t seed = IOSurfaceGetSeed(surface);
++            XcmSurfaceVersion version = xcmSurfaceVersion(surface);
+             Xm2vBuffer *bh = (rootBase && allocSz > 0)
+                 ? xm2v_buffer_new(gXm2vDevice, allocSz, MTLResourceStorageModeShared, rootBase)
+                 : nullptr;
+@@ -2705,7 +2740,7 @@
+                         tex->_buffer = backingBuf;
+                         tex->_iosurface = surface;
+                         tex->_iosurfacePlane = plane;
+-                        tex->_iosurfaceSeed = seed;
++                        tex->_iosurfaceVersion = version;
+                         tex->_iosurfaceSyncedIn = YES;
+                         tex->_iosurfaceIsYCbCrBacking = YES;
+                     }
