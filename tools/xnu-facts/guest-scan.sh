@@ -5,7 +5,8 @@
 # report of what daemons may find missing or different.
 #   tools/xnu-facts/guest-scan.sh KERNEL.wasm [OUT_DIR]
 # OUT_DIR (default work/facts): mac.facts, guest.facts, guest.log, report.txt
-# (this Mac's facts include its serial number and UUIDs: they stay local).
+# (collect.pl scrubs serial numbers, UUIDs, addresses and names; the files still describe
+# this Mac: keep them local).
 # Single-user boot on a clone of work/macos-cli.img (XNU_MACOS_IMG), ~10 s.
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); K=$1; O=${2:-$R/work/facts}
