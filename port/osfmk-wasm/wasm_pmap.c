@@ -23,7 +23,12 @@
  *    tables (1 GiB each) the tasks' level-2 entries point at (pmap_nest);
  *    see "nesting" below.
  *
- * Limits for now: a page cannot be mapped at two kernel VAs at once (panics),
+ *  - A kernel access never faults. Kernel VA whose pages were not entered is
+ *    plain linear memory that no object knows of; whoever maps memory in the
+ *    kernel lazily takes the faults itself (patches/xnu 0020, 0109).
+ *
+ * Limits for now: a page cannot be mapped at two kernel VAs at once (panics;
+ * refused where IOKit maps a task's memory, xnu_wasm_kernel_alias_fails()),
  * ref/mod bits are conservative (mapped = referenced, writable mapping =
  * modified).
  */
@@ -581,6 +586,29 @@ kernel_unmap_page(vm_offset_t va)
 	}
 }
 
+/*
+ * IOKit maps a user task's memory in the kernel (IOGeneralMemoryDescriptor::
+ * doMap): a page of it can be the kernel's already (a user mapping of a
+ * kernel buffer). That is refused, by this thread, rather than a panic.
+ */
+static thread_t wasm_alias_fails_thread;
+extern void xnu_wasm_kernel_alias_fails(bool on);
+extern void xnu_wasm_kva_zero(vm_offset_t va, vm_size_t size);
+
+void
+xnu_wasm_kernel_alias_fails(bool on)
+{
+	wasm_alias_fails_thread = on ? current_thread() : THREAD_NULL;
+}
+
+/* kernel addresses without a page behind them: zeros */
+void
+xnu_wasm_kva_zero(vm_offset_t va, vm_size_t size)
+{
+	wasm_memory_cover(va + size);
+	memset((void *)va, 0, size);
+}
+
 static kern_return_t
 kernel_enter(vm_offset_t va, ppnum_t pn)
 {
@@ -604,9 +632,12 @@ kernel_enter(vm_offset_t va, ppnum_t pn)
 	if (*slot == pn) {
 		return KERN_SUCCESS;
 	}
+	struct wasm_pgmeta *m = pgmeta(pn);
+	if (m && m->kva && wasm_alias_fails_thread == current_thread()) {
+		return KERN_NOT_SUPPORTED;
+	}
 	kernel_unmap_page(va);
 
-	struct wasm_pgmeta *m = pgmeta(pn);
 	if (m == NULL) {
 		panic("xnu-wasm: pmap_enter(kernel, 0x%lx, pn 0x%x): unmanaged page in the dynamic range",
 		    va, pn);

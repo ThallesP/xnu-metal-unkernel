@@ -56,3 +56,5 @@ osfmk/kern/syscall_sw.c
 osfmk/vm/vm_resident.c
 osfmk/kern/ipc_kobject.c
 iokit/Kernel/IOUserClient.cpp
+osfmk/ipc/ipc_kmsg.c
+iokit/Kernel/IOMemoryDescriptor.cpp

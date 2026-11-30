@@ -1,0 +1,259 @@
+From 276698902c71b3c2bddc9a158804cc09de9097d6 Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Mon, 30 Nov 2026 16:41:05 -0500
+Subject: [PATCH] wasm: kernel mappings take their faults when they are made
+
+There is no MMU under this kernel: an access to kernel VA that no page was
+entered at does not fault, it reads and writes linear memory, and the object's
+pages (what a task sees) never hear of it. Where the kernel relies on the fault:
+
+- IOMemoryDescriptor: pageable memory mapped in the kernel (Skywalk's arenas:
+  a channel's schema read 0 and os_channel_create aborted the process) and a
+  task's memory mapped in the kernel (reads were garbage, writes lost):
+  doMap() wires the mapping, doUnmap() unwires it. A page the kernel has at
+  another address already cannot have a second one: the mapping fails with a
+  line in the log (a panic before, had it been entered). Kernel memory mapped
+  once more and overwriting maps are still not faulted in, and say so.
+- an out-of-line Mach message above 32 KiB with MACH_MSG_PHYSICAL_COPY: the
+  receiver got zeros. The kernel's copy is wired while it is filled.
+- vm_map_copyout() into a kernel map: write faults, so each page is this
+  mapping's own (IOKit's out-of-line arguments).
+- kmem_alloc(KMA_PAGEABLE) in ipc_kernel_map, and IOKit's catalogue data.
+
+Wired kernel maps cannot be paged out, for as long as they exist; on a Mac
+they could (Skywalk wires its segments anyway).
+---
+ iokit/Kernel/IOMemoryDescriptor.cpp | 58 +++++++++++++++++++++++++++++
+ iokit/Kernel/IOUserClient.cpp       | 13 +++++++
+ osfmk/ipc/ipc_kmsg.c                | 16 ++++++++
+ osfmk/vm/vm_kern.c                  | 19 ++++++++++
+ osfmk/vm/vm_map.c                   | 26 +++++++++++++
+ 5 files changed, 132 insertions(+)
+
+diff --git a/iokit/Kernel/IOMemoryDescriptor.cpp b/iokit/Kernel/IOMemoryDescriptor.cpp
+index 779de89..e426ee5 100644
+--- a/iokit/Kernel/IOMemoryDescriptor.cpp
++++ b/iokit/Kernel/IOMemoryDescriptor.cpp
+@@ -871,6 +871,26 @@ IOMemoryDescriptorMapGuardSize(vm_map_t map, IOOptionBits options)
+ 	;
+ }
+ 
++#if defined(__XNU_WASM__)
++extern "C" void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);   /* wasm_unimpl.c */
++extern "C" void xnu_wasm_kernel_alias_fails(bool on);                        /* wasm_pmap.c */
++
++/*
++ * The kernel mappings that doMap() wires and doUnmap() unwires: pageable memory
++ * and a user task's memory. The rest (kernel memory mapped once more, overwrite)
++ * is not faulted in and said so.
++ */
++static bool
++IOMemoryDescriptorWiresKernelMap(vm_map_t map, IOOptionBits mapOptions, IOOptionBits memoryFlags, task_t memoryTask)
++{
++	if (map != kernel_map || (mapOptions & kIOMapStatic) || memoryTask == TASK_NULL) {
++		return false;
++	}
++	return !(mapOptions & kIOMapOverwrite)
++	       && ((kIOMemoryBufferPageable & memoryFlags) || memoryTask != kernel_task);
++}
++#endif /* __XNU_WASM__ */
++
+ static kern_return_t
+ IOMemoryDescriptorMapDealloc(IOOptionBits options, vm_map_t map,
+     vm_map_offset_t addr, mach_vm_size_t size)
+@@ -5396,6 +5416,37 @@ IOGeneralMemoryDescriptor::doMap(
+ 				mapping->fOptions |= ((_flags & kIOMemoryBufferCacheMask) >> kIOMemoryBufferCacheShift);
+ 			}
+ 		}
++#if defined(__XNU_WASM__)
++		/*
++		 * No MMU: a kernel access cannot fault pages in. Pageable memory mapped
++		 * in the kernel (Skywalk's arenas) would be written at an address whose
++		 * object has no pages, and a user mapping of it read zeros; a user
++		 * task's memory mapped in the kernel was not read nor written at all.
++		 * Take the faults now, and wire: the kernel could not refault a page
++		 * paged out. doUnmap() unwires. A page the kernel already has at another
++		 * address cannot be mapped again (no aliases): the mapping fails.
++		 */
++		if (err == KERN_SUCCESS && IOMemoryDescriptorWiresKernelMap(mapping->fAddressMap, mapping->fOptions, _flags, _task)) {
++			vm_map_t wireMap = (kIOMemoryBufferPageable & _flags) ? IOPageableMapForAddress(mapping->fAddress) : kernel_map;
++			vm_prot_t wireProt = VM_PROT_READ;
++			if (!(options & kIOMapReadOnly)) {
++				wireProt |= (_memRef->prot & VM_PROT_WRITE);
++			}
++			xnu_wasm_kernel_alias_fails(true);      /* one at a time: gIOMemoryLock is held */
++			err = vm_map_wire_kernel(wireMap, trunc_page_64(mapping->fAddress), round_page_64(mapping->fAddress + length),
++			    wireProt, (vm_tag_t) getVMTag(kernel_map), FALSE);
++			xnu_wasm_kernel_alias_fails(false);
++			if (err != KERN_SUCCESS) {
++				xnu_wasm_unimpl("kernel mapping of %s memory: wiring it failed, 0x%x (the mapping fails)",
++				    (kIOMemoryBufferPageable & _flags) ? "pageable" : "user", err);
++				(void) IOMemoryDescriptorMapDealloc(options, wireMap, mapping->fAddress, length);
++				mapping->fAddress = 0;
++			}
++		} else if (err == KERN_SUCCESS && mapping->fAddressMap == kernel_map && _task) {
++			xnu_wasm_unimpl("kernel mapping of %s: its pages are not at the new address",
++			    (mapping->fOptions & kIOMapOverwrite) ? "memory over another mapping" : "kernel memory");
++		}
++#endif /* __XNU_WASM__ */
+ 	}
+ 
+ 	traceInterval.setEndArg1(err);
+@@ -5434,6 +5485,13 @@ IOGeneralMemoryDescriptor::doUnmap(
+ {
+ 	IOTimeStampIntervalConstantFiltered traceInterval(IODBG_MDESC(IOMDESC_UNMAP), VM_KERNEL_ADDRHIDE(this), VM_KERNEL_ADDRHIDE(__address), __length);
+ 	IOReturn ret;
++#if defined(__XNU_WASM__)
++	IOMemoryMap * wasmMap = (IOMemoryMap *) __address;
++	if (IOMemoryDescriptorWiresKernelMap(wasmMap->fAddressMap, wasmMap->fOptions, _flags, _task)) {
++		(void) vm_map_unwire((kIOMemoryBufferPageable & _flags) ? IOPageableMapForAddress(wasmMap->fAddress) : kernel_map,
++		    trunc_page_64(wasmMap->fAddress), round_page_64(wasmMap->fAddress + wasmMap->fLength), FALSE);
++	}
++#endif /* __XNU_WASM__ */
+ 	ret = super::doUnmap(addressMap, __address, __length);
+ 	traceInterval.setEndArg1(ret);
+ 	return ret;
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+index 27f0afa..429a2fd 100644
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -6480,7 +6480,20 @@ is_io_catalog_get_data(
+ 		kr = mach_vm_allocate_kernel(kernel_map, &data, size,
+ 		    VM_MAP_KERNEL_FLAGS_ANYWHERE(.vm_tag = VM_KERN_MEMORY_IOKIT));
+ 		if (kr == kIOReturnSuccess) {
++#if defined(__XNU_WASM__)
++			/* no MMU: bcopy() cannot fault the pages in, and the caller got a range without any */
++			mach_vm_address_t wireEnd = round_page_64(data + size);
++			if (vm_map_wire_kernel(kernel_map, data, wireEnd, VM_PROT_READ | VM_PROT_WRITE,
++			    VM_KERN_MEMORY_IOKIT, FALSE) != KERN_SUCCESS) {
++				kmem_free(kernel_map, data, size);
++				s->release();
++				return kIOReturnNoMemory;
++			}
++#endif
+ 			bcopy(s->text(), (void *)data, size);
++#if defined(__XNU_WASM__)
++			vm_map_unwire(kernel_map, data, wireEnd, FALSE);
++#endif
+ 			kr = vm_map_copyin(kernel_map, data, size, true, &copy);
+ 			*outData = (char *)copy;
+ 			*outDataCount = size;
+diff --git a/osfmk/ipc/ipc_kmsg.c b/osfmk/ipc/ipc_kmsg.c
+index 190e5d2..8ee035a 100644
+--- a/osfmk/ipc/ipc_kmsg.c
++++ b/osfmk/ipc/ipc_kmsg.c
+@@ -2314,7 +2314,20 @@ ipc_kmsg_copyin_ool_descriptor(
+ 		 * is not being deallocated, we must be prepared
+ 		 * to page if the region is sufficiently large.
+ 		 */
++#if defined(__XNU_WASM__)
++		/*
++		 * No MMU: the copyin cannot fault these pages in, and the receiver
++		 * got a range without any. Wired until the data is there.
++		 */
++		if (vm_map_wire_kernel(ipc_kernel_copy_map, addr, addr + length_aligned,
++		    VM_PROT_READ | VM_PROT_WRITE, VM_KERN_MEMORY_IPC, FALSE) != KERN_SUCCESS) {
++			return MACH_MSG_VM_KERNEL;
++		}
++#endif /* __XNU_WASM__ */
+ 		if (mach_copyin(dsc->u_address, (char *)addr, length)) {
++#if defined(__XNU_WASM__)
++			(void)vm_map_unwire(ipc_kernel_copy_map, addr, addr + length_aligned, FALSE);
++#endif /* __XNU_WASM__ */
+ 			return MACH_SEND_INVALID_MEMORY;
+ 		}
+ 
+@@ -2326,6 +2339,9 @@ ipc_kmsg_copyin_ool_descriptor(
+ 		if (!page_aligned(length)) {
+ 			bzero((char *)addr + length, length_aligned - length);
+ 		}
++#if defined(__XNU_WASM__)
++		(void)vm_map_unwire(ipc_kernel_copy_map, addr, addr + length_aligned, FALSE);
++#endif /* __XNU_WASM__ */
+ 
+ 		if (vm_map_copyin(ipc_kernel_copy_map, addr, length,
+ 		    true, &copy) != KERN_SUCCESS) {
+diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
+index 24970db..adc71e1 100644
+--- a/osfmk/vm/vm_kern.c
++++ b/osfmk/vm/vm_kern.c
+@@ -1142,6 +1142,25 @@ kmem_alloc_guard_internal(
+ #endif /* KASAN_TBI */
+ 	}
+ #endif /* CONFIG_KERNEL_TAGGING */
++#if defined(__XNU_WASM__)
++	/*
++	 * No MMU: the kernel cannot fault these in. What it allocates pageable in
++	 * ipc_kernel_map it fills and sends to a task (mach_zone_info), which got
++	 * a range without pages. Short-lived: not wired.
++	 */
++	if ((flags & KMA_PAGEABLE) && map == ipc_kernel_map) {
++		for (vm_map_offset_t off = 0; off < size; off += PAGE_SIZE) {
++			kern_return_t kr = vm_fault(map, map_addr + off, VM_PROT_READ | VM_PROT_WRITE, FALSE,
++			    VM_KERN_MEMORY_NONE, THREAD_UNINT, NULL, 0);
++			if (kr != KERN_SUCCESS) {
++				kmem_free(map, map_addr, size);
++				kmr.kmr_return = kr;
++				kmr.kmr_address = 0;
++				break;
++			}
++		}
++	}
++#endif /* __XNU_WASM__ */
+ 	vmlp_api_end(KMEM_ALLOC_GUARD_INTERNAL, kmr.kmr_return);
+ 	return kmr;
+ 
+diff --git a/osfmk/vm/vm_map.c b/osfmk/vm/vm_map.c
+index 3405c9d..1180632 100644
+--- a/osfmk/vm/vm_map.c
++++ b/osfmk/vm/vm_map.c
+@@ -10762,6 +10762,9 @@ vm_map_copy_validate_size(
+  *			                        (VM_PROT_DEFAULT, VM_PROT_ALL, VM_INHERIT_DEFAULT)
+  *      Note: in both cases, the protection and inheritance from the original copy are disregarded and not checked.
+  */
++#if defined(__XNU_WASM__)
++extern void xnu_wasm_kva_zero(vm_offset_t va, vm_size_t size);       /* wasm_pmap.c */
++#endif
+ static kern_return_t
+ vm_map_copyout_internal(
+ 	vm_map_t                dst_map,
+@@ -11062,6 +11065,9 @@ after_adjustments:
+ 	 */
+ 
+ 	*dst_addr = vmsr_start(rsv) + (copy->offset - vm_copy_start);
++#if defined(__XNU_WASM__)
++	const vm_map_offset_t wasm_start = vmsr_start(rsv);
++#endif
+ 
+ #if KASAN
+ 	kasan_notify_address(*dst_addr, size);
+@@ -11091,6 +11097,26 @@ after_adjustments:
+ 
+ 
+ 	vm_map_ilk_unlock(dst_map);
++#if defined(__XNU_WASM__)
++	/*
++	 * No MMU: the kernel cannot fault in what it was sent (IOKit parses
++	 * out-of-line data at this address; above msg_ool_size_small it read
++	 * what was there before). Take the faults, for writing: each page is
++	 * then this mapping's own copy, at one kernel address.
++	 */
++	if (consume_on_success && vm_kernel_map_is_kernel(dst_map)) {
++		for (vm_map_offset_t off = 0; off < size; off += PAGE_SIZE) {
++			kr = vm_fault(dst_map, wasm_start + off, VM_PROT_READ | VM_PROT_WRITE, FALSE,
++			    VM_KERN_MEMORY_NONE, THREAD_UNINT, NULL, 0);
++			if (kr != KERN_SUCCESS) {
++				/* a page the sender could not read either */
++				printf("%s: page 0x%llx of 0x%llx in the kernel: 0x%x, zeros\n", __func__,
++				    (uint64_t)off, (uint64_t)size, kr);
++				xnu_wasm_kva_zero(wasm_start + off, PAGE_SIZE);
++			}
++		}
++	}
++#endif /* __XNU_WASM__ */
+ 	vmlp_api_end(VM_MAP_COPYOUT_INTERNAL, KERN_SUCCESS);
+ 
+ 	return KERN_SUCCESS;
+-- 
+2.56.1
+
