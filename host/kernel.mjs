@@ -519,6 +519,11 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     const ax = [];
     for (let i = 0; i < 40; i++) if (v(397 + i)) ax.push(`${i}:${v(397 + i)}`);
     log(`[kwemu] outside compiled code by reason (tier.zig Ax index:insns): ${ax.join(' ')}`);
+    if (env.XNU_KW_STATS === 'words') {   // every nonzero counter word (kwemu.Stats layout), for scripts
+      const words = [];
+      for (let i = 0; i < n; i++) if (v(i)) words.push(`${i}:${v(i)}`);
+      log(`[kwwords] ${words.join(' ')}`);
+    }
   }
   let reported = false;
   function report() {   // XNU_KW_STATS: once (run.mjs also calls it when --input ends the process)
