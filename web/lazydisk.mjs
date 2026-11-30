@@ -1,0 +1,189 @@
+// Disks read where they are, on demand (Worker only: everything here is
+// synchronous, like the kernel's disk calls):
+//   - a picked file (FileReaderSync), or a URL (synchronous XHR with Range
+//     requests; the server must allow them, and CORS if it is another origin);
+//   - raw images as they are, and Apple disk images (UDIF .dmg: make-disk.sh's
+//     UDZO) by their block table: a read inflates only the chunks it touches
+//     (fflate, synchronous; ~1 MiB chunks, kept in an LRU cache).
+// Writes go to an overlay of 4 KiB blocks: in memory, or (persist) in OPFS
+// (overlay-NAME: block data appended, plus an index file), so a device never
+// imports the whole 4-24 GB image before booting and keeps its changes.
+//
+//   const dev = lazyDisk(source, { name, ro, persist })   // source: File | URL string
+//   dev.read(u8, pos) / dev.write(u8, pos) / dev.size / dev.stats() / dev.close()
+import { unzlibSync } from './lib/fflate.mjs';
+
+const SECTOR = 512, BLOCK = 4096;
+const T_ZERO = 0x00000000, T_RAW = 0x00000001, T_FREE = 0x00000002, T_ZLIB = 0x80000005, T_COMMENT = 0x7ffffffe, T_END = 0xffffffff;
+
+// synchronous byte sources: at(pos, len) -> Uint8Array
+function fileSource(file) {
+  const fr = new FileReaderSync();
+  return { size: file.size, name: file.name, at: (pos, len) => new Uint8Array(fr.readAsArrayBuffer(file.slice(pos, pos + len))) };
+}
+function urlSource(url) {
+  const req = (method, headers = {}) => {
+    const x = new XMLHttpRequest();
+    x.open(method, url, false);
+    if (method === 'GET') x.responseType = 'arraybuffer';
+    for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
+    x.send();
+    return x;
+  };
+  const h = req('HEAD');
+  const size = Number(h.getResponseHeader('Content-Length'));
+  if (h.status !== 200 || !size) throw new Error(`${url}: HTTP ${h.status}, no size`);
+  let fetched = 0;
+  return {
+    size, name: decodeURIComponent(new URL(url).pathname.split('/').pop() || 'disk'),
+    at(pos, len) {
+      const x = req('GET', { Range: `bytes=${pos}-${pos + len - 1}` });
+      if (x.status !== 206) throw new Error(`${url}: HTTP ${x.status} for a range request (the server must send 206)`);
+      fetched += len;
+      return new Uint8Array(x.response);
+    },
+    fetched: () => fetched,
+  };
+}
+
+// UDIF: the koly trailer -> the plist's blkx tables -> runs sorted by sector
+function udifRuns(src) {
+  const koly = src.at(src.size - 512, 512);
+  if (String.fromCharCode(...koly.subarray(0, 4)) !== 'koly') return null;
+  const k = new DataView(koly.buffer, koly.byteOffset, 512);
+  const dataFork = Number(k.getBigUint64(0x18));
+  const xmlOff = Number(k.getBigUint64(0xd8)), xmlLen = Number(k.getBigUint64(0xe0));
+  const sectors = Number(k.getBigUint64(0x1ec));
+  const xml = new TextDecoder().decode(src.at(xmlOff, xmlLen));
+  const blkx = xml.match(/<key>blkx<\/key>\s*<array>([\s\S]*?)<\/array>/);
+  if (!blkx) throw new Error('UDIF property list without blkx');
+  const runs = [];
+  for (const m of blkx[1].matchAll(/<key>Data<\/key>\s*<data>([\s\S]*?)<\/data>/g)) {
+    const bin = atob(m[1].replace(/\s+/g, ''));
+    const t = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) t[i] = bin.charCodeAt(i);
+    const d = new DataView(t.buffer);
+    if (d.getUint32(0) !== 0x6d697368) throw new Error('bad mish block table');
+    const first = Number(d.getBigUint64(8)), dataOff = Number(d.getBigUint64(24)), n = d.getUint32(200);
+    for (let i = 0; i < n; i++) {
+      const o = 204 + i * 40, type = d.getUint32(o);
+      if (type === T_END) break;
+      if (type === T_COMMENT) continue;
+      if (type !== T_ZERO && type !== T_FREE && type !== T_RAW && type !== T_ZLIB) {
+        throw new Error(`UDIF chunk type 0x${type.toString(16)} is not handled (make the image with -format UDZO)`);
+      }
+      runs.push({ type, sector: first + Number(d.getBigUint64(o + 8)), count: Number(d.getBigUint64(o + 16)),
+        off: dataFork + dataOff + Number(d.getBigUint64(o + 24)), len: Number(d.getBigUint64(o + 32)) });
+    }
+  }
+  runs.sort((a, b) => a.sector - b.sector);
+  return { runs, sectors };
+}
+
+export function lazyDisk(source, { name = null, ro = false, persist = null, cacheMiB = 64 } = {}) {
+  const src = typeof source === 'string' ? urlSource(source) : fileSource(source);
+  const udif = udifRuns(src);
+  const size = udif ? udif.sectors * SECTOR : src.size;
+  const st = { reads: 0, inflates: 0, inflatedBytes: 0, cacheHits: 0, overlayBlocks: 0 };
+
+  // inflated chunks, least recently used first (Map keeps insertion order)
+  const cache = new Map();
+  let cacheBytes = 0;
+  const chunk = (r) => {
+    let d = cache.get(r);
+    if (d) { cache.delete(r); cache.set(r, d); st.cacheHits++; return d; }
+    d = r.type === T_RAW ? src.at(r.off, r.count * SECTOR) : unzlibSync(src.at(r.off, r.len));
+    if (d.length !== r.count * SECTOR) throw new Error(`UDIF chunk at sector ${r.sector}: ${d.length} bytes, expected ${r.count * SECTOR}`);
+    st.inflates++; st.inflatedBytes += d.length;
+    cache.set(r, d); cacheBytes += d.length;
+    for (const [k, v] of cache) { if (cacheBytes <= cacheMiB * 2 ** 20) break; cache.delete(k); cacheBytes -= v.length; }
+    return d;
+  };
+  // the first run that ends after sector s (binary search)
+  const findRun = (s) => {
+    const rs = udif.runs;
+    let lo = 0, hi = rs.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (rs[mid].sector + rs[mid].count <= s) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
+  function readBase(u8, pos) {
+    if (!udif) { u8.set(src.at(pos, u8.length)); return; }
+    u8.fill(0);   // sectors no run covers read as zeros, like zero-fill runs
+    const end = pos + u8.length;
+    for (let i = findRun(Math.floor(pos / SECTOR)); i < udif.runs.length; i++) {
+      const r = udif.runs[i], rs = r.sector * SECTOR, re = rs + r.count * SECTOR;
+      if (rs >= end) break;
+      if (r.type === T_ZERO || r.type === T_FREE) continue;
+      const s = Math.max(pos, rs), e = Math.min(end, re);
+      if (r.type === T_RAW && e - s < r.count * SECTOR) u8.set(src.at(r.off + (s - rs), e - s), s - pos);   // raw: only the bytes asked for
+      else u8.set(chunk(r).subarray(s - rs, e - rs), s - pos);
+    }
+  }
+
+  // the write overlay: block number -> 4 KiB; persist: an OPFS sync handle pair { data, index }
+  const over = new Map();
+  let slots = 0;
+  if (persist) {
+    const n = persist.index.getSize() / 8;
+    const idx = new Uint32Array(Math.max(1, n * 2));
+    persist.index.read(new Uint8Array(idx.buffer, 0, n * 8), { at: 0 });
+    for (let i = 0; i < n; i++) over.set(idx[2 * i], { slot: idx[2 * i + 1] });
+    slots = persist.data.getSize() / BLOCK;
+  }
+  const overlayGet = (b) => {
+    const o = over.get(b);
+    if (!o) return null;
+    if (!o.data) { o.data = new Uint8Array(BLOCK); persist.data.read(o.data, { at: o.slot * BLOCK }); }
+    return o.data;
+  };
+  const overlayPut = (b, data) => {
+    let o = over.get(b);
+    if (!o) {
+      o = { data };
+      if (persist) {
+        o.slot = slots++;
+        persist.index.write(new Uint8Array(new Uint32Array([b, o.slot]).buffer), { at: persist.index.getSize() });
+      }
+      over.set(b, o);
+    }
+    if (persist) persist.data.write(o.data, { at: o.slot * BLOCK });
+  };
+
+  const dev = {
+    size, ro, name: name || src.name, udif: !!udif,
+    read(u8, pos) {
+      st.reads++;
+      readBase(u8, pos);
+      if (over.size) for (let b = Math.floor(pos / BLOCK); b * BLOCK < pos + u8.length; b++) {
+        const o = overlayGet(b); if (!o) continue;
+        const s = Math.max(pos, b * BLOCK), e = Math.min(pos + u8.length, (b + 1) * BLOCK);
+        u8.set(o.subarray(s - b * BLOCK, e - b * BLOCK), s - pos);
+      }
+      return u8.length;
+    },
+    write(u8, pos) {
+      for (let b = Math.floor(pos / BLOCK); b * BLOCK < pos + u8.length; b++) {
+        let o = overlayGet(b);
+        const s = Math.max(pos, b * BLOCK), e = Math.min(pos + u8.length, (b + 1) * BLOCK);
+        if (!o) { o = new Uint8Array(BLOCK); if (e - s < BLOCK) readBase(o, b * BLOCK); }
+        o.set(u8.subarray(s - pos, e - pos), s - b * BLOCK);
+        overlayPut(b, o);
+      }
+      return u8.length;
+    },
+    flush() { persist?.data.flush(); persist?.index.flush(); },
+    stats: () => ({ ...st, overlayBlocks: over.size, fetchedBytes: src.fetched?.() ?? null }),
+    close() { persist?.data.close(); persist?.index.close(); },
+  };
+  return dev;
+}
+
+// The OPFS overlay pair for a disk (Worker: sync access handles); null where OPFS is missing
+export async function opfsOverlay(key) {
+  try {
+    const dir = await navigator.storage.getDirectory();
+    const safe = key.replace(/[^A-Za-z0-9._-]/g, '_');
+    const open = async (n) => (await dir.getFileHandle(`overlay-${safe}.${n}`, { create: true })).createSyncAccessHandle();
+    return { data: await open('data'), index: await open('index') };
+  } catch { return null; }
+}

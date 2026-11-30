@@ -13,6 +13,7 @@
 // (tests/browser). Keyboard: click the console and type (a SharedArrayBuffer
 // ring to the Worker; needs cross-origin isolation, web/serve.mjs).
 import { HID, modifiers } from './keymap.mjs';
+import { probePage, plan, probeInWorker } from './compat.mjs';
 const q = new URLSearchParams(location.search);
 const env = { XNU_TIMEOUT: '0', ...Object.fromEntries([...q].filter(([k]) => k.startsWith('XNU_'))) };   // interactive: no time limit
 // a disk boots single-user (a root shell) unless ?multiuser=1: multi-user needs
@@ -71,6 +72,13 @@ function send(bytes) {
 xnu.type = (text) => send(new TextEncoder().encode(text));
 // the host GPU's counters (?gpu=1; host/gpu.mjs stats: batches, commands, draws, ms, waitMs, ...), or null
 const gpuWaiters = [];
+// the disk's counters when read on demand (web/lazydisk.mjs; the Worker updates them when the kernel idles)
+const diskStats = self.crossOriginIsolated ? new SharedArrayBuffer(64) : null;
+xnu.diskStats = () => {
+  if (!diskStats) return null;
+  const v = new Float64Array(diskStats);
+  return Object.fromEntries(['reads', 'inflates', 'inflatedBytes', 'cacheHits', 'overlayBlocks', 'fetchedBytes'].map((k, i) => [k, v[i]]));
+};
 xnu.gpuStats = () => new Promise((res) => { if (!worker) return res(null); gpuWaiters.push(res); worker.postMessage({ type: 'gpuStats' }); });
 
 // GUI events ring: Int32 [0] write index, [1] read index (records), then records of
@@ -155,7 +163,26 @@ screen.addEventListener('wheel', (e) => {
   e.preventDefault();
 }, { passive: false });
 
-function boot(msg) {
+// what this browser can do (web/compat.mjs): the kernel build (w64, or w32
+// where memory64 is missing), blockers, and the Worker-side probe (once)
+const page = probePage();
+let capsProbe = null;
+xnu.compat = { page };
+async function boot(msg) {
+  const pl = plan(q, env, page);
+  if (pl.env.XNU_JIT !== undefined) env.XNU_JIT = pl.env.XNU_JIT;
+  xnu.compat.plan = pl;
+  if (pl.blockers.length && !q.has('force')) {
+    Object.assign(xnu, { state: 'error', error: pl.blockers.join('; ') });
+    status.textContent = `This browser cannot run xnu-wasm: ${pl.blockers.join('; ')}.`;
+    return;
+  }
+  status.textContent = 'checking this browser';
+  // ?probe=0: skip the Worker probe; ?probe=memory: also measure how far memory64 grows (slow in WebKit)
+  xnu.compat.caps = q.get('probe') === '0' ? {} : await (capsProbe ??= probeInWorker({ memory: q.get('probe') === 'memory' }));
+  if (diskStats) new Float64Array(diskStats).fill(0);
+  msg = { ...msg, diskStats, compat: page, caps: xnu.compat.caps, jitFromPlan: env.XNU_JIT === '0' && q.get('XNU_JIT') === null,
+    fallback: pl.fallback && { ...pl.fallback, kernelUrl: new URL(pl.fallback.kernelUrl, location.href).href, kwemuUrl: new URL(pl.fallback.kwemuUrl, location.href).href } };
   worker?.terminate();
   prepPending = false;
   con.textContent = ''; term?.reset(); xnu.output = ''; xnu.state = 'running'; xnu.result = xnu.stats = xnu.error = null; xnu.frames = 0;
@@ -195,6 +222,8 @@ function boot(msg) {
       xnu.gpuFrames++;
     } else if (m.type === 'gpuStats') {
       for (const f of gpuWaiters.splice(0)) f(m.stats);
+    } else if (m.type === 'build') {   // the Worker fell back to another kernel build (web/compat.mjs plan)
+      xnu.compat.plan = { ...xnu.compat.plan, build: m.build };
     } else if (m.type === 'status') {
       status.textContent = m.text;
     } else if (m.type === 'done') {
@@ -210,8 +239,8 @@ function boot(msg) {
   };
   worker.postMessage({
     type: 'boot',
-    kernelUrl: new URL(q.get('kernel') || 'build/xnu.wasm', location.href).href,
-    kwemuUrl: new URL(q.get('kwemu') || 'build/kwemu.wasm', location.href).href,
+    kernelUrl: new URL(pl.kernelUrl, location.href).href,
+    kwemuUrl: new URL(pl.kwemuUrl, location.href).href,
     env, mode, input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas, cacheUrl: q.get('gpucache') } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
   }, gpuCanvas ? [gpuCanvas] : []);
 }
@@ -219,17 +248,20 @@ function boot(msg) {
 async function bootFile(file) {
   const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
   const macho = head[0] === 0xcf && head[1] === 0xfa && head[2] === 0xed && head[3] === 0xfe;
-  // a raw (uncompressed) image is copied byte for byte into browser storage:
-  // make-disk.sh's .dmg is ~4 GB; refuse raw images over 8 GB unless ?raw=1
-  // ?direct=1: a raw image is read in place instead (web/worker.mjs fileDisk; writes kept in memory)
+  // A disk image is read where it is, on demand (web/lazydisk.mjs: a .dmg by its
+  // block table, a raw image as is; changes in an OPFS overlay), so nothing is
+  // imported first. ?import=1: copy it into OPFS instead (inflated; a raw image
+  // byte for byte, refused over 8 GB unless ?raw=1). ?direct=1: the older
+  // in-place reader for raw images (web/worker.mjs fileDisk; changes in memory).
+  const lazy = !macho && q.get('import') !== '1' && q.get('direct') !== '1';
   const direct = !macho && !/\.dmg$/i.test(file.name) && q.get('direct') === '1';
-  if (!macho && !direct && !/\.dmg$/i.test(file.name) && file.size > 8 * 2 ** 30 && !q.has('raw')) {
+  if (!macho && !lazy && !direct && !/\.dmg$/i.test(file.name) && file.size > 8 * 2 ** 30 && !q.has('raw')) {
     status.textContent = `${file.name} is a raw ${(file.size / 2 ** 30).toFixed(0)} GB image: drop the .dmg that make-disk.sh made instead (it is compressed; ?raw=1 to force).`;
     return;
   }
   status.textContent = `${file.name}: ${macho ? 'Mach-O, booting it as init from a RAM disk' : 'disk image'}`;
   if (macho) boot({ ramdisk: await file.arrayBuffer() });
-  else boot({ diskFile: file, direct });
+  else boot({ diskFile: file, direct, lazy });
 }
 
 // delete whatever this site keeps in OPFS (the imported disk)
@@ -258,4 +290,6 @@ if (q.get('guest')) {
   fetch(`guests/${encodeURIComponent(name)}`).then((r) => r.blob()).then((b) => bootFile(new File([b], name)));
 } else if (q.get('disk') === 'opfs') {
   boot({ diskName: 'disk.img' });
+} else if (q.get('disk')) {   // ?disk=URL: an image (raw or .dmg) on a server that answers Range requests, read on demand
+  boot({ diskUrl: new URL(q.get('disk'), location.href).href });
 }

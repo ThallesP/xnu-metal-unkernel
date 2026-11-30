@@ -1,6 +1,6 @@
 // Dev server for the browser host, with COOP/COEP (cross-origin isolation:
 // SharedArrayBuffer, precise timers, measureUserAgentSpecificMemory).
-//   node web/serve.mjs [--port 8080] [--build DIR]
+//   node web/serve.mjs [--port 8080] [--build DIR] [--disks DIR]
 // Routes: / -> web/, /host/ -> host/, /build/ -> DIR (boot-iter.sh's output:
 // xnu.wasm, kwemu.wasm; default $XNU_BUILD or work/bi), /guests/ ->
 // tests/darwin/mac-built (our own test programs, built on the Mac), /vendor/ ->
@@ -25,6 +25,8 @@ const routes = [
   // the optional AIR -> WGSL translator for ?gpu=1 (gpu/metal2webgpu/airwgsl-js, AGPL: built locally, not committed)
   ['/gpu/', path.join(ROOT, 'work', 'm2w', 'target-js', 'wasm32-unknown-unknown', 'release')],
   ['/THIRD_PARTY_NOTICES.md', path.join(ROOT, 'THIRD_PARTY_NOTICES.md')],
+  // disk images for ?disk=/disks/NAME (read on demand with Range requests, web/lazydisk.mjs): only with --disks DIR
+  ...(arg('--disks') ? [['/disks/', path.resolve(arg('--disks'))]] : []),
   ['/', path.join(ROOT, 'web')],
 ];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript', '.js': 'text/javascript',
@@ -39,13 +41,25 @@ const server = http.createServer((req, res) => {
     if (!err && st.isDirectory()) { file = path.join(file, 'index.html'); }
     fs.stat(file, (err2, st2) => {
       if (err2 || !st2.isFile()) { res.writeHead(404).end('not found'); return; }
-      res.writeHead(200, {
+      const head = {
         'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream',
-        'Content-Length': st2.size,
         'Cross-Origin-Opener-Policy': 'same-origin',
         'Cross-Origin-Embedder-Policy': 'require-corp',
         'Cache-Control': 'no-cache',
-      });
+        'Accept-Ranges': 'bytes',
+      };
+      // one byte range (web/lazydisk.mjs reads disk images this way)
+      const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+      if (m) {
+        const start = Number(m[1]), end = Math.min(m[2] ? Number(m[2]) : st2.size - 1, st2.size - 1);
+        if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${st2.size}` }).end(); return; }
+        res.writeHead(206, { ...head, 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${st2.size}` });
+        if (req.method === 'HEAD') { res.end(); return; }
+        fs.createReadStream(file, { start, end }).pipe(res);
+        return;
+      }
+      res.writeHead(200, { ...head, 'Content-Length': st2.size });
+      if (req.method === 'HEAD') { res.end(); return; }
       fs.createReadStream(file).pipe(res);
     });
   });

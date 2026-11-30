@@ -120,6 +120,22 @@ function fileDisk(file, ro) {
   return dev;
 }
 
+// A disk read on demand (web/lazydisk.mjs): a picked file (raw or UDIF .dmg) or a URL; writes in an OPFS overlay
+// (persist, keyed by the file's name, size and date or the URL) or in memory
+async function lazyDev(source, ro, persist = true) {
+  const { lazyDisk, opfsOverlay } = await import('./lazydisk.mjs');
+  const key = typeof source === 'string' ? source : `${source.name}-${source.size}-${source.lastModified}`;
+  const ov = persist && !ro ? await opfsOverlay(key) : null;
+  const dev = lazyDisk(source, { ro, persist: ov });
+  try {
+    const r = hfsRootOwn(hfsVolume(dev, dev.name, () => {}), 'org.xnu-wasm.console.plist');
+    dev.multiUserReady = r.found;
+    if (r.changed) post({ type: 'status', text: `${dev.name}: files of uid ${r.uid} made root:wheel (${r.changed})` });
+  } catch (e) { post({ type: 'status', text: `${dev.name}: not HFS+ (${e.message})` }); }
+  post({ type: 'status', text: `${dev.name}: ${(dev.size / 2 ** 30).toFixed(1)} GB ${dev.udif ? 'disk image' : 'raw image'} read on demand${ov ? ', changes kept in browser storage' : ', changes kept in memory'}` });
+  return dev;
+}
+
 // The host GPU's shader-translation cache in IndexedDB: read whole before the boot (host/gpu.mjs wants synchronous
 // lookups), written back as translations come.
 async function idbShaderCache() {
@@ -197,6 +213,15 @@ function ringEvents(sab) {
   };
 }
 
+// the disk's counters (web/lazydisk.mjs stats()) into the page's SharedArrayBuffer (m.diskStats: Float64 x 8),
+// whenever the kernel goes idle: the page reads them at any time (the Worker answers no messages while it runs)
+let diskDev = null, diskStatsView = null;
+const DISK_STATS = ['reads', 'inflates', 'inflatedBytes', 'cacheHits', 'overlayBlocks', 'fetchedBytes'];
+function diskStatsSave() {
+  if (!diskStatsView || !diskDev?.stats) return;
+  const st = diskDev.stats();
+  DISK_STATS.forEach((k, i) => { diskStatsView[i] = st[k] ?? -1; });
+}
 let gpuStats = null;   // the host GPU's counters (host/gpu.mjs stats), for { type: 'gpuStats' }
 self.onmessage = async ({ data: m }) => {
   if (m.type === 'gpuStats') { post({ type: 'gpuStats', stats: gpuStats ? { ...gpuStats } : null }); return; }
@@ -204,12 +229,38 @@ self.onmessage = async ({ data: m }) => {
   let raw = null;
   try {
     const t0 = performance.now();
+    // what this browser can do (web/compat.mjs): stop with a clear message, pick the guest's RAM
+    // (the page ran probeWorker() in a throwaway Worker: m.caps; web/main.mjs)
+    const { workerBlockers, pickDram } = await import('./compat.mjs');
+    const caps = m.caps || {};
+    const why = caps.error || !Object.keys(caps).length ? [] : workerBlockers(caps, { disk: !!(m.diskFile || m.diskName || m.diskUrl), direct: !!m.direct });
+    if (why.length) throw new Error(`this browser cannot run the kernel: ${why.join('; ')}`);
+    const dram = pickDram(m.env, m.compat || {});
+    m.env.XNU_DRAM_MIB = String(dram.mib);
     post({ type: 'status', text: 'loading kernel' });
-    const [kernel, kwemu] = await Promise.all([fetchBytes(m.kernelUrl), fetchBytes(m.kwemuUrl)]);
+    let kernel, kwemu;
+    try { [kernel, kwemu] = await Promise.all([fetchBytes(m.kernelUrl), fetchBytes(m.kwemuUrl)]); }
+    catch (e) {   // web/compat.mjs plan(): a build without the 32-bit kernel (build/xnu32.wasm): the memory64 one
+      if (!m.fallback) throw new Error(`${e.message}${/xnu32/.test(m.kernelUrl) ? ' (this browser needs the 32-bit-memory kernel, tools/xnu-link/lower32.sh, which this site does not serve)' : ''}`);
+      post({ type: 'status', text: `no ${m.kernelUrl}: loading the memory64 kernel` });
+      [kernel, kwemu] = await Promise.all([fetchBytes(m.fallback.kernelUrl), fetchBytes(m.fallback.kwemuUrl)]);
+      if (m.env.XNU_JIT === '0' && m.jitFromPlan) delete m.env.XNU_JIT;
+      post({ type: 'build', build: m.fallback.build });
+    }
     const tFetch = performance.now();
-    if (m.diskFile && m.direct) raw = fileDisk(m.diskFile, !!m.env.XNU_DISK_RO);
-    else if (m.diskFile || m.diskName) raw = await opfsDisk(m.diskFile, m.diskName || 'disk.img', !!m.env.XNU_DISK_RO);
+    const ro = !!m.env.XNU_DISK_RO;
+    if (m.diskFile && m.direct) raw = fileDisk(m.diskFile, ro);
+    else if (m.diskUrl || (m.diskFile && m.lazy)) raw = await lazyDev(m.diskUrl || m.diskFile, ro);
+    else if (m.diskFile || m.diskName) {
+      try { raw = await opfsDisk(m.diskFile, m.diskName || 'disk.img', ro); }
+      catch (e) {   // no OPFS here (a private window, WebKit's ephemeral storage, the quota): read the image in place
+        if (!m.diskFile) throw e;
+        post({ type: 'status', text: `browser storage refused the image (${e.message}): reading it in place, changes kept in memory` });
+        raw = await lazyDev(m.diskFile, ro, false);
+      }
+    }
     const tDisk = performance.now();
+    diskDev = raw; diskStatsView = m.diskStats ? new Float64Array(m.diskStats) : null;
     if (raw) {   // single- or multi-user (web/main.mjs `mode`)
       const ready = !!raw.multiUserReady;
       const multi = m.mode === 'multi' || (m.mode === 'auto' && ready);
@@ -254,8 +305,8 @@ self.onmessage = async ({ data: m }) => {
       disk: raw ? hfsVolume(raw, m.diskFile?.name || m.diskName || 'disk.img', print) : null,
       env: m.env, print, input: ringInput(m.input), net,
       // idle: wait for a key (main.mjs notifies on index 0) or the timer
-      sleep: m.input ? ((idx) => (ms) => { fbFlush(); Atomics.wait(idx, 0, Atomics.load(idx, 0), ms); })(new Int32Array(m.input, 0, 2)) : null,
-      fb: fbPresent, events: ringEvents(m.events), gpu,
+      sleep: m.input ? ((idx) => (ms) => { fbFlush(); diskStatsSave(); Atomics.wait(idx, 0, Atomics.load(idx, 0), ms); })(new Int32Array(m.input, 0, 2)) : null,
+      fb: fbPresent, events: ringEvents(m.events), gpu, memoryLimitMiB: caps.memoryMiB || 0,
     });
     fbMemory = k.memory;
     gpuMem = k.memory;
@@ -270,9 +321,10 @@ self.onmessage = async ({ data: m }) => {
       stats: {
         fetchMs: Math.round(tFetch - t0), diskMs: Math.round(tDisk - tFetch),
         instantiateMs: Math.round(tInst - tDisk), bootMs: Math.round(tEnd - tInst),
-        wasmMemoryMiB: Math.round(k.memory.buffer.byteLength / 2 ** 20),
+        wasmMemoryMiB: Math.round(k.memory.buffer.byteLength / 2 ** 20), dramMiB: k.dramMiB, kvaTopMiB: k.kvaTopMiB,
         switches: k.stats.switches,
         jsHeapMiB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 2 ** 20) : null,
+        disk: raw?.stats?.() ?? null,
       },
     });
   } catch (e) {

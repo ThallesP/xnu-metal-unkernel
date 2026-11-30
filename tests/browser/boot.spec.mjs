@@ -46,7 +46,8 @@ async function bootInPage(page, file, testInfo, name) {
   const lines = [];
   page.on('console', (m) => lines.push(`[page ${m.type()}] ${m.text()}`));
   page.on('pageerror', (e) => lines.push(`[page error] ${e.message}`));
-  await page.goto(`./?XNU_TIMEOUT=${TIMEOUT}`);
+  const extra = testInfo.project.use.xnuQuery ? `&${testInfo.project.use.xnuQuery}` : '';   // playwright.config.mjs -w64 projects
+  await page.goto(`./?XNU_TIMEOUT=${TIMEOUT}${extra}`);
   await page.setInputFiles('#file', file);
   await page.waitForFunction(() => window.xnu.state === 'done' || window.xnu.state === 'error', null,
     { timeout: (TIMEOUT + 60) * 1000, polling: 250 });
@@ -54,7 +55,7 @@ async function bootInPage(page, file, testInfo, name) {
   const log = x.output + (x.error ? `\n[worker error] ${x.error}\n` : '') + lines.join('\n');
   fs.writeFileSync(testInfo.outputPath(`${name}.log`), log);
   await testInfo.attach(`${name}.log`, { body: log, contentType: 'text/plain' });
-  console.log(`${name}: ${JSON.stringify(x.stats)}`);
+  console.log(`${name} [${testInfo.project.name}, ${x.compat?.plan?.build}]: ${JSON.stringify(x.stats)}`);
   return x;
 }
 
