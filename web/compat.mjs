@@ -107,6 +107,45 @@ export async function probeWorker({ memory = false } = {}) {
   return r;
 }
 
+// Is a desktop asked for? Only ?gpu=1 today; a Full boot of a disk that carries the desktop too, once such disks exist
+export const desktopBoot = (q) => q.get('gpu') === '1';
+
+// Can this browser draw the desktop? In a Worker, where the guest's GPU runs (host/gpu.mjs): a hardware adapter that
+// gives a device that is not already lost. WebGPU only: a software adapter (SwiftShader) does not count.
+export async function probeGpu() {
+  const gpu = globalThis.navigator?.gpu;
+  if (!gpu) return { state: 'no-api' };
+  let step = 'requestAdapter';
+  try {
+    const a = await gpu.requestAdapter();
+    if (!a) return { state: 'no-adapter' };
+    const info = { vendor: a.info?.vendor, architecture: a.info?.architecture };
+    if (a.info?.isFallbackAdapter ?? a.isFallbackAdapter) return { state: 'software', ...info };
+    step = 'requestDevice';
+    const d = await a.requestDevice();
+    const lost = await Promise.race([d.lost, new Promise((r) => setTimeout(r, 50))]);   // a lost adapter gives a lost device
+    if (lost) return { state: 'lost', detail: lost.message || lost.reason || '', ...info };
+    d.destroy();
+    return { state: 'ok', ...info };
+  } catch (e) { return { state: 'error', detail: `${step}: ${e?.message || e}` }; }
+}
+
+// Why there is no desktop, and what to do about it; null when there can be one. r: probeGpu()'s answer (or { error })
+export function gpuBlocker(r) {
+  if (r?.state === 'ok') return null;
+  const what = {
+    'no-api': 'this browser has no WebGPU',
+    'no-adapter': 'WebGPU found no graphics adapter here',
+    software: 'WebGPU has only a software adapter here, which is not used',
+    lost: `the graphics adapter was lost${r?.detail ? ` (${r.detail})` : ''}`,
+  }[r?.state] ?? `WebGPU could not be started (${r?.detail || r?.error || 'no answer'})`;
+  return `No desktop: ${what}. ${GPU_HELP}`;
+}
+const GPU_HELP = 'Use Chrome with hardware (graphics) acceleration turned on in its settings, restart it, and see what chrome://gpu says about WebGPU. '
+  + 'Shell and Full boot to a text console work without it: remove ?gpu=1 from the address';
+// the same, once the guest is running
+export const gpuLostNotice = (why) => `The graphics device was lost${why ? ` (${why})` : ''}: the desktop can't draw any more. Reload the page. ${GPU_HELP}`;
+
 // Which kernel build the page loads, from probePage() and the query:
 //   w64: build/xnu.wasm + kwemu.wasm (memory64, the 8 GiB VA layout). Where memory64 works: for ?gpu=1, for a Full
 //        boot of a disk and for more than 2 GiB of guest RAM. The desktop work runs on it, and the 32-bit kernel
@@ -141,10 +180,11 @@ export function plan(q, env, p) {
 }
 
 // probeWorker() in a throwaway Worker (web/compat-worker.mjs), from the page
-export function probeInWorker({ memory = false, timeoutMs = 15000 } = {}) {
+// gpu: only probeGpu() (a desktop boot asks each time: an adapter can go away)
+export function probeInWorker({ memory = false, gpu = false, timeoutMs = 15000 } = {}) {
   return new Promise((res) => {
     let w;
-    try { w = new Worker(new URL(`compat-worker.mjs${memory ? '?memory=1' : ''}`, import.meta.url), { type: 'module' }); }
+    try { w = new Worker(new URL(`compat-worker.mjs${gpu ? '?gpu=1' : memory ? '?memory=1' : ''}`, import.meta.url), { type: 'module' }); }
     catch (e) { res({ error: String(e) }); return; }
     const t = setTimeout(() => { w.terminate(); res({ error: 'probe timed out' }); }, timeoutMs);
     w.onmessage = (e) => { clearTimeout(t); w.terminate(); res(e.data); };

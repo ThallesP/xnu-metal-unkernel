@@ -2383,3 +2383,16 @@ host/framerate.mjs, in host/gpu.mjs, the page (`window.xnu.gpuStats().frames`, o
 tests/gpu/framerate.test.mjs (3), tests/browser/fps.spec.mjs (Chromium 159: 60 fps for 92 frames in 1.51 s of
 requestAnimationFrame; two frames in one task count as one shown; overlay off/on/off). The times are those of the submit; what
 the compositor or the display adds is not in them. No guest frame rate was measured.
+
+## WebGPU or no desktop (any-host fork, 2026-11-30 ~09:07-09:15)
+Owner: WebGPU only, no software rendering. Page code and Chromium tests, kernel work/bi-site5; no image clones, not deployed.
+- ?gpu=1 asks a throwaway Worker for an adapter and a device (web/compat.mjs probeGpu) before anything is downloaded. No API,
+  no adapter, a software adapter (SwiftShader), a failing requestDevice or a lost device: the page stops and says which, and
+  what to do (hardware acceleration, chrome://gpu, or remove ?gpu=1). ?force goes on. compat.html says it too.
+  desktopBoot() is the one place that decides a boot wants the desktop: ?gpu=1 only, until desktop disks exist.
+- Lost between that check and the Worker: an error with the same advice, after the download. Lost while the guest runs:
+  a console line and the status line; the guest goes on. The Worker only hears of it when its loop yields.
+- tests/browser/gpu-needed.spec.mjs 11/11. Real: headless Chromium without flags has no adapter; a real device destroyed
+  under a running shell. Simulated: the rest. Six of its tests fail on the page without the change.
+- Not measured: Chrome with acceleration switched off by hand, a GPU process crash, Windows/Linux/Android, a desktop guest.
+- 46378e8 had my unfinished hunks in it for two minutes (two forks in the same files); 4c03aa8 took them out.

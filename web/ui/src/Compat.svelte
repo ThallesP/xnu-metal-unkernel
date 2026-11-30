@@ -6,11 +6,13 @@
   let verdict = $state('Checking this browser…');
   let ok = $state(null);
   onMount(async () => {
-    const { probePage, plan, probeInWorker, workerBlockers, pickDram } = await loadCompat();
+    const { probePage, plan, probeInWorker, workerBlockers, pickDram, gpuBlocker } = await loadCompat();
     const q = new URLSearchParams(location.search);
     const p = probePage();
     const pl = plan(q, {}, p);
     const w = await probeInWorker({ memory: q.get('probe') === 'memory' });
+    const gpu = await probeInWorker({ gpu: true });
+    const noGpu = gpuBlocker(gpu);
     const block = [...pl.blockers, ...(w.error ? [w.error] : workerBlockers(w))];
     const out = [];
     const row = (k, v, good) => out.push({ k, v: typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v ?? '–'), good });
@@ -19,12 +21,13 @@
     for (const k of ['memory64', 'table64', 'simd', 'bulkMemory', 'crossOriginIsolated', 'sharedArrayBuffer', 'moduleWorker', 'webgpu', 'offscreenCanvas'])
       row(k, p[k], k === 'webgpu' || k === 'offscreenCanvas' || k.startsWith('memory64') || k === 'table64' || k === 'simd' ? undefined : !!p[k]);
     for (const k of ['atomicsWait', 'opfsSync', 'fileReaderSync', 'webgpuAdapter', 'memoryMiB']) row(`Worker: ${k}`, w[k]);
+    row('Desktop (WebGPU)', noGpu ?? `Yes, on ${[gpu.vendor, gpu.architecture].filter(Boolean).join(' ') || 'this GPU'}`, !noGpu);
     row('Device memory', p.deviceMemoryGiB ? `${p.deviceMemoryGiB} GiB` : 'Unknown');
     row('Browser', p.userAgent);
     rows = out;
     ok = !block.length;
-    verdict = block.length ? `No: ${block.join('; ')}` : `Yes, with the ${pl.build === 'w32' ? '32-bit-memory' : 'memory64'} kernel${p.webgpu ? '; WebGPU is available for the GPU path' : ''}`;
-    window.compatResult = { page: p, plan: pl, worker: w, blockers: block };
+    verdict = block.length ? `No: ${block.join('; ')}` : `Yes, with the ${pl.build === 'w32' ? '32-bit-memory' : 'memory64'} kernel${noGpu ? '; but no desktop, only Shell and Full boot to a text console (see below)' : ', desktop included'}`;
+    window.compatResult = { page: p, plan: pl, worker: w, gpu, noGpu, blockers: block };
   });
 </script>
 

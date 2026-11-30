@@ -159,6 +159,16 @@ async function lazyDev(source, ro, persist = true) {
   return dev;
 }
 
+// The devices this Worker gets from WebGPU (host/gpu.mjs's one): report(why) when one is lost, nothing draws after that
+function watchLoss(gpu, report) {
+  const request = gpu.requestAdapter.bind(gpu);
+  gpu.requestAdapter = async (...a) => {
+    const ad = await request(...a), device = ad?.requestDevice.bind(ad);
+    if (ad) ad.requestDevice = async (...d) => { const dev = await device(...d); dev.lost.then((l) => report(l.message || l.reason || '')); return dev; };
+    return ad;
+  };
+}
+
 // The host GPU's shader-translation cache in IndexedDB: read whole before the boot (host/gpu.mjs wants synchronous
 // lookups), written back as translations come.
 async function idbShaderCache() {
@@ -258,7 +268,7 @@ self.onmessage = async ({ data: m }) => {
     const t0 = performance.now();
     // what this browser can do (web/compat.mjs): stop with a clear message, pick the guest's RAM
     // (the page ran probeWorker() in a throwaway Worker: m.caps; web/main.mjs)
-    const { workerBlockers, pickDram, fullBoot, moduleMemory64, gpu32Notice } = await import('./compat.mjs');
+    const { workerBlockers, pickDram, fullBoot, moduleMemory64, gpu32Notice, gpuBlocker, gpuLostNotice } = await import('./compat.mjs');
     const caps = m.caps || {};
     const why = caps.error || !Object.keys(caps).length ? [] : workerBlockers(caps, { disk: !!(m.diskFile || m.diskName || m.diskUrl), direct: !!m.direct });
     if (why.length) throw new Error(`this browser cannot run the kernel: ${why.join('; ')}`);
@@ -333,10 +343,12 @@ self.onmessage = async ({ data: m }) => {
           post({ type: 'status', text: `shader cache: ${added} pre-translated added` });
         } catch (e) { print(`[gpu] shader pack ${m.gpu.cacheUrl}: ${e.message}\n`); }
       }
+      watchLoss(navigator.gpu, (why) => { const t = gpuLostNotice(why); print(`[gpu] ${t}\n`); flush(); post({ type: 'status', text: t }); });
       gpu = await createGpu({ gpu: navigator.gpu, memory: () => gpuMem.buffer, airwgsl: aw, log: (t) => print(t + '\n'), env: m.env,
         canvas: m.gpu.canvas ?? null, cache,
         // the page counts frames (a message at most every 100 ms: the canvas itself needs none)
-        onPresent: (w, h) => { shown++; const t = performance.now(); if (shown === 1 || t - shownAt > 100) { shownAt = t; post({ type: 'gpuFrame', width: w, height: h, n: shown }); } } });
+        onPresent: (w, h) => { shown++; const t = performance.now(); if (shown === 1 || t - shownAt > 100) { shownAt = t; post({ type: 'gpuFrame', width: w, height: h, n: shown }); } } })
+        .catch((e) => { throw new Error(gpuBlocker({ state: 'error', detail: e.message })); });   // gone since the page's check
       gpuStats = () => ({ ...gpu.stats, frames: gpu.frameRate() });
       post({ type: 'status', text: `host GPU: WebGPU${aw ? '' : ' (no shader translator)'}` });
     }
