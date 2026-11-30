@@ -14,11 +14,14 @@ outputs must agree (tools/xnu-hid/check-layout.sh).
 
 What changed since 1915 (each item from the probe's output):
   - Collection (37) gained usagePage, usage (u16 each) and ungroupForLegacy.
-  - Digitizer (11): field 23 (Roll) shares twist's storage (angle.twist /
-    angle.roll); the event grew by 56 bytes (no field reaches them: reserved).
+  - Digitizer (11): field 23 (Roll) shares twist's storage (angle.twist / angle.roll).
   - GameController (35): the extended part is l4, r4, bottom.m1..m4 (fields
     19..24); l5/r5 are gone.
-  - Translation (4) +12 bytes, Pointer (17) +16 bytes: reserved tails.
+  - Translation (4), Pointer (17) and Digitizer (11): the positions, pressures, angles and
+    orientation are doubles (macOS's kernel-to-user format, read with
+    IOHIDEventCreateWithBytesInternal, which the IOHIDEventServicePlugin uses;
+    IOHIDEventCreateData's bytes are another format, with fixed point and a
+    size field that says so). What this script took for reserved tails (+12, +16, +56) was the widening.
   - New types: 41 ForceStage, 42 TouchSensitiveButton, 43 HeartRate (rate,
     confidence (double), location, generationCount); 40 has no name. Only
     HeartRate is created by the kernel and gets a layout.
@@ -126,24 +129,6 @@ sub1(S, '''    IOFixed auxPressure;
         IOFixed roll;
     } angle;
     uint32_t orientationType;''')
-sub1(S, '''typedef struct {
-    IOHIDDigitizerEventData base;
-} __IOHIDDigitizerEventData;''', '''typedef struct {
-    IOHIDDigitizerEventData base;
-    uint8_t reserved_macos26[56];
-} __IOHIDDigitizerEventData;''')
-sub1(S, '''typedef struct {
-    IOHIDTranslationEventData base;
-} __IOHIDTranslationEventData;''', '''typedef struct {
-    IOHIDTranslationEventData base;
-    uint8_t reserved_macos26[12];
-} __IOHIDTranslationEventData;''')
-sub1(S, '''typedef struct {
-    IOHIDPointerEventData base;
-} __IOHIDPointerEventData;''', '''typedef struct {
-    IOHIDPointerEventData base;
-    uint8_t reserved_macos26[16];
-} __IOHIDPointerEventData;''')
 st = files[S].rstrip()
 m = list(re.finditer(r'#endif', st))
 files[S] = st[:m[-1].start()] + '''typedef struct {
@@ -233,6 +218,25 @@ for which, sz in (('IOHIDEventGetBaseSize', 'IOHIDHeartRateEventData'), ('IOHIDE
     i = files[M].index(f'#define {which}(type, size')
     j = files[M].index('      default:\\\n', i)
     files[M] = files[M][:j] + f'      case kIOHIDEventTypeHeartRate:\\\n          size = sizeof ({sz});\\\n          break; \\\n' + files[M][j:]
+
+# ---- the kernel-to-user format: doubles where IOHIDEvent.cpp writes CAST_FIXED_TO_DOUBLE ----
+WIDE = ('IOHIDTranslationEventData', 'IOHIDPointerEventData', 'IOHIDDigitizerEventData')
+for n in WIDE:
+    m = re.search(r'typedef struct \{(?:(?!typedef struct).)*?\} ' + n + ';', files[S], re.S)
+    if not m or 'IOFixed' not in m[0]:
+        sys.exit(f'defs-macos26: no fixed fields found in {n}')
+    files[S] = files[S].replace(m[0], m[0].replace('IOFixed', 'IOHIDDouble'), 1)
+out = []
+for ln in files[M].split('\n'):
+    if any('((' + n + '*)event)->' in ln for n in WIDE) and 'CAST_' in ln:
+        if 'value = (typeof(value))' in ln:      # a getter: the member is a double now
+            ln = (ln.replace('CAST_FIXED_TO_INTEGER(', 'CAST_DOUBLE_TO_INTEGER(').replace('CAST_FIXED_TO_DOUBLE(', 'CAST_DOUBLE_TO_DOUBLE(')
+                  .replace('CAST_FIXED_TO_FIXED(', 'CAST_DOUBLE_TO_FIXED('))
+        else:                                     # a setter: the value, as a double
+            ln = (ln.replace('CAST_INTEGER_TO_FIXED(value)', 'CAST_INTEGER_TO_DOUBLE(value)').replace('CAST_SHORTINTEGER_TO_FIXED(value)', 'CAST_INTEGER_TO_DOUBLE(value)')
+                  .replace('CAST_DOUBLE_TO_FIXED(value)', 'CAST_DOUBLE_TO_DOUBLE(value)').replace('CAST_FIXED_TO_FIXED(value)', 'CAST_FIXED_TO_DOUBLE(value)'))
+    out.append(ln)
+files[M] = '\n'.join(out)
 
 os.makedirs(DST, exist_ok=True)
 for n, s in files.items():

@@ -33,6 +33,21 @@ extern uint32_t IOHIDEventGetEventFlags(IOHIDEventRef);
 extern double IOHIDEventGetDoubleValue(IOHIDEventRef, uint32_t);
 extern CFDataRef IOHIDEventCreateData(CFAllocatorRef, IOHIDEventRef);
 
+extern IOHIDEventRef IOHIDEventCreateWithBytes(CFAllocatorRef, const uint8_t *, CFIndex);
+extern void IOHIDEventSetEventFlags(IOHIDEventRef, uint32_t);
+
+/* an absolute pointer event as the kernel's queue carries it (28 bytes, then the event: size, type, options, depth, x, y), size 32 and 48 */
+static void parsecheck(void)
+{
+	for (uint32_t sz = 32; sz <= 48; sz += 16) {
+		uint8_t b[28 + 48] = { 0 };
+		uint32_t w[] = { 1, 0, 0, 0, 1, 0, 1, sz, 17, 1, 0, 0x1904, 0x215e };
+		memcpy(b, w, sizeof(w));
+		IOHIDEventRef r = IOHIDEventCreateWithBytes(NULL, b, 28 + sz);
+		printf("hidprobe: parse size %u: %s X %.5f Y %.5f\n", sz, r ? "event" : "rejected", r ? IOHIDEventGetDoubleValue(r, (17 << 16) | 0) : 0.0, r ? IOHIDEventGetDoubleValue(r, (17 << 16) | 1) : 0.0);
+	}
+}
+
 static int count;
 
 static void show(IOHIDEventRef e, int depth)
@@ -74,6 +89,7 @@ int main(int argc, char **argv)
 {
 	double secs = argc > 1 ? atof(argv[1]) : 30;
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	parsecheck();
 	/* the kernel side: event services and what the user-space plug-in matches on */
 	io_iterator_t it = 0;
 	if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOHIDEventService"), &it) == KERN_SUCCESS) {
