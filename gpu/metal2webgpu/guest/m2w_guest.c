@@ -1,4 +1,4 @@
-/*
+/* SPDX-License-Identifier: MIT
  * libxnu_m2v.dylib, host backend: the C ABI xnulinux's XnuCpuMetal plugin
  * calls (its xnu-m2v-bridge, "xm2v_*"), implemented by encoding the calls
  * into the metal2webgpu protocol (m2w_proto.h) for the host's WebGPU

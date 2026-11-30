@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # The XnuCpuMetal bundle with the host-GPU backend (gpu/metal2webgpu/guest:
 # libxnu_m2v.dylib encoding for host/gpu.mjs instead of metal2vulkan + lavapipe)
 # onto a never-booted disk image (as tools/xnu-gpu/stage.sh does for the CPU

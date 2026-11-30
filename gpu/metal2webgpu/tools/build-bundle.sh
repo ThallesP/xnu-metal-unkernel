@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # The host-GPU XnuCpuMetal.bundle, built locally (docs/gpu-install.md section 1):
 # xnulinux's plugin + our patch 0002, linked against our libxnu_m2v.dylib alone
 # (no lavapipe, Mesa, Vulkan loader or metal2vulkan), relabeled arm64e as
