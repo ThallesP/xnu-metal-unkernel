@@ -6,19 +6,37 @@ Darwin arm64e user space run by an emulated AArch64 CPU (kwemu, from
 Users bring their own macOS system disk; nothing of Apple's closed software is
 in this repository or served by its page.
 
-Status (2026-11-29): this Mac's own macOS user space runs on it, in Node and in
-a browser tab (headless Chrome on macOS, Linux and Windows in CI):
+Status (2026-11-30). The goal is the whole macOS desktop in the page at about
+30 fps, in Chrome; it is not there. The three parts below are kept apart on
+purpose.
+
+On the live site (deployed 2026-11-30 02:20, commit ed09088): Shell and Full
+boot to a text console, from a disk image the user makes on their own Mac
+(`scripts/make-disk.sh`) and drops on the page. Checked in Node and in
+headless Chrome (macOS, Linux and Windows in CI):
 
 - single-user boot to Apple's bash in ~4 s; ps, sed, awk, tar, openssl,
   sqlite3, perl, zsh, python3, git, and clang compiling and running C
 - a network (en0 to the host, unkernel's user-mode stack; a Wisp proxy in the
   browser): curl over HTTPS downloads jq, ripgrep and fzf from GitHub, and
   they run
-- multi-user boot: launchd runs every boot task and ~55 daemons (configd,
-  logd, opendirectoryd, securityd, ...) and a bash on the console
-  (`tools/xnu-node/multiuser-standins.sh`); configd does not answer clients
-  there yet, so curl hangs in multi-user (fine in single-user)
-- not yet: the GUI (WindowServer needs a display driver), Docker
+- multi-user boot: launchd runs every boot task and ~55 daemons and a bash on
+  the console; configd does not answer clients there yet, so curl hangs in
+  multi-user (fine in single-user)
+
+Experiments, not on the site (Node only): WindowServer drawing, login starting
+the user's session (gui/501), input reaching WindowServer, and the WebGPU
+graphics path (`?gpu=1` is served, but untested live with a desktop). Login
+currently stops in UserAccountUpdater, because every App-Sandboxed process dies
+at launch; the kernel fix is not written. No Dock, Finder or desktop frame has
+been seen, and no frame rate has been measured.
+
+Graphics: WebGPU only is the plan. Without WebGPU the page says so and stops.
+The software path (metal2vulkan + lavapipe in the guest) is parked, not
+deleted.
+
+Not there: the desktop (Dock, Finder, windows on screen), a measured frame
+rate, Docker.
 
 See [agent-log.md](agent-log.md) (decisions, how-tos, lessons, next steps) and
 [docs/machine-layer.md](docs/machine-layer.md).
