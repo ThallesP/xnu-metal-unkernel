@@ -1,4 +1,4 @@
-// macOS single-user in each browser, raw image read in place (?direct=1): time to a
+// (Single runs: use w32w64.mjs, jit-macos.mjs for repeats.) macOS single-user in each browser, raw image in place (?direct=1): time to a
 // shell prompt and to run a few commands, per kernel build (w64 + JIT vs w32).
 import { chromium, firefox, webkit } from '@playwright/test';
 const base = process.argv[2] || 'http://localhost:8089/';

@@ -1300,13 +1300,14 @@ on any device. docs/any-host.md has the matrix, numbers and how-tos.
     xnu32.wasm/kwemu32.wasm.
   - Build: XNU_EXTRA_CFLAGS=-DXNU_WASM_KVA_GIB=4 XNU_EXTRA_REBUILD=port/kva4-rebuild.txt
     boot-iter.sh (new knobs), ~2 min.
-  - The 32-bit build is also faster where memory64 is slow:
-    - mem_static: Firefox 153 vs 3807 ms, WebKit 274 vs 3373 ms;
-    - macOS single-user to a shell: Firefox 5.4 vs 10.7 s, WebKit 12.4 vs 16.5 s,
-      Chromium 9.4 vs 10.1 s.
-  - So the page loads it by default (?w32=0 or XNU_DRAM_MIB > 1024: memory64;
-    automatic fallback when a build lacks xnu32.wasm). kwemu's JIT is off there:
-    its modules import a memory64.
+  - Speed vs memory64 (corrected ~20:45: the first numbers here, 153 vs 3807 ms
+    etc., were single runs at unrecorded load and overstated w64 up to 10x):
+    3 alternating runs at load 9-14: mem_static boot Firefox 193-265 vs
+    687-1064 ms, WebKit ~280 vs ~800, Chromium equal; macOS to a shell
+    Firefox medians 4.5 vs 5.6 s, WebKit undecided.
+  - The page loads it by default (?w32=0 or XNU_DRAM_MIB > 2048: memory64;
+    automatic fallback when a build lacks xnu32.wasm); kwemu's JIT runs there
+    too (cap_mem32).
   - tools/xnu-jsc/run.mjs boots it under this Mac's real Safari 26.6 engine
     (the system jsc shell): mem_static matches the Mac.
 - Lazy disks (web/lazydisk.mjs), now the default:
@@ -1354,9 +1355,14 @@ on any device. docs/any-host.md has the matrix, numbers and how-tos.
     can't address a second memory.
   - **Device limits:** in docs/any-host.md. iOS WebContent has a soft jetsam
     limit near 1.5 GB, so the page keeps 1 GiB by default.
-  - **JIT numbers (load average 60-80):** 6-9x on bench_static in every
-    engine, but slower boots in Firefox and WebKit (each block is a module).
-    docs/any-host.md has the tables.
+  - **JIT numbers, corrected ~20:45:** 6-11x on bench_static in every engine.
+    No boot regression found: the first version of this bullet (slower Firefox
+    and WebKit boots because each block is a module) came from single runs at
+    load 60-80 and was never measured. Repeats at load 9-14 show no
+    difference, the counter reads 0 compiles at the prompt, and compiling ~300
+    blocks costs 0.1-0.4 s (1-2%) of a 10-60 s command mix. Nothing built
+    against it; docs/any-host.md has the tables and the caveats (a busy
+    machine, fixed run order).
   - **Page text:** leads with "drop a macOS disk image" plus the make-disk
     command; Mach-O is a developer note.
 

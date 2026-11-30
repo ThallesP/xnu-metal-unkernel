@@ -93,14 +93,14 @@ History and how-tos: agent-log.md (read its last sections first).
       ?disk=URL with Range requests, writes in an OPFS overlay); 233 MB fetched to boot a 3.8 GB .dmg.
 - [ ] decmpfs LZFSE/LZVN; real WKdm/LZ4 for the VM compressor.
 
-## 8. Any host, any browser (docs/any-host.md)
+## 8. Any host: Chrome on any platform (docs/any-host.md; Firefox/Safari work, not targets)
 - [x] Chrome, Firefox, WebKit (Safari's engine), Chrome-as-Pixel-7: boot cases 40/40
       (XNU_BROWSERS=all); web/compat.mjs checks and messages; web/compat.html.
 - [x] 32-bit-memory kernel (patches/xnu/0046 XNU_WASM_KVA_GIB=4 + tools/xnu-link/lower32.sh) for
       browsers without memory64 (Safari 26 = all iOS); the page's default (faster in Firefox/WebKit);
       runs in this Mac's Safari 26.6 JSC (tools/xnu-jsc/run.mjs).
 - [x] kwemu's JIT and up to 2 GiB of RAM in the 32-bit build (cap_mem32; patches/xnu/0047).
-- [ ] JIT compile cost in Firefox/WebKit boots (engine-specific threshold, or several blocks per module).
+- [ ] Lower kwemu's JIT threshold for short programs, measured on an idle machine (compile cost itself is 1-2%; no boot regression found, docs/any-host.md).
 - [ ] Full object build with -DXNU_WASM_KVA_GIB=4 (today port/kva4-rebuild.txt); carry 0046 into the 121.6 rebase.
 - [ ] Real devices: iPhone/iPad Safari, Android Chrome, Windows (memory limits, OPFS quotas).
 - [ ] A disk without a Mac, from Apple's restore image (docs/disk-from-ipsw.md; tools/ipsw/remote-zip.mjs).

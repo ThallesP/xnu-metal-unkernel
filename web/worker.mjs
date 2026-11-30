@@ -240,10 +240,12 @@ function ringEvents(sab) {
 // whenever the kernel goes idle: the page reads them at any time (the Worker answers no messages while it runs)
 let diskDev = null, diskStatsView = null;
 const DISK_STATS = ['reads', 'inflates', 'inflatedBytes', 'cacheHits', 'overlayBlocks', 'fetchedBytes'];
+let kStats = null;   // the kernel's counters (host/kernel.mjs stats): kwemu's JIT, in slots 6 and 7
 function diskStatsSave() {
-  if (!diskStatsView || !diskDev?.stats) return;
-  const st = diskDev.stats();
+  if (!diskStatsView) return;
+  const st = diskDev?.stats?.() ?? {};
   DISK_STATS.forEach((k, i) => { diskStatsView[i] = st[k] ?? -1; });
+  if (kStats) { diskStatsView[6] = kStats.jitCompiles ?? 0; diskStatsView[7] = kStats.jitMs ?? 0; }
 }
 let gpuStats = null;   // the host GPU's counters (host/gpu.mjs stats), for { type: 'gpuStats' }
 self.onmessage = async ({ data: m }) => {
@@ -338,7 +340,7 @@ self.onmessage = async ({ data: m }) => {
       sleep: m.input ? ((idx) => (ms) => { fbFlush(); diskStatsSave(); Atomics.wait(idx, 0, Atomics.load(idx, 0), ms); })(new Int32Array(m.input, 0, 2)) : null,
       fb: fbPresent, events: ringEvents(m.events), gpu, memoryLimitMiB: caps.memoryMiB || 0,
     });
-    fbMemory = k.memory;
+    fbMemory = k.memory; kStats = k.stats;
     gpuMem = k.memory;
     const tInst = performance.now();
     post({ type: 'status', text: 'booting' });
@@ -353,6 +355,7 @@ self.onmessage = async ({ data: m }) => {
         instantiateMs: Math.round(tInst - tDisk), bootMs: Math.round(tEnd - tInst),
         wasmMemoryMiB: Math.round(k.memory.buffer.byteLength / 2 ** 20), dramMiB: k.dramMiB, kvaTopMiB: k.kvaTopMiB,
         switches: k.stats.switches,
+        jit: { compiles: k.stats.jitCompiles, failures: k.stats.jitFailures, ms: Math.round(k.stats.jitMs), bytes: k.stats.jitBytes, async: k.stats.jitAsync ?? 0, cached: k.stats.jitCached ?? 0 },
         jsHeapMiB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 2 ** 20) : null,
         disk: raw?.stats?.() ?? null,
       },

@@ -111,9 +111,10 @@ export async function probeWorker({ memory = false } = {}) {
 //   w32: build/xnu32.wasm + kwemu32.wasm (tools/xnu-link/lower32.sh: binaryen's --memory64-lowering
 //        of a kernel built with a 4 GiB kernel VA top): the default. It is the
 //        only one where memory64 is missing (Safari 26, so every iOS browser),
-//        and the faster one elsewhere: a single-user macOS boot to a shell took
-//        5.4 s vs 10.7 s (memory64) in Firefox, 12.4 vs 16.5 s in WebKit, 9.4 vs
-//        10.1 s in Chromium (tests/browser/macos-speed.mjs). kwemu's JIT tier
+//        and no slower elsewhere: the mem_static guest's kernel boots ~0.5 s
+//        faster in Firefox and WebKit, about equal in Chromium; a macOS boot to
+//        a shell is ~20% faster in Firefox and undecided in WebKit (docs/any-host.md;
+//        earlier single-run numbers overstated this). kwemu's JIT tier
 //        emits memory32 blocks for it (host/kernel.mjs cap_mem32). Up to 2 GiB
 //        of guest RAM (patches/xnu/0047 sizes the kernel map to fit).
 //   w64: build/xnu.wasm + kwemu.wasm (memory64): with ?w32=0, or for

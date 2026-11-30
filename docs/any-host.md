@@ -3,6 +3,10 @@
 Goal: the page runs on whatever the visitor has, including Windows, Linux,
 ChromeOS, Intel Macs, phones and tablets, in Chrome, Edge, Firefox or Safari.
 We emulate one macOS version: the 26.6 user space that make-disk.sh copies.
+Target since 2026-11-29 evening (owner): **Chrome, on any platform** (Windows,
+Linux, ChromeOS, Android, Intel and Apple Macs). Firefox and Safari still work
+(the 32-bit kernel, the fallbacks and their tests stay) but are no longer
+targets.
 This note covers what the page needs from a browser, what it does about each
 need, and how disks reach small devices.
 
@@ -60,29 +64,34 @@ Other objects keep the 8 GiB bound only in range checks, which stay true with a
 lower top. A full object build with `-DXNU_WASM_KVA_GIB=4` would make it
 uniform.
 
-### The w32 build is faster as well as more portable
+### The w32 build: portability first, and not slower
 
-memory64 costs bounds checks without guard pages in Firefox and JSC. The
-mem_static guest, boot time per build:
+It is the only kernel Safari 26 can run. For speed, repeated runs on 2026-11-29
+~20:40 (load average 9-14 on 10 cores, three alternating runs each, JIT at its
+default; `tests/browser/w32w64.mjs` and `w32w64-guest.mjs`, both builds from
+`work/bi-any`, so both use the 4 GiB VA layout):
 
-| Browser | w64 + JIT | w64, JIT off | w32 (JIT off) |
-|---|---|---|---|
-| Chromium 159 | 1315 ms | 1311 ms | 1233 ms |
-| Firefox 159 | 4353 ms | 3807 ms | **153 ms** |
-| WebKit 27.2 | 3684 ms | 3373 ms | **274 ms** |
-
-macOS 26.6 single-user, raw image read in place, time to a root shell
-(`tests/browser/macos-speed.mjs`):
-
-| Browser | w64 + JIT | w32 |
+| Measurement | w32 | w64 (memory64) |
 |---|---|---|
-| Chromium | 10.1 s | 9.4 s |
-| Firefox | 10.7 s | 5.4 s |
-| WebKit | 16.5 s | 12.4 s |
+| mem_static kernel boot, Firefox | 193-265 ms (3 runs) | 687-1064 ms |
+| mem_static kernel boot, WebKit | 276-281 ms | 788-827 ms |
+| mem_static kernel boot, Chromium | 655-678 ms | 667-771 ms |
+| macOS single-user to a shell, Firefox | 4.4, 4.5, 5.6 s | 5.4, 5.6, 10.0 s |
+| macOS single-user to a shell, WebKit | 11.0, 14.6, 18.8 s | 10.4, 17.5, 24.2 s |
 
-So `plan()` loads `build/xnu32.wasm` by default, everywhere. It falls back to
+mem_static's gap (about 0.5 s per boot in Firefox and WebKit, none in Chromium)
+is a fixed cost; the likely cause is growing the memory64 at boot, which
+nobody has tested. For a macOS boot the difference is small: Firefox's medians
+are 4.5 vs 5.6 s, and WebKit's ranges overlap completely.
+
+Correction: earlier versions of this table (Firefox 153 vs 3807 ms, WebKit 274
+vs 3373 ms; macOS 5.4 vs 10.7 s and 12.4 vs 16.5 s) were single runs at unrecorded
+load. They overstated the w64 side by up to 10x. Any claim that memory64 is
+slow because of missing guard pages was a guess and is withdrawn.
+
+`plan()` loads `build/xnu32.wasm` by default, everywhere. It falls back to
 the memory64 kernel when a build has no xnu32.wasm, and uses it with `?w32=0`
-or for `XNU_DRAM_MIB` above 1024, which needs the 8 GiB layout.
+or for `XNU_DRAM_MIB` above 2048, which needs the 8 GiB layout.
 
 Safari's own engine: `tools/xnu-jsc/run.mjs` runs the w32 kernel in this Mac's
 system `jsc` shell (Safari 26.6's JavaScriptCore, no memory64). mem_static
@@ -93,9 +102,11 @@ memory64-lowered host (`cap_mem32`: its blocks import a 32-bit memory and table
 and wrap every address). host/kernel.mjs turns that on when the kernel's memory
 is 32-bit (`grow(0n)` throws).
 
-### With the JIT on (2026-11-29 ~20:00; load average 60-80 on 10 cores, other forks building)
+### The JIT (w32, 2026-11-29 evening, load average 10-80)
 
-CPU benchmark guest (`tests/browser/bench-matrix.mjs`, bench_static total ms; JIT gains 6-9x everywhere):
+bench_static, total ms, single runs at load 60-80 (`tests/browser/bench-matrix.mjs`);
+a repeat at load 12 (`jit-matrix.mjs`, 2 runs each) gave Firefox 1405-1607 ms off
+vs 145-149 on, and WebKit 1109-1113 vs 170-198:
 
 | Browser | w32 + JIT | w32, JIT off | w64 + JIT | w64, JIT off |
 |---|---|---|---|---|
@@ -103,23 +114,44 @@ CPU benchmark guest (`tests/browser/bench-matrix.mjs`, bench_static total ms; JI
 | Firefox | 321 | 2312 | 177 | 2161 |
 | WebKit | 177 | 1018 | 245 | 1130 |
 
-macOS single-user, time to a root shell (`macos-speed.mjs`, same load):
+The JIT is 6-11x on CPU-bound loops in every engine.
 
-| Browser | w64 + JIT | w32 + JIT | w32, JIT off |
+On real macOS work (`jit-work.mjs`: perl, find, ls -R, awk, shasum; 2 off/on
+pairs per pass, wall time as off / on; two passes at different loads):
+
+| Browser | Pass 1 (load 12-64) | Pass 2 (load 11-79) | Compiles per run, total ms in compiles |
 |---|---|---|---|
-| Chromium | 12.5 s | 12.0 s | 11.5 s |
-| Firefox | 22.0 s | 29.5 s | 14.9 s |
-| WebKit | 34.2 s | 25.3 s | 15.3 s |
+| Firefox | 31.4 / 22.1, 35.9 / 36.1 s | 59.5 / 42.8, 48.4 / 24.7 s | ~305, 290-410 ms |
+| WebKit | 45.6 / 39.4, 33.1 / 32.6 s | 15.0 / 10.7, 20.9 / 11.4 s | ~300, 130-230 ms |
+| Chromium | 22.3 / 17.9, 24.6 / 18.0 s | 9.6 / 13.6, 17.0 / 15.0 s | ~300, 240-410 ms |
 
-So the JIT pays for itself in long CPU-bound work: Firefox and WebKit run the
-benchmark 6-9x faster with it. In a boot, though, thousands of short-lived
-blocks each become a module, and SpiderMonkey and JSC compile modules slowly,
-more so with the CPU contended. There the JIT costs time (WebKit 25 vs 15 s).
-The JIT stays on by default; the GUI is CPU-bound.
+Counting the pairs: JIT-on was faster in 10 of 12, and slower in 2
+(Firefox by 0.2 s, Chromium by 4 s). Two caveats:
+- Every pass ran off, on, off, on in that order, so warm-up (host page cache)
+  and drift are not ruled out.
+- The same JIT-off configuration varied up to 2x between pairs.
 
-Next: an engine-specific compile threshold (kwemu's `jit_threshold` is a
-build option today), or several blocks per module. Measure again on an idle
-machine.
+Browser CPU time (pass 2, descendants of the test process; less load-sensitive,
+not immune): Firefox 29.4/29.2 s off vs 23.9/20.7 s on, which agrees. Chromium
+11.2/19.1 off vs 17.6/18.9 on, no conclusion. WebKit's content process isn't a
+descendant, so its 0.8 s means nothing.
+
+What this shows:
+- **No JIT-on regression was found.** Correction: an earlier version of this
+  section said the JIT slows Firefox and WebKit boots (29.5 vs 14.9 s, 25.3 vs
+  15.3 s) because each short block becomes its own slow-to-compile module.
+  Those were single runs at load 60-80, and the explanation was never
+  measured. Repeated boots to a shell at load 9-14 (`jit-macos.mjs`, two
+  alternating pairs): Firefox 11.7/9.5 s off vs 9.6/10.4 on; WebKit 16.2/12.5 off
+  vs 13.8/15.3 on. The JIT counter read 0 compiles at the prompt, so it
+  can't have cost the boot anything.
+- **Compiling is 1-2% of the time** (~1 ms per block): batching blocks into
+  one module, async compile, or caching modules across boots could save at
+  most that. None of it was built.
+
+Not tested: lower compile thresholds (kwemu's `-Dkwemu-jit-threshold`, 131072
+retired instructions by default) to make the JIT help short programs, and
+any of this on an idle machine. The noise above would hide a 20-30% effect.
 
 ### Up to 2 GiB of guest RAM in the 4 GiB layout (patches/xnu/0047)
 
