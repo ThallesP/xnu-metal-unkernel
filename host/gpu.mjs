@@ -18,6 +18,8 @@
 // readbacks written straight back, and done_seq in the arena's header tells
 // the guest a batch is complete. Batches run in order, one at a time.
 
+import { FrameRate } from './framerate.mjs';
+
 const OP = {
   BUFFER_NEW: 1, OBJECT_FREE: 2, TEXTURE_NEW: 3, TEXTURE_VIEW: 5, TEXTURE_WRITE: 6, TEXTURE_READ: 7, SAMPLER_NEW: 8,
   LIBRARY_NEW: 9, FUNCTION_NEW: 10, COMPUTE_PIPELINE_NEW: 11, RENDER_PIPELINE_NEW: 12, DEPTH_STENCIL_NEW: 13, LIBRARY_DATA: 14, NOTE: 15,
@@ -85,7 +87,7 @@ export const translationKey = (awHash, reqBytes, blob) => `${awHash}-${hash64(re
 // cache: { get(key) -> string | undefined (synchronous), set(key, string) } for shader translations, persistent
 // across runs (Node: a directory, nodeShaderCache; the page: IndexedDB loaded up front, web/worker.mjs)
 export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, env = {}, onFrame = null, canvas = null, onPresent = null,
-  onPixels = null, pixelsMs = 1000, cache = null }) {
+  onPixels = null, pixelsMs = 1000, cache = null, onLost = null }) {
   const adapter = await gpu.requestAdapter();
   if (!adapter) throw new Error('no WebGPU adapter');
   const want = ['shader-f16', 'float32-filterable', 'bgra8unorm-storage', 'depth32float-stencil8'];
@@ -94,6 +96,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const requiredLimits = {};
   for (const k in adapter.limits) if (typeof adapter.limits[k] === 'number') requiredLimits[k] = adapter.limits[k];
   const device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
+  device.lost?.then((l) => onLost?.(l.message || l.reason || ''));   // nothing draws after this
   const wgslFeatures = [...(gpu.wgslLanguageFeatures ?? [])].sort(), deviceLimits = requiredLimits;
   const queue = device.queue;
   const trace = !!env.XNU_GPU_TRACE;
@@ -260,7 +263,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       }
       return t.gpu.createView(extra);
     };
-    const markWritten = (t) => { const b = texOf(t); if (b.backing) backedWritten.add(b); };
+    const markWritten = (t) => { const b = texOf(t); b.drawn = true; if (b.backing) backedWritten.add(b); };
     const destroyLater = [];
     cur = { useBuffer, useTexture, markWritten, written, destroyLater };
     device.pushErrorScope('validation');
@@ -362,7 +365,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             slice = gi(), bpr = gi(), bpi = gi(), src = gi();
           queue.writeTexture({ texture: t.gpu, mipLevel: level, origin: [x, y, t.type === 7 ? z : slice] }, bytes(src, (bpi || bpr * hh) * d),
             { bytesPerRow: bpr, rowsPerImage: bpi ? bpi / bpr : hh }, [w, hh, d]);
-          if (t.backing) backedWritten.add(t);
+          markWritten(t);
           break;
         }
         case OP.TEXTURE_READ: {
@@ -628,7 +631,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           // from guest memory (WebGPU's buffer copies need 256-byte rows; writeTexture does not)
           queue.writeTexture({ texture: t.gpu, mipLevel: level, origin: [x, y, t.type === 7 ? z : slice] }, bytes(s.h + so, (bpi || bpr * hh) * d),
             { bytesPerRow: bpr, rowsPerImage: bpi ? bpi / bpr : hh }, [w, hh, d]);
-          if (t.backing) backedWritten.add(t);
+          markWritten(t);
           break;
         }
         case OP.BLIT_T2B: {
@@ -652,7 +655,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           endPass();
           E().copyTextureToTexture({ texture: s.gpu, mipLevel: sl, origin: [sx, sy, s.type === 7 ? sz : ss] },
             { texture: t.gpu, mipLevel: dl, origin: [dx, dy, t.type === 7 ? dz : ds] }, [w, hh, d]);
-          if (t.backing) backedWritten.add(t);
+          markWritten(t);
           break;
         }
         case OP.GENERATE_MIPMAPS: gi(); if (trace) log('[gpu] generateMipmaps: not yet (ignored)'); break;
@@ -952,7 +955,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   };
   // a texture whose memory the CPU wrote: the GPU's copy is replaced before its next use
   function syncFromMemory(t) {
-    t.memNewer = false; t.gpuNewer = false;
+    t.memNewer = false; t.gpuNewer = false; t.drawn = true;
     const m = t.mirror ?? t.backing;
     queue.writeTexture({ texture: t.gpu }, bytes(m.h, m.bpr * t.h), { bytesPerRow: m.bpr, rowsPerImage: t.h }, [t.w, t.h, 1]);
     stats.cpuUploads++;
@@ -1073,7 +1076,8 @@ fn q(x: f32) -> f32 {
     pass.draw(3);
     pass.end();
   }
-  let pixelsLast = -1e9, pixelsTimer = null, latest = null;
+  let pixelsLast = -1e9, pixelsTimer = null, latest = null, shownInto = null;
+  const rate = new FrameRate();
   function readPixels() {
     pixelsTimer = null; pixelsLast = performance.now();
     const t = latest; if (!t || !onPixels) return;
@@ -1109,12 +1113,16 @@ fn q(x: f32) -> f32 {
     if (!t.scanout) { t.scanout = true; log(`[gpu] display: scanout from the GPU (texture ${w}x${hh} ${t.format})`); }
     const show = () => {
       if (t.memNewer) syncFromMemory(t);   // the CPU drew into it after the GPU
+      let same = false;
       if (ctx) {
         if (canvas.width !== w || canvas.height !== hh) { canvas.width = w; canvas.height = hh; }
         const e = device.createCommandEncoder();
-        showInto(e, t, ctx.getCurrentTexture());
+        const picture = ctx.getCurrentTexture();   // the same one until the browser takes it
+        same = picture === shownInto; shownInto = picture;
+        showInto(e, t, picture);
         queue.submit([e.finish()]);
       }
+      rate.present(!!t.drawn, same); t.drawn = false;
       latest = t;
       if (onPixels && !pixelsTimer) {
         const wait = Math.max(0, pixelsMs - (performance.now() - pixelsLast));
@@ -1133,6 +1141,7 @@ fn q(x: f32) -> f32 {
     present,
     warmed,
     math,
+    frameRate: () => rate.read(),
     surfaceCpu,
     report,
     // a displayed frame onPixels has not had yet: read it now; a Promise for it (null: none pending)

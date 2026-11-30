@@ -20,7 +20,7 @@
 // gpuStats(), pendingEvents(), compat, term } for tests (tests/browser). Keyboard: the terminal's input goes to a
 // SharedArrayBuffer ring to the Worker (needs cross-origin isolation, web/serve.mjs).
 import { HID, modifiers } from './keymap.mjs';
-import { probePage, plan, probeInWorker } from './compat.mjs';
+import { probePage, plan, probeInWorker, desktopBoot, gpuBlocker } from './compat.mjs';
 
 const q = new URLSearchParams(location.search);
 const env = { XNU_TIMEOUT: '0', ...Object.fromEntries([...q].filter(([k]) => k.startsWith('XNU_'))) };   // interactive: no time limit
@@ -98,7 +98,8 @@ export function startXnu(ui) {
     Atomics.notify(ringIdx, 0);   // wake an idle kernel (worker.mjs sleep)
   }
   xnu.type = (text) => send(new TextEncoder().encode(text));
-  // the host GPU's counters (?gpu=1; host/gpu.mjs stats: batches, commands, draws, ms, waitMs, ...), or null
+  // the host GPU's counters (?gpu=1; host/gpu.mjs stats: batches, commands, draws, ms, waitMs, ...; frames: { fps, fps10, longestGapMs,
+  // presents, drawn, overwritten }, host/framerate.mjs), or null
   const gpuWaiters = [];
   // the disk's counters when read on demand (web/lazydisk.mjs) and kwemu's JIT (compiles, ms); the Worker updates them when the kernel idles
   const diskStats = self.crossOriginIsolated ? new SharedArrayBuffer(64) : null;
@@ -107,6 +108,22 @@ export function startXnu(ui) {
     const v = new Float64Array(diskStats);
     return Object.fromEntries(['reads', 'inflates', 'inflatedBytes', 'cacheHits', 'overlayBlocks', 'fetchedBytes', 'jitCompiles', 'jitMs'].map((k, i) => [k, v[i]]));
   };
+  // the frame rate over the screen: ?fps=1 or xnu.showFps(); off by default
+  let fpsBox = null, fpsTimer = null;
+  xnu.showFps = (on = true) => {
+    clearInterval(fpsTimer); fpsTimer = null; fpsBox?.remove(); fpsBox = null;
+    if (!on) return;
+    fpsBox = document.createElement('div');
+    fpsBox.id = 'fps';
+    fpsBox.style.cssText = 'position:fixed;top:8px;right:8px;z-index:1000;padding:4px 8px;font:12px/1.4 ui-monospace,monospace;color:#fff;background:rgba(0,0,0,.7);border-radius:4px;pointer-events:none';
+    fpsBox.textContent = '- fps';
+    document.body.append(fpsBox);
+    fpsTimer = setInterval(async () => {
+      const f = (await xnu.gpuStats())?.frames;
+      if (fpsBox) fpsBox.textContent = f ? `${f.fps} fps · ${f.fps10} over 10 s · longest gap ${f.longestGapMs} ms · ${f.drawn} frames` : 'no host GPU';
+    }, 500);
+  };
+  if (q.get('fps') === '1') xnu.showFps();
   xnu.gpuStats = () => new Promise((res) => { if (!worker) return res(null); gpuWaiters.push(res); worker.postMessage({ type: 'gpuStats' }); });
 
   // GUI events ring: Int32 [0] write index, [1] read index (records), then records of
@@ -188,6 +205,18 @@ export function startXnu(ui) {
     }
     setState('running'); setPhase('browser');
     setStatus('Checking this browser', { phase: 'browser' });
+    // a desktop needs WebGPU: stop before anything is downloaded, say what is missing (?force: boot anyway)
+    if (desktopBoot(q) && !q.has('force')) {
+      xnu.compat.gpu = await probeInWorker({ gpu: true });
+      const no = gpuBlocker(xnu.compat.gpu);
+      if (no) {
+        worker?.terminate(); worker = null;
+        Object.assign(xnu, { error: no });
+        setState('error'); setPhase('error');
+        setStatus(no, { phase: 'error' });
+        return;
+      }
+    }
     // ?probe=0: skip the Worker probe; ?probe=memory: also measure how far memory64 grows (slow in WebKit)
     xnu.compat.caps = q.get('probe') === '0' ? {} : await (capsProbe ??= probeInWorker({ memory: q.get('probe') === 'memory' }));
     if (diskStats) new Float64Array(diskStats).fill(0);

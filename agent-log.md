@@ -2377,3 +2377,9 @@ LFSMSetSessionUserInfo); Dock and Finder are launchd's. launchWorkspace's own st
 persona, SLSPackages, session launcher registration, CloudServices.
 **Confirms of dd21f13 in that boot**: analyticsd launched once and did not exit in the log (GPU boot without its home: 126 launches), securityd's lookup of com.apple.applekeystored was refused (the disabled
 job really has no service name), the login went through the keychain step. Not shown: anything else of dd21f13.
+
+## Frame-rate counter (browser/GPU fork, 2026-11-30 ~09:25)
+host/framerate.mjs, in host/gpu.mjs, the page (`window.xnu.gpuStats().frames`, overlay off by default, ?fps=1) and Node (exit, each XNU_FPS s). Tests:
+tests/gpu/framerate.test.mjs (3), tests/browser/fps.spec.mjs (Chromium 159: 60 fps for 92 frames in 1.51 s of
+requestAnimationFrame; two frames in one task count as one shown; overlay off/on/off). The times are those of the submit; what
+the compositor or the display adds is not in them. No guest frame rate was measured.

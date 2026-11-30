@@ -113,6 +113,12 @@ powr, sqrt, exp, sin... (requests carry `math`, `fast_math`); else, or with
 same function compiled in 95 s instead of 9.5 s. tests/gpu/shaders.test.mjs compares
 both with the Mac's Metal.
 
+Frame rate (host/framerate.mjs): `window.xnu.gpuStats()` has `frames` (fps, fps10,
+longestGapMs, presents, drawn, overwritten); `?fps=1` or `xnu.showFps()` shows it on
+the page; Node prints it at exit, with `XNU_FPS=SECONDS` that often. A frame is a swap
+of a picture drawn into since it was last shown, and, on the canvas, one the browser took:
+an idle screen is 0.
+
 Pipelines compile in the background (createRenderPipelineAsync); a batch that needs
 one waits, with those after it, and the guest goes on. Each is written down
 (`pipelines.jsonl`, or `pipeline:` entries of the page's cache or a pack) and made
