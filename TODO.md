@@ -44,40 +44,47 @@ History and how-tos: agent-log.md (read its last sections first).
 - [x] WindowServer past user/temp dir, work intervals (privilege grant), HID shmem.
 - [x] WindowServer through WSInitialize: privileges, IOHIDSystem on IOResources +
       HIDParameters + getService; it composites with CompositorMetal on XnuCpuMetal.
-- [ ] kwemu FEAT_FP16 (and whatever else the ISA coverage scan finds): fork in progress.
-- [ ] First frame on the display; loginwindow (runs) -> autologin user xnu (staged).
+- [x] kwemu FEAT_FP16 and the rest of the ISA coverage scan's findings (f706082, patches/kwemu/0006; 262 probe classes match the Mac).
+- [ ] loginwindow to the autologin user xnu's session. First frames are on the display (WindowServer's logo and progress bar,
+      Node experiments); what stops the login is in the UserAccountUpdater item below.
 - [x] OD authentication: opendirectoryd crashed after each correct password (NULL SecureToken
       context: no APFS/AKS); tools/guest/od-nullsafe-lock.c. dscl -authonly works.
 - [x] Guest Metal on the host GPU in the page (?gpu=1, tests/browser/gpu.spec.mjs; 0.5 ms/frame).
-- [ ] WindowServer on the host GPU path: starts, composites and swaps frames (cursor on black); draws are still
-      refused or dropped and no frame was compared with lavapipe. The login boot of 2026-11-30 was black: textures
-      over guest memory were never uploaded for sampling, and 2 draws fetched the framebuffer; both fixed
-      (the next boot shows the logo and the progress bar, 193 draws, 0 dropped; agent-log). Not seen: anything after them.
+- [ ] WindowServer on the host GPU path: starts, composites and swaps frames. The login boot of 2026-11-30 was black (textures
+      over guest memory never uploaded for sampling, 2 draws fetching the framebuffer); fixed in 69ee719, and the next boot
+      (Node, experiment) showed the Apple logo and the progress bar: 193 draws, 0 dropped (agent-log). Not done: a frame
+      compared with lavapipe's; anything after the logo.
 - [x] Host GPU: the 95-186 s pipeline (QuartzCore's generic function): 9.5 s with the host's own f32 arithmetic, compiled
       in the background, and not needed with CA_DISABLE_GENERIC_SHADERS (stage-host-backend.sh). Not yet in a boot.
 - [ ] Host GPU: isFramebufferReadSupported (our plugin says yes) makes QuartzCore fetch the framebuffer, not the GPU
       family; saying no is untried. RenderBox: 32 of 82 functions refused, SwiftUI processes will meet them.
-- [ ] Host-GPU bundle in make-disk's full profile, versions between page and disk, the request list for the page: plan in docs/gpu-install.md
-- [ ] CoreImage's ci_stdlib and ci_filters metallibs: all 840 functions are visible stitchable ones, whose HASH is not the
-      module's SHA-256 (AirWgsl's check is for the others); iconservicesagent's 12 dropped dispatches are 3 kernels with
-      air.stitching_modules_signature metadata. Scope in agent-log.
-- [ ] lavapipe path: a prefilled Mesa shader cache at make-disk time (12 s -> 1 s for 6 shaders; must be writable by
+- [ ] Host-GPU bundle in make-disk's full profile (plan: docs/gpu-install.md, 2b9e9a8; versions between page and disk, a request
+      list for the page instead of a pack). Waits for the owner's OK on serving the GPL plugin.
+- [ ] CoreImage's ci_stdlib and ci_filters metallibs (stitchable functions, 45/2218 in the scan): all 840 functions are visible
+      stitchable ones, whose HASH is not the module's SHA-256 (AirWgsl's check is for the others); iconservicesagent's 12 dropped
+      dispatches are 3 kernels with air.stitching_modules_signature metadata. Scope in agent-log. Also QuartzCore's remaining 21
+      (scan report). Point sprites: no use recorded.
+- [ ] (parked: WebGPU only) lavapipe path: a prefilled Mesa shader cache at make-disk time (12 s -> 1 s for 6 shaders; must be writable by
       each user; agent-log), and its Metal plugin's missing completionHandler: pipeline forms.
-- [ ] Login after SecurityAgent: securityd waits for com.apple.applekeystored, whose stand-in (make-disk: /usr/bin/true)
+- [x] (dd21f13; shown in the HID fork's boot: analyticsd up, applekeystored refused; a whole make-disk run not tested)
+      Login after SecurityAgent: securityd waits for com.apple.applekeystored, whose stand-in (make-disk: /usr/bin/true)
       exits without answering. Booted out of launchd, the login keychain was made at once. Then loginwindow waits
       (through syslog's lock) for analyticsd, which exits 1: no /private/var/db/analyticsd. Booted out too, gui/501
       starts. make-disk: applekeystored's job off and the account homes are in (work/isa-login2.img has both); both shown in the HID fork's boot (analyticsd up, applekeystored refused).
-- [ ] Login stops in UserAccountUpdater (ScreenTimeUAU waits for ScreenTimeAgent): every App-Sandboxed process dies at launch
-      ("invalid container extension": Sandbox call 5 answered without a token). Kernel: port/bsd-wasm/wasm_sandbox.c, call
-      layout in agent-log (2026-11-30 ~09:10). Untried.
+- [ ] Login stalls in UserAccountUpdater (ScreenTimeUAU waits for ScreenTimeAgent): every App-Sandboxed process died at launch
+      ("invalid container extension": Sandbox call 5 answered without a token). Kernel fix 8cd36d2 (port/bsd-wasm/wasm_sandbox.c,
+      probe tests/darwin/probes/sbxprobe.c, 9d05d7b) is committed; no multi-user or GUI boot of it with the login image yet.
+      Next: a desktop boot with it running (2026-11-30); call layout in agent-log (~09:10).
 - [x] Shader coverage scan of all system metallibs (gpu/metal2webgpu/scan; "compiled" = valid WGSL, not checked
       pixels: tests/gpu/shaders.test.mjs compares some with Metal); translation cache, pre-translation.
 - [x] Framebuffer fetch (PerPrimitive pass plan): one primitive per pass from a snapshot (tests/gpu/shaders.test.mjs).
-- [ ] CoreImage's stitchable functions
-      (45/2218); QuartzCore's remaining 21 (scan report). Point sprites: no use recorded.
-- [ ] ?gpu=1 on the 32-bit-memory kernel (the page's default): the guest cannot open the GPU (64 MiB arena).
+- [ ] ?gpu=1 on the 32-bit-memory kernel: the guest cannot open the GPU (64 MiB arena). The page picks the memory64 kernel for
+      ?gpu=1 where it works and says why otherwise (99ccc37); the 32-bit case itself is open.
 - [x] Memory-pressure panic fixed; XNU_DRAM_MIB=2048; 8 GiB on branch wasm-16g-va.
-- [ ] Dock, Finder, menu bar, Terminal.app; then the frames in the page (canvas works).
+- [ ] Dock, Finder and menu bar frames; then the desktop in the page (canvas works); then a measured fps there (counter in place:
+      46378e8, ?fps=1; no guest frame rate measured yet).
+- [ ] IOSurface held by a port after its last client stays in our table (leak; on a Mac it goes); traps 8 (accepted without
+      effect) and 0x1a (CopyDataValueBytes, now fails) not implemented (96e209d).
 
 ## 2. Input
 - [x] Apple's IOHIDFamily built into the kernel (tools/xnu-hid); the host's keyboard and
@@ -98,9 +105,10 @@ History and how-tos: agent-log.md (read its last sections first).
 - [ ] Multi-user load: the guest is CPU-bound, 25-30 % of user instructions interpreted
       (agent-log perf section; XNU_KW_STATS=1). Open: boot-to-loginwindow budget, an A/B of
       the launchd overrides (XNU_VM_PROFILE=1, off: one boot was slower), kwemu cache sizes.
-      patches/kwemu 0007-0009 (threshold 2^18, TPIDRRO inline) wait to be applied to
-      work/unkernel and re-measured in multi-user.
-- [ ] SMP: one CPU now (kwemu supports several; one Worker per CPU).
+- [ ] kwemu patches 0007-0009 (threshold 2^18, TPIDRRO inline, stats table index; 71f9a78): measured in single-user only (process
+      churn wall -8 %, CPU -23 %). Not applied to work/unkernel. Keep or drop by a multi-user before/after.
+- [ ] SMP: one CPU now (kwemu supports several; one Worker per CPU). Study in docs/smp-plan.md (2ebaa14, from the code, nothing
+      run); not started, by decision.
 
 ## 4. Networking in multi-user
 - [x] DHCP/DNS/HTTPS by name in multi-user (tests/macos net-multi-user).
