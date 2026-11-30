@@ -23,6 +23,22 @@ Checked: the plugin links against our dylib alone (it needs 142 of its 145 funct
 and LLVM are not in the binary and not in the source offer. This build has not run anywhere yet (the ones that did were linked against
 metal2vulkan's library and loaded ours).
 
+### 1a. Built: the local build (gpu/metal2webgpu/tools/build-bundle.sh OUT, 2026-11-30)
+
+`build-bundle.sh OUT` makes `XnuCpuMetal.bundle/`, `XnuCpuMetal-bundle.tar.gz` and `xnu-cpu-metal-src.tar.gz`, each with a `.sha256`. It takes
+the plugin from work/xnulinux **by `git show` of b180a6a** (not the shared working tree), applies patch 0002 in a temp copy, builds our dylib and the
+plugin from fixed relative paths, strips, relabels arm64e, signs ad hoc, and checks (`build-bundle.sh --check DIR`: libraries only /System,
+/usr/lib and our dylib; every binary signed and verifying; no `/Users` or account name). Archives: fixed mtime, owner and order, `gzip -n`.
+The source archive holds the same script, and run from the unpacked archive it makes the same bundle archive.
+- Measured: two runs gave byte-identical archives (bundle 121,883 bytes, source about 76 KB); the source archive's build gave the same bundle hash.
+  The plugin is 257 KB and the dylib 114 KB stripped (the table above says 240 KB and 82 KB: older numbers).
+- The bundle links no Mesa, lavapipe or Vulkan; its only non-system library is the dylib.
+- Untested: loading in a guest (the host probe on this Mac says "no XNUWasmGPU service (host GPU) ... no device", as it must without a guest); a different
+  Xcode/SDK or clang may give other bytes (reproducible on one toolchain, not across them); signatures are ad hoc, so the bundle's cdhashes
+  change with any rebuild, and make-disk's trust cache must be made from the unpacked file; the licence text for the plugin's GPL-2.0-or-later
+  and the "Apache-2.0 offer" for the dylib are as the doc above says, nothing legal was checked; `-fixup_chains` is passed to the plugin as well as the dylib
+  (patch 0001 did that for the lavapipe build).
+
 **Licenses.** The site already serves GPL (kwemu) and AGPL (airwgsl) binaries with their source beside them; the same here:
 - `/source/xnu-cpu-metal-<rev>.tar.gz`, 76 KB: the plugin, its shim, Info.plist and xnu_m2v.h from xnulinux
   (b180a6a), patch 0002 and its date, our m2w_guest.c and m2w_proto.h, relabel-arm64e.py, the build script, GPL-2.0 and BSD texts. "Complete
