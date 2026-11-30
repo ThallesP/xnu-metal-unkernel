@@ -1,0 +1,417 @@
+From: xnu-wasm <xnu-wasm@localhost>
+Subject: [PATCH] xnu-wasm: RENAME_SWAP, and the data protection class reads 0
+
+launchd's dirs_cleaner empties /tmp and /var/run by swapping each with a new
+directory: getattrlist (with ATTR_CMN_DATA_PROTECT_FLAGS: EINVAL for the whole
+call on HFS without content protection, here as on a Mac's HFS+), setattrlist,
+renamex_np(RENAME_SWAP). macOS 26 has only APFS below it.
+
+cat_swap() replaces four catalog records (two items, two threads) in one
+transaction: both names stay, the records under them trade places. Hard links
+are ENOTSUP. VOL_CAP_INT_RENAME_SWAP is advertised.
+---
+diff --git a/core/hfs_attrlist.c b/core/hfs_attrlist.c
+index e92e370..124a570 100644
+--- a/core/hfs_attrlist.c
++++ b/core/hfs_attrlist.c
+@@ -476,6 +476,10 @@ hfs_readdirattr_internal(struct vnode *dvp, struct attrlist *alist,
+ 					    (uint32_t)class);
+ 				}
+ 			}
++#else
++			if (vap && (alist->commonattr & ATTR_CMN_DATA_PROTECT_FLAGS)) {
++				VATTR_RETURN(vap, va_dataprotect_class, 0);	/* xnu-wasm: as hfs_vnop_getattr */
++			}
+ #endif
+ 			error = vfs_attr_pack(vp, uio, alist, options, vap,
+ 			    NULL, ctx);
+diff --git a/core/hfs_catalog.c b/core/hfs_catalog.c
+index de38fbb..c11ef5b 100644
+--- a/core/hfs_catalog.c
++++ b/core/hfs_catalog.c
+@@ -1412,6 +1412,150 @@ exit:
+ }
+ 
+ 
++/*
++ * xnu-wasm: renamex_np(RENAME_SWAP). Both names stay; the records under them
++ * (and the parent and name in the two thread records) trade places, so no
++ * key is ever missing: four record replacements, undone if one fails.
++ *
++ * The caller has the catalog file locked exclusively, a transaction and
++ * CAT_SWAP reserved; neither item is a hard link. EINVAL if one directory
++ * is an ancestor of the other.
++ */
++struct cat_swap_state {
++	struct cat_swap_op {
++		struct BTreeIterator iter;
++		CatalogRecord oldrec, newrec;
++		u_int16_t oldsize, newsize;
++	} op[4];        /* a's record, b's record, a's thread, b's thread */
++	struct BTreeIterator walk;
++	CatalogRecord walkrec;
++};
++
++/* is the directory `cnid` `start` or above it? */
++static int
++cat_swap_above(FCB *fcb, struct cat_swap_state *st, cnid_t cnid, cnid_t start, int *above)
++{
++	FSBufferDescriptor btdata;
++	u_int16_t datasize;
++
++	*above = 0;
++	BDINIT(btdata, &st->walkrec);
++	for (cnid_t c = start; c >= fsRtDirID; c = getparentcnid(&st->walkrec)) {
++		if (c == cnid) {
++			*above = 1;
++			break;
++		}
++		if (c == fsRtDirID) {
++			break;
++		}
++		buildthreadkey(c, (CatalogKey *)&st->walk.key);
++		int result = BTSearchRecord(fcb, &st->walk, &btdata, &datasize, NULL);
++		if (result) {
++			return result;
++		}
++	}
++	return 0;
++}
++
++int
++cat_swap(struct hfsmount *hfsmp, struct cat_desc *a, struct cat_desc *b,
++    struct cat_desc *out_a, struct cat_desc *out_b)
++{
++	struct cat_desc *desc[2] = { a, b };
++	struct cat_swap_state *st;
++	FSBufferDescriptor btdata;
++	FCB *fcb = GetFileControlBlock(HFSTOVCB(hfsmp)->catalogRefNum);
++	u_int32_t encoding[2];
++	int isdir[2], result = 0, done = 0;
++
++	st = hfs_malloc_type(struct cat_swap_state);
++
++	/* the two records, found under the names as they are on disk, and their threads */
++	for (int i = 0; i < 2; i++) {
++		struct cat_swap_op *rec = &st->op[i], *thr = &st->op[2 + i];
++		if ((result = buildkey(hfsmp, desc[i], (HFSPlusCatalogKey *)&rec->iter.key, 0))) {
++			goto exit;
++		}
++		BDINIT(btdata, &rec->oldrec);
++		if ((result = BTSearchRecord(fcb, &rec->iter, &btdata, &rec->oldsize, &rec->iter))) {
++			goto exit;
++		}
++		if (rec->oldrec.recordType != kHFSPlusFolderRecord && rec->oldrec.recordType != kHFSPlusFileRecord) {
++			result = EINVAL;
++			goto exit;
++		}
++		isdir[i] = rec->oldrec.recordType == kHFSPlusFolderRecord;
++		if (!isdir[i] && ((rec->oldrec.hfsPlusFile.flags & kHFSHasLinkChainMask) ||
++		    (SWAP_BE32(rec->oldrec.hfsPlusFile.userInfo.fdType) == kHardLinkFileType &&
++		    SWAP_BE32(rec->oldrec.hfsPlusFile.userInfo.fdCreator) == kHFSPlusCreator))) {
++			result = ENOTSUP;
++			goto exit;
++		}
++		if (getcnid(&rec->oldrec) != desc[i]->cd_cnid) {
++			result = ENOENT;
++			goto exit;
++		}
++		buildthreadkey(desc[i]->cd_cnid, (CatalogKey *)&thr->iter.key);
++		BDINIT(btdata, &thr->oldrec);
++		if ((result = BTSearchRecord(fcb, &thr->iter, &btdata, &thr->oldsize, &thr->iter))) {
++			goto exit;
++		}
++		encoding[i] = rec->oldrec.hfsPlusFile.textEncoding;
++	}
++
++	if (a->cd_parentcnid != b->cd_parentcnid) {
++		for (int i = 0; i < 2; i++) {
++			int above = 0;
++			if (isdir[i] && (result = cat_swap_above(fcb, st, desc[i]->cd_cnid, desc[!i]->cd_parentcnid, &above))) {
++				goto exit;
++			}
++			if (above) {
++				result = EINVAL;
++				goto exit;
++			}
++		}
++	}
++
++	for (int i = 0; i < 2; i++) {
++		struct cat_swap_op *rec = &st->op[i], *other = &st->op[!i], *thr = &st->op[2 + i];
++		rec->newrec = other->oldrec;
++		rec->newsize = other->oldsize;
++		rec->newrec.hfsPlusFile.textEncoding = encoding[i];     /* the name's */
++		thr->newsize = buildthread(&other->iter.key, &thr->newrec, isdir[i]);
++	}
++	for (; done < 4; done++) {
++		struct cat_swap_op *op = &st->op[done];
++		BDINIT(btdata, &op->newrec);
++		btdata.itemSize = op->newsize;
++		if ((result = BTReplaceRecord(fcb, &op->iter, &btdata, op->newsize))) {
++			break;
++		}
++	}
++	if (result) {
++		while (done-- > 0) {
++			struct cat_swap_op *op = &st->op[done];
++			BDINIT(btdata, &op->oldrec);
++			btdata.itemSize = op->oldsize;
++			int err = BTReplaceRecord(fcb, &op->iter, &btdata, op->oldsize);
++			if (err) {
++				printf("hfs: cat_swap: could not undo (BTReplace = %d)\n", err);
++				hfs_mark_inconsistent(hfsmp, HFS_ROLLBACK_FAILED);
++				break;
++			}
++		}
++		goto exit;
++	}
++
++	builddesc((HFSPlusCatalogKey *)&st->op[1].iter.key, a->cd_cnid, st->op[1].iter.hint.nodeNum,
++	    encoding[1], isdir[0], out_a);
++	builddesc((HFSPlusCatalogKey *)&st->op[0].iter.key, b->cd_cnid, st->op[0].iter.hint.nodeNum,
++	    encoding[0], isdir[1], out_b);
++exit:
++	(void) BTFlushPath(fcb);
++	hfs_free_type(st, struct cat_swap_state);
++	return MacToVFSError(result);
++}
++
+ /*
+  * cat_delete - delete a node from the catalog
+  *
+diff --git a/core/hfs_catalog.h b/core/hfs_catalog.h
+index af0be7b..60e828f 100644
+--- a/core/hfs_catalog.h
++++ b/core/hfs_catalog.h
+@@ -282,6 +282,7 @@ extern int cat_acquire_cnid (struct hfsmount *hfsmp, cnid_t *new_cnid);
+ #define CAT_CREATE	0x00000002
+ #define CAT_RENAME	0x00010002
+ #define CAT_EXCHANGE	0x00010002
++#define CAT_SWAP	0x00040004	/* xnu-wasm: cat_swap() replaces four records */
+ 
+ typedef u_int32_t	catops_t;
+ 
+@@ -370,6 +371,10 @@ extern int cat_getentriesattr(
+ 			struct cat_entrylist *ce_list, 
+ 			int *reachedeof);
+ 
++/* xnu-wasm: renamex_np(RENAME_SWAP) */
++extern int cat_swap (struct hfsmount *hfsmp, struct cat_desc *a, struct cat_desc *b,
++			struct cat_desc *out_a, struct cat_desc *out_b);
++
+ extern int cat_rename (	struct hfsmount * hfsmp,
+ 			struct cat_desc * from_cdp,
+ 			struct cat_desc * todir_cdp,
+diff --git a/core/hfs_vfsops.c b/core/hfs_vfsops.c
+index c7ff05f..be0450a 100644
+--- a/core/hfs_vfsops.c
++++ b/core/hfs_vfsops.c
+@@ -4157,6 +4157,9 @@ hfs_vfs_getattr(struct mount *mp, struct vfs_attr *fsap, __unused vfs_context_t
+ #if VOL_CAP_INT_RENAME_EXCL
+ 			VOL_CAP_INT_RENAME_EXCL |
+ #endif
++#if VOL_CAP_INT_RENAME_SWAP
++			VOL_CAP_INT_RENAME_SWAP |
++#endif
+ #if VOL_CAP_INT_RENAME_SECLUDE
+ 			VOL_CAP_INT_RENAME_SECLUDE |
+ #endif
+@@ -4221,6 +4224,9 @@ hfs_vfs_getattr(struct mount *mp, struct vfs_attr *fsap, __unused vfs_context_t
+ #if VOL_CAP_INT_RENAME_EXCL
+ 			VOL_CAP_INT_RENAME_EXCL |
+ #endif
++#if VOL_CAP_INT_RENAME_SWAP
++			VOL_CAP_INT_RENAME_SWAP |
++#endif
+ #if VOL_CAP_INT_RENAME_SECLUDE
+ 			VOL_CAP_INT_RENAME_SECLUDE |
+ #endif
+diff --git a/core/hfs_vnops.c b/core/hfs_vnops.c
+index cd5a56a..a2d85b8 100644
+--- a/core/hfs_vnops.c
++++ b/core/hfs_vnops.c
+@@ -1154,6 +1154,9 @@ hfs_vnop_getattr(struct vnop_getattr_args *ap)
+     		vap->va_dataprotect_class = cp->c_cpentry ? CP_CLASS(cp->c_cpentry->cp_pclass) : 0;
+     		VATTR_SET_SUPPORTED(vap, va_dataprotect_class);
+     	} 	
++#else
++	/* xnu-wasm: no data protection here: class 0, what APFS reports for a file that was given none */
++	VATTR_RETURN(vap, va_dataprotect_class, 0);
+ #endif
+ 	if (VATTR_IS_ACTIVE(vap, va_write_gencount)) {
+ 		if (ubc_is_mapped_writable(vp)) {
+@@ -4463,6 +4466,161 @@ int hfs_vnop_rename (struct vnop_rename_args *args) {
+ 
+ 
+ 
++/* xnu-wasm: the vnode's name, and its resource fork vnode's, after a swap */
++static void
++hfs_swap_identity(struct vnode *vp, struct vnode *dvp, struct componentname *cnp, int moved)
++{
++	struct cnode *cp = VTOC(vp);
++
++	vnode_update_identity(vp, dvp, cnp->cn_nameptr, cnp->cn_namelen, cnp->cn_hash,
++	    VNODE_UPDATE_NAME | (moved ? VNODE_UPDATE_PARENT : 0));
++	if (cp->c_rsrc_vp) {
++		char *path = hfs_malloc_data(MAXPATHLEN);
++		int len = snprintf(path, MAXPATHLEN, "%s%s", cnp->cn_nameptr, _PATH_RSRCFORKSPEC);
++		vnode_update_identity(cp->c_rsrc_vp, vp, path, MIN(len, MAXPATHLEN), 0,
++		    VNODE_UPDATE_NAME | VNODE_UPDATE_CACHE);
++		hfs_free_data(path, MAXPATHLEN);
++	}
++}
++
++/*
++ * xnu-wasm: renamex_np(RENAME_SWAP): the two names trade what they name, in
++ * one transaction. Hard links (of files or directories), and moving a directory
++ * with directory hard links below it to another parent, are ENOTSUP.
++ */
++static int
++hfs_rename_swap(struct vnop_renamex_args *ap)
++{
++	struct vnode *fvp = ap->a_fvp, *tvp = ap->a_tvp, *fdvp = ap->a_fdvp, *tdvp = ap->a_tdvp;
++	struct componentname *fcnp = ap->a_fcnp, *tcnp = ap->a_tcnp;
++	struct proc *p = vfs_context_proc(ap->a_context);
++	struct cnode *fcp, *tcp, *fdcp, *tdcp;
++	struct cat_desc f_desc, t_desc;
++	struct hfsmount *hfsmp = VTOHFS(fdvp);
++	cat_cookie_t cookie;
++	int started_tr = 0, got_cookie = 0, lockflags, error, junk = 0;
++	const int moved = fdvp != tdvp;
++
++	if (tvp == NULLVP) {
++		return (ENOENT);
++	}
++	if (fvp == tvp) {
++		return (0);     /* one item, by whatever names */
++	}
++	if (vnode_isvroot(fvp) || vnode_isvroot(tvp) || fdvp == tvp || tdvp == fvp) {
++		return (EINVAL);
++	}
++
++	fcp = VTOC(fvp); tcp = VTOC(tvp); fdcp = VTOC(fdvp); tdcp = VTOC(tdvp);
++	if ((error = hfs_lockfour(fdcp, fcp, tdcp, tcp, HFS_EXCLUSIVE_LOCK, NULL))) {
++		return (error);
++	}
++	fdcp->c_flag |= C_DIR_MODIFICATION;
++	tdcp->c_flag |= C_DIR_MODIFICATION;
++
++	if ((fdcp->c_flag | tdcp->c_flag | fcp->c_flag | tcp->c_flag) & (C_NOEXISTS | C_DELETED)) {
++		error = ENOENT;
++		goto out;
++	}
++	if (!hfs_valid_cnode(hfsmp, fdvp, fcnp, fcp->c_fileid, NULL, &junk) ||
++	    !hfs_valid_cnode(hfsmp, tdvp, tcnp, tcp->c_fileid, NULL, &junk)) {
++		error = ENOENT;
++		goto out;
++	}
++	if ((fcp->c_flag | tcp->c_flag) & C_HARDLINK) {
++		error = ENOTSUP;
++		goto out;
++	}
++	if (moved && ((vnode_isdir(fvp) && (fcp->c_attr.ca_recflags & kHFSHasChildLinkMask)) ||
++	    (vnode_isdir(tvp) && (tcp->c_attr.ca_recflags & kHFSHasChildLinkMask)))) {
++		error = ENOTSUP;
++		goto out;
++	}
++	if (((fcp->c_bsdflags | tcp->c_bsdflags) & (IMMUTABLE | APPEND)) ||
++	    ((fdcp->c_bsdflags | tdcp->c_bsdflags) & APPEND) ||
++	    hfs_is_journal_file(hfsmp, fcp) || hfs_is_journal_file(hfsmp, tcp)) {
++		error = EPERM;
++		goto out;
++	}
++
++	/* out of the name space until both have their new names */
++	cache_purge(fvp);
++	cache_purge(tvp);
++
++	if ((error = hfs_start_transaction(hfsmp)) != 0) {
++		goto out;
++	}
++	started_tr = 1;
++	if ((error = cat_preflight(hfsmp, CAT_SWAP, &cookie, p))) {
++		goto out;
++	}
++	got_cookie = 1;
++
++	bzero(&f_desc, sizeof(f_desc));
++	bzero(&t_desc, sizeof(t_desc));
++	lockflags = hfs_systemfile_lock(hfsmp, SFL_CATALOG, HFS_EXCLUSIVE_LOCK);
++	error = cat_swap(hfsmp, &fcp->c_desc, &tcp->c_desc, &f_desc, &t_desc);
++	hfs_systemfile_unlock(hfsmp, lockflags);
++	if (error) {
++		goto out;
++	}
++
++	replace_desc(fcp, &f_desc);
++	fcp->c_parentcnid = tdcp->c_fileid;
++	fcp->c_hint = 0;
++	replace_desc(tcp, &t_desc);
++	tcp->c_parentcnid = fdcp->c_fileid;
++	tcp->c_hint = 0;
++	if (moved || !ISSET(fcp->c_attr.ca_recflags, kHFSHasDateAddedMask)) {
++		fcp->c_flag |= C_NEEDS_DATEADDED;
++	}
++	if (moved || !ISSET(tcp->c_attr.ca_recflags, kHFSHasDateAddedMask)) {
++		tcp->c_flag |= C_NEEDS_DATEADDED;
++	}
++	(void) hfs_update(fvp, 0);
++	(void) hfs_update(tvp, 0);
++	hfs_volupdate(hfsmp, VOL_UPDATE, 0);
++
++	if (moved && vnode_isdir(fvp) != vnode_isdir(tvp)) {
++		if (vnode_isdir(fvp)) {
++			INC_FOLDERCOUNT(hfsmp, tdcp->c_attr);
++			DEC_FOLDERCOUNT(hfsmp, fdcp->c_attr);
++		} else {
++			INC_FOLDERCOUNT(hfsmp, fdcp->c_attr);
++			DEC_FOLDERCOUNT(hfsmp, tdcp->c_attr);
++		}
++	}
++	for (int i = 0; i <= moved; i++) {
++		struct vnode *dvp = i ? tdvp : fdvp;
++		struct cnode *dcp = VTOC(dvp);
++		dcp->c_dirchangecnt++;
++		dcp->c_flag |= C_MODIFIED;
++		dcp->c_touch_chgtime = TRUE;
++		dcp->c_touch_modtime = TRUE;
++		dcp->c_childhint = 0;
++		hfs_incr_gencount(dcp);
++		(void) hfs_update(dvp, 0);
++	}
++
++	hfs_swap_identity(fvp, tdvp, tcnp, moved);
++	hfs_swap_identity(tvp, fdvp, fcnp, moved);
++out:
++	if (got_cookie) {
++		cat_postflight(hfsmp, &cookie, p);
++	}
++	if (started_tr) {
++		hfs_end_transaction(hfsmp);
++	}
++	fdcp->c_flag &= ~C_DIR_MODIFICATION;
++	wakeup((caddr_t)&fdcp->c_flag);
++	if (moved) {
++		tdcp->c_flag &= ~C_DIR_MODIFICATION;
++		wakeup((caddr_t)&tdcp->c_flag);
++	}
++	hfs_unlockfour(fdcp, fcp, tdcp, tcp);
++	return (error);
++}
++
+ /*
+  * Rename a cnode.
+  *
+@@ -4535,6 +4693,11 @@ hfs_vnop_renamex(struct vnop_renamex_args *ap)
+ 
+ 	hfsmp = VTOHFS(tdvp);
+ 	
++	/* xnu-wasm: RENAME_SWAP */
++	if ((ap->a_flags & VFS_RENAME_FLAGS_MASK) == VFS_RENAME_SWAP) {
++		return hfs_rename_swap(ap);
++	}
++
+ 	/* Check the flags first, so we can avoid grabbing locks if necessary */
+ 	if (ap->a_flags) {
+ 		/* These are the only flags we support for now */

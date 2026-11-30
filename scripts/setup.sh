@@ -21,6 +21,7 @@ fetch https://github.com/pithings/unkernel "$W/unkernel" $UNKERNEL_REV
 fetch https://github.com/apple-oss-distributions/xnu "$W/xnu" $XNU_REV
 fetch https://github.com/AFK-surf/xnulinux "$W/xnulinux" $XNULINUX_REV
 fetch https://github.com/apple-oss-distributions/hfs "$W/hfs" $HFS_REV
+for p in "$ROOT"/patches/hfs/*.patch; do git -C "$W/hfs" apply "$p"; done
 fetch https://github.com/apple-oss-distributions/libpthread "$W/libpthread" $PTHREAD_REV
 for p in "$ROOT"/patches/libpthread/*.patch; do git -C "$W/libpthread" apply "$p"; done
 fetch https://github.com/apple-oss-distributions/IOHIDFamily "$W/IOHIDFamily" $HID_REV
