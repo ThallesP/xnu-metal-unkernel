@@ -50,3 +50,5 @@ osfmk/vm/vm_user.c
 osfmk/ipc/mach_kernelrpc.c
 osfmk/kern/syscall_sw.c
 osfmk/vm/vm_resident.c
+osfmk/kern/ipc_kobject.c
+iokit/Kernel/IOUserClient.cpp

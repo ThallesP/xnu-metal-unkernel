@@ -1,0 +1,159 @@
+From bb83d5faec1292cabac421cf0f8ed47b55b7bf2e Mon Sep 17 00:00:00 2001
+From: lucas gelfond <lucasgelfond@gmail.com>
+Date: Sun, 29 Nov 2026 19:03:49 -0500
+Subject: [PATCH] wasm: requests this kernel does not serve say so
+ (xnu_wasm_unimpl)
+
+Once per (request, process name), port/bsd-wasm/wasm_unimpl.c prints
+"xnu-wasm: unimpl: WHAT by pid N (name)" for: a MIG message id without a
+routine (MIG_BAD_ID), a sysctl name that does not resolve (name2oid) or a
+sysctl that answers ENOENT (outside sysctl.*), a BSD syscall that is nosys,
+a Mach trap that is kern_invalid, an IOKit external method or user-client
+type that answers kIOReturnUnsupported. A daemon that hangs or misbehaves
+then points at the call it did not get an answer to.
+---
+ bsd/dev/arm/systemcalls.c     |  6 ++++++
+ bsd/kern/kern_newsysctl.c     | 20 ++++++++++++++++++++
+ iokit/Kernel/IOUserClient.cpp | 13 +++++++++++++
+ osfmk/arm64/bsd_arm64.c       |  6 ++++++
+ osfmk/kern/ipc_kobject.c      |  7 +++++++
+ 5 files changed, 52 insertions(+)
+
+diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
+index 0906700..461c27b 100644
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -126,6 +126,12 @@ unix_syscall(
+ 
+ 	uthread->uu_flag |= UT_NOTCANCELPT;
+ 	uthread->syscall_code = code;
++#if defined(__wasm__)
++	if (__improbable(callp->sy_call == (sy_call_t *)nosys)) {
++		extern void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);   /* port/bsd-wasm/wasm_unimpl.c */
++		xnu_wasm_unimpl("syscall %u (nosys)", code);
++	}
++#endif
+ 
+ 	uthread->uu_rval[0] = 0;
+ 
+diff --git a/bsd/kern/kern_newsysctl.c b/bsd/kern/kern_newsysctl.c
+index 3baf1b5..f9c4ed5 100644
+--- a/bsd/kern/kern_newsysctl.c
++++ b/bsd/kern/kern_newsysctl.c
+@@ -103,6 +103,9 @@
+ #include <os/system_event_log.h>
+ #endif /* DEBUG || DEVELOPMENT */
+ 
++#if defined(__wasm__)
++extern void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);   /* port/bsd-wasm/wasm_unimpl.c */
++#endif
+ static LCK_GRP_DECLARE(sysctl_lock_group, "sysctl");
+ static LCK_RW_DECLARE(sysctl_geometry_lock, &sysctl_lock_group);
+ static LCK_MTX_DECLARE(sysctl_unlocked_node_lock, &sysctl_lock_group);
+@@ -1240,6 +1243,11 @@ sysctl_sysctl_name2oid(__unused struct sysctl_oid *oidp, __unused void *arg1,
+ 	lck_rw_lock_shared(&sysctl_geometry_lock);
+ 	error = name2oid(p, oid, &len);
+ 	lck_rw_done(&sysctl_geometry_lock);
++#if defined(__wasm__)
++	if (error == ENOENT) {
++		xnu_wasm_unimpl("sysctl %s (no such name)", p);   /* port/bsd-wasm/wasm_unimpl.c */
++	}
++#endif
+ 
+ 	kfree_data(p, req->newlen + 1);
+ 
+@@ -2274,6 +2282,18 @@ userland_sysctl(boolean_t string_is_canonical,
+ 
+ 		error = sysctl_root(FALSE, string_is_canonical, namestring, namestringlen, name, namelen, &req2);
+ 	} while (error == EAGAIN);
++#if defined(__wasm__)
++	/* port/bsd-wasm/wasm_unimpl.c; a name2oid miss (0.3) is logged by name in sysctl_sysctl_name2oid */
++	if (error == ENOENT && !(namelen >= 1 && name[0] == 0)) {   /* not sysctl.* (sysctl(8)'s oidfmt/next walk) */
++		if (namestring != NULL && namestring[0] != '\0') {
++			/* the name as far as it resolved: a node or a handler that said ENOENT */
++			xnu_wasm_unimpl("sysctl %s (ENOENT)", namestring);
++		} else {
++			xnu_wasm_unimpl("sysctl mib %d.%d.%d (len %u) (ENOENT)", name[0], namelen > 1 ? name[1] : -1,
++			    namelen > 2 ? name[2] : -1, namelen);
++		}
++	}
++#endif
+ 
+ 	if (error && error != ENOMEM) {
+ 		return error;
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+index e3c0911..f6d9678 100644
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -31,6 +31,9 @@
+ #include <IOKit/IOKitServer.h>
+ #include <IOKit/IOKitKeysPrivate.h>
+ #include <IOKit/IOUserClient.h>
++#if defined(__wasm__)
++extern "C" void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);   /* port/bsd-wasm/wasm_unimpl.c */
++#endif
+ #include <IOKit/IOService.h>
+ #include <IOKit/IORegistryEntry.h>
+ #include <IOKit/IOCatalogue.h>
+@@ -4441,6 +4444,11 @@ is_io_service_open_extended(
+ #endif
+ 		res = service->newUserClient( owningTask, (void *) owningTask,
+ 		    connect_type, propertiesDict, &client );
++#if defined(__wasm__)
++		if (res == kIOReturnUnsupported) {
++			xnu_wasm_unimpl("IOKit %s user client type %u (no user client)", service->getMetaClass()->getClassName(), connect_type);
++		}
++#endif
+ 
+ 		if (propertiesDict) {
+ 			propertiesDict->release();
+@@ -6591,6 +6599,11 @@ IOUserClient::callExternalMethod(uint32_t selector, IOExternalMethodArguments *
+ 		ret = externalMethod(selector, args);
+ 	}
+ 	ipcExit(defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone);
++#if defined(__wasm__)
++	if (__improbable(ret == kIOReturnUnsupported)) {
++		xnu_wasm_unimpl("IOKit %s selector %u (kIOReturnUnsupported)", getMetaClass()->getClassName(), selector);
++	}
++#endif
+ 
+ 	return ret;
+ }
+diff --git a/osfmk/arm64/bsd_arm64.c b/osfmk/arm64/bsd_arm64.c
+index b28c377..004e6d0 100644
+--- a/osfmk/arm64/bsd_arm64.c
++++ b/osfmk/arm64/bsd_arm64.c
+@@ -217,6 +217,12 @@ mach_syscall(struct arm_saved_state *state)
+ 	if (mach_call == (mach_call_t)kern_invalid) {
+ 		DEBUG_KPRINT_SYSCALL_MACH(
+ 			"mach_syscall: kern_invalid 0x%x\n", call_number);
++#if defined(__wasm__)
++		{
++			extern void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);   /* port/bsd-wasm/wasm_unimpl.c */
++			xnu_wasm_unimpl("mach trap %d (kern_invalid)", call_number);
++		}
++#endif
+ 		goto bad;
+ 	}
+ 
+diff --git a/osfmk/kern/ipc_kobject.c b/osfmk/kern/ipc_kobject.c
+index 1933c2e..1775892 100644
+--- a/osfmk/kern/ipc_kobject.c
++++ b/osfmk/kern/ipc_kobject.c
+@@ -506,6 +506,13 @@ ipc_kobject_server_internal(
+ 		    req_hdr->msgh_id);
+ #endif  /* DEVELOPMENT || DEBUG */
+ 		_MIG_MSGID_INVALID(req_hdr->msgh_id);
++#if defined(__wasm__)
++		{
++			/* port/bsd-wasm/wasm_unimpl.c: a routine this kernel lacks */
++			extern void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);
++			xnu_wasm_unimpl("MIG id %d (MIG_BAD_ID)", req_hdr->msgh_id);
++		}
++#endif
+ 
+ 		ipc_kobject_init_reply(reply, request, MIG_BAD_ID);
+ 
+-- 
+2.56.1
+

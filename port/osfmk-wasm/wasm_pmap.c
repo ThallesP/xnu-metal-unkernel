@@ -1062,6 +1062,16 @@ pmap_clear_refmod_range_options(__unused pmap_t pmap, __unused vm_map_address_t 
 	return false;   /* caller falls back to per-page clears */
 }
 
+/* memdev (ramdisk) writes through physical addresses and says so here */
+void
+mapping_set_mod(ppnum_t pn)
+{
+	struct wasm_pgmeta *m = pgmeta(pn);
+	if (m) {
+		m->refmod |= VM_MEM_MODIFIED;
+	}
+}
+
 void
 pmap_clear_modify(ppnum_t pn)
 {

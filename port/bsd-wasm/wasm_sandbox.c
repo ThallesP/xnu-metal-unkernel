@@ -14,6 +14,7 @@
 
 extern int wasm_mac_trace;   /* boot-arg wasm_mac_trace=1 (wasm_amfi.c) */
 extern void proc_selfname(char *buf, int size);
+extern void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);   /* wasm_unimpl.c */
 
 static int
 wasm_sandbox_syscall(struct proc *p __unused, int call, user_addr_t arg __unused)
@@ -23,6 +24,7 @@ wasm_sandbox_syscall(struct proc *p __unused, int call, user_addr_t arg __unused
 		proc_selfname(name, sizeof(name));
 		printf("xnu-wasm: %s: __mac_syscall(Sandbox, %d)\n", name, call);
 	}
+	xnu_wasm_unimpl("__mac_syscall(Sandbox, %d) (0, nothing done)", call);
 	return 0;
 }
 
@@ -58,6 +60,7 @@ wasm_quarantine_syscall(struct proc *p __unused, int call, user_addr_t arg __unu
 		proc_selfname(name, sizeof(name));
 		printf("xnu-wasm: %s: __mac_syscall(Quarantine, %d)\n", name, call);
 	}
+	xnu_wasm_unimpl("__mac_syscall(Quarantine, %d) (0, nothing done)", call);
 	return 0;
 }
 

@@ -147,6 +147,7 @@ xnu_wasm_amfi_register(void)
 #define WASM_AMFI_DYLD_ALLOW_ALL 0x1ffULL   /* AMFI_DYLD_OUTPUT_ALLOW_* bits 0..8 (dyld DyldProcessConfig.cpp) */
 
 int wasm_mac_trace;
+extern void xnu_wasm_unimpl(const char *fmt, ...) __printflike(1, 2);   /* wasm_unimpl.c */
 static int
 wasm_amfi_syscall(struct proc *p __unused, int call, user_addr_t arg)
 {
@@ -174,6 +175,7 @@ wasm_amfi_syscall(struct proc *p __unused, int call, user_addr_t arg)
 		uint32_t match = 0;   /* AICMR_MATCH */
 		return a.result != 0 && a.result_size >= sizeof(match) ? copyout(&match, (user_addr_t)a.result, sizeof(match)) : 0;
 	}
+	xnu_wasm_unimpl("__mac_syscall(AMFI, %d) (ENOTSUP)", call);
 	return ENOTSUP;
 }
 

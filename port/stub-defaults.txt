@@ -54,7 +54,6 @@ pmap_gc
 compute_pmap_gc_throttle
 mapping_adjust
 mapping_free_prime
-mapping_set_mod
 coredumpok
 # kernel debugger (kdp), stackshot/core thread state
 kdp_core_start_addr
