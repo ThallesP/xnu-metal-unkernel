@@ -1,9 +1,12 @@
 # Third-party software in xnu-wasm
 
 What the site serves, what each piece is built from, and under which license.
-Every upstream is fetched at a pinned revision by `scripts/setup.sh` and
-`scripts/xnu-prepare.sh` and patched by the files in `patches/`; nothing of
-it is vendored in this repository. No Apple closed-source software is
+Every upstream but one is fetched at a pinned revision by `scripts/setup.sh`
+and `scripts/xnu-prepare.sh` and patched by the files in `patches/`; nothing
+of them is vendored in this repository. The one that is: AirWgsl, unmodified
+in `third_party/AirWgsl/upstream` with our changes as patches beside it
+(AGPL-3.0-only, that directory only: `third_party/AirWgsl/README.vendor.md`).
+No Apple closed-source software is
 included or served: each user builds a disk image from their own Mac
 (`scripts/make-disk.sh`), and that image never leaves their computer.
 
@@ -48,7 +51,7 @@ well). The GPL-2.0 text: unkernel's `LICENSE`.
 | Svelte (the page's runtime, bundled into `web/assets/`) | `svelte` 5.57.3 (npm), Copyright (c) 2016- Svelte contributors | MIT |
 | clsx (used by Svelte, bundled into `web/assets/`) | `clsx` 2.1.1 (npm), Copyright (c) Luke Edwards | MIT |
 | @xterm/addon-fit (bundled into `web/assets/`) | `@xterm/addon-fit` 0.10.0 (npm) | MIT |
-| AirWgsl (`airwgsl_js.wasm`, the AIR -> WGSL translator of `?gpu=1`; its own module) | BrowserPorts/AirWgsl + `gpu/metal2webgpu/patches/airwgsl/` | AGPL-3.0-only (linked crates: serde_json, serde_core, itoa, zmij MIT; memchr MIT or Unlicense) |
+| AirWgsl (`airwgsl_js.wasm`, the AIR -> WGSL translator of `?gpu=1`; its own module) | BrowserPorts/AirWgsl at 16e99622 (`third_party/AirWgsl/upstream`) + `third_party/AirWgsl/patches/`, linked by `gpu/metal2webgpu/airwgsl-js` (MIT) | AGPL-3.0-only (linked crates: serde_json, serde_core, itoa, zmij MIT; memchr MIT or Unlicense) |
 | host/, web/, tools/ | this repository | MIT (`LICENSE`) |
 
 ## The host-GPU Metal bundle (`gpu-bundle/XnuCpuMetal-bundle.tar.gz`)

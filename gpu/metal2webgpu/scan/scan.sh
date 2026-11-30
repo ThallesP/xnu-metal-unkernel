@@ -3,15 +3,16 @@
 # built natively, over every function of every system metallib on this Mac, against the host GPU's WebGPU caps;
 # each either compiles to WGSL that naga validates or is refused with a tracked item. The report ranks the refusals
 # by how many functions of the GUI's libraries (WindowServer's compositor first) they block.
-#   gpu/metal2webgpu/scan/scan.sh [OUT]          (default work/m2w/scan; needs work/m2w/AirWgsl, cargo)
+#   gpu/metal2webgpu/scan/scan.sh [OUT]          (default work/m2w/scan; needs cargo)
 # Out: OUT/libs.txt, OUT/corpus (AIR modules), OUT/gate/results.tsv (per function), OUT/report.txt.
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../../.." && pwd); W=$R/work/m2w; OUT=${1:-$W/scan}
 N=${NODE:-$HOME/.nvm/versions/node/v24.22.1/bin/node}
 mkdir -p "$OUT"
-cp "$R/gpu/metal2webgpu/tools/m2w_extract.rs" "$W/AirWgsl/examples/"
-export CARGO_TARGET_DIR=$W/target AIRWGSL_INTRINSICS=$W/intrinsics.toml
-(cd "$W/AirWgsl" && cargo build -q --release --example m2w_extract --example wgsl_gate)
+rm -rf "${W:?}/tree"; "$R/gpu/metal2webgpu/airwgsl-js/source.sh" "$W/tree" > /dev/null; A=$W/tree/third_party/AirWgsl   # the patched tree
+cp "$R/gpu/metal2webgpu/tools/m2w_extract.rs" "$A/patched/examples/"
+export CARGO_TARGET_DIR=$W/target AIRWGSL_INTRINSICS=$A/intrinsics.toml
+(cd "$A/patched" && cargo build -q --release --example m2w_extract --example wgsl_gate)
 find /System/Library /System/iOSSupport/System/Library /usr/lib -name '*.metallib' 2>/dev/null | sort > "$OUT/libs.txt"
 echo "metallibs: $(wc -l < "$OUT/libs.txt")"
 rm -rf "$OUT/corpus" "$OUT/gate"

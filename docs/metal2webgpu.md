@@ -90,7 +90,7 @@ measured up front: `gpu/metal2webgpu/scan/scan.sh` runs AirWgsl natively over
 every function of every system metallib (naga validates the WGSL) against the
 host device's caps and ranks refusals by the GUI libraries they block
 (`scan/report-macos-26.6.txt`). Gaps are fixed in that order
-(`patches/airwgsl/airwgsl-xnu-wasm-gaps.patch`).
+(`third_party/AirWgsl/patches/0002-gaps.patch`).
 
 Translations are cached by (translator build, request with function
 constants, bindings and formats, AIR bytes): `work/gpu-cache` under Node,
@@ -162,7 +162,7 @@ Run:
 
     (cd work/gpu-node && npm install --ignore-scripts webgpu@0.6.2)        # Dawn for Node
     gpu/metal2webgpu/airwgsl-js/default.sh      # work/m2w/target-js/.../airwgsl_js.wasm from the patches here, in a fresh tree
-                                                # (not cargo on work/m2w/AirWgsl: its patches may be older). The module says what it is
+                                                # (not cargo on a tree of your own: its patches may be older). The module says what it is
                                                 # built from; tests refuse one that is older (source-id.mjs)
     cp -c work/macos-full-gpu.img work/gfx.img
     gpu/metal2webgpu/tools/stage-host-backend.sh work/gfx.img $PWD/work/bin/metalbench

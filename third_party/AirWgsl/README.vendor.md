@@ -1,0 +1,25 @@
+# AirWgsl, vendored
+
+AIR (Metal's shader bitcode) to WGSL. AGPL-3.0-only (`upstream/LICENSE`, `upstream/NOTICE`), and so are the patches here.
+Nothing outside this directory contains its code; `gpu/metal2webgpu/airwgsl-js` (ours, MIT) links it into
+`airwgsl_js.wasm`, which is AGPL-3.0-only as a whole and is served with its complete source (`deploy/build-site.sh`).
+
+| | |
+|---|---|
+| upstream | https://github.com/BrowserPorts/AirWgsl |
+| commit | 16e99622d3523693afd9541c1c9b90bb6962b0b1 (2026-11-20; `main`'s head on 2026-11-30) |
+| git tree | 67df8e651dad6d81783cc352fab1ac9048aa281e (`airwgsl-js/source.sh` refuses any other content of `upstream/`) |
+
+- `upstream/`: that commit's files, unmodified.
+- `patches/`: ours, applied in name order, each one subject.
+  - `0001-macos26.patch` macOS 26's AIR (metadata, names)
+  - `0002-gaps.patch` what QuartzCore's shaders needed (constants by name, removed arguments, texture calls)
+  - `0003-host-math-formats-filtering.patch` the host's arithmetic, pixel formats, filtering by fetches, constant globals
+- `intrinsics.toml`: the table of `air.*` names and their families that `upstream/build.rs` asks for, made by
+  `gpu/metal2webgpu/tools/intrinsics_table.py` from `upstream/tables/gen/families.toml` and the names in macOS's metallibs.
+
+Change: edit a tree of `airwgsl-js/source.sh`, write the difference as a new patch (or into the one it belongs to),
+`airwgsl-js/default.sh`. The module carries an id of commit, tree, patches, table and `lib.rs` (`source-id.mjs`).
+
+Update: replace `upstream/` by `git archive` of a newer commit, set AIRWGSL_REV and AIRWGSL_TREE in `source.sh`, make the
+patches apply. Upstream takes no pull requests or issues (its README): nothing is sent there.

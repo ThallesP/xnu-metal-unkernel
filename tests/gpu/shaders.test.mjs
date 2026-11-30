@@ -1,5 +1,5 @@
 // Pixels of AirWgsl's WGSL on the host GPU path against the Mac's own Metal, for shader features whose lowering
-// this project added or changed (patches/airwgsl/airwgsl-xnu-wasm-gaps.patch): the same MSL (shaders.metal), drawn
+// this project added or changed (third_party/AirWgsl/patches/0002-gaps.patch): the same MSL (shaders.metal), drawn
 // by Metal (shaders-native.m) and, as a metallib, by host/gpu.mjs on Dawn. macOS with clang; no boot.
 //   node --test tests/gpu/shaders.test.mjs      (XNU_AIRWGSL: the wasm; XNU_WEBGPU_PKG: Dawn's node_modules)
 // Known differences are listed as such and must stay differences (a fix must move them up).

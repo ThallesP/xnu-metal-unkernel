@@ -1,0 +1,7584 @@
+[[family]]
+id = "double"
+decision = "refusal"
+
+[[family]]
+id = "bfloat"
+decision = "device-unsupported"
+
+[[family]]
+id = "math-float"
+decision = "numerics"
+
+[[family]]
+id = "math-geometric"
+decision = "numerics"
+
+[[family]]
+id = "math-not-in-msl"
+decision = "not-from-msl"
+
+[[family]]
+id = "integer"
+decision = "lowering"
+owner = "S5"
+
+[[family]]
+id = "relational"
+decision = "native"
+
+[[family]]
+id = "conversion"
+decision = "lowering"
+owner = "S5"
+
+[[family]]
+id = "conversion-explicit-rounding"
+decision = "not-from-msl"
+
+[[family]]
+id = "pack-unpack"
+decision = "lowering"
+owner = "S5"
+
+[[family]]
+id = "derivative"
+decision = "native"
+
+[[family]]
+id = "discard"
+decision = "lowering"
+owner = "S6b"
+
+[[family]]
+id = "sample-queries"
+decision = "lowering"
+owner = "S6b"
+
+[[family]]
+id = "pull-model-interpolation"
+decision = "refusal"
+
+[[family]]
+id = "texture-sample"
+decision = "lowering"
+owner = "S6a"
+
+[[family]]
+id = "texture-read-write"
+decision = "lowering"
+owner = "S6a"
+
+[[family]]
+id = "texture-gather"
+decision = "lowering"
+owner = "S6a"
+
+[[family]]
+id = "texture-query"
+decision = "lowering"
+owner = "S6a"
+
+[[family]]
+id = "texture-lod-query"
+decision = "device-unsupported"
+
+[[family]]
+id = "texture-fence"
+decision = "device-unsupported"
+
+[[family]]
+id = "texture-null"
+decision = "emulation"
+
+[[family]]
+id = "texture-atomic"
+decision = "device-unsupported"
+
+[[family]]
+id = "texture-not-in-msl"
+decision = "not-from-msl"
+
+[[family]]
+id = "stage-in-grid-not-in-msl"
+decision = "not-from-msl"
+
+[[family]]
+id = "name-prefixes"
+decision = "refusal"
+
+[[family]]
+id = "atomic-int32"
+decision = "lowering"
+owner = "S6d"
+
+[[family]]
+id = "atomic-float"
+decision = "device-unsupported"
+
+[[family]]
+id = "atomic-int64"
+decision = "device-unsupported"
+
+[[family]]
+id = "atomic-fence"
+decision = "refusal"
+
+[[family]]
+id = "threadgroup-barrier"
+decision = "lowering"
+owner = "S6d"
+
+[[family]]
+id = "simdgroup-barrier"
+decision = "open"
+
+[[family]]
+id = "simd-quad-functions"
+decision = "device-unsupported"
+
+[[family]]
+id = "simdgroup-matrix"
+decision = "device-unsupported"
+
+[[family]]
+id = "undocumented-async-copy"
+decision = "open"
+
+[[family]]
+id = "imageblock-tile"
+decision = "device-unsupported"
+
+[[family]]
+id = "rasterization-rate"
+decision = "device-unsupported"
+
+[[family]]
+id = "ray-tracing"
+decision = "device-unsupported"
+
+[[family]]
+id = "function-tables-dynamic"
+decision = "device-unsupported"
+
+[[family]]
+id = "mesh-object"
+decision = "device-unsupported"
+
+[[family]]
+id = "icb-encoding"
+decision = "emulation"
+
+[[family]]
+id = "icb-encoding-unsupported"
+decision = "device-unsupported"
+
+[[family]]
+id = "logging"
+decision = "refusal"
+
+[[family]]
+id = "opencl-front-end"
+decision = "not-from-msl"
+
+[[family]]
+id = "function-constants"
+decision = "lowering"
+owner = "S3"
+
+[[family]]
+id = "static-init"
+decision = "lowering"
+owner = "S3"
+
+[[family]]
+id = "metadata-entry-points"
+decision = "metadata"
+owner = "S2"
+
+[[family]]
+id = "metadata-compile-flags"
+decision = "metadata"
+owner = "S2"
+
+[[family]]
+id = "metadata-arguments"
+decision = "metadata"
+owner = "S2"
+
+[[family]]
+id = "metadata-builtins"
+decision = "metadata"
+owner = "S6b"
+
+[[family]]
+id = "metadata-interpolation"
+decision = "metadata"
+owner = "S6b"
+
+[[family]]
+id = "tessellation"
+decision = "emulation"
+
+[[family]]
+id = "metadata-types"
+decision = "metadata"
+owner = "S2"
+
+[[family]]
+id = "unattributed"
+decision = "open"
+
+[[family]]
+id = "metadata-coreimage"
+decision = "open"
+
+[[family]]
+id = "builtins-above-family"
+decision = "device-unsupported"
+
+[[family]]
+id = "simdgroup-attributes"
+decision = "open"
+
+[[family]]
+id = "visible-stitchable"
+decision = "lowering"
+owner = "S3"
+
+[[function]]
+name = "air.abs.s.i16"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.i64"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.i8"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v2i16"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v2i32"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v2i64"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v2i8"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v3i16"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v3i32"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v3i64"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v3i8"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v4i16"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v4i64"
+family = "integer"
+
+[[function]]
+name = "air.abs.s.v4i8"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.i16"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.i32"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.i64"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.i8"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v2i16"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v2i32"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v2i64"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v2i8"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v3i16"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v3i32"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v3i64"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v3i8"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v4i16"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v4i64"
+family = "integer"
+
+[[function]]
+name = "air.abs.u.v4i8"
+family = "integer"
+
+[[function]]
+name = "air.abs_diff.s.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.abs_diff.u.i32"
+family = "integer"
+
+[[function]]
+name = "air.abs_diff.u.v2i16"
+family = "integer"
+
+[[function]]
+name = "air.abs_diff.u.v3i8"
+family = "integer"
+
+[[function]]
+name = "air.abs_diff.u.v4i16"
+family = "integer"
+
+[[function]]
+name = "air.acos.f16"
+family = "math-float"
+
+[[function]]
+name = "air.acos.f32"
+family = "math-float"
+
+[[function]]
+name = "air.acos.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.acos.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.acos.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.acos.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.acos.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.acos.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.acosh.f16"
+family = "math-float"
+
+[[function]]
+name = "air.acosh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.acosh.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.acosh.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.acosh.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.acosh.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.acosh.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.acosh.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.all.v2i1"
+family = "relational"
+
+[[function]]
+name = "air.all.v3i1"
+family = "relational"
+
+[[function]]
+name = "air.all.v4i1"
+family = "relational"
+
+[[function]]
+name = "air.any"
+family = "relational"
+
+[[function]]
+name = "air.any.v2i1"
+family = "relational"
+
+[[function]]
+name = "air.any.v3i1"
+family = "relational"
+
+[[function]]
+name = "air.any.v4i1"
+family = "relational"
+
+[[function]]
+name = "air.asin.f16"
+family = "math-float"
+
+[[function]]
+name = "air.asin.f32"
+family = "math-float"
+
+[[function]]
+name = "air.asin.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.asin.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.asin.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.asin.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.asin.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.asin.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.asinh.f16"
+family = "math-float"
+
+[[function]]
+name = "air.asinh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.asinh.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.asinh.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.asinh.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.asinh.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.asinh.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.asinh.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.atan.f16"
+family = "math-float"
+
+[[function]]
+name = "air.atan.f32"
+family = "math-float"
+
+[[function]]
+name = "air.atan.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.atan.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.atan.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.atan.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.atan.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.atan.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.atan2.f16"
+family = "math-float"
+
+[[function]]
+name = "air.atan2.f32"
+family = "math-float"
+
+[[function]]
+name = "air.atan2.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.atan2.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.atan2.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.atan2.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.atan2.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.atan2.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.atanh.f16"
+family = "math-float"
+
+[[function]]
+name = "air.atanh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.atanh.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.atanh.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.atanh.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.atanh.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.atanh.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.atanh.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.atomic.fence"
+family = "atomic-fence"
+
+[[function]]
+name = "air.atomic.global.add.f32"
+family = "atomic-float"
+
+[[function]]
+name = "air.atomic.global.add.s.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.add.u.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.and.u.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.cmpxchg.weak.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.load.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.max.s.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.max.u.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.min.s.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.min.u.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.or.u.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.store.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.sub.f32"
+family = "atomic-float"
+
+[[function]]
+name = "air.atomic.global.sub.s.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.xchg.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.global.xor.u.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.local.add.s.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.local.add.u.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.local.load.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.local.max.s.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.local.max.u.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.local.min.s.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.local.min.u.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.local.or.u.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.local.store.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic.local.sub.u.i32"
+family = "atomic-int32"
+
+[[function]]
+name = "air.atomic_fetch_max_explicit_texture_2d.i16.u.v4i32"
+family = "texture-atomic"
+
+[[function]]
+name = "air.calculate_clamped_lod_texture_2d"
+family = "texture-lod-query"
+
+[[function]]
+name = "air.calculate_unclamped_lod_texture_2d"
+family = "texture-lod-query"
+
+[[function]]
+name = "air.ceil.f16"
+family = "math-float"
+
+[[function]]
+name = "air.ceil.f32"
+family = "math-float"
+
+[[function]]
+name = "air.ceil.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.ceil.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.ceil.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.ceil.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.ceil.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.ceil.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.clamp.f16"
+family = "math-float"
+
+[[function]]
+name = "air.clamp.f32"
+family = "math-float"
+
+[[function]]
+name = "air.clamp.s.i16"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.i64"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.i8"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v2i16"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v2i32"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v2i64"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v2i8"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v3i16"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v3i32"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v3i64"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v3i8"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v4i16"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v4i64"
+family = "integer"
+
+[[function]]
+name = "air.clamp.s.v4i8"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.i16"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.i32"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.i64"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.i8"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v2i16"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v2i32"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v2i64"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v2i8"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v3i16"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v3i32"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v3i64"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v3i8"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v4i16"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v4i64"
+family = "integer"
+
+[[function]]
+name = "air.clamp.u.v4i8"
+family = "integer"
+
+[[function]]
+name = "air.clamp.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.clamp.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.clamp.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.clamp.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.clamp.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.clamp.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.clz.i32"
+family = "integer"
+
+[[function]]
+name = "air.clz.i64"
+family = "integer"
+
+[[function]]
+name = "air.concurrent_dispatch_threadgroups_compute_command"
+family = "icb-encoding"
+
+[[function]]
+name = "air.concurrent_dispatch_threads_compute_command"
+family = "icb-encoding"
+
+[[function]]
+name = "air.convert.f.bf16.f.f16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.bf16.s.i16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.bf16.s.i32"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.bf16.s.i64"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.bf16.s.i8"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.bf16.u.i16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.bf16.u.i32"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.bf16.u.i64"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.bf16.u.i8"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.f16.f.bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.f16.s.i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f16.s.i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f16.s.i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f16.s.i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f16.u.i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f16.u.i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f16.u.i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f16.u.i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f16.u.i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f32.s.i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f32.s.i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f32.s.i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f32.s.i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f32.u.i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f32.u.i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f32.u.i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f32.u.i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.f32.u.i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v16bf16.f.v16f16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v16f32.f.v16f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2bf16.f.v2f32"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v2f16.f.v2f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f16.s.v2i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f16.s.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f16.u.v2i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f16.u.v2i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f16.u.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f32.f.v2f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f32.s.v2i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f32.s.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f32.s.v2i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f32.s.v2i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f32.u.v2i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f32.u.v2i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f32.u.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f32.u.v2i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v2f32.u.v2i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f16.f.v3f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f16.s.v3i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f16.u.v3i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f16.u.v3i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f32.f.v3f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f32.s.v3i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f32.s.v3i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f32.s.v3i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f32.s.v3i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f32.u.v3i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f32.u.v3i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f32.u.v3i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f32.u.v3i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v3f32.u.v3i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4bf16.f.v4f16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v4bf16.f.v4f32"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v4bf16.s.v4i32"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v4bf16.s.v4i8"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v4bf16.u.v4i32"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v4bf16.u.v4i8"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v4f16.f.v4f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f16.s.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f16.s.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f16.u.v4i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f16.u.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f16.u.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f16.u.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f32.f.v4bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v4f32.f.v4f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f32.s.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f32.s.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f32.s.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f32.s.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f32.u.v4i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f32.u.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f32.u.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f32.u.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v4f32.u.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v8bf16.f.v8f16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v8bf16.f.v8f32"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v8bf16.s.v8i8"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v8bf16.u.v8i8"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v8f16.f.v8bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v8f16.f.v8f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v8f16.s.v8i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v8f16.u.v8i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v8f32.f.v8bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.f.v8f32.f.v8f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v8f32.s.v8i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v8f32.s.v8i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.f.v8f32.u.v8i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.i16.f.bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.s.i16.f.f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.i16.f.f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.i32.f.bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.s.i32.f.f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.i32.f.f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.i64.f.bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.s.i64.f.f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.i64.f.f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.i8.f.bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.s.i8.f.f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.i8.f.f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i16.f.v2f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i16.f.v2f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i16.s.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i16.s.v2i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i16.u.v2i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i16.u.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i32.f.v2f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i32.f.v2f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i32.s.v2i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i32.s.v2i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i32.u.v2i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i32.u.v2i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i32.u.v2i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i64.f.v2f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i64.u.v2i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i8.f.v2f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i8.s.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v2i8.u.v2i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i16.f.v3f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i16.s.v3i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i16.u.v3i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i32.f.v3f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i32.s.v3i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i32.s.v3i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i32.u.v3i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i32.u.v3i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i32.u.v3i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i64.f.v3f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i64.u.v3i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i8.f.v3f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i8.s.v3i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v3i8.u.v3i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i16.f.v4f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i16.s.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i16.s.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i16.s.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i16.u.v4i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i16.u.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i16.u.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i16.u.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i32.f.v4bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.s.v4i32.f.v4f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i32.f.v4f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i32.s.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i32.s.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i32.s.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i32.u.v4i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i32.u.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i32.u.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i32.u.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i64.f.v4f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i64.s.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i64.s.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i64.s.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i64.u.v4i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i64.u.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i64.u.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i64.u.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i8.f.v4bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.s.v4i8.f.v4f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i8.f.v4f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i8.s.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i8.s.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i8.s.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i8.u.v4i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i8.u.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i8.u.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.s.v4i8.u.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.i1.f.f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.i1.f.f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.i16.f.bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.u.i16.f.f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.i16.f.f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.i32.f.bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.u.i32.f.f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.i32.f.f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.i64.f.bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.u.i64.f.f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.i64.f.f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.i8.f.bf16"
+family = "bfloat"
+
+[[function]]
+name = "air.convert.u.i8.f.f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.i8.f.f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i16.f.v2f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i16.f.v2f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i16.s.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i16.u.v2i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i16.u.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i32.f.v2f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i32.s.v2i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i32.u.v2i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i32.u.v2i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i32.u.v2i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i64.f.v2f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i64.u.v2i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i64.u.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i8.f.v2f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i8.s.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i8.u.v2i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v2i8.u.v2i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i16.f.v3f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i16.f.v3f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i16.s.v3i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i16.u.v3i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i16.u.v3i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i32.f.v3f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i32.u.v3i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i32.u.v3i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i32.u.v3i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i64.f.v3f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i64.u.v3i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i8.f.v3f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i8.f.v3f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i8.s.v3i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i8.u.v3i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v3i8.u.v3i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i1.f.v4f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i1.s.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i1.s.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i1.s.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i1.s.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i1.u.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i1.u.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i1.u.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i1.u.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i16.f.v4f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i16.f.v4f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i16.s.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i16.s.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i16.s.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i16.u.v4i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i16.u.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i16.u.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i16.u.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i32.f.v4f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i32.f.v4f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i32.s.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i32.s.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i32.s.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i32.u.v4i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i32.u.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i32.u.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i32.u.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i64.f.v4f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i64.s.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i64.s.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i64.s.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i64.u.v4i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i64.u.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i64.u.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i64.u.v4i8"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i8.f.v4f16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i8.f.v4f32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i8.s.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i8.s.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i8.s.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i8.u.v4i1"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i8.u.v4i16"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i8.u.v4i32"
+family = "conversion"
+
+[[function]]
+name = "air.convert.u.v4i8.u.v4i64"
+family = "conversion"
+
+[[function]]
+name = "air.cos.f16"
+family = "math-float"
+
+[[function]]
+name = "air.cos.f32"
+family = "math-float"
+
+[[function]]
+name = "air.cos.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.cos.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.cos.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.cos.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.cos.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.cos.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.cosh.f16"
+family = "math-float"
+
+[[function]]
+name = "air.cosh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.cosh.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.cosh.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.cosh.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.cosh.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.cosh.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.cosh.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.cospi.f16"
+family = "math-float"
+
+[[function]]
+name = "air.cospi.f32"
+family = "math-float"
+
+[[function]]
+name = "air.cospi.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.cospi.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.cospi.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.ctz.i16"
+family = "integer"
+
+[[function]]
+name = "air.ctz.i32"
+family = "integer"
+
+[[function]]
+name = "air.ctz.i64"
+family = "integer"
+
+[[function]]
+name = "air.dfdx.f16"
+family = "derivative"
+
+[[function]]
+name = "air.dfdx.f32"
+family = "derivative"
+
+[[function]]
+name = "air.dfdx.v2f16"
+family = "derivative"
+
+[[function]]
+name = "air.dfdx.v2f32"
+family = "derivative"
+
+[[function]]
+name = "air.dfdx.v3f16"
+family = "derivative"
+
+[[function]]
+name = "air.dfdx.v3f32"
+family = "derivative"
+
+[[function]]
+name = "air.dfdx.v4f16"
+family = "derivative"
+
+[[function]]
+name = "air.dfdx.v4f32"
+family = "derivative"
+
+[[function]]
+name = "air.dfdy.f16"
+family = "derivative"
+
+[[function]]
+name = "air.dfdy.f32"
+family = "derivative"
+
+[[function]]
+name = "air.dfdy.v2f16"
+family = "derivative"
+
+[[function]]
+name = "air.dfdy.v2f32"
+family = "derivative"
+
+[[function]]
+name = "air.dfdy.v3f16"
+family = "derivative"
+
+[[function]]
+name = "air.dfdy.v3f32"
+family = "derivative"
+
+[[function]]
+name = "air.dfdy.v4f16"
+family = "derivative"
+
+[[function]]
+name = "air.dfdy.v4f32"
+family = "derivative"
+
+[[function]]
+name = "air.discard_fragment"
+family = "discard"
+
+[[function]]
+name = "air.dot.v2f16"
+family = "math-geometric"
+
+[[function]]
+name = "air.dot.v2f32"
+family = "math-geometric"
+
+[[function]]
+name = "air.dot.v3f16"
+family = "math-geometric"
+
+[[function]]
+name = "air.dot.v3f32"
+family = "math-geometric"
+
+[[function]]
+name = "air.dot.v4f16"
+family = "math-geometric"
+
+[[function]]
+name = "air.dot.v4f32"
+family = "math-geometric"
+
+[[function]]
+name = "air.exp.f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp.f32"
+family = "math-float"
+
+[[function]]
+name = "air.exp.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp10.f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp10.f32"
+family = "math-float"
+
+[[function]]
+name = "air.exp10.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp10.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp10.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp2.f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp2.f32"
+family = "math-float"
+
+[[function]]
+name = "air.exp2.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp2.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.exp2.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp2.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.exp2.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.exp2.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.extract_bits.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.extract_bits.u.i32"
+family = "integer"
+
+[[function]]
+name = "air.extract_bits.u.i64"
+family = "integer"
+
+[[function]]
+name = "air.fabs.f16"
+family = "math-float"
+
+[[function]]
+name = "air.fabs.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fabs.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.fabs.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fabs.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.fabs.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fabs.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.fabs.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_acos.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_acos.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_acos.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_acos.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_acosh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_acosh.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_acosh.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_acosh.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_asin.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_asin.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_asin.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_asin.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_asinh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_asinh.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_asinh.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_asinh.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atan.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atan.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atan.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atan.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atan2.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atan2.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atan2.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atan2.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atanh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atanh.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atanh.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_atanh.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_ceil.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_ceil.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_ceil.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_ceil.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_clamp.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_clamp.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_clamp.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_clamp.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cos.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cos.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cos.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cos.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cosh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cosh.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cosh.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cosh.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cospi.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cospi.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cospi.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_cospi.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp10.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp10.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp10.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp10.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp2.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp2.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp2.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_exp2.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fabs.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fabs.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fabs.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fabs.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_floor.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_floor.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_floor.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_floor.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmax.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmax.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmax.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmax.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmax3.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmax3.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmax3.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmax3.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmedian3.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmedian3.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmedian3.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmedian3.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmin.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmin.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmin.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmin.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmin3.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmin3.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmin3.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmin3.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmod.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmod.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmod.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fmod.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fract.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fract.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fract.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_fract.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_ldexp.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log10.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log10.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log10.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log10.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log2.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log2.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log2.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_log2.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_pow.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_pow.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_pow.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_pow.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_powr.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_powr.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_powr.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_powr.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_rint.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_rint.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_rint.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_rint.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_round.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_round.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_round.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_round.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_rsqrt.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_rsqrt.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_rsqrt.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_rsqrt.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_saturate.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_saturate.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_saturate.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_saturate.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sin.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sin.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sin.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sin.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sincos.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sinh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sinh.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sinh.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sinh.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sinpi.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sinpi.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sinpi.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sinpi.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sqrt.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sqrt.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sqrt.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_sqrt.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tan.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tan.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tan.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tan.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tanh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tanh.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tanh.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tanh.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tanpi.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tanpi.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tanpi.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_tanpi.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_trunc.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_trunc.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_trunc.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fast_trunc.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fence_texture_2d"
+family = "texture-fence"
+
+[[function]]
+name = "air.floor.f16"
+family = "math-float"
+
+[[function]]
+name = "air.floor.f32"
+family = "math-float"
+
+[[function]]
+name = "air.floor.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.floor.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.floor.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.floor.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.floor.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.floor.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fma.f16"
+family = "math-float"
+
+[[function]]
+name = "air.fma.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fma.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.fma.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fma.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.fma.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fma.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.fma.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmax.f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmax.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmax.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmax.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmax.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmax.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmax.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmax.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmax3.f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmax3.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmax3.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmax3.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmax3.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmedian3.f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmedian3.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmedian3.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmedian3.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmin.f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmin.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmin.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmin.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmin.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmin.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmin.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmin.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmin3.f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmin3.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmin3.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmin3.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmin3.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmod.f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmod.f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmod.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmod.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmod.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmod.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.fmod.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.fmod.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.fract.f16"
+family = "math-float"
+
+[[function]]
+name = "air.fract.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.fract.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.fract.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.fwidth.f16"
+family = "derivative"
+
+[[function]]
+name = "air.fwidth.f32"
+family = "derivative"
+
+[[function]]
+name = "air.fwidth.v2f16"
+family = "derivative"
+
+[[function]]
+name = "air.fwidth.v2f32"
+family = "derivative"
+
+[[function]]
+name = "air.fwidth.v3f16"
+family = "derivative"
+
+[[function]]
+name = "air.fwidth.v3f32"
+family = "derivative"
+
+[[function]]
+name = "air.fwidth.v4f16"
+family = "derivative"
+
+[[function]]
+name = "air.fwidth.v4f32"
+family = "derivative"
+
+[[function]]
+name = "air.gather_depth_2d.v4f32"
+family = "texture-gather"
+
+[[function]]
+name = "air.gather_depth_2d_array.v4f32"
+family = "texture-gather"
+
+[[function]]
+name = "air.gather_texture_2d.s.v4i16"
+family = "texture-gather"
+
+[[function]]
+name = "air.gather_texture_2d.s.v4i32"
+family = "texture-gather"
+
+[[function]]
+name = "air.gather_texture_2d.u.v4i16"
+family = "texture-gather"
+
+[[function]]
+name = "air.gather_texture_2d.u.v4i32"
+family = "texture-gather"
+
+[[function]]
+name = "air.gather_texture_2d.v4f16"
+family = "texture-gather"
+
+[[function]]
+name = "air.gather_texture_2d.v4f32"
+family = "texture-gather"
+
+[[function]]
+name = "air.gather_texture_2d_array.s.v4i32"
+family = "texture-gather"
+
+[[function]]
+name = "air.gather_texture_2d_array.u.v4i32"
+family = "texture-gather"
+
+[[function]]
+name = "air.gather_texture_2d_array.v4f16"
+family = "texture-gather"
+
+[[function]]
+name = "air.gather_texture_2d_array.v4f32"
+family = "texture-gather"
+
+[[function]]
+name = "air.geometry_intersection_function_table_offset"
+family = "ray-tracing"
+
+[[function]]
+name = "air.get_array_size_texture_2d_array"
+family = "texture-query"
+
+[[function]]
+name = "air.get_data_pointer_instance_acceleration_structure"
+family = "ray-tracing"
+
+[[function]]
+name = "air.get_depth_texture_3d"
+family = "texture-query"
+
+[[function]]
+name = "air.get_function_pointer_visible_function_table"
+family = "function-tables-dynamic"
+
+[[function]]
+name = "air.get_height_depth_2d"
+family = "texture-query"
+
+[[function]]
+name = "air.get_height_depth_2d_array"
+family = "texture-query"
+
+[[function]]
+name = "air.get_height_texture_2d"
+family = "texture-query"
+
+[[function]]
+name = "air.get_height_texture_2d_array"
+family = "texture-query"
+
+[[function]]
+name = "air.get_height_texture_2d_ms"
+family = "texture-query"
+
+[[function]]
+name = "air.get_height_texture_3d"
+family = "texture-query"
+
+[[function]]
+name = "air.get_height_texture_cube"
+family = "texture-query"
+
+[[function]]
+name = "air.get_imageblock_height"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.get_imageblock_width"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.get_instance_count_instance_acceleration_structure"
+family = "ray-tracing"
+
+[[function]]
+name = "air.get_null_intersection_function_table"
+family = "ray-tracing"
+
+[[function]]
+name = "air.get_null_simdgroup_event"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.get_null_texture_2d"
+family = "texture-null"
+
+[[function]]
+name = "air.get_null_texture_2d_array"
+family = "texture-null"
+
+[[function]]
+name = "air.get_null_texture_3d"
+family = "texture-null"
+
+[[function]]
+name = "air.get_null_texture_cube"
+family = "texture-null"
+
+[[function]]
+name = "air.get_num_mip_levels_depth_2d"
+family = "texture-query"
+
+[[function]]
+name = "air.get_num_mip_levels_depth_cube"
+family = "texture-query"
+
+[[function]]
+name = "air.get_num_mip_levels_texture_2d"
+family = "texture-query"
+
+[[function]]
+name = "air.get_num_mip_levels_texture_2d_array"
+family = "texture-query"
+
+[[function]]
+name = "air.get_num_mip_levels_texture_3d"
+family = "texture-query"
+
+[[function]]
+name = "air.get_num_mip_levels_texture_cube"
+family = "texture-query"
+
+[[function]]
+name = "air.get_num_mip_levels_texture_cube_array"
+family = "texture-query"
+
+[[function]]
+name = "air.get_num_samples.i32"
+family = "sample-queries"
+
+[[function]]
+name = "air.get_num_samples_texture_2d_ms"
+family = "texture-query"
+
+[[function]]
+name = "air.get_primitive_acceleration_structure_instance_acceleration_structure"
+family = "ray-tracing"
+
+[[function]]
+name = "air.get_simdgroup_size.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.get_simdgroup_size.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.get_width_depth_2d"
+family = "texture-query"
+
+[[function]]
+name = "air.get_width_depth_2d_array"
+family = "texture-query"
+
+[[function]]
+name = "air.get_width_texture_1d"
+family = "texture-query"
+
+[[function]]
+name = "air.get_width_texture_2d"
+family = "texture-query"
+
+[[function]]
+name = "air.get_width_texture_2d_array"
+family = "texture-query"
+
+[[function]]
+name = "air.get_width_texture_2d_ms"
+family = "texture-query"
+
+[[function]]
+name = "air.get_width_texture_3d"
+family = "texture-query"
+
+[[function]]
+name = "air.get_width_texture_cube"
+family = "texture-query"
+
+[[function]]
+name = "air.imageblock_data"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.insert_bits.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.insert_bits.u.i32"
+family = "integer"
+
+[[function]]
+name = "air.insert_bits.u.i64"
+family = "integer"
+
+[[function]]
+name = "air.instance_acceleration_structure"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.extended_limits"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.triangle_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.triangle_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.triangle_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.triangle_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.triangle_data.world_space_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.triangle_data.world_space_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.triangle_data.world_space_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.triangle_data.world_space_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.world_space_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.world_space_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.world_space_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.instancing.world_space_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.user_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.user_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.user_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.user_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.world_space_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.world_space_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.world_space_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.world_space_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.world_space_data.user_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.world_space_data.user_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.world_space_data.user_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.triangle_data.world_space_data.user_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.user_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.user_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.user_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.user_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.world_space_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.world_space_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.world_space_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.world_space_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.world_space_data.user_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.world_space_data.user_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.world_space_data.user_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.instancing.world_space_data.user_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.user_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.user_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.user_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.user_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.world_space_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.world_space_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.world_space_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.world_space_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.world_space_data.user_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.world_space_data.user_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.world_space_data.user_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.triangle_data.world_space_data.user_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.user_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.user_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.user_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.user_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.world_space_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.world_space_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.world_space_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.world_space_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.world_space_data.user_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.world_space_data.user_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.world_space_data.user_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.multi_level_instancing.world_space_data.user_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.triangle_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.triangle_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.triangle_data.user_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.triangle_data.user_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.intersection_function_buffer.user_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.extended_limits"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.triangle_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.triangle_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.triangle_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.triangle_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.triangle_data.world_space_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.triangle_data.world_space_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.triangle_data.world_space_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.triangle_data.world_space_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.world_space_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.world_space_data.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.world_space_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.multi_level_instancing.world_space_data.primitive_motion.instance_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.triangle_data"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersect.triangle_data.primitive_motion"
+family = "ray-tracing"
+
+[[function]]
+name = "air.intersection_function_table"
+family = "ray-tracing"
+
+[[function]]
+name = "air.is_function_constant_defined"
+family = "function-constants"
+
+[[function]]
+name = "air.is_null_simdgroup_event"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.is_null_texture_1d"
+family = "texture-null"
+
+[[function]]
+name = "air.is_null_texture_2d"
+family = "texture-null"
+
+[[function]]
+name = "air.is_null_texture_2d_array"
+family = "texture-null"
+
+[[function]]
+name = "air.is_null_texture_3d"
+family = "texture-null"
+
+[[function]]
+name = "air.is_null_visible_function_table"
+family = "function-tables-dynamic"
+
+[[function]]
+name = "air.is_uniform.i1"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.is_uniform.i16"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.is_uniform.i32"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.is_uniform.i64"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.is_uniform.i8"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.is_uniform.v2i1"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.is_uniform.v2i16"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.is_uniform.v2i32"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.is_uniform.v3i16"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.is_uniform.v4i16"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.load.implicit_imageblock.f16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.load.implicit_imageblock.f32"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.load.implicit_imageblock.i32"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.load.implicit_imageblock.v4f16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.log.f16"
+family = "math-float"
+
+[[function]]
+name = "air.log.f32"
+family = "math-float"
+
+[[function]]
+name = "air.log.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.log.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.log.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.log.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.log.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.log.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.log10.f16"
+family = "math-float"
+
+[[function]]
+name = "air.log10.f32"
+family = "math-float"
+
+[[function]]
+name = "air.log10.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.log10.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.log10.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.log10.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.log10.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.log10.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.log2.f16"
+family = "math-float"
+
+[[function]]
+name = "air.log2.f32"
+family = "math-float"
+
+[[function]]
+name = "air.log2.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.log2.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.log2.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.log2.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.log2.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.log2.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.mad24.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.mad_sat.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.map_physical_to_screen_coordinates.v2f32.p2i8.i32"
+family = "rasterization-rate"
+
+[[function]]
+name = "air.map_screen_to_physical_coordinates.v2f32.p2i8.i32"
+family = "rasterization-rate"
+
+[[function]]
+name = "air.max.s.i16"
+family = "integer"
+
+[[function]]
+name = "air.max.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.max.s.i64"
+family = "integer"
+
+[[function]]
+name = "air.max.s.i8"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v2i16"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v2i32"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v2i64"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v2i8"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v3i16"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v3i32"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v3i64"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v3i8"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v4i16"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v4i64"
+family = "integer"
+
+[[function]]
+name = "air.max.s.v4i8"
+family = "integer"
+
+[[function]]
+name = "air.max.u.i16"
+family = "integer"
+
+[[function]]
+name = "air.max.u.i32"
+family = "integer"
+
+[[function]]
+name = "air.max.u.i64"
+family = "integer"
+
+[[function]]
+name = "air.max.u.i8"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v2i16"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v2i32"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v2i64"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v2i8"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v3i16"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v3i32"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v3i64"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v3i8"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v4i16"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v4i64"
+family = "integer"
+
+[[function]]
+name = "air.max.u.v4i8"
+family = "integer"
+
+[[function]]
+name = "air.max3.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.max3.s.v2i32"
+family = "integer"
+
+[[function]]
+name = "air.max3.s.v3i32"
+family = "integer"
+
+[[function]]
+name = "air.max3.s.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.max3.u.i32"
+family = "integer"
+
+[[function]]
+name = "air.median3.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.min.s.i16"
+family = "integer"
+
+[[function]]
+name = "air.min.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.min.s.i64"
+family = "integer"
+
+[[function]]
+name = "air.min.s.i8"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v2i16"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v2i32"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v2i64"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v2i8"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v3i16"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v3i32"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v3i64"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v3i8"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v4i16"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v4i64"
+family = "integer"
+
+[[function]]
+name = "air.min.s.v4i8"
+family = "integer"
+
+[[function]]
+name = "air.min.u.i16"
+family = "integer"
+
+[[function]]
+name = "air.min.u.i32"
+family = "integer"
+
+[[function]]
+name = "air.min.u.i64"
+family = "integer"
+
+[[function]]
+name = "air.min.u.i8"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v2i16"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v2i32"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v2i64"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v2i8"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v3i16"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v3i32"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v3i64"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v3i8"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v4i16"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v4i64"
+family = "integer"
+
+[[function]]
+name = "air.min.u.v4i8"
+family = "integer"
+
+[[function]]
+name = "air.min3.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.min3.s.v2i32"
+family = "integer"
+
+[[function]]
+name = "air.min3.s.v3i32"
+family = "integer"
+
+[[function]]
+name = "air.min3.s.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.min3.u.i32"
+family = "integer"
+
+[[function]]
+name = "air.mix.f16"
+family = "math-float"
+
+[[function]]
+name = "air.mix.f32"
+family = "math-float"
+
+[[function]]
+name = "air.mix.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.mix.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.mix.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.mix.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.mix.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.mix.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.mul24.s.i32"
+family = "integer"
+
+[[function]]
+name = "air.mul_hi.u.i32"
+family = "integer"
+
+[[function]]
+name = "air.normalize_function_constant_predicate.i16"
+family = "function-constants"
+
+[[function]]
+name = "air.normalize_function_constant_predicate.i32"
+family = "function-constants"
+
+[[function]]
+name = "air.normalize_function_constant_predicate.i8"
+family = "function-constants"
+
+[[function]]
+name = "air.pack.snorm4x8.v4f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.pack.unorm.rgb10a2.v4f16"
+family = "pack-unpack"
+
+[[function]]
+name = "air.pack.unorm.rgb10a2.v4f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.pack.unorm.rgb565.v3f16"
+family = "pack-unpack"
+
+[[function]]
+name = "air.pack.unorm2x16.v2f16"
+family = "pack-unpack"
+
+[[function]]
+name = "air.pack.unorm2x16.v2f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.pack.unorm4x8.srgb.v4f16"
+family = "pack-unpack"
+
+[[function]]
+name = "air.pack.unorm4x8.v4f16"
+family = "pack-unpack"
+
+[[function]]
+name = "air.pack.unorm4x8.v4f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.popcount.i16"
+family = "integer"
+
+[[function]]
+name = "air.popcount.i32"
+family = "integer"
+
+[[function]]
+name = "air.popcount.i64"
+family = "integer"
+
+[[function]]
+name = "air.popcount.i8"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v2i16"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v2i32"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v2i64"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v2i8"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v3i16"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v3i32"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v3i64"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v3i8"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v4i16"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v4i32"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v4i64"
+family = "integer"
+
+[[function]]
+name = "air.popcount.v4i8"
+family = "integer"
+
+[[function]]
+name = "air.pow.f16"
+family = "math-float"
+
+[[function]]
+name = "air.pow.f32"
+family = "math-float"
+
+[[function]]
+name = "air.pow.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.pow.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.pow.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.pow.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.pow.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.pow.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.powr.f16"
+family = "math-float"
+
+[[function]]
+name = "air.powr.f32"
+family = "math-float"
+
+[[function]]
+name = "air.powr.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.powr.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.powr.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.primitive_acceleration_structure"
+family = "ray-tracing"
+
+[[function]]
+name = "air.quad_active_threads_mask"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_all"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_any"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_broadcast.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_broadcast.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_broadcast.u.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_broadcast.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_broadcast.u.v2i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_broadcast.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_broadcast.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_broadcast.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_broadcast.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_is_first"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_max.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_min.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_down.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_down.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_down.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_down.u.v4i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_down.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_down.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_down.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_rotate_down.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_up.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_xor.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_xor.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_xor.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_xor.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_xor.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_shuffle_xor.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_sum.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_sum.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_sum.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_sum.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_sum.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_sum.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_sum.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.quad_sum.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.read_depth_2d.f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_depth_2d.i16.f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_depth_2d_array.f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_depth_2d_array.i16.f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_depth_2d_ms.f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_1d.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.i16.s.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.i16.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.i16.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.i16.u.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.i16.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.i16.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.s.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.u.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_array.i16.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_array.i16.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_array.i16.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_array.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_array.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_array.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_array.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_ms.i16.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_ms.i16.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_ms.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_ms.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_ms.u.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_ms.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_ms.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_ms_array.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_2d_ms_array.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_3d.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_3d.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_3d.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_3d.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_buffer_1d.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_cube.i16.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_cube.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.read_texture_cube.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.reverse_bits.i32"
+family = "integer"
+
+[[function]]
+name = "air.rhadd.u.i16"
+family = "integer"
+
+[[function]]
+name = "air.rint.f16"
+family = "math-float"
+
+[[function]]
+name = "air.rint.f32"
+family = "math-float"
+
+[[function]]
+name = "air.rint.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.rint.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.rint.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.rint.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.rint.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.rint.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.rotate.i32"
+family = "integer"
+
+[[function]]
+name = "air.round.f16"
+family = "math-float"
+
+[[function]]
+name = "air.round.f32"
+family = "math-float"
+
+[[function]]
+name = "air.round.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.round.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.round.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.round.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.round.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.round.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.rsqrt.f16"
+family = "math-float"
+
+[[function]]
+name = "air.rsqrt.f32"
+family = "math-float"
+
+[[function]]
+name = "air.rsqrt.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.rsqrt.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.rsqrt.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.rsqrt.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.rsqrt.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.rsqrt.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.sample_compare_depth_2d.f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_compare_depth_2d_array.f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_depth_2d.f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_depth_2d_array.f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_depth_cube.f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_1d.u.v4i16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_1d.v4f16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_1d.v4f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_1d_array.v4f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d.s.v4i16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d.s.v4i32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d.u.v4i16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d.u.v4i32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d.v4f16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d.v4f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d_array.s.v4i32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d_array.u.v4i16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d_array.u.v4i32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d_array.v4f16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d_array.v4f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d_array_grad.v4f16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d_array_grad.v4f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d_grad.v4f16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_2d_grad.v4f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_3d.s.v4i32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_3d.u.v4i32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_3d.v4f16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_3d.v4f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_3d_grad.v4f16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_3d_grad.v4f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_cube.v4f16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_cube.v4f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_cube_array.v4f16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_cube_grad.v4f16"
+family = "texture-sample"
+
+[[function]]
+name = "air.sample_texture_cube_grad.v4f32"
+family = "texture-sample"
+
+[[function]]
+name = "air.saturate.f16"
+family = "math-float"
+
+[[function]]
+name = "air.saturate.f32"
+family = "math-float"
+
+[[function]]
+name = "air.saturate.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.saturate.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.saturate.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.set_barrier_compute_command"
+family = "icb-encoding"
+
+[[function]]
+name = "air.set_buffer_intersection_function_table.p1i8"
+family = "ray-tracing"
+
+[[function]]
+name = "air.set_clip_distance_mesh"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_fragment_buffer_render_command.p1i8"
+family = "icb-encoding"
+
+[[function]]
+name = "air.set_fragment_buffer_render_command.p2i8"
+family = "icb-encoding"
+
+[[function]]
+name = "air.set_index_mesh"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_kernel_buffer_compute_command.p1i8"
+family = "icb-encoding"
+
+[[function]]
+name = "air.set_kernel_buffer_compute_command.p2i8"
+family = "icb-encoding"
+
+[[function]]
+name = "air.set_pipeline_state_compute_command"
+family = "icb-encoding"
+
+[[function]]
+name = "air.set_position_mesh"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_primitive_count_mesh"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_primitive_data_mesh.f16"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_primitive_data_mesh.i16"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_primitive_data_mesh.i32"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_primitive_data_mesh.v2f32"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_primitive_data_mesh.v2i16"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_primitive_data_mesh.v3f32"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_primitive_data_mesh.v4f16"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_render_target_array_index_mesh.i8"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_threadgroup_memory_length_compute_command"
+family = "icb-encoding"
+
+[[function]]
+name = "air.set_vertex_buffer_render_command.p1i8"
+family = "icb-encoding"
+
+[[function]]
+name = "air.set_vertex_buffer_render_command.p2i8"
+family = "icb-encoding"
+
+[[function]]
+name = "air.set_vertex_data_mesh.f16"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_vertex_data_mesh.v2f32"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_vertex_data_mesh.v3f16"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_vertex_data_mesh.v3f32"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_vertex_data_mesh.v4f16"
+family = "mesh-object"
+
+[[function]]
+name = "air.set_viewport_array_index_mesh.i8"
+family = "mesh-object"
+
+[[function]]
+name = "air.sign.f16"
+family = "math-float"
+
+[[function]]
+name = "air.sign.f32"
+family = "math-float"
+
+[[function]]
+name = "air.sign.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.sign.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.sign.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.sign.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.sign.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.sign.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.simd_all"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_and.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_and.s.v2i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_and.s.v3i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_and.s.v4i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_any"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_ballot.i64"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast.s.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast_first.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast_first.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast_first.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast_first.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast_first.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast_first.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast_first.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast_first.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_broadcast_first.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_is_first"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_is_helper_thread"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_max.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_max.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_max.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_max.s.v2i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_max.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_max.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_max.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_max.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_max.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_max.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_max.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_min.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_min.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_min.s.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_min.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_min.s.v2i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_min.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_min.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_min.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_min.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_min.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_min.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_or.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_or.s.v2i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_or.s.v3i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_or.s.v4i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_or.u.i8"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_product.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_product.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_product.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_product.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_product.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_product.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_product.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_product.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_product.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.s.i8"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.u.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.u.v4i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_exclusive_sum.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_product.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_product.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_product.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_product.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_product.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_product.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_product.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_product.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_product.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_sum.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_sum.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_sum.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_sum.u.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_sum.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_sum.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_sum.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_sum.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_sum.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_sum.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_prefix_inclusive_sum.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_product.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_product.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_product.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_product.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_product.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_product.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_product.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_product.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_product.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_down.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_down.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_down.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_down.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_down.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_down.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_down.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_down.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_down.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_down.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_up.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_up.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_and_fill_up.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.s.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.s.i8"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.u.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.u.i8"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.u.v2i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.u.v4i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_down.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_down.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_down.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_down.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_down.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_down.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_down.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_down.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_down.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_down.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_up.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_up.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_up.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_up.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_up.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_up.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_up.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_up.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_rotate_up.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.s.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.u.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.u.i8"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_up.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.s.v2i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.s.v2i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.s.v3i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.s.v4i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.u.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_shuffle_xor.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.s.i8"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.u.i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.u.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.u.v2i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.v2f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.v2f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.v3f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.v3f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.v4f16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_sum.v4f32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_xor.s.i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_xor.s.v2i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_xor.s.v3i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_xor.s.v4i32"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simd_xor.u.v2i16"
+family = "simd-quad-functions"
+
+[[function]]
+name = "air.simdgroup.barrier"
+family = "simdgroup-barrier"
+
+[[function]]
+name = "air.simdgroup_async_copy_2d.p3i8.p1i8"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8bf16.v8bf16.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8bf16.v8f16.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f16.v8bf16.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f16.v8f16.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f16.v8f32.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f16.v8f8e4m3.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f16.v8f8e4m3fn.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f16.v8f8e5m2.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f32.v8bf16.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f32.v8f16.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f32.v8f32.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f8e4m3.v8f16.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f8e4m3.v8f8e4m3.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f8e4m3fn.v8f16.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f8e4m3fn.v8f8e4m3fn.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f8e5m2.v8f16.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_multiply_accumulate.f.f.v8f32.v8f8e5m2.v8f8e5m2.v8f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_widening_multiply_accumulate.s.s.v8i32.v8i8.v8i8.v8i32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_widening_multiply_accumulate.s.u.v8i32.v8i8.v8i8.v8i32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_widening_multiply_accumulate.u.s.v8i32.v8i8.v8i8.v8i32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_16x16x16_widening_multiply_accumulate.u.u.v8i32.v8i8.v8i8.v8i32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_init_diag.v64bf16.bf16"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_init_diag.v64f16.f16"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_init_diag.v64f32.f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_load.v64f16.p1f16"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_load.v64f16.p3f16"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_load.v64f32.p1f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_load.v64f32.p3f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f16.v64f16.v64f16.v64f16"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f16.v64f32.v64f16.v64f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64bf16.v64bf16.v64f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64bf16.v64f32.v64f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f16.v64f16.v64f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f16.v64f32.v64f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f32.v64bf16.v64f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f32.v64f16.v64f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f32.v64f32.v64f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f8e4m3.v64f8e4m3.v64f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f8e4m3fn.v64f8e4m3fn.v64f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f8e5m2.v64f8e5m2.v64f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.simdgroup_matrix_8x8_store.v64f32.p1f32"
+family = "simdgroup-matrix"
+
+[[function]]
+name = "air.sin.f16"
+family = "math-float"
+
+[[function]]
+name = "air.sin.f32"
+family = "math-float"
+
+[[function]]
+name = "air.sin.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.sin.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.sin.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.sin.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.sin.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.sin.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.sincos.f16"
+family = "math-float"
+
+[[function]]
+name = "air.sinh.f16"
+family = "math-float"
+
+[[function]]
+name = "air.sinh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.sinh.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.sinh.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.sinh.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.sinh.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.sinh.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.sinh.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.sinpi.f16"
+family = "math-float"
+
+[[function]]
+name = "air.sinpi.f32"
+family = "math-float"
+
+[[function]]
+name = "air.sinpi.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.sinpi.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.sinpi.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.sqrt.f16"
+family = "math-float"
+
+[[function]]
+name = "air.sqrt.f32"
+family = "math-float"
+
+[[function]]
+name = "air.sqrt.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.sqrt.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.sqrt.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.sqrt.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.sqrt.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.sqrt.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.store.implicit_imageblock.f32"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.store.implicit_imageblock.v2f16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.store.implicit_imageblock.v4f16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.tan.f16"
+family = "math-float"
+
+[[function]]
+name = "air.tan.f32"
+family = "math-float"
+
+[[function]]
+name = "air.tan.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.tan.v2f32"
+family = "math-float"
+
+[[function]]
+name = "air.tan.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.tan.v3f32"
+family = "math-float"
+
+[[function]]
+name = "air.tan.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.tan.v4f32"
+family = "math-float"
+
+[[function]]
+name = "air.tanh.f16"
+family = "math-float"
+
+[[function]]
+name = "air.tanh.f32"
+family = "math-float"
+
+[[function]]
+name = "air.tanh.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.tanh.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.tanh.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.tanpi.f16"
+family = "math-float"
+
+[[function]]
+name = "air.tanpi.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.tanpi.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.tanpi.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.trunc.f16"
+family = "math-float"
+
+[[function]]
+name = "air.trunc.f32"
+family = "math-float"
+
+[[function]]
+name = "air.trunc.v2f16"
+family = "math-float"
+
+[[function]]
+name = "air.trunc.v3f16"
+family = "math-float"
+
+[[function]]
+name = "air.trunc.v4f16"
+family = "math-float"
+
+[[function]]
+name = "air.unpack.snorm.rgb10a2.v4f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.snorm2x16.v2f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.snorm4x8.v4f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.unorm.rg11b10f.v3f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.unorm.rgb10a2.v4f16"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.unorm.rgb10a2.v4f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.unorm.rgb9e5.v3f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.unorm2x16.v2f16"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.unorm2x16.v2f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.unorm4x8.srgb.v4f16"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.unorm4x8.srgb.v4f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.unorm4x8.v4f16"
+family = "pack-unpack"
+
+[[function]]
+name = "air.unpack.unorm4x8.v4f32"
+family = "pack-unpack"
+
+[[function]]
+name = "air.visible_function_table"
+family = "function-tables-dynamic"
+
+[[function]]
+name = "air.wait_simdgroup_events"
+family = "undocumented-async-copy"
+
+[[function]]
+name = "air.wg.barrier"
+family = "threadgroup-barrier"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d.f16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d.i16.f16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d.i16.f32"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d.i16.v2f16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d.i16.v4f16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d.i16.v4f32"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d.i16.v4i16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d.v4f16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d.v4f32"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d_array.i16.f16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d_array.i16.v4f16"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_imageblock_slice_to_texture_2d_array.i16.v4f32"
+family = "imageblock-tile"
+
+[[function]]
+name = "air.write_texture_1d.i16.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_1d.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_1d.u.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_1d.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_1d_array.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_1d_array.u.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_1d_array.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d.i16.s.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d.i16.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d.i16.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d.i16.u.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d.i16.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d.i16.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d.u.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d_array.i16.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d_array.i16.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d_array.i16.u.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d_array.i16.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d_array.i16.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d_array.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d_array.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d_array.u.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d_array.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_2d_array.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_3d.i16.u.v4i16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_3d.i16.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_3d.i16.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_3d.s.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_3d.u.v4i32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_3d.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_3d.v4f32"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_buffer_1d.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_cube.i16.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_cube.v4f16"
+family = "texture-read-write"
+
+[[function]]
+name = "air.write_texture_cube.v4f32"
+family = "texture-read-write"
+
+[[name]]
+name = "air.accept_intersection"
+family = "ray-tracing"
+
+[[name]]
+name = "air.address_space"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.alias_implicit_imageblock"
+family = "imageblock-tile"
+
+[[name]]
+name = "air.amplification_count"
+family = "mesh-object"
+
+[[name]]
+name = "air.amplification_id"
+family = "mesh-object"
+
+[[name]]
+name = "air.arg_name"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.arg_type_align_size"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.arg_type_name"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.arg_type_size"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.arg_unused"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.array_ref_of_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.array_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.barycentric_coord"
+family = "builtins-above-family"
+
+[[name]]
+name = "air.bool_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.bounding_box"
+family = "ray-tracing"
+
+[[name]]
+name = "air.buffer"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.buffer_size"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.center"
+family = "metadata-interpolation"
+
+[[name]]
+name = "air.centroid"
+family = "metadata-interpolation"
+
+[[name]]
+name = "air.char_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.ci"
+family = "metadata-coreimage"
+
+[[name]]
+name = "air.ci_builtin"
+family = "metadata-coreimage"
+
+[[name]]
+name = "air.ci_pointer"
+family = "metadata-coreimage"
+
+[[name]]
+name = "air.ci_sampler"
+family = "metadata-coreimage"
+
+[[name]]
+name = "air.ci_texture"
+family = "metadata-coreimage"
+
+[[name]]
+name = "air.clip_distance"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.clip_distance_array_size"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.command_buffer"
+family = "icb-encoding"
+
+[[name]]
+name = "air.compile.denorms_disable"
+family = "metadata-compile-flags"
+
+[[name]]
+name = "air.compile.fast_math_disable"
+family = "metadata-compile-flags"
+
+[[name]]
+name = "air.compile.fast_math_enable"
+family = "metadata-compile-flags"
+
+[[name]]
+name = "air.compile.framebuffer_fetch_disable"
+family = "metadata-compile-flags"
+
+[[name]]
+name = "air.compile.framebuffer_fetch_enable"
+family = "metadata-compile-flags"
+
+[[name]]
+name = "air.compile_options"
+family = "metadata-entry-points"
+
+[[name]]
+name = "air.compute_pipeline_state"
+family = "icb-encoding"
+
+[[name]]
+name = "air.depth"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.depth_qualifier"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.direction"
+family = "ray-tracing"
+
+[[name]]
+name = "air.dispatch_simdgroups_per_threadgroup"
+family = "simdgroup-attributes"
+
+[[name]]
+name = "air.dispatch_threads_per_threadgroup"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.distance"
+family = "ray-tracing"
+
+[[name]]
+name = "air.enum_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.externally_defined"
+family = "static-init"
+
+[[name]]
+name = "air.fc_initializer"
+family = "function-constants"
+
+[[name]]
+name = "air.flat"
+family = "metadata-interpolation"
+
+[[name]]
+name = "air.float_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.fragment"
+family = "metadata-entry-points"
+
+[[name]]
+name = "air.fragment_input"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.front_facing"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.function_constant"
+family = "function-constants"
+
+[[name]]
+name = "air.function_constants"
+family = "function-constants"
+
+[[name]]
+name = "air.greater"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.half_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.imageblock"
+family = "imageblock-tile"
+
+[[name]]
+name = "air.imageblock_data_size"
+family = "imageblock-tile"
+
+[[name]]
+name = "air.imageblock_master"
+family = "imageblock-tile"
+
+[[name]]
+name = "air.indirect_argument"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.indirect_buffer"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.indirect_constant"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.instance_id"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.instancing"
+family = "ray-tracing"
+
+[[name]]
+name = "air.int_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.intersection"
+family = "ray-tracing"
+
+[[name]]
+name = "air.invariant"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.kernel"
+family = "metadata-entry-points"
+
+[[name]]
+name = "air.language_version"
+family = "metadata-entry-points"
+
+[[name]]
+name = "air.less"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.location_count"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.location_index"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.long_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.lvalue_reference_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.matrix_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.max_constant_buffers"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.max_device_buffers"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.max_distance"
+family = "ray-tracing"
+
+[[name]]
+name = "air.max_read_write_textures"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.max_samplers"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.max_textures"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.max_threadgroup_buffers"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.max_work_group_size"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.mesh"
+family = "mesh-object"
+
+[[name]]
+name = "air.mesh_primitive_data"
+family = "mesh-object"
+
+[[name]]
+name = "air.mesh_type_info"
+family = "mesh-object"
+
+[[name]]
+name = "air.mesh_vertex_data"
+family = "mesh-object"
+
+[[name]]
+name = "air.min_distance"
+family = "ray-tracing"
+
+[[name]]
+name = "air.multi_level_instancing"
+family = "ray-tracing"
+
+[[name]]
+name = "air.no_perspective"
+family = "metadata-interpolation"
+
+[[name]]
+name = "air.origin"
+family = "ray-tracing"
+
+[[name]]
+name = "air.packed_vector_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.patch"
+family = "tessellation"
+
+[[name]]
+name = "air.patch_control_point"
+family = "tessellation"
+
+[[name]]
+name = "air.patch_control_point_function"
+family = "tessellation"
+
+[[name]]
+name = "air.patch_control_point_input"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.patch_id"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.patch_input"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.payload"
+family = "mesh-object"
+
+[[name]]
+name = "air.perspective"
+family = "metadata-interpolation"
+
+[[name]]
+name = "air.point_coord"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.point_size"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.pointer_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.position"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.position_in_patch"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.primitive_id"
+family = "builtins-above-family"
+
+[[name]]
+name = "air.quadgroup_index_in_threadgroup"
+family = "simdgroup-attributes"
+
+[[name]]
+name = "air.quadgroups_per_threadgroup"
+family = "simdgroup-attributes"
+
+[[name]]
+name = "air.raster_order_group"
+family = "imageblock-tile"
+
+[[name]]
+name = "air.read"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.read_write"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.record_field"
+family = "metadata-types"
+
+[[name]]
+name = "air.render_pipeline_state"
+family = "icb-encoding"
+
+[[name]]
+name = "air.render_target"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.render_target_array_index"
+family = "builtins-above-family"
+
+[[name]]
+name = "air.sample"
+family = "metadata-interpolation"
+
+[[name]]
+name = "air.sample_id"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.sample_mask"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.sample_mask_in"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.sampler"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.sampler_state"
+family = "metadata-entry-points"
+
+[[name]]
+name = "air.sampler_states"
+family = "metadata-entry-points"
+
+[[name]]
+name = "air.sampler_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.shared"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.short_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.simdgroup_index_in_threadgroup"
+family = "simdgroup-attributes"
+
+[[name]]
+name = "air.simdgroups_per_threadgroup"
+family = "simdgroup-attributes"
+
+[[name]]
+name = "air.source_file_name"
+family = "metadata-entry-points"
+
+[[name]]
+name = "air.stage_in"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.stage_in_grid_size"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.static_init"
+family = "static-init"
+
+[[name]]
+name = "air.stencil"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.stitching_argument"
+family = "visible-stitchable"
+
+[[name]]
+name = "air.stitching_info"
+family = "visible-stitchable"
+
+[[name]]
+name = "air.stitching_type"
+family = "visible-stitchable"
+
+[[name]]
+name = "air.struct_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.struct_type_info"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.texture"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.texture_1d_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.texture_2d_array_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.texture_2d_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.texture_3d_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.texture_cube_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.thread_index_in_quadgroup"
+family = "simdgroup-attributes"
+
+[[name]]
+name = "air.thread_index_in_simdgroup"
+family = "simdgroup-attributes"
+
+[[name]]
+name = "air.thread_index_in_threadgroup"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.thread_position_in_grid"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.thread_position_in_threadgroup"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.threadgroup_position_in_grid"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.threadgroups_per_grid"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.threads_per_grid"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.threads_per_simdgroup"
+family = "simdgroup-attributes"
+
+[[name]]
+name = "air.threads_per_threadgroup"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.triangle"
+family = "ray-tracing"
+
+[[name]]
+name = "air.triangle_data"
+family = "ray-tracing"
+
+[[name]]
+name = "air.uchar_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.uint_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.ulong_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.ushort_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.vector_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.version"
+family = "metadata-entry-points"
+
+[[name]]
+name = "air.vertex"
+family = "metadata-entry-points"
+
+[[name]]
+name = "air.vertex_id"
+family = "metadata-builtins"
+
+[[name]]
+name = "air.vertex_input"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.vertex_output"
+family = "metadata-arguments"
+
+[[name]]
+name = "air.viewport_array_index"
+family = "builtins-above-family"
+
+[[name]]
+name = "air.visible"
+family = "visible-stitchable"
+
+[[name]]
+name = "air.visible_function_reference"
+family = "visible-stitchable"
+
+[[name]]
+name = "air.visible_function_references"
+family = "visible-stitchable"
+
+[[name]]
+name = "air.visible_input"
+family = "visible-stitchable"
+
+[[name]]
+name = "air.visible_output"
+family = "visible-stitchable"
+
+[[name]]
+name = "air.visible_padding"
+family = "visible-stitchable"
+
+[[name]]
+name = "air.void_type"
+family = "metadata-types"
+
+[[name]]
+name = "air.write"
+family = "metadata-arguments"
+
