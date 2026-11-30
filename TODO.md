@@ -92,7 +92,7 @@ History and how-tos: agent-log.md (read its last sections first).
       Event wire format verified against this Mac (tools/xnu-hid/check-layout.sh).
 - [ ] An IOHIDEventSystem in user space sees the kernel's event services (hidprobe finds
       0 so far; keys already reach the BSD console via the real IOHIDSystem); then
-      WindowServer's cursor/keys; then drop tools/guest/xnu-inputd + its make-disk block.
+      WindowServer's cursor/keys.
 
 ## 3. Performance (make it usable)
 - [x] Guest clock (user CNTVCT from the host counter; user timebase via trap).

@@ -596,36 +596,6 @@ PY
 fi
 # ---- end Metal device, lavapipe ----
 
-# ---- GUI input (tools/guest/xnu-inputd.c): the page's keyboard and pointer ->
-# CGEventPost, on images with WindowServer. Built here from a repo checkout
-# (cc), else fetched from the site (deploy/build-site.sh publishes it).
-if [ -e "$MNT/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer" ] || [ -e "$MNT/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer" ]; then
-	INPUTD_SRC=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/tools/guest/xnu-inputd.c
-	mkdir -p "$MNT/usr/local/libexec"
-	if [ -f "$INPUTD_SRC" ] && xcrun -f clang >/dev/null 2>&1; then
-		xcrun clang -arch arm64e -O2 -o "$MNT/usr/local/libexec/xnu-inputd" "$INPUTD_SRC" -framework IOKit -framework CoreGraphics -framework CoreFoundation || true
-	else
-		curl -fsSL -o "$MNT/usr/local/libexec/xnu-inputd" "https://$SITE/guest/xnu-inputd" 2>/dev/null && chmod 755 "$MNT/usr/local/libexec/xnu-inputd" || true
-	fi
-	if [ -x "$MNT/usr/local/libexec/xnu-inputd" ]; then
-		echo "make-disk: GUI input daemon (xnu-inputd)"
-		cat > "$MNT/System/Library/LaunchDaemons/org.xnu-wasm.inputd.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-<key>Label</key><string>org.xnu-wasm.inputd</string>
-<key>ProgramArguments</key><array><string>/usr/local/libexec/xnu-inputd</string></array>
-<key>RunAtLoad</key><true/>
-<key>KeepAlive</key><true/>
-<key>ThrottleInterval</key><integer>10</integer>
-</dict>
-</plist>
-PLIST
-	fi
-fi
-# ---- end GUI input ----
-
 # ---- opendirectoryd on HFS+ (tools/guest/od-nullsafe-lock.c): its SecureToken
 # context needs an APFS volume, so it is NULL here, and PlistFile locked it
 # after every successful password check: opendirectoryd crashed on each local

@@ -112,8 +112,7 @@ TMPW=$(mktemp -d "${TMPDIR:-/tmp}/build-site.XXXXXX"); trap 'rm -rf "$TMPW"' EXI
 (cd web && ./node_modules/.bin/vite build --config ui/vite.config.mjs --configLoader runner --outDir "$OUT" --logLevel warn)
 cp web/main.mjs web/worker.mjs web/keymap.mjs web/compat.mjs web/compat-worker.mjs web/lazydisk.mjs web/multiuser-prep.sh "$OUT/"
 mkdir -p "$OUT/lib" && cp web/lib/*.mjs "$OUT/lib/"
-# the guest's GUI input daemon (our code; make-disk.sh fetches it when it cannot build it)
-mkdir -p "$OUT/guest" && xcrun clang -arch arm64e -O2 -o "$OUT/guest/xnu-inputd" tools/guest/xnu-inputd.c -framework IOKit -framework CoreGraphics -framework CoreFoundation
+mkdir -p "$OUT/guest"
 # opendirectoryd's NULL-lock interposer (HFS+ root: no SecureToken context; local logins crashed it)
 xcrun clang -arch arm64e -dynamiclib -O2 -o "$OUT/guest/od-nullsafe-lock.dylib" tools/guest/od-nullsafe-lock.c
 # the full profile's desktop user (make-disk.sh fetches it when run from curl | bash)

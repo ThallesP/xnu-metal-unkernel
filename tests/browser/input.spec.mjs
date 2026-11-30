@@ -1,7 +1,6 @@
 // GUI input from the page: with the display (#screen) focused, keys, the
 // pointer, buttons and the wheel become XNUWasmInput records (web/main.mjs ->
-// web/worker.mjs -> host/kernel.mjs input_events -> the kernel ->
-// tools/guest/xnu-inputd.c). A guest without the daemon leaves them queued,
+// web/worker.mjs -> host/kernel.mjs input_events). Nothing in the guest of this test reads them,
 // so the test reads the queue: macOS key codes, display coordinates, buttons.
 import { test, expect } from '@playwright/test';
 
