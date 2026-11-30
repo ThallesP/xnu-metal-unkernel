@@ -76,8 +76,9 @@ History and how-tos: agent-log.md (read its last sections first).
 - [x] launchd malloc trap under memory pressure (wasm_pmap.c kernel refmod), swap
       directory /System/Volumes/VM, unencrypted swap, paging I/O without buf_map.
 - [x] Swap under overcommit: compressor pool 1 GiB (512 MiB livelocked the pageout
-      threads); multi-user memprobe 1100 MiB passes with swap. A pool past 4 GiB of
-      KVA panics at boot (vm_page_insert assertion): needed for larger DRAM sizes.
+      threads); multi-user memprobe 1100 MiB passes with swap. The vm_page_insert
+      boot panic (2 GiB pool; 2 GiB of RAM with the 1 GiB pool) is 12377.1.9's kmem metadata
+      fronts, not 4 GiB of KVA: gone in 121.6 (agent-log). 8 GiB KVA left at 3 GiB of RAM: ~130 MiB.
 - [x] One machine profile (port/include/xnu_wasm_profile.h): VirtualMac2,1, macOS 26.6.
 - [ ] IOKit classes daemons look up and a VZ guest has (boot log "IOKit lookup|wait"):
       IOMedia (diskarbitrationd), AppleKeyStore (launchd, powerd), IOPMPowerSource

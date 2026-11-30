@@ -1627,3 +1627,19 @@ Corrections to my earlier entries, after rereading the logs:
 - "A pool past 4 GiB of KVA panics" is one boot with a 2 GiB pool; that 4 GiB is the reason is a guess. That
   swapped-out segments count against the pool is from reading the code.
 - VirtualMac2,1's target type, board and chip ids and product name are from memory, not from a guest.
+
+## Kernel fork: the vm_page_insert boot panic, from source and existing logs (2026-11-29, ~21:20; nothing built or booted)
+- My "a pool past 4 GiB of KVA panics" is wrong (wasm_init.c's comment still says it). xnu-12377.1.9's
+  kmem_init_meta_front() populates the first and the last page of each pointer range's metadata; when that is one
+  page the second insert asserts (kmem_metadata_init in the backtrace). 24 bytes per 256 KiB: one page up to a
+  170 MiB range. The 8 GiB layout gives 288 MiB - (RAM + pool - 2 GiB) / 8: logged 352 (1024 RAM/512 pool), 288
+  (1024/1024), 222-223 (2048/512) booted; 160 (1024/2048) panicked; 2048/1024 gives 160 too.
+- 0046's guard (populate once) was compiled only where vm_kern.c is rebuilt: port/kva4-rebuild.txt, not
+  port/rebuild.txt, so an 8 GiB 1.9 kernel took the tree object without it. 4 GiB kernels with one-page
+  metadata (39, 72, 112 MiB ranges) booted.
+- 121.6 has no such metadata. Logs at 2048/1024: 8 boots, none with this panic; seven after 54a579a (kmem_io
+  128 MiB) without any panic(caller), three of them multi-user/WindowServer logs; one before it panicked "no
+  memory for the fiber" (data ranges 74 MiB).
+- What the 1 GiB pool costs 2 GiB guests on 121.6: pointer/data ranges 165/330 MiB (238/476 computed at a 512 MiB
+  pool). A fiber takes 144 KiB (9 pages) of the private data range: at most ~2350 threads before guards and
+  other users of the range (~3390 at 512 MiB). 3 GiB of RAM would leave ~19/37 MiB; run.mjs allows 5120.
