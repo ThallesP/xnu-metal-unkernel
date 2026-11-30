@@ -97,13 +97,18 @@ History and how-tos: agent-log.md (read its last sections first).
         kexts); AppleVirtIOEntropy, IOGPU (one process each; a class with no device behind it would
         be made up); AppleKeyStore, BootPolicy, AppleCredentialManager, AppleImage4 (state a VM
         gets from its host: not made up here).
-      - Open, not looked at: IOHIDDevice. AppleVirtualPlatformARMPE (3 processes): renaming the
-        platform expert is being tried in a private build.
+      - Open, not looked at: IOHIDDevice. AppleVirtualPlatformARMPE (3 processes ask): renaming the
+        platform expert, tried in one private single-user boot, changed no MobileGestalt answer
+        (its one lookup matched); dropped.
 - [ ] launchd SIGSEGV on the kernel without the pmap modified-bit fix (two runs): no fault address in
       the logs. The kernel wrote a core of pid 1 into the disk image both times; the images are gone.
       Keep the image of the next such run.
-- [ ] cloudd: abort site shared by four causes (sandbox_init_with_parameters, three
-      quarantine calls), not identified; needs a run under launchd (`cloudd --system`).
+- [ ] cloudd: abort site shared by four causes, not identified. By elimination (disassembly, logs)
+      sandbox_init_with_parameters fails: the quarantine calls cannot fail here as our policy answers,
+      and call 0, which applies a profile compiled from a file, is in no log read. Candidate: its
+      profile's contacts.sb takes the first 54 characters of _TMPDIR; on a Mac a shorter one alone makes
+      the call fail (-1). The guest's _TMPDIR under launchd has not been read: next, confstr
+      DARWIN_USER_TEMP_DIR there.
 - [ ] apsd, IOMFB_bics_daemon: count crashes on a build with 0b5b5c9 (before: 17 and 1 in one GUI boot).
 - [ ] mobileactivationd, cryptexd: off in new cli/full images (make-disk; XNU_VM_PROFILE=0 keeps them);
       untested alone, with a login, or for cryptexd at all. cryptexd needs an answer for APFS grafts.
