@@ -76,6 +76,12 @@ shared events of the plugin are tied to it (`newSharedEventWithMachPort:`,
 events. That is what WindowServer's CompositorMetal needs per frame; with it
 WindowServer composites and swaps frames on this path (agent-log).
 
+Half-float surfaces (IOSurface 'RGhA', rgba16float textures) are converted on the GPU by the
+rule of the kernel's copy path (port/iokit-wasm/wasm_scanout.h): below 0 and NaN 0, 1.0 and above
+255, else the nearest of 255 steps. The values are taken as display values: no transfer function, no
+tone mapping. Not verified against what CoreAnimation writes (its surfaces' colour space is not read).
+Other formats, and textures of another format than the surface, go through the kernel's copy.
+
 ### Coverage, cache, pre-translation
 
 The system's shader libraries are fixed per macOS build, so their coverage is

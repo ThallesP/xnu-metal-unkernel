@@ -31,13 +31,14 @@ History and how-tos: agent-log.md (read its last sections first).
 - [x] OD authentication: opendirectoryd crashed after each correct password (NULL SecureToken
       context: no APFS/AKS); tools/guest/od-nullsafe-lock.c. dscl -authonly works.
 - [x] Guest Metal on the host GPU in the page (?gpu=1, tests/browser/gpu.spec.mjs; 0.5 ms/frame).
-- [x] WindowServer on the host GPU path: composites and swaps frames (cursor + beachball on black,
-      work/ws-first-frame-hostgpu.png); shared events/IOMFB fences, scanout from the GPU.
-- [x] Shader coverage scan of all system metallibs (gpu/metal2webgpu/scan); gaps fixed by its
-      ranking (QuartzCore 159/180, SkyLight 30/31); translation cache + pre-translation;
-      WindowServer composites without dying (compute PSO, families, Metal-method catch-all).
-- [ ] Next shader gaps: CoreImage's stitchable functions (45/2218), point sprites
-      ([[point_coord]] with points drawn), QuartzCore's remaining 21 (scan report).
+- [ ] WindowServer on the host GPU path: starts, composites and swaps frames (cursor on black); draws are still
+      refused or dropped and no frame was compared with lavapipe. Needs a boot on a kernel after eaf2fe9 with the
+      Mac1-2/Common1-3 families (agent-log, the night of 2026-11-30).
+- [x] Shader coverage scan of all system metallibs (gpu/metal2webgpu/scan; "compiled" = valid WGSL, not checked
+      pixels: tests/gpu/shaders.test.mjs compares some with Metal); translation cache, pre-translation.
+- [ ] Framebuffer fetch (PerPrimitive pass plan) if the Mac families do not avoid it; CoreImage's stitchable functions
+      (45/2218); QuartzCore's remaining 21 (scan report). Point sprites: no use recorded.
+- [ ] ?gpu=1 on the 32-bit-memory kernel (the page's default): the guest cannot open the GPU (64 MiB arena).
 - [x] Memory-pressure panic fixed; XNU_DRAM_MIB=2048; 8 GiB on branch wasm-16g-va.
 - [ ] Dock, Finder, menu bar, Terminal.app; then the frames in the page (canvas works).
 

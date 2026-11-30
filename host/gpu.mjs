@@ -101,11 +101,22 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     return out;
   };
 
+  // a sampler from MTLSamplerDescriptor's values
+  const samplerDesc = ({ min, mag, mip, address: [u, v, w], aniso, compare, lodMin, lodMax }) => {
+    const d = { minFilter: min ? 'linear' : 'nearest', magFilter: mag ? 'linear' : 'nearest', mipmapFilter: mip === 2 ? 'linear' : 'nearest',
+      addressModeU: ADDRESS[u], addressModeV: ADDRESS[v], addressModeW: ADDRESS[w], lodMinClamp: lodMin, lodMaxClamp: Math.min(lodMax, 32),
+      maxAnisotropy: Math.max(1, Math.min(aniso, 16)) };
+    if (d.maxAnisotropy > 1 && (d.minFilter !== 'linear' || d.magFilter !== 'linear' || d.mipmapFilter !== 'linear')) d.maxAnisotropy = 1;
+    if (compare && compare !== 7) d.compare = COMPARE[compare];
+    return d;
+  };
+
   const arenas = new Map();   // arena haddr -> { objects }
   let cur = null;             // the batch being replayed: { useBuffer, written, destroyLater }
   let chain = Promise.resolve();
   const stats = { refusals: 0, memoHits: 0, cacheHits: 0, cacheMisses: 0, translateMs: 0, pipelineMs: 0, batches: 0, readbackBatches: 0, commands: 0, draws: 0, dispatches: 0, compiles: 0, ms: 0, upBytes: 0, downBytes: 0, waitMs: 0 };
   let inflight = 0;   // batches queued or waiting on a readback
+  let mirrorSeq = 0;  // order of whole-texture copies back into surfaces (scanoutTexture)
   const keepScanout = !!env.XNU_GPU_SCANOUT_READBACK;
   stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0;
   let ctx = null;
@@ -245,7 +256,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           // read back into the surface after each command buffer); that memory is the texture's mirror, which the
           // display finds it by (present), and once it is on the display the copy is skipped
           if (!x && !y && !z && !level && !slice && w === t.w && hh === t.h && d === 1) {
-            t.mirror = { h: dst, bpr }; t.readSinceLock = true;
+            t.mirror = { h: dst, bpr, seq: ++mirrorSeq }; t.readSinceLock = true;
             if (t.scanout && !keepScanout) {
               // memory goes stale from here: keep what it holds, so CPU writes can be told apart later (surfaceCpu)
               if (!t.gpuNewer) { t.shadow = bytes(dst, bpr * t.h); t.gpuNewer = true; }
@@ -271,11 +282,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         case OP.SAMPLER_NEW: {
           const id = gi(), min = gi(), mag = gi(), mip = gi(), s = gi(), t = gi(), r = gi(), aniso = gi(), cmp = gi(),
             lodMin = gf(), lodMax = gf(), normalized = gi();
-          const desc = { minFilter: min ? 'linear' : 'nearest', magFilter: mag ? 'linear' : 'nearest',
-            mipmapFilter: mip === 2 ? 'linear' : 'nearest', addressModeU: ADDRESS[s], addressModeV: ADDRESS[t], addressModeW: ADDRESS[r],
-            lodMinClamp: lodMin, lodMaxClamp: Math.min(lodMax, 32), maxAnisotropy: Math.max(1, Math.min(aniso, 16)) };
-          if (desc.maxAnisotropy > 1 && (desc.minFilter !== 'linear' || desc.magFilter !== 'linear' || desc.mipmapFilter !== 'linear')) desc.maxAnisotropy = 1;
-          if (cmp && cmp !== 7 && cmp !== 0) desc.compare = COMPARE[cmp];
+          const desc = samplerDesc({ min, mag, mip, address: [s, t, r], aniso, compare: cmp, lodMin, lodMax });
           O.set(id, { kind: 'sampler', gpu: device.createSampler(desc),
             slot: { min, mag, mip, address: [s, t, r], normalized: !!normalized, compare: cmp, anisotropy: aniso || 1, lod_min: lodMin,
               lod_max: lodMax } });
@@ -721,7 +728,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           if (!sm) throw new Error(`nothing bound at ${s.stage} sampler ${s.index}`);
           return { binding: e.binding, resource: sm.gpu };
         }
-        if (s.kind === 'constant_sampler') return { binding: e.binding, resource: constantSampler(s.encoding) };
+        if (s.kind === 'constant_sampler') return { binding: e.binding, resource: constantSampler(s) };
         if (s.kind === 'uniforms') {
           const words = new Uint32Array(Math.max(4, align(s.size, 16) / 4));
           for (const f of s.fields) {
@@ -746,13 +753,19 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     });
   }
   const samplerCache = new Map();
-  function constantSampler(enc) {
-    // AIR constant-sampler encoding (MSL constexpr sampler): filter and address fields; the common cases
-    const k = String(enc);
+  const half = (b) => { const e = (b >> 10) & 31, m = b & 1023; return (b & 0x8000 ? -1 : 1) * (e === 31 ? (m ? NaN : Infinity) : e ? (1 + m / 1024) * 2 ** (e - 15) : m * 2 ** -24); };
+  // an MSL constexpr sampler, as AirWgsl decodes its state word (airwgsl-js `sampler`)
+  function constantSampler(src) {
+    const k = String(src.encoding);
     if (!samplerCache.has(k)) {
-      const e = BigInt(enc);
-      const linear = ((e >> 4n) & 3n) === 1n || ((e >> 6n) & 3n) === 1n;
-      samplerCache.set(k, device.createSampler({ minFilter: linear ? 'linear' : 'nearest', magFilter: linear ? 'linear' : 'nearest' }));
+      let d = src.sampler;
+      if (!d) {   // an older airwgsl_js.wasm sends the word only, as a number (its low bits lost): a guess, said once
+        if (!samplerCache.size) log('[gpu] constant samplers are guessed: this airwgsl_js.wasm does not decode them (rebuild it)');
+        const linear = ((BigInt(src.encoding) >> 4n) & 3n) === 1n || ((BigInt(src.encoding) >> 6n) & 3n) === 1n ? 1 : 0;
+        d = { min: linear, mag: linear, mip: 0, address: [0, 0, 0], anisotropy: 1, compare: 0, lod_min_bits: 0, lod_max_bits: 0x7bff };
+      }
+      samplerCache.set(k, device.createSampler(samplerDesc({ min: d.min, mag: d.mag, mip: d.mip, address: d.address, aniso: d.anisotropy,
+        compare: d.compare, lodMin: half(d.lod_min_bits), lodMax: half(d.lod_max_bits) })));
     }
     return samplerCache.get(k);
   }
@@ -840,13 +853,55 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     return false;
   }
 
-  // the display's swap: the texture whose memory is the surface at host address h (the newest of them)
-  function scanoutTexture(h, w, hh) {
+  // the display's swap: the texture whose memory is the surface at host address h and whose format is the surface's
+  // (IOSurface FourCC); of several (more than one process or view of one surface) the one copied back to it last
+  const SCANOUT_FORMATS = { 0x42475241: ['bgra8unorm', 'bgra8unorm-srgb'], 0x52476841: ['rgba16float'] };   // 'BGRA', 'RGhA'
+  function scanoutTexture(h, w, hh, fmt) {
+    const formats = SCANOUT_FORMATS[fmt >>> 0];
+    if (!formats) return null;
     let best = null;
     for (const st of arenas.values()) for (const o of st.objects.values()) {
-      if (o.kind === 'texture' && (o.backing?.h === h || o.mirror?.h === h) && o.w === w && o.h === hh && (o.format === 'bgra8unorm' || o.format === 'bgra8unorm-srgb')) best = o;
+      if (o.kind === 'texture' && (o.backing?.h === h || o.mirror?.h === h) && o.w === w && o.h === hh && formats.includes(o.format) &&
+        (!best || (o.mirror?.seq ?? 0) >= (best.mirror?.seq ?? 0))) best = o;
     }
     return best;
+  }
+  // A half-float surface as the 8-bit scanout: wasm_scanout.h's rule, so the host path and the kernel's copy path show
+  // the same bytes (tests/gpu/present-format.test.mjs compares all 65536 halves): negative and NaN 0, 1.0 and above
+  // 255 (extended range is clipped, not tone mapped), else rounded to the nearest of 255 steps; alpha opaque. The
+  // values are taken as display values already: no transfer function, no primaries conversion. Whether CoreAnimation's
+  // half-float framebuffers hold display-encoded or linear values is NOT verified (their colour space is not looked at).
+  // Tests on the bits: WGSL lets a compiler assume there are no NaNs.
+  const HALF_WGSL = `
+@group(0) @binding(0) var src: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+  return vec4<f32>(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+fn q(x: f32) -> f32 {
+  let u = bitcast<u32>(x);
+  if (u >= 0x80000000u || u > 0x7f800000u) { return 0.0; }
+  if (u >= 0x3f800000u) { return 1.0; }
+  return floor(x * 255.0 + 0.5) / 255.0;
+}
+@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+  let c = textureLoad(src, vec2<i32>(p.xy), 0);
+  return vec4<f32>(q(c.r), q(c.g), q(c.b), 1.0);
+}`;
+  let halfPipe = null;
+  // t's pixels into an 8-bit BGRA texture: the bytes themselves, or a half-float texture converted
+  function showInto(e, t, dst) {
+    if (t.format !== 'rgba16float') { e.copyTextureToTexture({ texture: t.gpu }, { texture: dst }, [t.w, t.h, 1]); return; }
+    if (!halfPipe) {
+      const module = device.createShaderModule({ code: HALF_WGSL });
+      halfPipe = device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vs' },
+        fragment: { module, entryPoint: 'fs', targets: [{ format: 'bgra8unorm' }] } });
+    }
+    const pass = e.beginRenderPass({ colorAttachments: [{ view: dst.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
+    pass.setPipeline(halfPipe);
+    pass.setBindGroup(0, device.createBindGroup({ layout: halfPipe.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: t.gpu.createView({ baseMipLevel: 0, mipLevelCount: 1, dimension: '2d', baseArrayLayer: 0, arrayLayerCount: 1 }) }] }));
+    pass.draw(3);
+    pass.end();
   }
   let pixelsLast = -1e9, pixelsTimer = null, latest = null;
   function readPixels() {
@@ -855,11 +910,17 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const row = align(t.w * 4, 256);
     const sb = device.createBuffer({ size: row * t.h, usage: GU.COPY_DST | GU.MAP_READ });
     const e = device.createCommandEncoder();
-    e.copyTextureToBuffer({ texture: t.gpu }, { buffer: sb, bytesPerRow: row, rowsPerImage: t.h }, [t.w, t.h, 1]);
+    let from = t.gpu, tmp = null;
+    if (t.format === 'rgba16float') {
+      from = tmp = device.createTexture({ size: [t.w, t.h], format: 'bgra8unorm', usage: TU.RENDER_ATTACHMENT | TU.COPY_SRC });
+      showInto(e, t, tmp);
+    }
+    e.copyTextureToBuffer({ texture: from }, { buffer: sb, bytesPerRow: row, rowsPerImage: t.h }, [t.w, t.h, 1]);
     queue.submit([e.finish()]);
     inflight++;
     chain = chain.then(async () => {
       await sb.mapAsync(MM.READ);
+      tmp?.destroy();
       const src = new Uint8Array(sb.getMappedRange()), out = new Uint8Array(t.w * 4 * t.h);
       for (let r = 0; r < t.h; r++) out.set(src.subarray(r * row, r * row + t.w * 4), r * t.w * 4);
       sb.unmap(); sb.destroy();
@@ -867,7 +928,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     }).catch((err) => log(`[gpu] scanout readback: ${err.message}`)).finally(() => inflight--);
   }
   function present(h, w, hh, bpr, fmt) {
-    const t = scanoutTexture(h, w, hh);
+    const t = scanoutTexture(h, w, hh, fmt);
     if (trace && !t) {
       const m = [];
       for (const st of arenas.values()) for (const o of st.objects.values()) if (o.kind === 'texture') m.push(`${o.w}x${o.h} ${o.format} backing 0x${(o.backing?.h ?? 0).toString(16)} mirror 0x${(o.mirror?.h ?? 0).toString(16)}`);
@@ -881,7 +942,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       if (ctx) {
         if (canvas.width !== w || canvas.height !== hh) { canvas.width = w; canvas.height = hh; }
         const e = device.createCommandEncoder();
-        e.copyTextureToTexture({ texture: t.gpu }, { texture: ctx.getCurrentTexture() }, [w, hh, 1]);
+        showInto(e, t, ctx.getCurrentTexture());
         queue.submit([e.finish()]);
       }
       latest = t;

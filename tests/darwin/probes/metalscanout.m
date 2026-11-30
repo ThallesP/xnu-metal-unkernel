@@ -8,7 +8,7 @@
  * or Node's XNU_FB=*.png.
  *   cc -arch arm64e -fobjc-arc -framework Foundation -framework Metal -framework IOSurface -framework IOKit \
  *     -o work/bin/metalscanout tests/darwin/probes/metalscanout.m
- *   metalscanout [FRAMES]    (default 30)
+ *   metalscanout [FRAMES [half]]    (default 30; half: RGhA half-float surfaces instead of BGRA)
  * The last frame: background 0x204080 (RGB), a 0xff8000 rectangle over the
  * display's centre that moved right by one step per frame; then the CPU reads
  * it under a lock (the GPU's pixels must be there) and draws a white square at
@@ -52,16 +52,32 @@ typedef int (*fn_setlayer)(void *, int, IOSurfaceRef, CGRect, CGRect, int);
 typedef int (*fn_end)(void *);
 typedef int (*fn_size)(void *, CGSize *);
 
+static bool gHalf;   /* RGhA surfaces (half floats: CoreAnimation's extended-range framebuffers) instead of BGRA */
 static IOSurfaceRef make_surface(int w, int h) {
-	NSDictionary *d = @{ (id)kIOSurfaceWidth: @(w), (id)kIOSurfaceHeight: @(h), (id)kIOSurfaceBytesPerElement: @4,
-		(id)kIOSurfacePixelFormat: @((uint32_t)'BGRA'), (id)kIOSurfaceIsGlobal: @YES };
+	NSDictionary *d = @{ (id)kIOSurfaceWidth: @(w), (id)kIOSurfaceHeight: @(h), (id)kIOSurfaceBytesPerElement: gHalf ? @8 : @4,
+		(id)kIOSurfacePixelFormat: @(gHalf ? (uint32_t)'RGhA' : (uint32_t)'BGRA'), (id)kIOSurfaceIsGlobal: @YES };
 	return IOSurfaceCreate((__bridge CFDictionaryRef)d);
+}
+/* a locked surface's pixel, as 0xAARRGGBB */
+static uint32_t px_get(IOSurfaceRef s, int x, int y) {
+	const uint8_t *row = (const uint8_t *)IOSurfaceGetBaseAddress(s) + y * IOSurfaceGetBytesPerRow(s);
+	if (!gHalf) return ((const uint32_t *)row)[x];
+	const __fp16 *c = (const __fp16 *)row + x * 4;
+	return (uint32_t)(c[3] * 255 + 0.5f) << 24 | (uint32_t)(c[0] * 255 + 0.5f) << 16 | (uint32_t)(c[1] * 255 + 0.5f) << 8 | (uint32_t)(c[2] * 255 + 0.5f);
+}
+static void px_put(IOSurfaceRef s, int x, int y, uint32_t v) {
+	uint8_t *row = (uint8_t *)IOSurfaceGetBaseAddress(s) + y * IOSurfaceGetBytesPerRow(s);
+	if (!gHalf) { ((uint32_t *)row)[x] = v; return; }
+	__fp16 *c = (__fp16 *)row + x * 4;
+	c[0] = (v >> 16 & 255) / 255.0f; c[1] = (v >> 8 & 255) / 255.0f; c[2] = (v & 255) / 255.0f; c[3] = (v >> 24) / 255.0f;
 }
 
 int main(int argc, char **argv) {
 	@autoreleasepool {
 		setvbuf(stdout, NULL, _IONBF, 0);
 		int frames = argc > 1 ? atoi(argv[1]) : 30;
+		gHalf = argc > 2 && !strcmp(argv[2], "half");
+		MTLPixelFormat format = gHalf ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm;
 		void *lib = dlopen("/System/Library/PrivateFrameworks/IOMobileFramebuffer.framework/IOMobileFramebuffer", RTLD_NOW);
 		if (!lib) { printf("metalscanout: %s\n", dlerror()); return 1; }
 		fn_open op = (fn_open)dlsym(lib, "IOMobileFramebufferOpen");
@@ -87,7 +103,7 @@ int main(int argc, char **argv) {
 		MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
 		pd.vertexFunction = [ml newFunctionWithName:@"vs"];
 		pd.fragmentFunction = [ml newFunctionWithName:@"fs"];
-		pd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+		pd.colorAttachments[0].pixelFormat = format;
 		id<MTLRenderPipelineState> ps = [dev newRenderPipelineStateWithDescriptor:pd error:&e];
 		if (!ps) { printf("metalscanout: pipeline: %s\n", e.description.UTF8String); return 1; }
 		printf("metalscanout: device %s, pipeline %.1f ms\n", dev.name.UTF8String, now_ms() - t0);
@@ -103,7 +119,7 @@ int main(int argc, char **argv) {
 
 		IOSurfaceRef surf[2];
 		id<MTLTexture> tex[2];
-		MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:W height:H mipmapped:NO];
+		MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:W height:H mipmapped:NO];
 		td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
 		td.storageMode = MTLStorageModeShared;
 		for (int i = 0; i < 2; i++) {
@@ -136,9 +152,7 @@ int main(int argc, char **argv) {
 			if (cb.status != MTLCommandBufferStatusCompleted) { printf("metalscanout: frame %d: status %ld\n", f, (long)cb.status); return 1; }
 			if (f == 0) {   /* the first frame is also in the surface's memory (later ones stay on the host GPU) */
 				IOSurfaceLock(surf[0], kIOSurfaceLockReadOnly, NULL);
-				uint32_t *p = IOSurfaceGetBaseAddress(surf[0]);
-				size_t bpr = IOSurfaceGetBytesPerRow(surf[0]) / 4;
-				printf("metalscanout: frame 0 in memory: %08x %08x (want ff204080 ffff8000)\n", p[10 * bpr + 10], p[(H / 2) * bpr + W / 2 - W / 8]);
+				printf("metalscanout: frame 0 in memory: %08x %08x (want ff204080 ffff8000)\n", px_get(surf[0], 10, 10), px_get(surf[0], W / 2 - W / 8, H / 2));
 				IOSurfaceUnlock(surf[0], kIOSurfaceLockReadOnly, NULL);
 			}
 			double tb = now_ms();
@@ -158,12 +172,10 @@ int main(int argc, char **argv) {
 		 * frame, a white square written under a write lock reaches the display at the next swap */
 		IOSurfaceRef last = surf[(frames - 1) & 1];
 		IOSurfaceLock(last, kIOSurfaceLockReadOnly, NULL);
-		uint32_t *p = IOSurfaceGetBaseAddress(last);
-		size_t bpr = IOSurfaceGetBytesPerRow(last) / 4;
-		printf("metalscanout: cpu read after the GPU: %08x (want ffff8000)\n", p[(H / 2) * bpr + (px0 + px1) / 2]);
+		printf("metalscanout: cpu read after the GPU: %08x (want ffff8000)\n", px_get(last, (px0 + px1) / 2, H / 2));
 		IOSurfaceUnlock(last, kIOSurfaceLockReadOnly, NULL);
 		IOSurfaceLock(last, 0, NULL);
-		for (int y = 64; y < 128; y++) for (int x = 64; x < 128; x++) p[y * bpr + x] = 0xffffffff;
+		for (int y = 64; y < 128; y++) for (int x = 64; x < 128; x++) px_put(last, x, y, 0xffffffff);
 		IOSurfaceUnlock(last, 0, NULL);
 		int token = 0;
 		CGRect all = {{0, 0}, {W, H}};
@@ -188,7 +200,7 @@ int main(int argc, char **argv) {
 			[cb waitUntilCompleted];
 		}
 		IOSurfaceLock(last, 0, NULL);
-		for (int y = 576; y < 640 && y < H; y++) for (int x = 896; x < 960 && x < W; x++) p[y * bpr + x] = 0xff00ff00;
+		for (int y = 576; y < 640 && y < H; y++) for (int x = 896; x < 960 && x < W; x++) px_put(last, x, y, 0xff00ff00);
 		IOSurfaceUnlock(last, 0, NULL);
 		begin(fb, &token); setl(fb, 0, last, all, all, 0); end(fb);
 		printf("metalscanout: expect 928 608 00ff00\n");

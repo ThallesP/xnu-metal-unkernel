@@ -289,7 +289,15 @@ fn source_json(s: &BindingSource) -> Value {
         BindingSource::MetalTextureLevel { stage, index, level } =>
             json!({"kind": "texture_level", "stage": stage_name(*stage), "index": index, "level": level}),
         BindingSource::MetalSampler { stage, index } => json!({"kind": "sampler", "stage": stage_name(*stage), "index": index}),
-        BindingSource::ConstantSampler { encoding } => json!({"kind": "constant_sampler", "encoding": encoding}),
+        // the word as text (a JSON number loses bits of a u64 in JavaScript: the address modes among them) and what it
+        // says, in MTLSamplerDescriptor's values; lod clamps are binary16 bits
+        BindingSource::ConstantSampler { encoding } => {
+            let d = airwgsl::air::sampler::decode(*encoding).ok();
+            json!({"kind": "constant_sampler", "encoding": encoding.to_string(), "sampler": d.map(|d| json!({
+                "min": d.min_filter, "mag": d.mag_filter, "mip": d.mip_filter, "address": d.address_modes,
+                "normalized": d.normalized_coordinates, "compare": d.compare_function, "anisotropy": d.max_anisotropy,
+                "lod_min_bits": d.lod_min_clamp, "lod_max_bits": d.lod_max_clamp, "border": d.border_color}))})
+        }
         BindingSource::Uniforms(block) => json!({"kind": "uniforms", "size": block.size,
             "fields": block.fields.iter().map(|f| json!({"offset": f.offset, "value": uniform_json(&f.value)})).collect::<Vec<_>>()}),
         other => json!({"kind": format!("{other:?}")}),

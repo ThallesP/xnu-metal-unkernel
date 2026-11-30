@@ -10,6 +10,8 @@
 //   XNU_GPU_IMG: an image staged by gpu/metal2webgpu/tools/stage-host-backend.sh
 //     IMG work/bin/metalprobe work/bin/metalbench work/bin/metalscanout (default work/gfx.img; skipped without it)
 //   XNU_BUILD (playwright.config.mjs): a kernel with XNUWasmGPU (port/iokit-wasm)
+// On the memory64 kernel (?w32=0). The 32-bit-memory kernel cannot open the GPU: the 64 MiB arena does not fit (16 MiB
+// does with the default RAM, not with 2 GiB; 2026-11-30, not fixed).
 import { test, expect, chromium } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,7 +33,7 @@ test('guest Metal on the page\'s WebGPU', async ({ baseURL }, testInfo) => {
   page.on('console', (m) => lines.push(`[page ${m.type()}] ${m.text()}`));
   const t0 = Date.now();
   try {
-    await page.goto('./?gpu=1&direct=1&XNU_DISK_RO=1&XNU_DRAM_MIB=2048&XNU_BOOTARGS=-s');
+    await page.goto('./?w32=0&gpu=1&direct=1&XNU_DISK_RO=1&XNU_DRAM_MIB=2048&XNU_BOOTARGS=-s');
     expect(await page.evaluate(() => self.crossOriginIsolated)).toBe(true);
     const adapter = await page.evaluate(async () => {
       const a = await navigator.gpu?.requestAdapter();
@@ -79,17 +81,33 @@ test('guest Metal on the page\'s WebGPU', async ({ baseURL }, testInfo) => {
     const want = [...x.output.matchAll(/metalscanout: expect (\d+) (\d+) ([0-9a-f]{6})/g)].map((m) => [+m[1], +m[2], m[3]]);
     expect(x.output).toContain('metalscanout: cpu read after the GPU: ffff8000');
     expect(want.length).toBe(6);
-    const shot = await page.locator('#gpuscreen').screenshot({ path: testInfo.outputPath('gpuscreen.png') });
-    const got = await page.evaluate(async ([b64, pts]) => {
-      const bm = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' }));
-      const c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0);
-      return pts.map(([px, py]) => {
-        const d = g.getImageData(Math.round(px * bm.width / 1024), Math.round(py * bm.height / 768), 1, 1).data;
-        return [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('');
-      });
-    }, [shot.toString('base64'), want]);
+    const canvasPixels = async (name, pts) => {
+      const shot = await page.locator('#gpuscreen').screenshot({ path: testInfo.outputPath(name) });
+      return page.evaluate(async ([b64, pts]) => {
+        const bm = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' }));
+        const c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0);
+        return pts.map(([px, py]) => {
+          const d = g.getImageData(Math.round(px * bm.width / 1024), Math.round(py * bm.height / 768), 1, 1).data;
+          return [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('');
+        });
+      }, [shot.toString('base64'), pts]);
+    };
+    const got = await canvasPixels('gpuscreen.png', want);
     console.log(`canvas: ${want.map((w, i) => `(${w[0]},${w[1]}) ${got[i]} want ${w[2]}`).join(', ')}`);
     expect(got).toEqual(want.map((w) => w[2]));
+    // the same frames in half-float (RGhA) surfaces: from the GPU texture too, the same picture
+    const before = await prompts();
+    await page.evaluate(() => window.xnu.type('/usr/local/bin/metalscanout 30 half\n'));
+    await wait(before + 1, 4 * 60_000);
+    const half = (await page.evaluate(() => window.xnu.output)).slice(x.output.length);
+    expect(half).toContain('[gpu] display: scanout from the GPU (texture 1024x768 rgba16float)');
+    expect(half).toContain('metalscanout: frame 0 in memory: ff204080 ffff8000');
+    expect(half).toContain('metalscanout: cpu read after the GPU: ffff8000');
+    expect(half).toContain('metalscanout: done');
+    expect(half).not.toContain('[gpu] WebGPU error');
+    const gotHalf = await canvasPixels('gpuscreen-half.png', want);
+    console.log(`canvas, half float: ${want.map((w, i) => `(${w[0]},${w[1]}) ${gotHalf[i]} want ${w[2]}`).join(', ')}`);
+    expect(gotHalf).toEqual(want.map((w) => w[2]));
     expect(x.output).not.toContain('[gpu] op ');
     expect(x.output).not.toContain('[gpu] WebGPU error');
     expect(x.output).not.toContain('[gpu] batch failed');

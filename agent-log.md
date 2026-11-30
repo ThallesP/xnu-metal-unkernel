@@ -1128,9 +1128,9 @@ boot it with XNU_DRAM_MIB=2048.
      from IOSurface.framework); the plugin's device and shared events get
      newSharedEventWithMachPort:/eventPort at runtime from m2w_guest.c; IOMFB
      SwapEnd waits on/signals the swap's events (rec = fb object + 0x18).
-- Now: WindowServer composites and swaps ~30 frames, 2 of them shown straight
-  from the host GPU (work/ws-first-frame-hostgpu.png: cursor + beachball on
-  black), then aborts "Metal failed to build compute pipeline" (CA's variable
+- Now: WindowServer composites and swaps frames (40 presents from the host GPU; 29 is
+  the PNGs written; "2" was two textures; work/ws-first-frame-hostgpu.png: cursor +
+  beachball on black), then aborts "Metal failed to build compute pipeline" (CA's variable
   blur, get_compute_pipeline; no plugin log: likely the function lookup).
   Shader refusals: function-constant predicate on a used fragment input
   (fixed_frag_lph_cph, x115), [[point_coord]] (x24), MTLPixelFormat 1 (A8Unorm).
@@ -1268,18 +1268,17 @@ boot it with XNU_DRAM_MIB=2048.
   killed it: the guest now claims GPU families Apple1-3 (AirWgsl's device
   profile; Apple4+ made CA choose imageblock kernels), and any Metal method
   the plugin lacks is a logged no-op (m2w_guest.c catch-all) instead of an
-  exception. With these WindowServer ran 15 min without dying (ws9), idle
-  after its first frames (nothing on screen asks for more yet: loginwindow
-  / SecurityAgent are the GUI-lead fork's).
+  exception. ws9: one WindowServer in a 15 min run, 2 draws in all (why it stopped
+  drawing was not looked at).
 - Load note: 20+ run.mjs boots from other forks made multi-user boots 5x
   slower at times (one run never reached WindowServer in 600 s).
-- (~19:55, 3018d75) The uber shader translates (static_init fix), the cursor is
-  drawn by it; ws10/ws11: 10 min each, 300-600 draws, ~100-250 frames shown from
-  the GPU, no WindowServer death. The device now claims Mac1-2/Common1-3 (an
-  Intel Mac's families; XnuCpuMetal said Apple1-2 itself): with Apple families
-  CA used framebuffer fetch (AirWgsl's PerPrimitive pass plan, not in the
-  executor). Still refused in those runs: fixed_frag_lph_cpf with points drawn
-  ([[point_coord]]: needs point sprites expanded to quads, plan 5.7).
+- (~19:55, 3018d75; corrected 2026-11-30, see the night section) The uber shader
+  translates. ws10: the first WindowServer exited (0) after 119 s, a second ran to the
+  end; 620 draws, 108 more refused (not drawn), 2 command buffers dropped by
+  WebGPU validation. ws11: one WindowServer to the end, 317 draws, 36 refused, 2
+  dropped. Frames on the display: 249 and 99 presents. That the uber shader draws
+  the cursor was inferred, not shown (ws6 drew it with that shader refused). The
+  family change (Mac1-2/Common1-3) has not run under WindowServer: ws12 never got there.
 
 ## Any host, any browser (any-host fork, 2026-11-29 ~19:00-20:00)
 Owner: one macOS version (this Mac's 26.6), but the page must run in any browser
@@ -1876,3 +1875,39 @@ work/bi-site3 (1edbd24, with 90ad2d3), clones of isa-base.img, one boot each:
   `hidutil list` and the before/after frames did not run: input-boot.sh used $!, which interactive bash expands (fixed).
 - [fibers] (one boot, lower bounds): 576 threads, 153 tasks, 148 processes at peak; 96,748 saved stacks,
   largest 18,084 bytes, least room left 112,988; c_segments 1911, free pages down to 2129; thread_max 2560.
+
+## GPU fork, the night of 2026-11-30: half-float scanout, shaders against Metal, corrections
+Source, tests and single-user probes; no GUI boot. work/gpu-night, kernel work/bi-site3.
+- host/gpu.mjs present() shows RGhA (rgba16float) surfaces from the GPU, on the canvas and for Node's PNG,
+  with wasm_scanout.h's rule byte for byte: all 65536 halves per channel, Node/Dawn (tests/gpu/present-format.test.mjs)
+  and Chromium's canvas (tests/browser/present.spec.mjs); metalscanout ... half runs both ends in the guest.
+  Values are taken as display values, above 1.0 clipped: whether CoreAnimation's are encoded or linear is NOT verified.
+  Of several textures on one surface the one copied back last is shown (it was the one created last).
+- tests/gpu/shaders.test.mjs: MSL drawn by the Mac's own Metal and by the host path, pixels compared (18 cases). Until
+  now the gaps patch was only validated (naga): correct pixels were never checked. Found and fixed: MSL constexpr
+  samplers (filter bits guessed, address modes ignored, and the word lost bits as a JSON number). Two known
+  differences are in the test: a mip filter with clampToZero or pixel coordinates takes the nearest level, or
+  level 0 when the level is implicit.
+- "QuartzCore draws points" was wrong. All recorded requests (80) draw triangles or strips. The [[point_coord]] fix
+  of e3623a7 never took effect (it compared a bit carrier with vec2<f32>), so every live use was refused. Now it
+  gets a constant in variants that draw no points (Metal gives no defined value there; two shaders, two results).
+  It is live in 2 of 17 fixed_frag_lph_cpf specializations. Point expansion is not needed for anything recorded;
+  variants that do draw points are still refused. CoreImage: not started, not quick.
+- All 80 recorded requests translate and their 160 modules compile in Dawn's Tint, but 19 ask for a framebuffer-fetch
+  pass plan, which the executor refuses: those draws are dropped. All were recorded before the family change.
+- Kernel constants: every guest result of mine up to 2026-11-29 20:05 ran on kernels built before eaf2fe9. Measured on
+  the last of them, work/bi-gfx: tests/memory/rodata.test.mjs lists 6 changed ranges (0x3f7e0-0x3fff9); bi-site3 passes.
+  No result is shown to have been caused by it; none shown not to have been. Not affected (no kernel): the
+  coverage scan, replay.test, pretranslate keys. Rerun on bi-site3, all pass: metalprobe, metalbench, metalscanout
+  (BGRA, half) in Node; the same in Chromium, memory64; boot.spec and fb.spec. input.spec fails as before this work
+  (its key codes). Not rerun: every WindowServer boot (ws1-ws12), and their counts, crashes and frames.
+- In Chromium the GPU does not open on the 32-bit-memory kernel, which the page picks by default here
+  (IOServiceOpen 0xe00002c7): 64 MiB arena, default RAM: no; 16 MiB, default RAM: yes; 16 MiB, 2 GiB: no.
+  ?w32=0 works. Not fixed; gpu.spec.mjs names ?w32=0.
+- The default wasm (work/m2w/target-js) and the AirWgsl tree in work/m2w were not touched: rebuild from the gaps patch
+  (gpu/metal2webgpu/README.md). With the old wasm host/gpu.mjs says once that constexpr samplers are guessed.
+- Unproven about frames on the host path: no WindowServer frame was ever compared with lavapipe or a Mac, only looked
+  at (cursor on black); "pixels identical" in metalbench is 3 sampled pixels; refused draws and dropped command
+  buffers leave holes the stats do not count; no-op Metal methods (the catch-all) may drop work silently;
+  generateMipmaps, stencil and unequal attachment sizes (ws10's WebGPU error) are not done; waitUntilCompleted returns at
+  submission; frames with the Mac families; the colour of RGhA frames.

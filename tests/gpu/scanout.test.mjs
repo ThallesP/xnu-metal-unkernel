@@ -3,7 +3,7 @@
 // runs metalscanout (Metal into IOSurfaces, swapped onto the display) with
 // XNU_GPU=1 XNU_FB=*.png, and checks the PNG (read back from the host GPU's
 // texture, not the guest's memory) at the points the probe names.
-//   node tests/gpu/scanout.test.mjs KERNEL.wasm IMG
+//   node tests/gpu/scanout.test.mjs KERNEL.wasm IMG [half]      (half: RGhA half-float surfaces)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,11 +12,11 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const [kernel, img] = process.argv.slice(2);
+const [kernel, img, half = ''] = process.argv.slice(2);
 if (!kernel || !img) { console.error('usage: scanout.test.mjs KERNEL.wasm IMG'); process.exit(2); }
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xnu-scanout-'));
 const png = path.join(dir, 'display.png'), input = path.join(dir, 'in.txt');
-fs.writeFileSync(input, '/usr/local/bin/metalscanout 30\n');
+fs.writeFileSync(input, `/usr/local/bin/metalscanout 30 ${half}\n`);
 let out = '';
 try {
   out = execFileSync(process.execPath, [path.join(ROOT, 'tools/xnu-node/run.mjs'), kernel, '--boot', '--disk', img, '--input', input], {

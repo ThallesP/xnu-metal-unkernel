@@ -89,28 +89,33 @@ index 1207c1b..d3393b0 100644
                  }
              }
 diff --git a/src/stage/builtins.rs b/src/stage/builtins.rs
-index b737802..82c57c1 100644
+index b737802..105edc2 100644
 --- a/src/stage/builtins.rs
 +++ b/src/stage/builtins.rs
-@@ -89,6 +89,23 @@ pub fn kernel_position(cx: &mut dyn StageCx, arg: u32, record: &Argument) -> R<S
+@@ -89,6 +89,28 @@ pub fn kernel_position(cx: &mut dyn StageCx, arg: u32, record: &Argument) -> R<S
      Ok(format!("vec{}<u32>({})", n, lanes.join(", ")))
  }
  
-+/// `[[point_coord]]` in a pipeline variant that draws no points: Metal defines it only inside a point (MSL 5.2.3.4),
-+/// so a fragment function shared by point and non-point draws (QuartzCore's) reads a value of no meaning there; it
-+/// gets the point's centre, (0.5, 0.5). Variants that draw points still need the point expansion (refused).
-+/// (xnu-wasm patch.)
++/// `[[point_coord]]` in a pipeline variant that draws no points (QuartzCore's generic fragment function, which
++/// point and triangle draws share). MSL gives it no meaning there (5.2.3.4), and Metal no value: on an Apple M-series
++/// GPU a triangle read (1, 0) in one shader and another varying in the next. The constant (1, 0) here. Variants that
++/// draw points are refused: they need the point expansion. (xnu-wasm patch.)
 +pub fn point_coord_value(cx: &mut dyn StageCx, arg: u32) -> R<String> {
 +    if draws_points(cx) {
 +        return Err(point_coord(cx));
 +    }
 +    let m = cx.module();
 +    let t = m.functions[cx.function()].args[arg as usize].ty;
-+    let carrier = crate::wgsl::types::Types::new().carrier(&m.types, t)?;
-+    if carrier.starts_with("vec2<f32>") || carrier.starts_with("vec2<f16>") {
-+        return Ok(format!("{}(0.5)", carrier));
-+    }
-+    Err(point_coord(cx))
++    // carriers are the values' bits (wgsl::types): f32 in a u32 lane, f16 in its low half
++    let one = match m.types.get(t) {
++        crate::ir::Type::Vector { len: 2, elem, scalable: false } => match m.types.float_kind(*elem) {
++            Some(crate::ir::FloatKind::Float) => "0x3f800000u",
++            Some(crate::ir::FloatKind::Half) => "0x3c00u",
++            _ => return Err(point_coord(cx)),
++        },
++        _ => return Err(point_coord(cx)),
++    };
++    Ok(format!("vec2<u32>({}, 0u)", one))
 +}
 +
  /// The refusal for `[[point_coord]]`: the position inside a point needs the point expansion.
