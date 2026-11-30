@@ -1,7 +1,7 @@
-From 13a6910c1d4b5234da57bf7bba96d26fd1fff8b2 Mon Sep 17 00:00:00 2001
+From 25327d8a8561f8c7a1ab5b7b1564ddf6a4e1338d Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 12:27:41 -0800
-Subject: [PATCH 02/13] wasm: skywalk copy/zero routines use the generic C path
+Subject: [PATCH] wasm: skywalk copy/zero routines use the generic C path
 
 ---
  bsd/skywalk/core/skywalk_common.h | 4 ++--
@@ -30,5 +30,5 @@ index 73f294f..6985c07 100644
  #define sk_copy32_8     __sk_copy32_8           /* scalar only */
  #define sk_copy64_16    __sk_vcopy64_16         /* SIMD */
 -- 
-2.43.0
+2.56.1
 

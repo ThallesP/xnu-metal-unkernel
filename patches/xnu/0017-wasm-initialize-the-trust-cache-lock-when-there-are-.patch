@@ -1,4 +1,4 @@
-From 4ceab1a72f6c45f2b0ac15e487fcac1aafd1601d Mon Sep 17 00:00:00 2001
+From da9017f62fc33e28234a86d06c770fc2de02730a Mon Sep 17 00:00:00 2001
 From: xnu-wasm <xnu-wasm@localhost>
 Date: Sat, 28 Nov 2026 22:36:47 -0500
 Subject: [PATCH] wasm: initialize the trust cache lock when there are no trust
@@ -9,7 +9,7 @@ Subject: [PATCH] wasm: initialize the trust cache lock when there are no trust
  1 file changed, 2 insertions(+)
 
 diff --git a/bsd/kern/kern_trustcache.c b/bsd/kern/kern_trustcache.c
-index 6b9fc44..5f6bf31 100644
+index 0087f50..d7d1b38 100644
 --- a/bsd/kern/kern_trustcache.c
 +++ b/bsd/kern/kern_trustcache.c
 @@ -584,6 +584,8 @@ trust_cache_runtime_init(void)

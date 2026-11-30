@@ -4,8 +4,10 @@
 #define IOMalloc IOMalloc_external  /* IOKit.exports */
 #define IOMallocAligned IOMallocAligned_external  /* IOKit.exports */
 #define IOMallocData IOMallocData_external  /* IOKit.exports */
+#define IOMallocDataShareable IOMallocDataShareable_external  /* IOKit.exports */
 #define IOMallocZero IOMallocZero_external  /* IOKit.exports */
 #define IOMallocZeroData IOMallocZeroData_external  /* IOKit.exports */
+#define IOMallocZeroDataShareable IOMallocZeroDataShareable_external  /* IOKit.exports */
 #define OSFree OSFree_external  /* Libkern.arm64.MacOSX.exports */
 #define OSMalloc OSMalloc_external  /* Libkern.arm64.MacOSX.exports */
 #define OSMalloc_Tagalloc OSMalloc_Tagalloc_external  /* Libkern.arm64.MacOSX.exports */
@@ -35,12 +37,14 @@
 #define kmem_free kmem_free_external  /* Unsupported.exports */
 #define kmod_info invalid_kmod_info  /* Libkern.exports */
 #define kpc_set_config kpc_set_config_external  /* Unsupported.arm64.exports */
+#define kpc_set_running kpc_set_running_external  /* Unsupported.arm64.exports */
 #define krealloc_data krealloc_data_external  /* Unsupported.exports */
 #define krealloc_shared_data krealloc_shared_data_external  /* Unsupported.exports */
 #define m_free mbuf_free  /* Private.exports */
 #define m_freem mbuf_freem  /* Private.exports */
 #define m_trailingspace mbuf_trailingspace  /* Private.exports */
 #define mach_vm_allocate mach_vm_allocate_external  /* Private.exports */
+#define mach_vm_deallocate mach_vm_deallocate_external  /* Private.exports */
 #define mach_vm_map mach_vm_map_external  /* Private.arm64.exports */
 #define mach_vm_remap mach_vm_remap_external  /* Private.arm64.exports */
 #define mbuf_get_priority mbuf_get_traffic_class  /* Private.exports */
@@ -79,12 +83,4 @@
 #define vm_map vm_map_external  /* Unsupported.arm64.exports */
 #define vm_map_create vm_map_create_external  /* Private.exports */
 #define vm_map_wire vm_map_wire_external  /* Unsupported.exports */
-#endif
-#if defined(XNU_WASM_BASE_121)
-/* rebase in progress (work/w121): the aliases xnu-12377.121.6's config/*.exports add;
- * regenerate this whole file from the new tree at the switch-over */
-#define IOMallocDataShareable IOMallocDataShareable_external  /* IOKit.exports */
-#define IOMallocZeroDataShareable IOMallocZeroDataShareable_external  /* IOKit.exports */
-#define kpc_set_running kpc_set_running_external  /* Unsupported.arm64.exports */
-#define mach_vm_deallocate mach_vm_deallocate_external  /* Private.exports */
 #endif

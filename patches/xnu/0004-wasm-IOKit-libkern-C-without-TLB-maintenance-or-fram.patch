@@ -1,7 +1,7 @@
-From e8c235d834c3e8f36a354ba25686e4bf012ad267 Mon Sep 17 00:00:00 2001
+From 80427530fb25a04539a56a65ae4741809dcde620 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 13:04:44 -0800
-Subject: [PATCH 04/13] wasm: IOKit/libkern C++ without TLB maintenance or
+Subject: [PATCH] wasm: IOKit/libkern C++ without TLB maintenance or
  frame-pointer backtraces
 
 ---
@@ -10,7 +10,7 @@ Subject: [PATCH 04/13] wasm: IOKit/libkern C++ without TLB maintenance or
  2 files changed, 10 insertions(+), 4 deletions(-)
 
 diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
-index b0e14a2..a7844b8 100644
+index 76555f6..57d8b37 100644
 --- a/iokit/Kernel/IOPlatformExpert.cpp
 +++ b/iokit/Kernel/IOPlatformExpert.cpp
 @@ -53,7 +53,7 @@
@@ -67,5 +67,5 @@ index b90a601..27dfd66 100644
  #error arch
  #endif
 -- 
-2.43.0
+2.56.1
 

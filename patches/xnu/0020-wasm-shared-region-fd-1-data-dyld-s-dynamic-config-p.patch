@@ -1,4 +1,4 @@
-From f67330f188dd34aab744558cf4da2d1a20e445bb Mon Sep 17 00:00:00 2001
+From 75a0e5a54bbaebc5a23fc0c77ebfa17dcbfbe879 Mon Sep 17 00:00:00 2001
 From: xnu-wasm <xnu-wasm@localhost>
 Date: Sat, 28 Nov 2026 22:50:09 -0500
 Subject: [PATCH] wasm: shared region fd==-1 data (dyld's dynamic config page):
@@ -9,20 +9,20 @@ Subject: [PATCH] wasm: shared region fd==-1 data (dyld's dynamic config page):
  1 file changed, 20 insertions(+)
 
 diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
-index 78f0158..47a7713 100644
+index 4023785..2baa2a2 100644
 --- a/osfmk/vm/vm_shared_region.c
 +++ b/osfmk/vm/vm_shared_region.c
-@@ -142,6 +142,9 @@
- #include <mach/machine.h>
+@@ -62,6 +62,9 @@
  
  #include <vm/vm_map_internal.h>
+ #include <vm/vm_map_lock_internal.h>
 +#if __XNU_WASM__
 +#include <vm/vm_fault.h>
 +#endif
  #include <vm/vm_memory_entry_xnu.h>
  #include <vm/vm_shared_region_internal.h>
  #include <vm/vm_kern_xnu.h>
-@@ -1697,6 +1700,23 @@ vm_shared_region_map_file_setup(
+@@ -1612,6 +1615,23 @@ vm_shared_region_map_file_setup(
  				object = VM_OBJECT_NULL;
  				break;
  			}

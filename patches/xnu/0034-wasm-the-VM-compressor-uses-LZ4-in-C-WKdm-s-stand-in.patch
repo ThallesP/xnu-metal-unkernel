@@ -1,8 +1,8 @@
-From af3999122faeef414d9c11a6c3312c069fee864d Mon Sep 17 00:00:00 2001
+From 683b1362fe65e784fb97d6d64bb7fc26ed554d4c Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 15:35:36 -0500
-Subject: [PATCH 34/35] wasm: the VM compressor uses LZ4 in C (WKdm's stand-in
- stores pages as is)
+Subject: [PATCH] wasm: the VM compressor uses LZ4 in C (WKdm's stand-in stores
+ pages as is)
 
 lz4_assembly_select.h keeps the arm64 assembly out of the wasm build, so
 lz4.c's C encoder and decoder are built; CMODE_LZ4 instead of CMODE_WK:

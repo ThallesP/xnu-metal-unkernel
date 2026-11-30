@@ -1,8 +1,8 @@
-From 8ce7914174bb3ab42902746f720425e3487716c0 Mon Sep 17 00:00:00 2001
+From 22cd1e0e265e4101557c58a95d20cc00fa827444 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 14:37:56 -0800
-Subject: [PATCH 09/13] wasm: kernel addresses are linear-memory addresses;
- reuse loose_ends/pe_fiq
+Subject: [PATCH] wasm: kernel addresses are linear-memory addresses; reuse
+ loose_ends/pe_fiq
 
 - mach/arm/vm_param.h: on wasm the kernel lives in [16 KiB, 8 GiB) (no MMU)
 - smr_hash.h, zalloc.c: no top-bits-set assumption on wasm; zone map sized
@@ -20,10 +20,10 @@ Subject: [PATCH 09/13] wasm: kernel addresses are linear-memory addresses;
  6 files changed, 38 insertions(+), 5 deletions(-)
 
 diff --git a/osfmk/arm64/loose_ends.c b/osfmk/arm64/loose_ends.c
-index 9f1264f..7657c35 100644
+index 2f5845f..8e3e407 100644
 --- a/osfmk/arm64/loose_ends.c
 +++ b/osfmk/arm64/loose_ends.c
-@@ -210,6 +210,9 @@ bzero_phys_page(vm_offset_t buf)
+@@ -277,6 +277,9 @@ bzero_phys_page(vm_offset_t buf)
  	 * The unrolling is chosen so that the `add` operands in the codegen
  	 * are all immediates and avoid a `mov`
  	 */
@@ -33,7 +33,7 @@ index 9f1264f..7657c35 100644
  	#pragma unroll (4096 / (4 << MMU_CLINE))
  	for (vm_offset_t offset = 0; offset < PAGE_SIZE; offset += (4 << MMU_CLINE)) {
  		asm volatile (
-@@ -224,6 +227,7 @@ bzero_phys_page(vm_offset_t buf)
+@@ -291,6 +294,7 @@ bzero_phys_page(vm_offset_t buf)
                          , "r"(buf + offset + (3 << MMU_CLINE))
                          : "memory");
  	}
@@ -41,7 +41,7 @@ index 9f1264f..7657c35 100644
  #pragma clang diagnostic pop
  }
  
-@@ -344,12 +348,17 @@ __read128(vm_address_t addr)
+@@ -471,12 +475,17 @@ __read128(vm_address_t addr)
  {
  	uint64_t hi, lo;
  
@@ -59,7 +59,7 @@ index 9f1264f..7657c35 100644
  
  	return (((uint128_t)hi) << 64) + lo;
  }
-@@ -584,12 +593,17 @@ __write128(vm_address_t addr, uint128_t data)
+@@ -711,12 +720,17 @@ __write128(vm_address_t addr, uint128_t data)
  	const uint64_t hi = (uint64_t)(data >> 64);
  	const uint64_t lo = (uint64_t)(data);
  
@@ -91,10 +91,10 @@ index aabac62..48f35ce 100644
  	ptr |= SMRH_ARRAY_ORDER_MASK;
  #else
 diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
-index 0d79c2d..ba424bf 100644
+index 9edf8c5..97e5aec 100644
 --- a/osfmk/kern/zalloc.c
 +++ b/osfmk/kern/zalloc.c
-@@ -161,7 +161,11 @@ ZONE_DEFINE_TYPE(percpu_u64_zone, "percpu.64", uint64_t,
+@@ -167,7 +167,11 @@ ZONE_DEFINE_TYPE(percpu_u64_zone, "percpu.64", uint64_t,
  #define ZONE_MAX_CHUNK_ALLOC_NUM        (10)
  #endif /* ZSECURITY_CONFIG(SAD_FENG_SHUI) */
  
@@ -107,7 +107,7 @@ index 0d79c2d..ba424bf 100644
  #define ZONE_MAP_MAX            (32ULL << 30)
  #define ZONE_MAP_VA_SIZE        (128ULL << 30)
  #else
-@@ -9350,7 +9354,7 @@ zone_bootstrap(void)
+@@ -9550,7 +9554,7 @@ zone_bootstrap(void)
  #endif /* DEBUG || DEVELOPMENT */
  
  	/* Validate struct zone_packed_virtual_address expectations */
@@ -117,7 +117,7 @@ index 0d79c2d..ba424bf 100644
  #endif /* __BUILDING_XNU_LIBRARY__ */
  	if (VM_KERNEL_POINTER_SIGNIFICANT_BITS - PAGE_SHIFT > 31) {
 diff --git a/osfmk/mach/arm/vm_param.h b/osfmk/mach/arm/vm_param.h
-index 0d0df11..c36b5f2 100644
+index 8d11b54..c63a604 100644
 --- a/osfmk/mach/arm/vm_param.h
 +++ b/osfmk/mach/arm/vm_param.h
 @@ -201,7 +201,17 @@ extern int PAGE_SHIFT_CONST;
@@ -170,5 +170,5 @@ index e4d3f7d..90cdf48 100644
  extern void interrupt_enable(void);
  extern void interrupt_disable(void);
 -- 
-2.43.0
+2.56.1
 

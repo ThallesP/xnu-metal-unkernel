@@ -1,4 +1,4 @@
-From ce7f9da159e83f861eb041a6532c9bd1bfeda359 Mon Sep 17 00:00:00 2001
+From b42a22029bfc4569700ea6967c80fe2f3ce29f99 Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 09:26:41 -0500
 Subject: [PATCH] wasm: the registry is not held busy for the IOKit daemon
@@ -12,10 +12,10 @@ InterfaceNamer waited for that before any plug-in started.
  2 files changed, 13 insertions(+)
 
 diff --git a/iokit/Kernel/IOService.cpp b/iokit/Kernel/IOService.cpp
-index 8fd58c4..79ee94b 100644
+index 4ea581a..794948e 100644
 --- a/iokit/Kernel/IOService.cpp
 +++ b/iokit/Kernel/IOService.cpp
-@@ -1236,7 +1236,9 @@ IOService::iokitDaemonLaunched(void)
+@@ -1234,7 +1234,9 @@ IOService::iokitDaemonLaunched(void)
  	}
  	IOServiceTrace(IOSERVICE_KEXTD_READY, 0, 0, 0, 0);
  	startDeferredMatches();

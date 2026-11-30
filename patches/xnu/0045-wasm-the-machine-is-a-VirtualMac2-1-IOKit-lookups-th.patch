@@ -1,4 +1,4 @@
-From b375ea1818149603c97823414e681372a424d947 Mon Sep 17 00:00:00 2001
+From a13b2bde9a7b6863ec263f4b84d82ea710891b35 Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 19:36:03 -0500
 Subject: [PATCH] wasm: the machine is a VirtualMac2,1; IOKit lookups that

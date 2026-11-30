@@ -1,4 +1,4 @@
-From b7967c53cf7535a3a32779b191d9d3c101260597 Mon Sep 17 00:00:00 2001
+From b9cf1affacf0cd877e08c2e1a45fbc0556675572 Mon Sep 17 00:00:00 2001
 From: xnu-wasm <xnu-wasm@localhost>
 Date: Sat, 28 Nov 2026 22:48:00 -0500
 Subject: [PATCH] wasm: shared cache slide v3/v5 stores authenticated rebases
@@ -9,10 +9,10 @@ Subject: [PATCH] wasm: shared cache slide v3/v5 stores authenticated rebases
  1 file changed, 6 insertions(+)
 
 diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
-index 3b69359..78f0158 100644
+index 0b68829..4023785 100644
 --- a/osfmk/vm/vm_shared_region.c
 +++ b/osfmk/vm/vm_shared_region.c
-@@ -3442,6 +3442,9 @@ vm_shared_region_slide_page_v3(
+@@ -3345,6 +3345,9 @@ vm_shared_region_slide_page_v3(
  			} else {
  				memcpy(rebaseLocation, &value, sizeof(value));
  			}
@@ -22,7 +22,7 @@ index 3b69359..78f0158 100644
  #endif /* __has_feature(ptrauth_calls) */
  		} else {
  			// The new value for a rebase is the low 51-bits of the threaded value plus the slide.
-@@ -3661,6 +3664,9 @@ vm_shared_region_slide_page_v5(
+@@ -3564,6 +3567,9 @@ vm_shared_region_slide_page_v5(
  			} else {
  				memcpy(rebaseLocation, &value, sizeof(value));
  			}

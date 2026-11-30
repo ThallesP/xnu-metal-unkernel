@@ -1,4 +1,4 @@
-From ee40b9697f37c8b7742e9aee927ff65ddc2be7c3 Mon Sep 17 00:00:00 2001
+From 26a1d73ef0e016e5546f404235cc481c8f5444c4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 18:07:26 -0800
 Subject: [PATCH] wasm: root on the host disk with HFS built in
@@ -16,7 +16,7 @@ Subject: [PATCH] wasm: root on the host disk with HFS built in
  4 files changed, 35 insertions(+)
 
 diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
-index c23e7fd..e946488 100644
+index ffe7ce0..d048ffc 100644
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
 @@ -943,6 +943,11 @@ bsd_init(void)
@@ -69,10 +69,10 @@ index 2aa5a74..904d6b5 100644
      "   {"
      "     'IOClass'         = IOPanicPlatform;"
 diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
-index a77da13..865c9d8 100644
+index 2bbd161..9d67ee5 100644
 --- a/iokit/bsddev/IOKitBSDInit.cpp
 +++ b/iokit/bsddev/IOKitBSDInit.cpp
-@@ -790,6 +790,21 @@ IOFindBSDRoot( char * rootName, unsigned int rootNameSize,
+@@ -795,6 +795,21 @@ IOFindBSDRoot( char * rootName, unsigned int rootNameSize,
  		}
  	}
  
@@ -95,5 +95,5 @@ index a77da13..865c9d8 100644
  //	Now check if we are trying to root on a memory device
  //
 -- 
-2.43.0
+2.56.1
 

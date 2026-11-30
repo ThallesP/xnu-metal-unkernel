@@ -1,8 +1,8 @@
-From 17bd1d5533c31c8664e3836cde929525ac9ed1ec Mon Sep 17 00:00:00 2001
+From 41929f486e869525100e90417ab7e15b93365f6e Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 14:03:58 -0800
-Subject: [PATCH 06/13] wasm: C symbol names for string routines; STARTUP
- entries called through their real type
+Subject: [PATCH] wasm: C symbol names for string routines; STARTUP entries
+ called through their real type
 
 - asm("_x") labels assume Mach-O's leading underscore; __XNU_ASM_SYM()
   drops it on wasm (osfmk/machine/string.h, osfmk/libsa/string.h)
@@ -13,11 +13,11 @@ Subject: [PATCH 06/13] wasm: C symbol names for string routines; STARTUP
   value: record the shape in the entry (wasm_kind) and call through it
 ---
  osfmk/arm/string.h     |  4 ++-
- osfmk/kern/startup.c   | 25 ++++++++++++++--
- osfmk/kern/startup.h   | 40 +++++++++++++++++++++++++
+ osfmk/kern/startup.c   | 24 +++++++++++++--
+ osfmk/kern/startup.h   | 43 ++++++++++++++++++++++++++
  osfmk/libsa/string.h   | 36 +++++++++++++---------
  osfmk/machine/string.h | 68 +++++++++++++++++++++++-------------------
- 5 files changed, 126 insertions(+), 47 deletions(-)
+ 5 files changed, 128 insertions(+), 47 deletions(-)
 
 diff --git a/osfmk/arm/string.h b/osfmk/arm/string.h
 index 89b3808..d385ba4 100644
@@ -44,13 +44,13 @@ index 89b3808..d385ba4 100644
  
  #endif /* _ARM_STRING_H_ */
 diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
-index 5745aa9..74b0a31 100644
+index c977c98..2d0f4fd 100644
 --- a/osfmk/kern/startup.c
 +++ b/osfmk/kern/startup.c
-@@ -451,6 +451,27 @@ event_register_handler(struct event_hdr *hdr)
- 	head->next = hdr;
+@@ -454,6 +454,26 @@ event_register_handler(struct event_hdr *hdr)
  }
  
+ extern bool fki_is_skipped_func_name(startup_subsystem_id_t subsys_id, const char* func_name);
 +#if defined(__XNU_WASM__)
 +/* wasm: call the entry through its real type (see __STARTUP1W) */
 +__startup_func
@@ -71,12 +71,11 @@ index 5745aa9..74b0a31 100644
 +#else
 +#define STARTUP_ENTRY_CALL(cur) (cur)->func((cur)->arg)
 +#endif
-+
+ 
  __startup_func
  void
- kernel_startup_initialize_upto(startup_subsystem_id_t upto)
-@@ -467,7 +488,7 @@ kernel_startup_initialize_upto(startup_subsystem_id_t upto)
- 		}
+@@ -477,7 +497,7 @@ kernel_startup_initialize_upto(startup_subsystem_id_t upto)
+ #endif /* __BUILDING_XNU_LIB_UNITTEST__ */
  		startup_phase = cur->subsystem - 1;
  		kernel_startup_log(cur->subsystem);
 -		cur->func(cur->arg);
@@ -84,22 +83,22 @@ index 5745aa9..74b0a31 100644
  		startup_entry_cur = ++cur;
  	}
  	kernel_startup_log(upto);
-@@ -490,7 +511,7 @@ kernel_startup_initialize_only(startup_subsystem_id_t sysid)
- 		if (cur->subsystem == sysid) {
- 			startup_phase = cur->subsystem - 1;
- 			kernel_startup_log(cur->subsystem);
--			cur->func(cur->arg);
-+			STARTUP_ENTRY_CALL(cur);
+@@ -511,7 +531,7 @@ kernel_startup_initialize_only(startup_subsystem_id_t sysid)
  		}
- 		startup_entry_cur = ++cur;
+ 		startup_phase = cur->subsystem - 1;
+ 		kernel_startup_log(cur->subsystem);
+-		cur->func(cur->arg);
++		STARTUP_ENTRY_CALL(cur);
  	}
+ 	startup_phase = sysid;
+ }
 diff --git a/osfmk/kern/startup.h b/osfmk/kern/startup.h
-index ea771f9..6f76166 100644
+index 5243b5d..8c0c79e 100644
 --- a/osfmk/kern/startup.h
 +++ b/osfmk/kern/startup.h
-@@ -836,6 +836,41 @@ __BEGIN_DECLS
+@@ -842,6 +842,44 @@ __BEGIN_DECLS
+ #define __STARTUP_SET_FUNC_NAME(name)
  #endif
- 
  
 +#if defined(__XNU_WASM__)
 +/*
@@ -121,13 +120,16 @@ index ea771f9..6f76166 100644
 +	__builtin_choose_expr(__builtin_types_compatible_p(__typeof__(func(a)), void), 0, \
 +	(sizeof(__typeof__(__builtin_choose_expr(__builtin_types_compatible_p(__typeof__(func(a)), void), 0, func(a)))) > 4 ? 4 : 2))
 +#endif
-+#define __STARTUP1W(name, line, subsystem, rank, func, a, b, hasarg) \
++#define __STARTUP1W(name_v, line, subsystem_v, rank_v, func_v, a, b, hasarg) \
 +	__PLACE_IN_SECTION(STARTUP_HOOK_SEGMENT "," STARTUP_HOOK_SECTION) \
 +	static const struct startup_entry \
-+	__startup_ ## subsystem ## _entry_ ## name ## _ ## line = { \
-+	    STARTUP_SUB_ ## subsystem, \
-+	    rank, __STARTUP_FUNC_CAST(func, a), b, \
-+	    (hasarg) | __STARTUP_WASM_RET(func, a), \
++	__startup_ ## subsystem_v ## _entry_ ## name_v ## _ ## line = { \
++	    .subsystem = STARTUP_SUB_ ## subsystem_v, \
++	    .rank = rank_v, \
++	    .func = __STARTUP_FUNC_CAST(func_v, a), \
++	    .arg = b, \
++	    __STARTUP_SET_FUNC_NAME(name_v) \
++	    .wasm_kind = (hasarg) | __STARTUP_WASM_RET(func_v, a), \
 +	}
 +
 +#define __STARTUP(name, line, subsystem, rank, func) \
@@ -136,10 +138,10 @@ index ea771f9..6f76166 100644
 +#define __STARTUP_ARG(name, line, subsystem, rank, func, arg) \
 +	__STARTUP1W(name, line, subsystem, rank, func, arg, arg, 1)
 +#else /* !__XNU_WASM__ */
- #define __STARTUP1(name, line, subsystem, rank, func, a, b) \
+ #define __STARTUP1(name_v, line, subsystem_v, rank_v, func_v, a, b) \
  	__PLACE_IN_SECTION(STARTUP_HOOK_SEGMENT "," STARTUP_HOOK_SECTION) \
  	static const struct startup_entry \
-@@ -850,11 +885,16 @@ __BEGIN_DECLS
+@@ -859,6 +897,8 @@ __BEGIN_DECLS
  #define __STARTUP_ARG(name, line, subsystem, rank, func, arg) \
  	__STARTUP1(name, line, subsystem, rank, func, arg, arg)
  
@@ -148,8 +150,10 @@ index ea771f9..6f76166 100644
  struct startup_entry {
  	startup_subsystem_id_t subsystem;
  	startup_rank_t         rank;
- 	void                 (*func)(const void *);
- 	const void            *arg;
+@@ -867,6 +907,9 @@ struct startup_entry {
+ #ifdef __BUILDING_XNU_LIB_UNITTEST__
+ 	const char            *func_name;
+ #endif
 +#if defined(__XNU_WASM__)
 +	unsigned int           wasm_kind;
 +#endif
@@ -405,5 +409,5 @@ index 311b967..7e3a208 100644
  
  #endif /* _MACHINE_STRING_H_ */
 -- 
-2.43.0
+2.56.1
 

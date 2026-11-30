@@ -1,4 +1,4 @@
-From bb83d5faec1292cabac421cf0f8ed47b55b7bf2e Mon Sep 17 00:00:00 2001
+From 7461d85563c424707a6987f5ee57e6fa174b4c78 Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 19:03:49 -0500
 Subject: [PATCH] wasm: requests this kernel does not serve say so
@@ -37,7 +37,7 @@ index 0906700..461c27b 100644
  	uthread->uu_rval[0] = 0;
  
 diff --git a/bsd/kern/kern_newsysctl.c b/bsd/kern/kern_newsysctl.c
-index 3baf1b5..f9c4ed5 100644
+index c868a71..39bd40b 100644
 --- a/bsd/kern/kern_newsysctl.c
 +++ b/bsd/kern/kern_newsysctl.c
 @@ -103,6 +103,9 @@
@@ -50,7 +50,7 @@ index 3baf1b5..f9c4ed5 100644
  static LCK_GRP_DECLARE(sysctl_lock_group, "sysctl");
  static LCK_RW_DECLARE(sysctl_geometry_lock, &sysctl_lock_group);
  static LCK_MTX_DECLARE(sysctl_unlocked_node_lock, &sysctl_lock_group);
-@@ -1240,6 +1243,11 @@ sysctl_sysctl_name2oid(__unused struct sysctl_oid *oidp, __unused void *arg1,
+@@ -1249,6 +1252,11 @@ sysctl_sysctl_name2oid(__unused struct sysctl_oid *oidp, __unused void *arg1,
  	lck_rw_lock_shared(&sysctl_geometry_lock);
  	error = name2oid(p, oid, &len);
  	lck_rw_done(&sysctl_geometry_lock);
@@ -62,7 +62,7 @@ index 3baf1b5..f9c4ed5 100644
  
  	kfree_data(p, req->newlen + 1);
  
-@@ -2274,6 +2282,18 @@ userland_sysctl(boolean_t string_is_canonical,
+@@ -2285,6 +2293,18 @@ userland_sysctl(boolean_t string_is_canonical,
  
  		error = sysctl_root(FALSE, string_is_canonical, namestring, namestringlen, name, namelen, &req2);
  	} while (error == EAGAIN);
@@ -120,10 +120,10 @@ index e3c0911..f6d9678 100644
  	return ret;
  }
 diff --git a/osfmk/arm64/bsd_arm64.c b/osfmk/arm64/bsd_arm64.c
-index b28c377..004e6d0 100644
+index 3104902..cb8fc78 100644
 --- a/osfmk/arm64/bsd_arm64.c
 +++ b/osfmk/arm64/bsd_arm64.c
-@@ -217,6 +217,12 @@ mach_syscall(struct arm_saved_state *state)
+@@ -235,6 +235,12 @@ mach_syscall(struct arm_saved_state *state)
  	if (mach_call == (mach_call_t)kern_invalid) {
  		DEBUG_KPRINT_SYSCALL_MACH(
  			"mach_syscall: kern_invalid 0x%x\n", call_number);
@@ -137,7 +137,7 @@ index b28c377..004e6d0 100644
  	}
  
 diff --git a/osfmk/kern/ipc_kobject.c b/osfmk/kern/ipc_kobject.c
-index 1933c2e..1775892 100644
+index d4272a1..b6e3338 100644
 --- a/osfmk/kern/ipc_kobject.c
 +++ b/osfmk/kern/ipc_kobject.c
 @@ -506,6 +506,13 @@ ipc_kobject_server_internal(

@@ -1,8 +1,8 @@
-From 498886a870d454af95907cc34bc3f0c5c9cc6dcd Mon Sep 17 00:00:00 2001
+From 1f7038b8a59f93f97ef7a225c321c0bc2ab0b1b5 Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 14:19:36 -0500
-Subject: [PATCH 33/33] wasm: ipc table bounds checks that panic with the
- numbers instead of running off linear memory
+Subject: [PATCH] wasm: ipc table bounds checks that panic with the numbers
+ instead of running off linear memory
 
 ---
  osfmk/ipc/ipc_entry.c | 6 ++++++
@@ -27,10 +27,10 @@ index 4622f6c..4ea0743 100644
  
  	low_mod = 1;
 diff --git a/osfmk/ipc/ipc_space.c b/osfmk/ipc/ipc_space.c
-index 47f839d..9f7b1a9 100644
+index 5b475f6..78a2568 100644
 --- a/osfmk/ipc/ipc_space.c
 +++ b/osfmk/ipc/ipc_space.c
-@@ -221,6 +221,12 @@ ipc_space_rand_freelist(
+@@ -222,6 +222,12 @@ ipc_space_rand_freelist(
  		ipc_entry_t entry = &table[curr];
  		mach_port_index_t next;
  		int which;

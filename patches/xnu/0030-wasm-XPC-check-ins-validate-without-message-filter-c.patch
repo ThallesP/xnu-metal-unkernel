@@ -1,8 +1,7 @@
-From 746cdcc72ddd1cf22affc570cd076d2097301d10 Mon Sep 17 00:00:00 2001
+From 6328b54150b60a245ef56750d0cb44e7685cd615 Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 14:19:36 -0500
-Subject: [PATCH 30/33] wasm: XPC check-ins validate without message filter
- callbacks
+Subject: [PATCH] wasm: XPC check-ins validate without message filter callbacks
 
 No Sandbox kext registers them, so mach_port_is_connection_for_service
 returned KERN_NOT_SUPPORTED and libxpc refused every new peer of a launchd
@@ -12,10 +11,10 @@ service ("Bogus check-in attempt. Ignoring.").
  1 file changed, 18 insertions(+)
 
 diff --git a/osfmk/ipc/mach_port.c b/osfmk/ipc/mach_port.c
-index 6022975..006c4f7 100644
+index 7ef6a22..ea2fa81 100644
 --- a/osfmk/ipc/mach_port.c
 +++ b/osfmk/ipc/mach_port.c
-@@ -2952,9 +2952,20 @@ mach_port_is_connection_for_service(
+@@ -2970,9 +2970,20 @@ mach_port_is_connection_for_service(
  		return KERN_INVALID_ARGUMENT;
  	}
  
@@ -36,7 +35,7 @@ index 6022975..006c4f7 100644
  
  	ret = ipc_port_translate_receive(space, service_port_name, &service_port);
  	if (ret) {
-@@ -2967,6 +2978,13 @@ mach_port_is_connection_for_service(
+@@ -2985,6 +2996,13 @@ mach_port_is_connection_for_service(
  		return KERN_INVALID_CAPABILITY;
  	}
  

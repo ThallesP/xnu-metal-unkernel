@@ -1,4 +1,4 @@
-From c81358f29a1a62a9a612148e8f7e8b0e398ea06c Mon Sep 17 00:00:00 2001
+From c1071a6a459f3e1c6d90f358539964673ffd5657 Mon Sep 17 00:00:00 2001
 From: xnu-wasm <xnu-wasm@localhost>
 Date: Sat, 28 Nov 2026 22:34:35 -0500
 Subject: [PATCH] wasm: init=PATH boot-arg runs any program as init
@@ -8,10 +8,10 @@ Subject: [PATCH] wasm: init=PATH boot-arg runs any program as init
  1 file changed, 13 insertions(+)
 
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
-index 4f336d6..f2c885c 100644
+index ebddd1f..03e4d62 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7399,6 +7399,19 @@ load_init_program(proc_t p)
+@@ -8091,6 +8091,19 @@ load_init_program(proc_t p)
  	(void) memorystatus_init_at_boot_snapshot();
  #endif /* CONFIG_MEMORYSTATUS */
  

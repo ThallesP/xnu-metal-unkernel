@@ -1,8 +1,8 @@
-From be0819632d250461838f619c494faf953aedb366 Mon Sep 17 00:00:00 2001
+From d6d64fad8291621cbaf16f808ce632f92ecf8d0a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 12:18:22 -0800
-Subject: [PATCH 01/13] wasm: no-asm trap pinning, host traps, no-op SDT
- probes, C speculation guards
+Subject: [PATCH] wasm: no-asm trap pinning, host traps, no-op SDT probes, C
+ speculation guards
 
 ---
  osfmk/arm/trap.h          | 13 ++++++++++++-
@@ -156,5 +156,5 @@ index 4544526..717f3d3 100644
  #ifndef __BUILDING_XNU_LIB_UNITTEST__
  
 -- 
-2.43.0
+2.56.1
 

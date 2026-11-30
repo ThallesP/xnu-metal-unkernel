@@ -13,6 +13,8 @@
  */
 #ifndef XNU_WASM_COMPAT_H
 #define XNU_WASM_COMPAT_H
+/* the kernel base is xnu-12377.121.6 (tools/xnu-port/switch-to-121.sh): port/ code for 12377.1.9 is under !XNU_WASM_BASE_121 */
+#define XNU_WASM_BASE_121 1
 
 #if !defined(__wasm__)
 #error "wasm_compat.h is for wasm targets"

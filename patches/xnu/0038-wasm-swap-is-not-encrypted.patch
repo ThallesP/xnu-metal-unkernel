@@ -1,7 +1,7 @@
-From 8f3c5d3b1e2d32a564f9194fbe8e6b473460f43e Mon Sep 17 00:00:00 2001
+From 1ab509dee03d7b4669ddd95e372055f6136d1e0e Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 18:13:25 -0500
-Subject: [PATCH 38/39] wasm: swap is not encrypted
+Subject: [PATCH] wasm: swap is not encrypted
 
 AES-XTS comes from the corecrypto kext, which is not here: the first swapout
 panicked in xts_start ("xts mode not registered"). The swap files live on
@@ -12,10 +12,10 @@ and vm_swap_decrypt do nothing.
  1 file changed, 14 insertions(+)
 
 diff --git a/osfmk/vm/vm_compressor_backing_store.c b/osfmk/vm/vm_compressor_backing_store.c
-index e990059..6ab9b49 100644
+index a024118..b9ffa89 100644
 --- a/osfmk/vm/vm_compressor_backing_store.c
 +++ b/osfmk/vm/vm_compressor_backing_store.c
-@@ -360,6 +360,16 @@ vm_swap_encrypt(c_segment_t c_seg)
+@@ -365,6 +365,16 @@ vm_swap_encrypt(c_segment_t c_seg)
  	int size = 0;
  	int rc   = 0;
  
@@ -32,7 +32,7 @@ index e990059..6ab9b49 100644
  	if (swap_crypt_initialized == FALSE) {
  		swap_crypt_initialize();
  	}
-@@ -401,6 +411,10 @@ vm_swap_decrypt(c_segment_t c_seg, bool disallow_page_replacement)
+@@ -406,6 +416,10 @@ vm_swap_decrypt(c_segment_t c_seg, bool disallow_page_replacement)
  	int size = 0;
  	int rc   = 0;
  

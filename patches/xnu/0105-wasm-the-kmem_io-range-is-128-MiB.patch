@@ -1,0 +1,29 @@
+From 54a579a312d9c73d15733079136efec11fee3acc Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Sun, 29 Nov 2026 20:40:25 -0500
+Subject: [PATCH] wasm: the kmem_io range is 128 MiB (xnu-12377.121's fixed 1
+ GiB claim)
+
+---
+ osfmk/vm/vm_kern.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
+index 34de1af..39c6efd 100644
+--- a/osfmk/vm/vm_kern.c
++++ b/osfmk/vm/vm_kern.c
+@@ -3029,7 +3029,11 @@ kmem_add_extra_claims(struct mach_vm_range km_range)
+ 	kmem_claims[kmem_claim_count++] = (struct kmem_range_startup_spec){
+ 		.kc_name  = "kmem_io",
+ 		.kc_range = kmem_range(KMEM_RANGE_ID_IO),
++#if defined(__XNU_WASM__)
++		.kc_size  = (128u << 20),       /* wasm: 8 (or 4) GiB of KVA in all; 1 GiB squeezes the data ranges */
++#else
+ 		.kc_size  = (1u << 30),
++#endif
+ 		.kc_flags = KC_NO_ENTRY,
+ 	};
+ 
+-- 
+2.56.1
+

@@ -1,4 +1,4 @@
-From e67acdfd084524d0a8ff3846be3ae8fd14dd6660 Mon Sep 17 00:00:00 2001
+From 624689ec53f4c07438210b14415391cfdbce10d1 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 17:35:24 -0800
 Subject: [PATCH] wasm: make extern declarations match their definitions
@@ -10,15 +10,15 @@ vector_upl_set_iostate, proc_selfcsflags, ipc_kmsg_alloc_uext_reply.
 ---
  bsd/vfs/vfs_cluster.c                  | 2 +-
  iokit/IOKit/IOKitServer.h              | 2 +-
- osfmk/arm64/bsd_arm64.c                | 2 +-
+ osfmk/arm64/bsd_arm64.c                | 3 ++-
  osfmk/vm/vm_compressor.c               | 2 +-
  osfmk/vm/vm_compressor_backing_store.c | 2 +-
  osfmk/vm/vm_fault.c                    | 2 +-
  osfmk/vm/vm_map.c                      | 2 +-
- 7 files changed, 7 insertions(+), 7 deletions(-)
+ 7 files changed, 8 insertions(+), 7 deletions(-)
 
 diff --git a/bsd/vfs/vfs_cluster.c b/bsd/vfs/vfs_cluster.c
-index 806e747..bb30763 100644
+index 7ae2f39..c067047 100644
 --- a/bsd/vfs/vfs_cluster.c
 +++ b/bsd/vfs/vfs_cluster.c
 @@ -137,7 +137,7 @@
@@ -44,23 +44,24 @@ index a2b2fd8..f3a7afb 100644
  extern void * ikm_udata_from_header(
  	ipc_kmsg_t              kmsg);
 diff --git a/osfmk/arm64/bsd_arm64.c b/osfmk/arm64/bsd_arm64.c
-index 6cb830d..b28c377 100644
+index 181b47f..3104902 100644
 --- a/osfmk/arm64/bsd_arm64.c
 +++ b/osfmk/arm64/bsd_arm64.c
-@@ -57,7 +57,7 @@
+@@ -57,7 +57,8 @@
  #include <security/mac_mach_internal.h>
  #endif
  
 -extern void throttle_lowpri_io(int);
 +extern uint32_t throttle_lowpri_io(int);  /* bsd/sys/systm.h; wasm checks call types */
- extern arm_debug_state64_t *find_or_allocate_debug_state64(thread_t thread);
++extern arm_debug_state64_t *find_or_allocate_debug_state64(thread_t thread);
  void mach_syscall(struct arm_saved_state*);
  typedef kern_return_t (*mach_call_t)(void *);
+ 
 diff --git a/osfmk/vm/vm_compressor.c b/osfmk/vm/vm_compressor.c
-index be836d2..d2f42f4 100644
+index 147488f..3ce6c4e 100644
 --- a/osfmk/vm/vm_compressor.c
 +++ b/osfmk/vm/vm_compressor.c
-@@ -6307,7 +6307,7 @@ uint64_t compressor_ro_uncompressed_get = 0;
+@@ -6864,7 +6864,7 @@ uint64_t compressor_ro_uncompressed_get = 0;
  uint64_t compressor_ro_uncompressed_put = 0;
  uint64_t compressor_ro_uncompressed_swap_usage = 0;
  
@@ -70,10 +71,10 @@ index be836d2..d2f42f4 100644
  extern int vm_swapfile_io(struct vnode *vp, uint64_t offset, uint64_t start, int npages, int flags, void *upl_ctx);
  
 diff --git a/osfmk/vm/vm_compressor_backing_store.c b/osfmk/vm/vm_compressor_backing_store.c
-index 373ddf7..e990059 100644
+index 96f36cc..a024118 100644
 --- a/osfmk/vm/vm_compressor_backing_store.c
 +++ b/osfmk/vm/vm_compressor_backing_store.c
-@@ -1666,7 +1666,7 @@ vm_swap_create_file()
+@@ -1697,7 +1697,7 @@ vm_swap_create_file()
  	return swap_file_created;
  }
  
@@ -83,10 +84,10 @@ index 373ddf7..e990059 100644
  vm_swap_get(c_segment_t c_seg, uint64_t f_offset, uint64_t size)
  {
 diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
-index ead9cd6..ccb0f22 100644
+index 79f983b..adf6480 100644
 --- a/osfmk/vm/vm_fault.c
 +++ b/osfmk/vm/vm_fault.c
-@@ -145,7 +145,7 @@ TUNABLE(uint16_t, vm_object_pagein_throttle, "vm_object_pagein_throttle", 16);
+@@ -175,7 +175,7 @@ SCALABLE_COUNTER_DEFINE(vm_fault_copy_busy_retry_count);
   * delay of HARD_THROTTLE_DELAY microseconds before being allowed to try the page fault again.
   */
  
@@ -96,10 +97,10 @@ index ead9cd6..ccb0f22 100644
  extern struct vnode *vnode_pager_lookup_vnode(memory_object_t);
  
 diff --git a/osfmk/vm/vm_map.c b/osfmk/vm/vm_map.c
-index fb4fae0..3a80f3d 100644
+index fd9e108..3405c9d 100644
 --- a/osfmk/vm/vm_map.c
 +++ b/osfmk/vm/vm_map.c
-@@ -145,7 +145,7 @@
+@@ -155,7 +155,7 @@
  #include <os/hash.h>
  
  #if DEVELOPMENT || DEBUG
@@ -109,5 +110,5 @@ index fb4fae0..3a80f3d 100644
  int panic_on_unsigned_execute = 0;
  int panic_on_mlock_failure = 0;
 -- 
-2.43.0
+2.56.1
 

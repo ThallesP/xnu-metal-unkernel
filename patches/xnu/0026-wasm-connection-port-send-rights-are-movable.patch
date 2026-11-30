@@ -1,7 +1,7 @@
-From 77b8f96608064080a88e7f98330e93f9ea845dac Mon Sep 17 00:00:00 2001
+From c6a77f57289afe6a3cbaed3035a67884a23b8d7e Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 03:53:46 -0500
-Subject: [PATCH 26/26] wasm: connection-port send rights are movable
+Subject: [PATCH] wasm: connection-port send rights are movable
 
 The macOS user space on the disk is newer than these sources; its libxpc
 moves send rights to connection ports, which this policy table made a
@@ -11,10 +11,10 @@ fatal kGUARD_EXC_IMMOVABLE (curl, powerd, remoted in multi-user).
  1 file changed, 7 insertions(+)
 
 diff --git a/osfmk/ipc/ipc_policy.c b/osfmk/ipc/ipc_policy.c
-index 9f40321..280a9da 100644
+index 889dac0..a829f59 100644
 --- a/osfmk/ipc/ipc_policy.c
 +++ b/osfmk/ipc/ipc_policy.c
-@@ -1439,6 +1439,13 @@ struct ipc_object_policy ipc_policy_array[IOT_UNKNOWN] = {
+@@ -1660,6 +1660,13 @@ struct ipc_object_policy ipc_policy_array[IOT_UNKNOWN] = {
  	[IOT_CONNECTION_PORT] = {
  		.pol_name               = "connection port",
  		.pol_movability         = IPC_MOVE_POLICY_ONCE,

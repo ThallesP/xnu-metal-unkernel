@@ -1,4 +1,4 @@
-From 44f8ee3a1440e114d4f9fd3b719cd53961f8fd90 Mon Sep 17 00:00:00 2001
+From 60e5fbe9f6dab49fa7dd62049179bca3b6421eea Mon Sep 17 00:00:00 2001
 From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 01:52:31 -0500
 Subject: [PATCH] wasm: kernel backtraces are empty (no call stack to walk)
@@ -8,10 +8,10 @@ Subject: [PATCH] wasm: kernel backtraces are empty (no call stack to walk)
  1 file changed, 10 insertions(+)
 
 diff --git a/osfmk/kern/backtrace.c b/osfmk/kern/backtrace.c
-index 05e612a..3402f76 100644
+index 77044be..851f657 100644
 --- a/osfmk/kern/backtrace.c
 +++ b/osfmk/kern/backtrace.c
-@@ -106,6 +106,16 @@ backtrace_internal(backtrace_pack_t packing, uint8_t *bt,
+@@ -109,6 +109,16 @@ backtrace_internal(backtrace_pack_t packing, uint8_t *bt,
  	assert(bt != NULL);
  	assert(btsize > 0);
  

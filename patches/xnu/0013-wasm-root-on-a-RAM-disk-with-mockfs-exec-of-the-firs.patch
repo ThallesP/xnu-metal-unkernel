@@ -1,7 +1,7 @@
-From 11567d938cb1ef5db4adccd37338d8844fd22984 Mon Sep 17 00:00:00 2001
+From 000993ce98a48539f48d0794863f890f0dcbb824 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 17:28:45 -0800
-Subject: [PATCH 13/13] wasm: root on a RAM disk with mockfs, exec of the first
+Subject: [PATCH] wasm: root on a RAM disk with mockfs, exec of the first
  arm64e program
 
 mockfs: fix the fsnode allocation (pointer typedef), read through the memory
@@ -27,10 +27,10 @@ initialized. load_init_program: optional console fds for init.
  12 files changed, 61 insertions(+), 5 deletions(-)
 
 diff --git a/bsd/dev/dtrace/dtrace.c b/bsd/dev/dtrace/dtrace.c
-index c38ae19..52d4f3d 100644
+index ca7893a..b5b1beb 100644
 --- a/bsd/dev/dtrace/dtrace.c
 +++ b/bsd/dev/dtrace/dtrace.c
-@@ -19436,6 +19436,13 @@ dtrace_init( void )
+@@ -19434,6 +19434,13 @@ dtrace_init( void )
  void
  dtrace_postinit(void)
  {
@@ -45,10 +45,10 @@ index c38ae19..52d4f3d 100644
  	 * Called from bsd_init after all provider's *_init() routines have been
  	 * run. That way, anonymous DOF enabled under dtrace_attach() is safe
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
-index 47420f9..4f336d6 100644
+index 2467b24..ebddd1f 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7381,6 +7381,12 @@ load_init_program(proc_t p)
+@@ -8073,6 +8073,12 @@ load_init_program(proc_t p)
  	vm_map_t map = current_map();
  	mach_vm_offset_t scratch_addr = 0;
  	mach_vm_size_t map_page_size = vm_map_page_size(map);
@@ -101,10 +101,10 @@ index 325bb06..2a0f8c2 100644
  
  	/*
 diff --git a/bsd/miscfs/specfs/spec_vnops.c b/bsd/miscfs/specfs/spec_vnops.c
-index 1f048af..d7f7595 100644
+index cff3a9a..ed34e47 100644
 --- a/bsd/miscfs/specfs/spec_vnops.c
 +++ b/bsd/miscfs/specfs/spec_vnops.c
-@@ -2755,7 +2755,13 @@ spec_strategy(struct vnop_strategy_args *ap)
+@@ -2806,7 +2806,13 @@ spec_strategy(struct vnop_strategy_args *ap)
  
  	typedef int strategy_fcn_ret_t(struct buf *bp);
  
@@ -132,10 +132,10 @@ index 0292bcf..6f6af0f 100644
  /*
   * Checksum routine for Internet Protocol family headers (Portable Version).
 diff --git a/bsd/sys/vnode.h b/bsd/sys/vnode.h
-index ba5bfaf..7f8f4b8 100644
+index 3fc8b1e..521446b 100644
 --- a/bsd/sys/vnode.h
 +++ b/bsd/sys/vnode.h
-@@ -889,7 +889,11 @@ struct vnodeopv_desc {
+@@ -890,7 +890,11 @@ struct vnodeopv_desc {
   *  @abstract Default vnode operation to fill unsupported slots in vnode operation vectors.
   *  @return ENOTSUP
   */
@@ -164,10 +164,10 @@ index 60abb99..1b65d33 100644
  	return ENOTSUP;
  }
 diff --git a/iokit/Kernel/IOService.cpp b/iokit/Kernel/IOService.cpp
-index 395e5ec..8fd58c4 100644
+index 6824ed8..4ea581a 100644
 --- a/iokit/Kernel/IOService.cpp
 +++ b/iokit/Kernel/IOService.cpp
-@@ -5369,7 +5369,13 @@ IOService::publishHiddenMedia(IOService * parent)
+@@ -5396,7 +5396,13 @@ IOService::publishHiddenMedia(IOService * parent)
  	bool                wasHiding;
  
  	iomediaClass = OSMetaClass::getMetaClassWithName(gIOMediaKey);
@@ -181,7 +181,7 @@ index 395e5ec..8fd58c4 100644
  
  	LOCKWRITENOTIFY();
  	wasHiding = gIOServiceHideIOMedia;
-@@ -5422,7 +5428,15 @@ IOService::setRootMedia(IOService * root)
+@@ -5449,7 +5455,15 @@ IOService::setRootMedia(IOService * root)
  	bool unhide;
  
  	ioblockstoragedriverClass = OSMetaClass::getMetaClassWithName(gIOBlockStorageDriverKey);
@@ -198,7 +198,7 @@ index 395e5ec..8fd58c4 100644
  	while (root) {
  		if (root->metaCast(ioblockstoragedriverClass)) {
 diff --git a/osfmk/arm/cpuid.c b/osfmk/arm/cpuid.c
-index a24c15a..7d75ba3 100644
+index 2b838e7..7ac5298 100644
 --- a/osfmk/arm/cpuid.c
 +++ b/osfmk/arm/cpuid.c
 @@ -89,7 +89,9 @@ do_cpuid(void)
@@ -245,5 +245,5 @@ index c65772c..f4fc050 100644
  #if CONFIG_DTRACE
  	DTRACE_TMR6(thread_callout__end, thread_call_func_t, func, int, 0, int, (tc_ttd >> 32),
 -- 
-2.43.0
+2.56.1
 

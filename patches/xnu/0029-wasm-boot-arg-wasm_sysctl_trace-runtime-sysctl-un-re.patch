@@ -1,7 +1,7 @@
-From 4adf5839668cd3cae3cddea267af8dd5382a7329 Mon Sep 17 00:00:00 2001
+From 536c64bcad019e6d9e64b930f157cc1c16b41248 Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 13:26:12 -0500
-Subject: [PATCH 29/29] wasm: boot-arg wasm_sysctl_trace: runtime sysctl
+Subject: [PATCH] wasm: boot-arg wasm_sysctl_trace: runtime sysctl
  (un)registrations; =2 checks the tree before each call and logs writes
 
 Found that strings below VM_MIN_KERNEL_ADDRESS (the link's data base) made
@@ -11,7 +11,7 @@ copyout() panic in sysctl -a.
  1 file changed, 85 insertions(+)
 
 diff --git a/bsd/kern/kern_newsysctl.c b/bsd/kern/kern_newsysctl.c
-index 26aaccc..3baf1b5 100644
+index 20d071c..c868a71 100644
 --- a/bsd/kern/kern_newsysctl.c
 +++ b/bsd/kern/kern_newsysctl.c
 @@ -158,6 +158,11 @@ __SYSCTL_EXTENSION_NODE();
@@ -26,7 +26,7 @@ index 26aaccc..3baf1b5 100644
  static void
  sysctl_register_oid_locked(struct sysctl_oid *new_oidp,
      struct sysctl_oid *oidp)
-@@ -292,6 +297,12 @@ sysctl_register_oid(struct sysctl_oid *new_oidp)
+@@ -297,6 +302,12 @@ sysctl_register_oid(struct sysctl_oid *new_oidp)
  	lck_rw_lock_exclusive(&sysctl_geometry_lock);
  	sysctl_register_oid_locked(new_oidp, oidp);
  	lck_rw_unlock_exclusive(&sysctl_geometry_lock);
@@ -39,7 +39,7 @@ index 26aaccc..3baf1b5 100644
  }
  
  __startup_func
-@@ -318,6 +329,11 @@ sysctl_register_oid_early(struct sysctl_oid *oidp)
+@@ -323,6 +334,11 @@ sysctl_register_oid_early(struct sysctl_oid *oidp)
  void
  sysctl_unregister_oid(struct sysctl_oid *oidp)
  {
@@ -51,7 +51,7 @@ index 26aaccc..3baf1b5 100644
  	struct sysctl_oid *removed_oidp = NULL; /* OID removed from tree */
  #if __x86_64__
  	struct sysctl_oid *old_oidp = NULL;     /* OID compatibility copy */
-@@ -2010,6 +2026,67 @@ sysctl_create_user_req(struct sysctl_req *req, struct proc *p, user_addr_t oldp,
+@@ -2021,6 +2037,67 @@ sysctl_create_user_req(struct sysctl_req *req, struct proc *p, user_addr_t oldp,
  	return;
  }
  
@@ -119,7 +119,7 @@ index 26aaccc..3baf1b5 100644
  int
  sysctl(proc_t p, struct sysctl_args *uap, __unused int32_t *retval)
  {
-@@ -2030,6 +2107,10 @@ sysctl(proc_t p, struct sysctl_args *uap, __unused int32_t *retval)
+@@ -2041,6 +2118,10 @@ sysctl(proc_t p, struct sysctl_args *uap, __unused int32_t *retval)
  	if (error) {
  		return error;
  	}
@@ -130,7 +130,7 @@ index 26aaccc..3baf1b5 100644
  
  	AUDIT_ARG(ctlname, name, uap->namelen);
  
-@@ -2118,6 +2199,10 @@ sys_sysctlbyname(proc_t p, struct sysctlbyname_args *uap, __unused int32_t *retv
+@@ -2129,6 +2210,10 @@ sys_sysctlbyname(proc_t p, struct sysctlbyname_args *uap, __unused int32_t *retv
  		kfree_data(name, namelen + 1);
  		return error;
  	}

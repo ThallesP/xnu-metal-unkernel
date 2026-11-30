@@ -1,8 +1,8 @@
-From 9691b309372b88b7a7641f1da9ac7e09d4aa944f Mon Sep 17 00:00:00 2001
+From 9c03ae06f23ddfc838b76c6235e492fdee821c17 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 14:13:21 -0800
-Subject: [PATCH 08/13] wasm: fatal traps and asserts through the machine
- layer; no hypercalls; cpuid sysregs
+Subject: [PATCH] wasm: fatal traps and asserts through the machine layer; no
+ hypercalls; cpuid sysregs
 
 - machine/trap.h: ml_fatal_trap_with_value*() call __xnu_wasm_fatal_trap(),
   which formats asserts (no registers to leave the values in)
@@ -153,5 +153,5 @@ index 717f3d3..e353048 100644
  #define ml_fatal_trap_with_value(code, a)  ({ \
  	ml_trap_pin_value_1(a); \
 -- 
-2.43.0
+2.56.1
 

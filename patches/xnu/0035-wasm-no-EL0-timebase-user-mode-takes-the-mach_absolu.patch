@@ -1,8 +1,8 @@
-From 339195aaa7b7728992f456b76a1dce25db929d9f Mon Sep 17 00:00:00 2001
+From ec0671b564c47fe5cca7e27bcb0a0bb2782360e8 Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 15:38:56 -0500
-Subject: [PATCH 35/35] wasm: no EL0 timebase (user mode takes the
- mach_absolute_time trap)
+Subject: [PATCH] wasm: no EL0 timebase (user mode takes the mach_absolute_time
+ trap)
 
 kwemu's CNTVCT_EL0 counts retired instructions, not the kernel's 24 MHz
 virtual clock, so the commpage's EL0 mach_absolute_time() disagreed with the
@@ -14,10 +14,10 @@ DISCOVER), in single-user they fired early.
  1 file changed, 11 insertions(+), 1 deletion(-)
 
 diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
-index bea8ec0..6346a77 100644
+index 470e485..4059d8e 100644
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -493,7 +493,17 @@ user_cont_hwclock_allowed(void)
+@@ -499,7 +499,17 @@ user_cont_hwclock_allowed(void)
  uint8_t
  user_timebase_type(void)
  {

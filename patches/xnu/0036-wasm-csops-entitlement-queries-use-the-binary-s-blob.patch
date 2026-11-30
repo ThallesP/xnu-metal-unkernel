@@ -1,8 +1,8 @@
-From 317bab513786705e275ba6043197e6e83280614f Mon Sep 17 00:00:00 2001
+From 1e0b87e66fb6920bfdfaba7e4ceca5e3e89dcecf Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 17:36:38 -0500
-Subject: [PATCH 36/39] wasm: csops entitlement queries use the binary's blob
- without CS_SIGNED
+Subject: [PATCH] wasm: csops entitlement queries use the binary's blob without
+ CS_SIGNED
 
 Without AMFI no blob is marked CS_SIGNED, so csproc_get_blob() returned NULL
 and csops(CS_OPS_DER_ENTITLEMENTS_BLOB / VALIDATION_CATEGORY / ...) failed:
@@ -61,10 +61,10 @@ index c1c3929..5f258cd 100644
  
  	if (!blob) {
 diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
-index a08362b..d630ff8 100644
+index dfb3a45..a312ff7 100644
 --- a/bsd/kern/kern_proc.c
 +++ b/bsd/kern/kern_proc.c
-@@ -3507,6 +3507,9 @@ csops_audittoken(__unused proc_t p, struct csops_audittoken_args *uap, __unused
+@@ -3665,6 +3665,9 @@ csops_audittoken(__unused proc_t p, struct csops_audittoken_args *uap, __unused
  	           uap->usersize, uap->uaudittoken);
  }
  
@@ -74,7 +74,7 @@ index a08362b..d630ff8 100644
  static int
  csops_copy_token(const void *start, size_t length, user_size_t usize, user_addr_t uaddr)
  {
-@@ -3754,7 +3757,11 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+@@ -3912,7 +3915,11 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
  			error = EINVAL;
  			goto out;
  		}
@@ -86,7 +86,7 @@ index a08362b..d630ff8 100644
  		proc_unlock(pt);
  
  		if (!blob) {
-@@ -3789,7 +3796,11 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+@@ -3947,7 +3954,11 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
  			error = EINVAL;
  			goto out;
  		}

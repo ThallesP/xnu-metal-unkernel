@@ -1,8 +1,8 @@
-From 63a54d7e83f70daa408b4c6b9a0e53f818c73a9f Mon Sep 17 00:00:00 2001
+From 9820b0042c4a33275d853561f814ba3526b92f4b Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 13:26:12 -0500
-Subject: [PATCH 28/29] wasm: a crash names its signal, exception, pc, lr,
- cache slide and user backtrace
+Subject: [PATCH] wasm: a crash names its signal, exception, pc, lr, cache
+ slide and user backtrace
 
 No crash reports are readable here (ReportCrash's corpses pile up: "Too many
 corpses being created"), so the kernel says what killed each process.
@@ -11,10 +11,10 @@ corpses being created"), so the kernel says what killed each process.
  1 file changed, 15 insertions(+)
 
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
-index ac1a72d..9472156 100644
+index cd56b0b..81f430f 100644
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1973,6 +1973,21 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+@@ -2103,6 +2103,21 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  				    proc_getpid(p), proc_name, WEXITSTATUS(rv));
  			}
  		}
@@ -34,8 +34,8 @@ index ac1a72d..9472156 100644
 +			xnu_wasm_user_backtrace_print();
 +		}
  #endif
- 		const bool fatal = false;
- 		kr = task_exception_notify(EXC_CRASH, code, subcode, fatal);
+ 		kr = task_exception_notify(EXC_CRASH, code, subcode, /* fatal */ false);
+ 		/* Nobody handled EXC_CRASH?? remember to make corpse */
 -- 
 2.56.1
 

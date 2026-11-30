@@ -1,4 +1,4 @@
-From 97e6cc7d0c7d2badabc38334def3b49cc738360a Mon Sep 17 00:00:00 2001
+From a436b39305b68925775a84b245fb4d862156bdc4 Mon Sep 17 00:00:00 2001
 From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 02:09:44 -0500
 Subject: [PATCH] wasm: exec never waits on taskgated for a code signature
@@ -8,10 +8,10 @@ Subject: [PATCH] wasm: exec never waits on taskgated for a code signature
  1 file changed, 10 insertions(+)
 
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
-index f2c885c..f450f5d 100644
+index 03e4d62..77180be 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8012,6 +8012,16 @@ process_signature(proc_t p, struct image_params *imgp)
+@@ -8704,6 +8704,16 @@ process_signature(proc_t p, struct image_params *imgp)
  	 * attached (likely, but not necessarily by a previous run through the taskgated
  	 * path), or that will now be attached by taskgated. */
  

@@ -1,8 +1,8 @@
-From 82354ed04f7bfd0e79342f0e21abb7b7aa114ff7 Mon Sep 17 00:00:00 2001
+From 0aee7a6509190e9ed840f8f66178f8c8b03c4a26 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 14:03:58 -0800
-Subject: [PATCH 07/13] wasm: reuse the arm64 machine C (system registers, TLB
- ops, serial)
+Subject: [PATCH] wasm: reuse the arm64 machine C (system registers, TLB ops,
+ serial)
 
 - proc_reg.h: MRS/MSR become the host's system-register model
 - tlb.h: tlbi/dsb through __XNU_TLBI*/__XNU_DSB; on wasm the host gets TLB
@@ -33,10 +33,10 @@ index 06089d7..5d1ac06 100644
  
  #define getCpuDatap()            current_thread()->machine.CpuDatap
 diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
-index 4ea7174..bea8ec0 100644
+index 07143d5..470e485 100644
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -2473,6 +2473,7 @@ void
+@@ -2551,6 +2551,7 @@ void
  ml_memory_to_timebase_fence(void)
  {
  	__builtin_arm_dmb(DMB_SY);
@@ -44,7 +44,7 @@ index 4ea7174..bea8ec0 100644
  	const uint64_t take_backwards_branch = 0;
  	asm volatile (
          "1:"
-@@ -2482,6 +2483,7 @@ ml_memory_to_timebase_fence(void)
+@@ -2560,6 +2561,7 @@ ml_memory_to_timebase_fence(void)
                  : [take_backwards_branch] "r"(&take_backwards_branch)
                  : "x0"
          );
@@ -53,10 +53,10 @@ index 4ea7174..bea8ec0 100644
  	/* throwaway read to prevent ml_get_speculative_timebase() reordering */
  	(void)ml_get_hwclock();
 diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
-index 2b6d723..0e142af 100644
+index f4d148b..38bd58c 100644
 --- a/osfmk/arm64/proc_reg.h
 +++ b/osfmk/arm64/proc_reg.h
-@@ -3598,8 +3598,14 @@ nop
+@@ -3840,8 +3840,14 @@ nop
  
  #endif /* __ASSEMBLER__ */
  
@@ -422,5 +422,5 @@ index 032d9e0..fe6a838 100644
  
  	if (soc_base == 0) {
 -- 
-2.43.0
+2.56.1
 

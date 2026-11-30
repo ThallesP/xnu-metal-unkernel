@@ -1,4 +1,4 @@
-From b5f4ae127469322b86c5a3f2438ef1847f955619 Mon Sep 17 00:00:00 2001
+From 57f98bc54d66e91d2e243c422c4ffcb87ac7904a Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 19:44:34 -0500
 Subject: [PATCH] wasm: XNU_WASM_KVA_GIB, a 4 GiB kernel VA layout that fits a
@@ -17,11 +17,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  iokit/Kernel/IOLib.cpp    |  4 ++++
  osfmk/kern/zalloc.c       |  6 +++++-
  osfmk/mach/arm/vm_param.h | 12 +++++++++++-
- osfmk/vm/vm_kern.c        |  8 ++++++++
- 4 files changed, 28 insertions(+), 2 deletions(-)
+ 3 files changed, 20 insertions(+), 2 deletions(-)
 
 diff --git a/iokit/Kernel/IOLib.cpp b/iokit/Kernel/IOLib.cpp
-index 3778780..0876b80 100644
+index ff22ba5..2cb4d52 100644
 --- a/iokit/Kernel/IOLib.cpp
 +++ b/iokit/Kernel/IOLib.cpp
 @@ -129,6 +129,10 @@ static lck_mtx_t *  gIOMallocContiguousEntriesLock;
@@ -36,10 +35,10 @@ index 3778780..0876b80 100644
  enum { kIOPageableMaxAllocSize = 96ULL * 1024 * 1024 };
  enum { kIOPageableMapSize      = 16ULL * kIOPageableMaxAllocSize  };
 diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
-index 47c4b50..a01731e 100644
+index a67ac0a..5952be3 100644
 --- a/osfmk/kern/zalloc.c
 +++ b/osfmk/kern/zalloc.c
-@@ -161,7 +161,11 @@ ZONE_DEFINE_TYPE(percpu_u64_zone, "percpu.64", uint64_t,
+@@ -167,7 +167,11 @@ ZONE_DEFINE_TYPE(percpu_u64_zone, "percpu.64", uint64_t,
  #define ZONE_MAX_CHUNK_ALLOC_NUM        (10)
  #endif /* ZSECURITY_CONFIG(SAD_FENG_SHUI) */
  
@@ -53,7 +52,7 @@ index 47c4b50..a01731e 100644
  #define ZONE_MAP_MAX            (1ULL << 30)
  #define ZONE_MAP_VA_SIZE        (2ULL << 30)
 diff --git a/osfmk/mach/arm/vm_param.h b/osfmk/mach/arm/vm_param.h
-index c36b5f2..f66d919 100644
+index c63a604..e3da12e 100644
 --- a/osfmk/mach/arm/vm_param.h
 +++ b/osfmk/mach/arm/vm_param.h
 @@ -209,7 +209,17 @@ extern int PAGE_SHIFT_CONST;
@@ -75,25 +74,6 @@ index c36b5f2..f66d919 100644
  #define VM_KERNEL_POINTER_SIGNIFICANT_BITS  33
  #elif !defined(__BUILDING_XNU_LIBRARY__)
  #if XNU_KERNEL_PRIVATE
-diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
-index 6289f17..be988da 100644
---- a/osfmk/vm/vm_kern.c
-+++ b/osfmk/vm/vm_kern.c
-@@ -2780,6 +2780,14 @@ kmem_init_meta_front(
- 	kmem_range_id_t         range_id,
- 	bool                    from_right)
- {
-+#if defined(__XNU_WASM__)
-+	/*
-+	 * wasm: with a small kernel map (XNU_WASM_KVA_GIB=4) a pointer range's
-+	 * metadata can be a single page, holding both fronts: populate it once.
-+	 */
-+	if (!from_right || trunc_page((vm_map_offset_t) meta) !=
-+	    trunc_page((vm_map_offset_t) kmem_meta_base[range_id] - 1))
-+#endif
- 	kernel_memory_populate(trunc_page((vm_map_offset_t) meta), PAGE_SIZE,
- 	    KMA_KOBJECT | KMA_ZERO | KMA_NOFAIL, VM_KERN_MEMORY_OSFMK);
- 	meta->km_page_marker = KMEM_META_START;
 -- 
 2.56.1
 

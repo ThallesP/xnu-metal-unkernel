@@ -1,8 +1,7 @@
-From e0085c1be0ca03bcc1a3642fdc7864a89f5bda65 Mon Sep 17 00:00:00 2001
+From 946cd15cdab029b29908ff079311756f187433a1 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 13:32:16 -0800
-Subject: [PATCH 05/13] wasm: debugger trap as a host call; no DIT instruction
- bytes
+Subject: [PATCH] wasm: debugger trap as a host call; no DIT instruction bytes
 
 ---
  osfmk/corecrypto/cc_dit.c | 2 ++
@@ -24,10 +23,10 @@ index 9bde726..9b55131 100644
  	}
  }
 diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
-index dfe70a7..7d37057 100644
+index 48f9405..ba7ce02 100644
 --- a/osfmk/kern/debug.c
 +++ b/osfmk/kern/debug.c
-@@ -169,7 +169,10 @@ unsigned int    panic_test_case = PANIC_TEST_CASE_DISABLED;
+@@ -172,7 +172,10 @@ unsigned int    panic_test_case = PANIC_TEST_CASE_DISABLED;
  struct additional_panic_data_buffer *panic_data_buffers = NULL;
  #endif
  
@@ -40,5 +39,5 @@ index dfe70a7..7d37057 100644
   * Magic number; this should be identical to the armv7 encoding for trap.
   */
 -- 
-2.43.0
+2.56.1
 

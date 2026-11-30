@@ -1,7 +1,7 @@
-From ed3853e03926367193e419954c4135c05b8a5c36 Mon Sep 17 00:00:00 2001
+From f105026c9cc87150d4f591dc26c9ad8cd756befe Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 15:47:48 -0800
-Subject: [PATCH 11/13] wasm: kernel threads as host-switched fibers; static
+Subject: [PATCH] wasm: kernel threads as host-switched fibers; static
  constructors from __wasm_call_ctors
 
 pcb.c: create/destroy each thread's fiber (port/osfmk-wasm/wasm_cswitch.c)
@@ -53,11 +53,11 @@ index d6b6c0f..3377c63 100644
  	    segment = nextsegfromheader(header, segment)) {
  		/* Record the current segment in the event of a failure.
 diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
-index a11dff5..55fe0ac 100644
+index 4538d50..74c94e1 100644
 --- a/osfmk/arm64/pcb.c
 +++ b/osfmk/arm64/pcb.c
-@@ -163,11 +163,15 @@ machine_restore_sme_context(thread_t new, const arm_sme_saved_state_t *new_sme_s
- 	if (new_sme_ss) {
+@@ -255,11 +255,15 @@ machine_restore_sme_context(thread_t new, const arm_sme_saved_state_t *new_sme_s
+ 		machine_apply_sme_priority(machine_thread_get_sme_priority(new));
  		if (machine_thread_has_valid_za(new_sme_ss)) {
  			if (!cpu_state->za_is_enabled) {
 +#if !defined(__XNU_WASM__)
@@ -70,19 +70,19 @@ index a11dff5..55fe0ac 100644
  			asm volatile ("smstop za");
 +#endif
  		}
- 
- 		arm_sme_trap_at_el0(false);
-@@ -178,7 +182,9 @@ static void
- machine_disable_sme_context(const struct arm_matrix_cpu_state *cpu_state)
+ 	}
+ }
+@@ -268,7 +272,9 @@ static void
+ machine_clear_sme_context(const struct arm_matrix_cpu_state *cpu_state)
  {
  	if (cpu_state->za_is_enabled) {
 +#if !defined(__XNU_WASM__)
  		asm volatile ("smstop za");
 +#endif
  	}
- 
- 	arm_sme_trap_at_el0(true);
-@@ -455,6 +461,11 @@ machine_thread_create(thread_t thread, task_t task, bool first_thread)
+ }
+ #endif /* HAS_ARM_FEAT_SME */
+@@ -645,6 +651,11 @@ machine_thread_create(thread_t thread, task_t task, bool first_thread)
  
  	bzero(&thread->machine.perfctrl_state, sizeof(thread->machine.perfctrl_state));
  	machine_thread_state_initialize(thread);
@@ -94,7 +94,7 @@ index a11dff5..55fe0ac 100644
  }
  
  /*
-@@ -548,6 +559,11 @@ machine_thread_destroy(thread_t thread)
+@@ -756,6 +767,11 @@ machine_thread_destroy(thread_t thread)
  {
  	arm_context_t *thread_user_ss;
  
@@ -106,7 +106,7 @@ index a11dff5..55fe0ac 100644
  	if (thread->machine.contextData) {
  		/* Disassociate the user save state from the thread before we free it. */
  		thread_user_ss = thread->machine.contextData;
-@@ -841,6 +857,17 @@ call_continuation(thread_continue_t continuation,
+@@ -1131,6 +1147,17 @@ call_continuation(thread_continue_t continuation,
  	Call_continuation(continuation, parameter, wresult, enable_interrupts);
  }
  
@@ -124,7 +124,7 @@ index a11dff5..55fe0ac 100644
  #define SET_DBGBCRn(n, value, accum) \
  	__asm__ volatile( \
  	        "msr DBGBCR" #n "_EL1, %[val]\n" \
-@@ -858,6 +885,7 @@ call_continuation(thread_continue_t continuation,
+@@ -1148,6 +1175,7 @@ call_continuation(thread_continue_t continuation,
  
  #define SET_DBGWVRn(n, value) \
  	__asm__ volatile("msr DBGWVR" #n "_EL1, %0" : : "r"(value))
@@ -133,5 +133,5 @@ index a11dff5..55fe0ac 100644
  void
  arm_debug_set32(arm_debug_state_t *debug_state)
 -- 
-2.43.0
+2.56.1
 

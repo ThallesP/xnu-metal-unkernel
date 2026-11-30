@@ -1,8 +1,8 @@
-From 370edd852afae43de7fba01bd34209153c70458f Mon Sep 17 00:00:00 2001
+From 354fa2e571c377c1137468b79b6726992cc5a21d Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 12:45:03 -0800
-Subject: [PATCH 03/13] wasm: static_if as key loads, current thread as a
- global, no-asm dependency/barrier/rotate paths
+Subject: [PATCH] wasm: static_if as key loads, current thread as a global,
+ no-asm dependency/barrier/rotate paths
 
 ---
  bsd/kern/kern_codesigning.c      |  4 +++-
@@ -14,7 +14,7 @@ Subject: [PATCH 03/13] wasm: static_if as key loads, current thread as a
  6 files changed, 49 insertions(+), 11 deletions(-)
 
 diff --git a/bsd/kern/kern_codesigning.c b/bsd/kern/kern_codesigning.c
-index f6f502f..eb10551 100644
+index 43a6b20..a68db39 100644
 --- a/bsd/kern/kern_codesigning.c
 +++ b/bsd/kern/kern_codesigning.c
 @@ -471,7 +471,9 @@ disable_code_signing_feature(
@@ -168,7 +168,7 @@ index 743117b..06089d7 100644
  static inline vm_offset_t
  exception_stack_pointer(void)
 diff --git a/osfmk/machine/static_if.h b/osfmk/machine/static_if.h
-index fc3aca7..8c0c85f 100644
+index a952015..b650517 100644
 --- a/osfmk/machine/static_if.h
 +++ b/osfmk/machine/static_if.h
 @@ -123,6 +123,15 @@ __BEGIN_DECLS
@@ -196,5 +196,5 @@ index fc3aca7..8c0c85f 100644
  
  /*!
 -- 
-2.43.0
+2.56.1
 

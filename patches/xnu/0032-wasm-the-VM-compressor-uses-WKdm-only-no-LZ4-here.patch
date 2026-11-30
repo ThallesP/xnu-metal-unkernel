@@ -1,7 +1,7 @@
-From cecaa7845441472693e6ca84a7d1e4eb660e3e2d Mon Sep 17 00:00:00 2001
+From 0110f66d899e0ddf9948864a89bc9057e10f5e1e Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 14:19:36 -0500
-Subject: [PATCH 32/33] wasm: the VM compressor uses WKdm only (no LZ4 here)
+Subject: [PATCH] wasm: the VM compressor uses WKdm only (no LZ4 here)
 
 ---
  osfmk/vm/vm_compressor_algorithms.c | 12 +++++++++++-

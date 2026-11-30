@@ -1,7 +1,7 @@
-From 18f3634c0c1d03c9f713323cb5f2e7813b480e03 Mon Sep 17 00:00:00 2001
+From 90779736d2c4e25aabacf189e2cea1df7209d0ac Mon Sep 17 00:00:00 2001
 From: lucas gelfond <lucasgelfond@gmail.com>
 Date: Sun, 29 Nov 2026 14:19:36 -0500
-Subject: [PATCH 31/33] wasm: kalloc arrays from the VM carry their type bit
+Subject: [PATCH] wasm: kalloc arrays from the VM carry their type bit
 
 Bit 47 marks VM-backed arrays; arm64 kernel addresses have it set, linear
 memory addresses do not, so large arrays decoded as zone ones with their
@@ -12,10 +12,10 @@ off the end of memory).
  1 file changed, 19 insertions(+)
 
 diff --git a/osfmk/kern/kalloc.c b/osfmk/kern/kalloc.c
-index 55fc86e..1639aff 100644
+index f5783ca..c84122e 100644
 --- a/osfmk/kern/kalloc.c
 +++ b/osfmk/kern/kalloc.c
-@@ -2279,8 +2279,18 @@ __kalloc_array_decode(vm_address_t ptr)
+@@ -2237,8 +2237,18 @@ __kalloc_array_decode(vm_address_t ptr)
  	if (ptr & (1ull << KALLOC_ARRAY_TYPE_BIT)) {
  		kr.size <<= PAGE_SHIFT;
  	}
@@ -34,7 +34,7 @@ index 55fc86e..1639aff 100644
  
  	return kr;
  }
-@@ -2300,6 +2310,15 @@ static inline vm_address_t
+@@ -2260,6 +2270,15 @@ vm_address_t
  __kalloc_array_encode_vm(vm_address_t addr, vm_size_t size)
  {
  	addr &= (2ull << KALLOC_ARRAY_TYPE_BIT) - 1; /* keep bit */

@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W=${W:-$ROOT/work}
 UNKERNEL_REV=c4a2fb0fa97190beef4cc0d6d470744658f125ec   # pithings/unkernel, 2026-11-28
-XNU_REV=f6217f891ac0bb64f3d375211650a4c1ff8ca1ea        # apple-oss-distributions/xnu, xnu-12377.1.9
+XNU_REV=ac9718fb1af618d5ce8678d0dc6e8a58f252216f        # apple-oss-distributions/xnu, xnu-12377.121.6
 XNULINUX_REV=b180a6a425fb8b67f1a064deadeda5df897bc74c   # AFK-surf/xnulinux
 HFS_REV=124b970fd5390f1c2cd6f985478616a04f6eeb1f       # apple-oss-distributions/hfs, hfs-715.120.4 (built into the kernel)
 PTHREAD_REV=1f4f5265b319111142f1bf3a27d4484ef5a98314   # apple-oss-distributions/libpthread, libpthread-539.100.4 (kern/, built in)
