@@ -43,6 +43,10 @@ History and how-tos: agent-log.md (read its last sections first).
 
 ## 0. Where to pick up (paused 2026-12-01 12:20; owner's order: several CPUs first)
 The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New York). Nothing of ours was running at the pause (ps, 12:20).
+0. [ ] MAKE IT FASTER (owner, 2026-12-01, after using the desktop in Chrome on one CPU: "it's sooo slow"). Apps must open in seconds, not minutes. Baseline in
+       Chrome (bi-d17, 1 CPU, login still busy, one session): Safari's window ~3 min, example.com ~12 min, Terminal's prompt ~10 min; nothing timed on a
+       settled desktop. Levers: items 1-4, 6 and the low-disk check (7a). Judge by app-open times in Chrome (window seen, first and second launch,
+       busy and settled, repeated), not in Node.
 1. [ ] Several CPUs (branch smp, worktree work/smp-tree, docs/smp-log.md there). Desktop in Node, ONE run each, kwemu 0022, isa-warm18 clone, 4 GiB
        (Dock after start / TextEdit / Safari window after opening, settle 5 min): bi-d19 1 CPU 70 / 97 / 197 s; SMP kernel 1 CPU 83 / 135 / 256 s;
        2 CPUs 53 / 28 / 44 s; 4 CPUs 151 / 21 / 38 s. The 4-CPU run had crash lines (AccessibilityUIServer 30, ControlCenter 19, dock.extra 5, heard 4,
