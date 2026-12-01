@@ -93,6 +93,10 @@ struct LockResult {
 };
 static_assert(sizeof(LockResult) == kLockResultSize, "lock result");
 
+/* kern.wasm_wired: surfaces' memory is wired for their life */
+static SInt32 gLiveSurfaces;
+static SInt64 gSurfaceBytes, gSurfacePeak;
+
 /* ---- a surface ---- */
 class XNUWasmSurface : public OSObject
 {
@@ -102,6 +106,7 @@ public:
 	IOBufferMemoryDescriptor *buffer;
 	IOBufferMemoryDescriptor *sharedPage;
 	OSDictionary *values;
+	bool counted;
 	LockResult info;             /* address/shared left 0: per task */
 	bool init() APPLE_KEXT_OVERRIDE { return OSObject::init(); }
 	/*
@@ -278,6 +283,10 @@ XNUWasmSurface::free()
 	if (buffer && info.allocSize) {
 		xnu_wasm_gpu_range(buffer->getBytesNoCopy(), info.allocSize, 0);
 	}
+	if (counted) {
+		OSDecrementAtomic(&gLiveSurfaces);
+		OSAddAtomic64(-(SInt64)info.allocSize, &gSurfaceBytes);
+	}
 	OSSafeReleaseNULL(buffer);
 	OSSafeReleaseNULL(sharedPage);
 	OSSafeReleaseNULL(values);
@@ -395,6 +404,14 @@ align_up(uint64_t v, uint64_t a)
 	return (v + a - 1) & ~(a - 1);
 }
 
+extern "C" void
+xnu_wasm_surface_counts(uint64_t out[3])
+{
+	out[0] = (uint64_t)gLiveSurfaces;
+	out[1] = (uint64_t)gSurfaceBytes;
+	out[2] = (uint64_t)gSurfacePeak;
+}
+
 static XNUWasmSurface *
 surface_create(OSDictionary *props)
 {
@@ -473,6 +490,12 @@ surface_create(OSDictionary *props)
 	bzero(s->buffer->getBytesNoCopy(), r->allocSize);
 	bzero(s->sharedPage->getBytesNoCopy(), page_size);
 	xnu_wasm_gpu_range(s->buffer->getBytesNoCopy(), r->allocSize, 1);
+	OSIncrementAtomic(&gLiveSurfaces);
+	SInt64 total = OSAddAtomic64((SInt64)r->allocSize, &gSurfaceBytes) + (SInt64)r->allocSize;
+	if (total > gSurfacePeak) {
+		gSurfacePeak = total;
+	}
+	s->counted = true;
 	s->shared()[XNUWasmSurface::kGeneration] = 1;
 	s->shared()[XNUWasmSurface::kValuesSize] = 0x1000;
 	s->shared()[XNUWasmSurface::kValuesShared] = 1;

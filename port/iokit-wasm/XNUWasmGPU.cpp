@@ -14,7 +14,9 @@
  * Selectors: 0 info -> (arena host address, size, protocol version);
  * 1 submit (host address, length, seq); 2 translate (user address, length)
  * -> the host address of a user range if it lies in a live IOSurface, else 0.
- * Boot-arg wasm_gpu_arena_mb (default 64; less, down to 8, where that does not fit), wasm_gpu_trace=1.
+ * Boot-args: wasm_gpu_arena_mb (default 64; less, down to 8, where that does not fit) for WindowServer, which
+ * composes what everyone draws; wasm_gpu_client_arena_mb (default 16) for the others, most of which open the device
+ * and never draw (boot 12: 23 of 24). wasm_gpu_trace=1.
  */
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
@@ -27,6 +29,7 @@ extern "C" void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 extern "C" void *xnu_wasm_user_ptr(pmap_t pmap, vm_map_offset_t va, bool write);
 extern "C" pmap_t get_task_pmap(task_t task);
 extern "C" int proc_selfpid(void);
+extern "C" void proc_selfname(char *buf, int size);
 
 __attribute__((import_module("xnu_host"), import_name("gpu_submit")))
 extern "C" void xnu_host_gpu_submit(uint64_t haddr, uint64_t len, uint64_t arena, uint64_t seq);
@@ -46,7 +49,9 @@ xnu_wasm_gpu_range(const void *base, uint64_t len, uint32_t kind)
 	}
 }
 
-static uint32_t gArenaMB = 64, gTrace;
+static uint32_t gArenaMB = 64, gClientArenaMB = 16, gTrace;
+static SInt32 gArenas;                  /* kern.wasm_wired */
+static SInt64 gArenaBytes, gArenaPeak;
 static constexpr uint32_t kMagic = 0x4757324du, kVersion = 1;
 static constexpr uint32_t kInfoVersion = 2;   /* 2: translate answers for IOSurface memory only */
 static constexpr uint64_t kMinArena = 8ull << 20;
@@ -78,6 +83,14 @@ public:
 };
 OSDefineMetaClassAndStructors(XNUWasmGPUUserClient, IOUserClient);
 
+extern "C" void
+xnu_wasm_gpu_counts(uint64_t out[3])
+{
+	out[0] = (uint64_t)gArenas;
+	out[1] = (uint64_t)gArenaBytes;
+	out[2] = (uint64_t)gArenaPeak;
+}
+
 IOReturn
 XNUWasmGPU::newUserClient(task_t owningTask, void *securityID, UInt32 type, IOUserClient **handler)
 {
@@ -103,7 +116,10 @@ XNUWasmGPUUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 t
 	setProperty(kIOUserClientEntitlementsKey, kOSBooleanFalse);
 	task = owningTask;
 	/* wired memory at one kernel address; half of it as often as it takes (the guest asks for the size) */
-	for (arenaSize = (uint64_t)gArenaMB << 20; arena == NULL && arenaSize >= kMinArena; ) {
+	char name[32] = "";
+	proc_selfname(name, sizeof(name));
+	const uint32_t wantMB = strncmp(name, "WindowServer", sizeof(name)) == 0 ? gArenaMB : gClientArenaMB;
+	for (arenaSize = (uint64_t)wantMB << 20; arena == NULL && arenaSize >= kMinArena; ) {
 		arena = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
 		    kIODirectionInOut | kIOMemoryKernelUserShared, arenaSize, page_size);
 		if (arena == NULL) {
@@ -111,11 +127,16 @@ XNUWasmGPUUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 t
 		}
 	}
 	if (arena == NULL) {
-		xnu_wasm_log("xnu-wasm: gpu: no memory for an arena for pid %d (%u MiB or less)\n", proc_selfpid(), gArenaMB);
+		xnu_wasm_log("xnu-wasm: gpu: no memory for an arena for pid %d (%u MiB or less)\n", proc_selfpid(), wantMB);
 		return false;
 	}
-	if (arenaSize != (uint64_t)gArenaMB << 20) {
-		xnu_wasm_log("xnu-wasm: gpu: arena of %llu MiB, not %u, for pid %d\n", arenaSize >> 20, gArenaMB, proc_selfpid());
+	if (arenaSize != (uint64_t)wantMB << 20) {
+		xnu_wasm_log("xnu-wasm: gpu: arena of %llu MiB, not %u, for pid %d\n", arenaSize >> 20, wantMB, proc_selfpid());
+	}
+	OSIncrementAtomic(&gArenas);
+	SInt64 total = OSAddAtomic64((SInt64)arenaSize, &gArenaBytes) + (SInt64)arenaSize;
+	if (total > gArenaPeak) {
+		gArenaPeak = total;
 	}
 	uint8_t *p = (uint8_t *)arena->getBytesNoCopy();
 	bzero(p, 4096);
@@ -147,6 +168,8 @@ XNUWasmGPUUserClient::free()
 		*(uint32_t *)arena->getBytesNoCopy() = 0;
 		xnu_wasm_gpu_range(arena->getBytesNoCopy(), arenaSize, 0);
 		arena->release();
+		OSDecrementAtomic(&gArenas);
+		OSAddAtomic64(-(SInt64)arenaSize, &gArenaBytes);
 	}
 	IOUserClient::free();
 }
@@ -227,6 +250,13 @@ extern "C" void
 xnu_wasm_gpu_publish(IOService *parent)
 {
 	PE_parse_boot_argn("wasm_gpu_arena_mb", &gArenaMB, sizeof(gArenaMB));
+	PE_parse_boot_argn("wasm_gpu_client_arena_mb", &gClientArenaMB, sizeof(gClientArenaMB));
+	if (gArenaMB < (kMinArena >> 20)) {
+		gArenaMB = kMinArena >> 20;
+	}
+	if (gClientArenaMB < (kMinArena >> 20)) {
+		gClientArenaMB = kMinArena >> 20;
+	}
 	PE_parse_boot_argn("wasm_gpu_trace", &gTrace, sizeof(gTrace));
 	if (!xnu_host_gpu_present()) {
 		return;   /* no host GPU: Metal stays on the guest's own device (lavapipe) */
@@ -236,5 +266,5 @@ xnu_wasm_gpu_publish(IOService *parent)
 		panic("xnu-wasm: cannot create XNUWasmGPU");
 	}
 	g->registerService();
-	xnu_wasm_log("xnu-wasm: host GPU service (XNUWasmGPU, arena %u MiB per process)\n", gArenaMB);
+	xnu_wasm_log("xnu-wasm: host GPU service (XNUWasmGPU, arena %u MiB, %u for WindowServer)\n", gClientArenaMB, gArenaMB);
 }

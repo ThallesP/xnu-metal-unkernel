@@ -97,6 +97,9 @@ static vm_offset_t wasm_kva_base;       /* start of the kernel map's dynamic ran
 static vm_offset_t wasm_kva_boot_end;   /* end of what was mapped there before kmem_init */
 static bool        wasm_kmem_up;
 static uint32_t   *wasm_kmap;           /* KVA page -> ppnum (0: none) */
+/* kern.wasm_wired */
+static uint64_t wasm_n_pt, wasm_n_pt_free, wasm_n_pv, wasm_n_kmap, wasm_n_domap, wasm_n_domap_peak;
+#define PG_DOMAP 0x80000000u            /* wasm_pgmeta.refmod: entered by IOGeneralMemoryDescriptor::doMap's wiring */
 static unsigned    wasm_kmap_pages;
 
 struct wasm_pv {
@@ -379,6 +382,14 @@ sv_make(uint64_t addr, uint64_t bits)
 /* 4 KiB page-table pages, carved from 16 KiB vm_pages that the pmap keeps */
 static uint64_t *wasm_pt_free;
 
+static void
+pt_put(uint64_t *t)
+{
+	*t = (uint64_t)(uintptr_t)wasm_pt_free;
+	wasm_pt_free = t;
+	wasm_n_pt_free++;
+}
+
 static uint64_t *
 pt_alloc(void)
 {
@@ -392,13 +403,13 @@ pt_alloc(void)
 		vm_page_unlock_queues();
 		uint8_t *p = (uint8_t *)phystokv(ptoa(VM_PAGE_GET_PHYS_PAGE(m)));
 		for (unsigned i = 0; i < SV_SUBPAGES; i++) {
-			uint64_t *t = (uint64_t *)(void *)(p + (i << 12));
-			*t = (uint64_t)(uintptr_t)wasm_pt_free;
-			wasm_pt_free = t;
+			pt_put((uint64_t *)(void *)(p + (i << 12)));
 		}
+		wasm_n_pt++;
 	}
 	uint64_t *t = wasm_pt_free;
 	wasm_pt_free = (uint64_t *)(uintptr_t)*t;
+	wasm_n_pt_free--;
 	bzero(t, 4096);
 	return t;
 }
@@ -420,8 +431,7 @@ sv_walk(pmap_t pmap, vm_map_offset_t va, bool alloc)
 			if (!(*e & SV_V)) {
 				*e = sv_make((uint64_t)(uintptr_t)n, SV_V);
 			} else {
-				*n = (uint64_t)(uintptr_t)wasm_pt_free;   /* lost a race: give it back */
-				wasm_pt_free = n;
+				pt_put(n);   /* lost a race: give it back */
 			}
 		}
 		t = sv_next(*e);
@@ -520,6 +530,7 @@ pv_add(ppnum_t pn, pmap_t pmap, vm_map_offset_t va)
 	pv->va = va;
 	pv->next = m->pv;
 	m->pv = pv;
+	wasm_n_pv++;
 }
 
 static void
@@ -533,6 +544,7 @@ pv_remove(ppnum_t pn, pmap_t pmap, vm_map_offset_t va)
 		if ((*pp)->pmap == pmap && (*pp)->va == va) {
 			struct wasm_pv *pv = *pp;
 			*pp = pv->next;
+			wasm_n_pv--;
 			PMAP_UNLOCK();
 			zfree(wasm_pv_zone, pv);
 			PMAP_LOCK();
@@ -576,8 +588,13 @@ kernel_unmap_page(vm_offset_t va)
 		return;
 	}
 	*slot = 0;
+	wasm_n_kmap--;
 	struct wasm_pgmeta *m = pgmeta(pn);
 	if (m && m->kva == va) {
+		if (m->refmod & PG_DOMAP) {
+			m->refmod &= ~PG_DOMAP;
+			wasm_n_domap--;
+		}
 		/* the page goes home: its bytes back to its own address */
 		memmove((void *)ptoa(pn), (void *)va, PAGE_SIZE);
 		m->home = 0;
@@ -650,6 +667,13 @@ kernel_enter(vm_offset_t va, ppnum_t pn)
 	m->home = va;
 	m->kva = va;
 	*slot = pn;
+	wasm_n_kmap++;
+	if (wasm_alias_fails_thread == current_thread()) {
+		m->refmod |= PG_DOMAP;
+		if (++wasm_n_domap > wasm_n_domap_peak) {
+			wasm_n_domap_peak = wasm_n_domap;
+		}
+	}
 	pv_retarget(pn);
 	return KERN_SUCCESS;
 }
@@ -695,8 +719,7 @@ pt_free_tree(uint64_t *t, int level)
 			}
 		}
 	}
-	*t = (uint64_t)(uintptr_t)wasm_pt_free;
-	wasm_pt_free = t;
+	pt_put(t);
 }
 
 void
@@ -1222,10 +1245,28 @@ pmap_recycle_page(ppnum_t pn)
 	if (wasm_kmap[(va - wasm_kva_base) >> PAGE_SHIFT] == pn) {
 		kernel_unmap_page(va);
 	} else {
+		if (m->refmod & PG_DOMAP) {
+			m->refmod &= ~PG_DOMAP;
+			wasm_n_domap--;
+		}
 		m->home = 0;
 		m->kva = 0;
 	}
 	PMAP_UNLOCK();
+}
+
+/* kern.wasm_wired: page-table pages (16 KiB) and free 4 KiB tables in them, pv entries, pages in the kernel map's dynamic
+ * range, of those the ones IOGeneralMemoryDescriptor::doMap() wired (now, at most) */
+extern void xnu_wasm_pmap_counts(uint64_t out[6]);
+void
+xnu_wasm_pmap_counts(uint64_t out[6])
+{
+	out[0] = wasm_n_pt;
+	out[1] = wasm_n_pt_free;
+	out[2] = wasm_n_pv;
+	out[3] = wasm_n_kmap;
+	out[4] = wasm_n_domap;
+	out[5] = wasm_n_domap_peak;
 }
 
 bool
@@ -1363,8 +1404,7 @@ sv_table(pmap_t pmap, vm_map_offset_t va, int level)
 			if (!(*e & SV_V)) {
 				*e = sv_make((uint64_t)(uintptr_t)n, SV_V);
 			} else {
-				*n = (uint64_t)(uintptr_t)wasm_pt_free;
-				wasm_pt_free = n;
+				pt_put(n);
 			}
 		}
 		t = sv_next(*e);
@@ -1385,8 +1425,7 @@ sv_ensure(uint64_t *e)
 		if (!(*e & SV_V)) {
 			*e = sv_make((uint64_t)(uintptr_t)n, SV_V);
 		} else {
-			*n = (uint64_t)(uintptr_t)wasm_pt_free;
-			wasm_pt_free = n;
+			pt_put(n);
 		}
 	}
 	return sv_next(*e);
@@ -1481,8 +1520,7 @@ pmap_unnest_options(pmap_t grand, addr64_t vaddr, uint64_t size, __unused unsign
 					if (!(sl1[i] & SV_V)) {
 						sl1[i] = sv_make((uint64_t)(uintptr_t)n, SV_V);
 					} else {
-						*n = (uint64_t)(uintptr_t)wasm_pt_free;
-						wasm_pt_free = n;
+						pt_put(n);
 					}
 				}
 			}

@@ -55,11 +55,15 @@ struct wasm_fiber {
 #define MODE_USER              2       /* return to user mode (wasm_user.c) */
 
 /*
- * A fiber is one 128 KiB allocation, header included: 8 pages, which a 128 KiB
+ * A fiber is one 64 KiB allocation, header included: 4 pages, which a 64 KiB
  * guard-object slot holds exactly (a slot is a power of two: one byte more
- * takes a 256 KiB slot, twice the kernel VA per thread; vm_map_store.c).
+ * takes a 128 KiB slot, twice the kernel VA per thread; vm_map_store.c). It is
+ * wired. The deepest stack a switch saved in a desktop boot was 18,084 bytes
+ * (96,748 saves; Asyncify traps when the area is too small).
  */
-#define FIBER_BYTES      (128 * 1024)
+#define FIBER_BYTES      (64 * 1024)
+uint32_t xnu_wasm_fibers, xnu_wasm_fibers_peak;         /* kern.wasm_wired */
+const uint32_t xnu_wasm_fiber_bytes = FIBER_BYTES;
 #define FIBER_SAVE_AREA  (FIBER_BYTES - sizeof(struct wasm_fiber))
 
 __attribute__((import_module("xnu_host"), import_name("fiber_switch")))
@@ -182,6 +186,9 @@ xnu_wasm_fiber_create(thread_t t)
 	}
 	f->thread = t;
 	f->state = FIBER_FRESH;
+	if (++xnu_wasm_fibers > xnu_wasm_fibers_peak) {
+		xnu_wasm_fibers_peak = xnu_wasm_fibers;
+	}
 	for (unsigned i = fiber_hash(t);; i = (i + 1) & (FIBER_MAP_SIZE - 1)) {
 		if (fiber_map[i].thread == NULL || fiber_map[i].thread == (thread_t)-1) {
 			fiber_map[i].thread = t;
@@ -198,6 +205,7 @@ xnu_wasm_fiber_destroy(thread_t t)
 	for (unsigned i = fiber_hash(t), n = 0; n < FIBER_MAP_SIZE; i = (i + 1) & (FIBER_MAP_SIZE - 1), n++) {
 		if (fiber_map[i].thread == t) {
 			kfree_data(fiber_map[i].fiber, FIBER_BYTES);
+			xnu_wasm_fibers--;
 			fiber_map[i].thread = (thread_t)-1;     /* tombstone */
 			fiber_map[i].fiber = NULL;
 			return;
