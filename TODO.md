@@ -63,6 +63,10 @@ The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New Yo
        More checker runs of kwemu 0022.
 6. [ ] First login done by the disk maker (docs/first-login-in-disk-maker.md): smallest test is comparing boots 1-3.
 7. [ ] tests/desktop/smoke.mjs end to end (its last steps have never passed); what the 12 minutes of the Safari page load are.
+7a. [ ] (seen in the owner's Chrome boot, 2026-12-01 12:22, and in all four desktop boots of series A) "hfs: set VeryLowDisk": the 24 GiB full image leaves ~2.8 GiB free
+       under HFS's 3 GiB limit. Give the full profile a larger (sparse) size in make-disk and compare a boot: whether the low-disk notice costs time is NOT known.
+7b. [ ] Same boot's unimpl lines: sort by answer. "nothing matches" = hardware a VM lacks (mostly fine); "(0, nothing done)" = Sandbox/Quarantine calls told
+       they succeeded: check each number for one that changes behaviour; AMFI 95/96 ENOTSUP (secinitd, authd, many); launchd "assertion failed 358468: 0x1".
 8. [ ] Live site: full new build (bi-d17 or later + HEAD host) after local checks; then the desktop there.
 9. [ ] Not pushed: main since 4d944c7's successors (git push was refused by the safety check on 2026-12-01 10:22; owner can run `git push origin main`).
        Three home-directory paths were in tests/stack-switching (42de94e, fixed in 175a437). At the very end: recount tokens from the JSONL logs.
