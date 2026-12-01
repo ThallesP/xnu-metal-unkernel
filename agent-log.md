@@ -2636,3 +2636,14 @@ How to run: S=scratchpad site-x (bi-d11 + host as above), deploy/preview.mjs --p
 file isa-warm12.img, a persistent Chrome profile (a private one keeps OPFS in memory).
 Owner's direction: checkpoint, then Terminal, then speed for a while (profile first, systematic fixes, several emulated CPUs, WindowServer, first-time work moved to
 the disk maker if its correctness can be guaranteed); Postgres/Docker and stress tests after that.
+
+## 2026-11-30: uploads of what changed
+
+Evidence: RenderBox's saved batches bind a 64 KiB ring and a 1 KiB index buffer whole for 3 to 88 draws; Chromium's writeBuffer costs 5 us + 0.5 us a KiB here plus 14 us a small call in
+the GPU process, a compare in JavaScript runs at 4.6 to 6.2 GB/s, so comparing 64 KiB is 11 us and uploading it 50. Decided: the host keeps what the GPU's buffer holds (it did, for
+read-backs) and compares memory with it over the range a use can reach, once a batch; only differences go up. Guest versions cannot be sound (contents pointers are written without
+a call), page write-protection costs a fault a page and needs every writer to go through the pmap (host read-backs do not): neither buys more than the compare costs. Ranges: from the
+binding's offset to the buffer's end (a shader may index), index buffers and blits exactly; bounds from shader analysis left out until `compared` in the stats shows a need.
+Textures uploaded whole again and again: changed rows and columns, up to 128 MiB of copies. setBytes and uniforms: pieces of shared buffers, one write each.
+Proof: tests/gpu/upload.test.mjs, random programs (CPU writes, also of what was there before, blits, dispatches, draws, texture uploads, aliased buffers, two processes) equal real Metal bit for bit; six
+mistakes made on purpose are each caught. Model frames, Chromium: RenderBox 65 -> 18 KiB, 0.56 -> 0.43 ms; WindowServer 3907 -> 60 KiB, 3.2 -> 1.4 ms. XNU_GPU_UPLOAD=whole: as before.

@@ -215,7 +215,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   let inflight = 0;   // batches queued or waiting on a readback
   let mirrorSeq = 0;  // order of whole-texture copies back into surfaces (scanoutTexture)
   const keepScanout = !!env.XNU_GPU_SCANOUT_READBACK;
-  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.partialWriteBacks = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0; stats.memoryRefused = 0; stats.castCopies = 0; stats.unbound = 0;
+  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.partialWriteBacks = 0; stats.compared = 0; stats.upBuffer = 0; stats.upRuns = 0; stats.upTransient = 0; stats.upTexture = 0; stats.upLibrary = 0; stats.upSkipped = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0; stats.memoryRefused = 0; stats.castCopies = 0; stats.unbound = 0;
   let ctx = null;
   if (canvas) {
     ctx = canvas.getContext('webgpu');
@@ -255,6 +255,67 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     return true;
   }
   const write = (st, h, b, what) => writeParts(st, [[h, b]], what);
+  // a texture's level 0 as it was last uploaded, for textures uploaded whole again and again (windows' surfaces): only rows that differ from it
+  // go up, as rectangles. It holds while nothing else wrote the texture (t.ver). Returns whether the upload is done with
+  const SHADOWS = 128 << 20, shadows = new Set();   // (oldest first)
+  let shadowBytes = 0;
+  const dropShadow = (t) => { if (t.sh) { shadowBytes -= t.sh.data.length; t.sh = null; shadows.delete(t); } };
+  function shadowed(st, t, x, y, w, hh, from, bpr) {
+    const F = t.F, B = F.bytes, row = t.w * B, whole = !x && !y && w === t.w && hh === t.h;
+    if (wholeUploads || F.up || F.block[0] !== 1 || t.depth || t.type === 7 || t.gd !== 1 || bpr < w * B) return false;
+    const n = bpr * (hh - 1) + w * B;
+    const at = (r) => (y + r) * row + x * B;
+    if (!t.sh || t.sh.ver !== t.ver) {
+      // (a first whole upload may be the only one; from the second on it is kept)
+      if (!whole || (!t.sh && !(t.wholes = (t.wholes ?? 0) + 1, t.wholes > 1)) || row * hh > SHADOWS / 2) return false;
+      need(st, from, n, `${t.what} from memory`);
+      if (!t.sh) { t.sh = { data: new Uint8Array(row * hh), ver: -1 }; shadowBytes += row * hh; }
+      shadows.delete(t); shadows.add(t);
+      for (const o of shadows) { if (shadowBytes <= SHADOWS) break; if (o !== t) dropShadow(o); }
+      const m = u8(); for (let r = 0; r < hh; r++) t.sh.data.set(m.subarray(from + r * bpr, from + r * bpr + row), r * row);
+      queue.writeTexture({ texture: t.gpu }, t.sh.data, { bytesPerRow: row, rowsPerImage: hh }, [w, hh, 1]);
+      stats.upBytes += row * hh; stats.upTexture += row * hh; t.sh.ver = ++t.ver;
+      return true;
+    }
+    need(st, from, n, `${t.what} from memory`);
+    shadows.delete(t); shadows.add(t);
+    stats.compared += w * B * hh;
+    let y0 = -1, y1 = 0, a0 = 0, a1 = 0, any = false;
+    const send = () => {
+      const m = u8(), px0 = Math.floor(a0 / B), px1 = Math.ceil(a1 / B), c = px1 - px0;
+      for (let r = y0; r <= y1; r++) t.sh.data.set(m.subarray(from + r * bpr + px0 * B, from + r * bpr + px1 * B), at(r) + px0 * B);
+      queue.writeTexture({ texture: t.gpu, origin: [x + px0, y + y0] }, t.sh.data, { offset: at(y0) + px0 * B, bytesPerRow: row, rowsPerImage: t.h }, [c, y1 - y0 + 1, 1]);
+      stats.upBytes += c * B * (y1 - y0 + 1); stats.upTexture += c * B * (y1 - y0 + 1); stats.upRuns++; any = true;
+    };
+    for (let r = 0; r < hh; r++) {
+      let lo = -1, hi = 0;
+      changed(from + r * bpr, t.sh.data, at(r), w * B, Infinity, (a, z) => { lo = a - at(r); hi = z - at(r); });
+      if (lo < 0) continue;
+      if (y0 >= 0 && r - y1 > 8) { send(); y0 = -1; }
+      if (y0 < 0) { y0 = r; a0 = lo; a1 = hi; } else { a0 = Math.min(a0, lo); a1 = Math.max(a1, hi); }
+      y1 = r;
+    }
+    if (y0 >= 0) send();
+    if (any) t.sh.ver = ++t.ver; else stats.upSkipped++;
+    return true;
+  }
+  // the runs where memory at h differs from what[at...], n bytes; runs less than `gap` apart are one: run(first, end), in what's offsets
+  const wholeUploads = env.XNU_GPU_UPLOAD === 'whole';   // tests: everything again, as before
+  function changed(h, what, at, n, gap, run) {
+    const m = memory(); let i = 0, first = -1, last = 0;
+    const hit = (a, z) => { if (first >= 0 && a - last > gap) { run(at + first, at + last); first = -1; } if (first < 0) first = a; last = z; };
+    if (((h | at | what.byteOffset) & 3) === 0) {
+      const w = n >> 2, A = new Uint32Array(m, h, w), B = new Uint32Array(what.buffer, what.byteOffset + at, w), w8 = w & ~15;
+      for (; i < w8; i += 16) {
+        if (((A[i] ^ B[i]) | (A[i + 1] ^ B[i + 1]) | (A[i + 2] ^ B[i + 2]) | (A[i + 3] ^ B[i + 3]) | (A[i + 4] ^ B[i + 4]) | (A[i + 5] ^ B[i + 5]) | (A[i + 6] ^ B[i + 6]) | (A[i + 7] ^ B[i + 7]) |
+          (A[i + 8] ^ B[i + 8]) | (A[i + 9] ^ B[i + 9]) | (A[i + 10] ^ B[i + 10]) | (A[i + 11] ^ B[i + 11]) | (A[i + 12] ^ B[i + 12]) | (A[i + 13] ^ B[i + 13]) | (A[i + 14] ^ B[i + 14]) | (A[i + 15] ^ B[i + 15])) !== 0) hit(i * 4, i * 4 + 64);
+      }
+      i *= 4;
+    }
+    const A = new Uint8Array(m, h, n);
+    for (; i < n; i++) if (A[i] !== what[at + i]) hit(i, i + 1);
+    if (first >= 0) run(at + first, at + last);
+  }
   // the kernel's word on a range
   function memoryRange(h, len, kind) {
     for (const [a, x] of [...ranges]) if (kind === 0 ? a === h : h < a + x.len && a < h + len) gone(a, x);
@@ -268,7 +329,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       st.dead = true; arenas.delete(a);
       ended.push({ who: st.who, n: st.n, problems: st.problems, notes: st.notes, drops: st.drops });
       if (latest && [...st.objects.values()].includes(latest)) latest = null;
-      const free = () => { for (const o of [...st.objects.values(), ...st.retired.values()]) if (o.kind === 'texture' || o.kind === 'buffer') { o.gpu?.destroy(); o.filt?.tex.destroy(); } st.objects.clear(); st.retired.clear(); };
+      const free = () => { for (const o of [...st.objects.values(), ...st.retired.values()]) if (o.kind === 'texture' || o.kind === 'buffer') { o.gpu?.destroy(); dropShadow(o); o.filt?.tex.destroy(); } st.objects.clear(); st.retired.clear(); };
       if (inflight) chain = chain.finally(free); else free();   // (what is in flight still reads them)
       return;
     }
@@ -328,7 +389,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   function release(o) {
     if (o.kind === 'view') { if (!o.refused) unref(o.parent); } else if (o.kind === 'texture') { if (!o.refused || o.gpu) unref(o); } else o.gpu?.destroy?.();
   }
-  const unref = (t) => { if (--t.refs === 0) { t.gpu?.destroy(); t.filt?.tex.destroy(); if (t.castOf) { t.castOf.base.casts.delete(t); unref(t.castOf.base); } } };
+  const unref = (t) => { if (--t.refs === 0) { t.gpu?.destroy(); dropShadow(t); t.filt?.tex.destroy(); if (t.castOf) { t.castOf.base.casts.delete(t); unref(t.castOf.base); } } };
   // what a pipeline variant's layout makes of the bound arguments: which texture parts and buffers, read or written
   function usesOf(v, bind) {
     const tex = [], buf = [];
@@ -348,6 +409,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   // those that have guest memory behind them
   const memoryOf = (v, bind) => { const u = usesOf(v, bind); return [...new Set([...u.buf.map((x) => x.b), ...u.tex.filter((x) => x.base.backing).map((x) => x.base)])]; };
   // an empty slot: zeros of the shape the shader declares (Metal reads zero from an unbound argument)
+  const CHUNK = 1 << 18, transientPool = [];
   const dummies = new Map();
   function dummyTexture(R) {
     const storage = R.kind === 'storage-texture', dim = R.view_dimension, key = `${storage ? R.format : R.sample_type} ${dim} ${!!R.multisampled}`;
@@ -449,13 +511,13 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const c = new DataView(cmds.buffer);
     let enc = null, pass = null, passKind = null;
     let p = 0, n = 0, clen = 0;   // where the command being run is
-    const uploaded = new Set(), written = new Set(), backedWritten = new Set(), post = [];
+    const uploaded = new Set(), seen = new Map(), written = new Map(), backedWritten = new Set(), post = [];
     let readbacks = 0;
     let rs = null, cs = null;   // render / compute encoder state
     const E = () => (enc ??= device.createCommandEncoder());
     const endPass = () => { if (pass) { pass.end(); pass = null; passKind = null; } };
     // what was recorded so far goes to the queue: a queue write after it must not run before it
-    const flush = () => { if (enc) { endPass(); queue.submit([enc.finish()]); enc = null; } };
+    const flush = () => { if (enc) { endPass(); sendTransient(); queue.submit([enc.finish()]); enc = null; } };
     st.batch++;
     for (const [id, o] of st.retired) if (o.freed < st.batch - RETIRE) { st.retired.delete(id); release(o); }
     const KINDS = { texture: ['texture', 'view'], 'render pipeline': ['render'], 'compute pipeline': ['compute'], 'depth stencil': ['depthStencil'] };
@@ -475,14 +537,34 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     };
     const keep = (id, o) => { const old = O.get(id); if (old) { dropped(st, 'lifetime', `id ${id} made again while it names a ${old.kind} (${old.what})`); retire(id, old); } o.made = Number(seq); if (clen < 65536) o.raw = cmds.slice(p, p + clen); O.set(id, o); return o; };
     const retire = (id, o) => { O.delete(id); o.freed = st.batch; st.retired.set(id, o); st.gone.set(id, `a ${o.kind} (${o.what}) released in batch ${seq}`); if (st.gone.size > 4096) st.gone.delete(st.gone.keys().next().value); };
-    // a buffer's contents: guest memory is authoritative between batches
-    const useBuffer = (b) => {
-      if (!uploaded.has(b)) {
-        const now = new Uint8Array(b.size4); now.set(bytes(st, b.h, b.size, b.what));
-        uploaded.add(b); b.base = now; queue.writeBuffer(b.gpu, 0, now);
-      }
+    // a buffer's contents: guest memory is authoritative between batches, whoever wrote it. b.shadow is always what the GPU's buffer
+    // holds (zeros at first, as the GPU's own); what a use can read or write, [lo, hi), is compared with memory once in a batch, and
+    // what differs goes to the shadow and from there to the GPU. (What is read of memory is read once: a write in between is the next
+    // use's difference.) Bytes outside every use's range are never read, nor written by the GPU
+    const useBuffer = (b, lo = 0, hi = b.size4) => {
+      lo &= ~3; hi = Math.min(align(hi, 4), b.size4);
+      const s = seen.get(b);
+      if (!s) { if (lo < hi) { seen.set(b, [lo, hi]); refresh(b, lo, hi); } return b; }
+      if (lo < s[0]) { refresh(b, lo, s[0]); s[0] = lo; }
+      if (hi > s[1]) { refresh(b, s[1], hi); s[1] = hi; }
       return b;
     };
+    const refresh = (b, lo, hi) => {
+      const end = Math.min(hi, b.size), n = end - lo;
+      if (n <= 0) return;
+      need(st, b.h + lo, n, b.what);
+      b.shadow ??= new Uint8Array(b.size4);
+      if (b.suspect) { b.suspect = false; queue.writeBuffer(b.gpu, 0, b.shadow); }   // (a batch that failed: was its write one of what did?)
+      stats.compared += n;
+      if (wholeUploads) { b.shadow.set(u8().subarray(b.h + lo, b.h + end), lo); queue.writeBuffer(b.gpu, lo, b.shadow, lo, hi - lo); stats.upBytes += n; stats.upBuffer += n; return; }
+      changed(b.h + lo, b.shadow, lo, n, 2048, (a, z) => {   // (a call costs what 4 KB do: runs with less than 2 KB between them go together)
+        a &= ~3; z = Math.min(align(z, 4), b.size4);
+        b.shadow.set(u8().subarray(b.h + a, Math.min(b.h + z, b.h + b.size)), a);
+        queue.writeBuffer(b.gpu, a, b.shadow, a, z - a); stats.upBytes += z - a; stats.upBuffer += z - a; stats.upRuns++;
+      });
+    };
+    // the GPU may write [lo, hi) of it
+    const wrote = (b, lo, hi) => { const w = written.get(b); lo &= ~3; hi = Math.min(align(hi, 4), b.size4); if (!w) written.set(b, [lo, hi]); else { w[0] = Math.min(w[0], lo); w[1] = Math.max(w[1], hi); } };
     const texOf = (t) => (t.kind === 'view' ? t.parent : t);
     // a cast view and its texture hold the same bits: what was written last is copied to the other before it is used
     const castStale = (b) => (b.castOf ? (!b.castOf.dirty && b.castOf.seen !== b.castOf.base.ver) || castStale(b.castOf.base) : false) || [...(b.casts ?? [])].some((c) => c.castOf.dirty);
@@ -518,7 +600,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     };
     const markWritten = (t) => { const b = texOf(t); b.drawn = true; b.ver++; if (b.castOf) b.castOf.dirty = true; if (b.backing) backedWritten.add(b); };
     const destroyLater = [];
-    cur = { useBuffer, useTexture, markWritten, written, destroyLater, st };
+    cur = { useBuffer, useTexture, markWritten, wrote, destroyLater, st };
     device.pushErrorScope('validation');
 
     // ---- memory: what the GPU wrote in this batch goes back to guest memory, at the batch's end or earlier, when something
@@ -534,7 +616,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       flush();
       const run = maps.splice(0);
       yield (async () => { for (const f of run) await f(); })();
-      uploaded.clear(); written.clear(); backedWritten.clear(); pendingMem.length = 0;
+      uploaded.clear(); seen.clear(); written.clear(); backedWritten.clear(); pendingMem.length = 0;
       if (inPass) resume();
     }
     const range = (x) => (x.kind === 'buffer' ? [x.h, x.size4] : x.backing ? [x.backing.h, x.backing.bpr * x.h] : null);
@@ -543,7 +625,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const stale = (list) => dirty() && list.some((x) => {
       const a = range(x);
       if (!a) return false;
-      for (const w of written) if (w !== x && w.kind === 'buffer' && overlap(...a, ...range(w))) return true;
+      for (const w of written.keys()) if (w !== x && w.kind === 'buffer' && overlap(...a, ...range(w))) return true;
       for (const t of backedWritten) if (t !== x && !(t.scanout && !keepScanout) && overlap(...a, ...range(t))) return true;
       return pendingMem.some(([h, n]) => overlap(...a, h, n));
     });
@@ -669,28 +751,44 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       }
       return out;
     }
+    // bytes of a batch's own (setBytes, the executor's uniforms): pieces of buffers shared by many, written in one go before the work that
+    // reads them is submitted
+    const chunks = [];   // this batch's, of the host's pool
+    const transient = (x) => {
+      if (x.in === st.batch && x.owner === cur) return x;
+      const n = align(x.size4, 256);
+      let c = chunks.at(-1);
+      if (!c || c.used + n > c.size) { const size = Math.max(CHUNK, n); c = size === CHUNK && transientPool.pop() || { size, data: new Uint8Array(size), gpu: device.createBuffer({ size, usage: GU.STORAGE | GU.UNIFORM | GU.COPY_DST }) }; c.used = c.sent = 0; chunks.push(c); }
+      c.data.fill(0, c.used, c.used + n); c.data.set(x.data, c.used);
+      x.gpu = c.gpu; x.at = c.used; x.in = st.batch; x.owner = cur; c.used += n; stats.upTransient += n;
+      return x;
+    };
+    const sendTransient = () => { for (const c of chunks) if (c.sent < c.used) { queue.writeBuffer(c.gpu, c.sent, c.data, c.sent, c.used - c.sent); stats.upBytes += c.used - c.sent; c.sent = c.used; } };
+    // those a shader may write have a buffer of their own
+    const ownBytes = (x) => { if (!x.own) { x.own = device.createBuffer({ size: x.size4, usage: GU.STORAGE | GU.COPY_DST | GU.COPY_SRC }); const pad = new Uint8Array(x.size4); pad.set(x.data); queue.writeBuffer(x.own, 0, pad); post.push(() => x.own.destroy()); } x.gpu = x.own; return x; };
+    cur.ownBytes = ownBytes; cur.transient = transient;
     const copyPool = new Map();
     // the GPU-written things' read-backs, recorded
     const collect = () => {
-      for (const b of written) {
-        if (b.kind !== 'buffer') continue;
-        const base = b.base, batchNo = st.batch, sb = device.createBuffer({ size: b.size4, usage: GU.COPY_DST | GU.MAP_READ });
-        E().copyBufferToBuffer(b.gpu, 0, sb, 0, b.size4);
+      for (const [b, [lo, hi]] of written) {
+        if (b.kind !== 'buffer' || hi <= lo) continue;
+        const batchNo = st.batch, n = hi - lo, sb = device.createBuffer({ size: n, usage: GU.COPY_DST | GU.MAP_READ });
+        E().copyBufferToBuffer(b.gpu, lo, sb, 0, n);
         readbacks++; maps.push(async () => { await sb.mapAsync(MM.READ);
-          // only the words the GPU changed: the CPU may have written others since
-          const now = new Uint8Array(sb.getMappedRange()), was = base, parts = [];
+          // only the words the GPU changed: the CPU may have written others since. The shadow is then the GPU's again
+          const now = new Uint8Array(sb.getMappedRange()), was = (b.shadow ??= new Uint8Array(b.size4)), parts = [], end = Math.min(hi, b.size) - lo;
           if (b.freed !== undefined && b.freed < batchNo) { stats.memoryRefused++; dropped(st, 'memory', `${b.what} released before the batch that writes it: not written`); }
           else {
-            if (!was) parts.push([b.h, now.subarray(0, b.size)]);
-            else for (let i = 0; i < b.size;) {
-              while (i < b.size && now[i] === was[i] && now[i + 1] === was[i + 1] && now[i + 2] === was[i + 2] && now[i + 3] === was[i + 3]) i += 4;
-              const a = i;
-              while (i < b.size && !(now[i] === was[i] && now[i + 1] === was[i + 1] && now[i + 2] === was[i + 2] && now[i + 3] === was[i + 3])) i += 4;
-              if (a < b.size) parts.push([b.h + a, now.subarray(a, Math.min(i, b.size))]);
+            const w = new Uint32Array(now.buffer, now.byteOffset, n >> 2), o = new Uint32Array(was.buffer, lo, n >> 2);
+            for (let k = 0; k < w.length;) {
+              if (w[k] === o[k]) { k++; continue; }
+              const a = k; while (k < w.length && w[k] !== o[k]) k++;
+              if (a * 4 < end) parts.push([b.h + lo + a * 4, now.subarray(a * 4, Math.min(k * 4, end))]);
             }
             writeParts(st, parts, b.what);
           }
-          stats.downBytes += b.size; sb.unmap(); sb.destroy(); });
+          was.set(now, lo);
+          stats.downBytes += n; sb.unmap(); sb.destroy(); });
       }
       for (const t of backedWritten) {
         if (t.scanout && !keepScanout) { t.gpuNewer = true; continue; }   // the display shows it from the GPU
@@ -740,9 +838,10 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const upload = (t, { x = 0, y = 0, z = 0, w = t.w, hh = t.h, d = 1, level = 0, slice = 0, h: from, bpr, bpi = 0 }) => {
       const F = t.F, [bw, bh] = F.block, rows = Math.ceil(hh / bh);
       if (t.depth && !/^(depth16unorm|stencil8)$/.test(t.format)) throw new Drop('format', `${t.what}: WebGPU cannot write ${t.format} from memory`);
-      const cols = Math.ceil(w / bw), image = bpi || bpr * rows, n = image * (d - 1) + bpr * (rows - 1) + Math.max(cols * F.bytes, rows === 1 && d === 1 ? 0 : 0);
+      const cols = Math.ceil(w / bw), image = bpi || bpr * rows, n = image * (d - 1) + bpr * (rows - 1) + cols * F.bytes;
+      if (d === 1 && !level && !slice && !z && shadowed(st, t, x, y, w, hh, from, bpr)) return;
       t.ver++;
-      let data = bytes(st, from, n, `${t.what} from memory`);
+      let data = bytes(st, from, n, `${t.what} from memory`); stats.upTexture += n;
       if (F.up) { const pad = new Uint8Array(align(n, 4)); pad.set(data); data = F.up(pad); }
       queue.writeTexture({ texture: t.gpu, mipLevel: level, origin: [x, y, t.type === 7 ? z : slice] }, data,
         { bytesPerRow: bpr, rowsPerImage: bpi ? Math.floor(bpi / bpr) : rows }, [align(w, bw), align(hh, bh), d]);
@@ -756,7 +855,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       const per = [1, 2, 2, 3, 3][prim], strip = prim === 2 || prim === 4;
       const prims = strip ? Math.max(0, count - per + 1) : Math.floor(count / per);
       if (prims * inst > 65536) throw new Drop('pipeline', `framebuffer fetch in ${prims * inst} primitives`);
-      if (ib) useBuffer(ib);
+      if (ib) useBuffer(ib, ioff, ioff + count * (itype === 0 ? 2 : 4));
       for (let i = 0; i < inst; i++) for (let k = 0; k < prims; k++) {
         pass.end(); pass = null;
         const bound = new Map();
@@ -870,8 +969,9 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           // a copy of a surface taken by a texture the GPU may write: kept, to tell later what it wrote
           if (t === base) base.held = !x && !y && !z && !level && !slice && w === base.w && hh === base.h && d === 1 && base.usage & 6 && base.F.block[0] === 1 && inSurface(src)
             ? { h: src, bpr, data: bytes(st, src, bpr * (hh - 1) + w * base.F.bytes, base.what), newer: false } : null;
+          const before = base.ver;
           upload(base, { x, y, z, w, hh, d, level: level + (t.level0 ?? 0), slice: slice + (t.slice0 ?? 0), h: src, bpr, bpi });
-          markWritten(t);
+          if (base.ver !== before || base.backing) { const own = base.sh?.ver === base.ver; markWritten(t); if (own) base.sh.ver = base.ver; } else base.drawn = true;
           break;
         }
         case OP.TEXTURE_READ: {
@@ -907,7 +1007,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           if (kind === 0) {
             if (st.hello) {   // a new process in a dead one's arena: none of its objects
               ended.push({ who: st.who, n: st.n, problems: st.problems, notes: st.notes, drops: st.drops });
-              for (const o of [...O.values(), ...st.retired.values()]) if (o.kind === 'texture' || o.kind === 'buffer') { o.gpu?.destroy(); o.filt?.tex.destroy(); }
+              for (const o of [...O.values(), ...st.retired.values()]) if (o.kind === 'texture' || o.kind === 'buffer') { o.gpu?.destroy(); dropShadow(o); o.filt?.tex.destroy(); }
               O.clear(); st.pieces?.clear(); Object.assign(st, { ...newArena(arena), objects: O });
             }
             st.hello = true; st.who = text; log(`[gpu] process ${text}: the host GPU`);
@@ -920,12 +1020,12 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           let b = st.pieces.get(id);
           if (!b || b.length !== total) { b = new Uint8Array(total); st.pieces.set(id, b); }
           if (off + n > b.length) throw new Drop('memory', `library ${id}: a piece past its end`);
-          b.set(bytes(st, src, n, 'a library'), off);
+          b.set(bytes(st, src, n, 'a library'), off); stats.upLibrary += n;
           break;
         }
         case OP.LIBRARY_NEW: {
           const id = gi(), src = gi(), n = gi(), reply = gi(), cap = gi();
-          const data = src ? bytes(st, src, n, 'a library') : st.pieces?.get(id);
+          const data = src ? bytes(st, src, n, 'a library') : st.pieces?.get(id); if (src) stats.upLibrary += n;
           st.pieces?.delete(id);
           if (!data) throw new Error(`library ${id}: no data`);
           need(st, reply, cap, 'a library\'s reply');
@@ -1085,11 +1185,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           } else if (op === OP.SET_BYTES) {
             const bytes = gs();
             const size4 = Math.max(16, align(bytes.length, 16));
-            const tb = device.createBuffer({ size: size4, usage: GU.STORAGE | GU.UNIFORM | GU.COPY_DST | GU.COPY_SRC });
-            const pad = new Uint8Array(size4); pad.set(bytes);
-            queue.writeBuffer(tb, 0, pad);
-            post.push(() => tb.destroy());
-            B.buffers.set(index, { buf: { kind: 'bytes', size: bytes.length, size4, gpu: tb, data: bytes }, off: 0 });
+            B.buffers.set(index, { buf: { kind: 'bytes', size: bytes.length, size4, data: bytes }, off: 0 });
           } else if (op === OP.SET_TEXTURE) {
             const id = gi();
             B.textures.delete(index);   // what cannot be bound leaves the slot empty, not as it was
@@ -1120,7 +1216,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           const sub = hazards(v, bind, false);
           pass.setPipeline(pipelineOf(v));
           bindGroups(pass, v, bind, { base_vertex: bvertex || vstart, base_instance: binst }, null, sub);
-          if (ib) { useBuffer(ib); pass.setIndexBuffer(ib.gpu, itype === 0 ? 'uint16' : 'uint32', ioff); pass.drawIndexed(count, inst || 1, 0, bvertex, binst); }
+          if (ib) { useBuffer(ib, ioff, ioff + count * (itype === 0 ? 2 : 4)); pass.setIndexBuffer(ib.gpu, itype === 0 ? 'uint16' : 'uint32', ioff); pass.drawIndexed(count, inst || 1, 0, bvertex, binst); }
           else pass.draw(count, inst || 1, vstart, binst);
           stats.draws++; st.n.draws++;
           break;
@@ -1157,17 +1253,17 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         case OP.BLIT_FILL: {
           const b = obj(gi(), 'buffer'), off = gi(), n = gi(), value = gi() & 0xff;
           inBuffer(b, off, n); endPass();
-          if (value === 0 && off % 4 === 0 && n % 4 === 0) { if (stale([b])) yield* sync(); E().clearBuffer(useBuffer(b).gpu, off, n); }
+          if (value === 0 && off % 4 === 0 && n % 4 === 0) { if (stale([b])) yield* sync(); E().clearBuffer(useBuffer(b, off, off + n).gpu, off, n); }
           else {
             if (written.has(b) || stale([b])) yield* sync();
-            useBuffer(b);
             const a0 = off & ~3, a1 = align(off + n, 4);
+            useBuffer(b, a0, a1);
             const sb = device.createBuffer({ size: a1 - a0, usage: GU.COPY_SRC, mappedAtCreation: true });
             const t = new Uint8Array(sb.getMappedRange());
             const head = bytes(st, b.h + a0, Math.min(a1, b.size) - a0, b.what); t.set(head); t.fill(value, off - a0, off - a0 + n); sb.unmap();
             E().copyBufferToBuffer(sb, 0, b.gpu, a0, a1 - a0); post.push(() => sb.destroy());
           }
-          written.add(b);
+          wrote(b, off, off + n);
           break;
         }
         case OP.BLIT_B2B: {
@@ -1176,11 +1272,11 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           if (stale([s, d])) yield* sync();
           if (so % 4 || dO % 4 || n % 4) {   // not words: in memory
             yield* sync();
-            write(st, d.h + dO, bytes(st, s.h + so, n, s.what), d.what); uploaded.delete(d);
+            write(st, d.h + dO, bytes(st, s.h + so, n, s.what), d.what); seen.delete(d);
           } else if (s === d) {
             const c = device.createBuffer({ size: n, usage: GU.COPY_SRC | GU.COPY_DST }); post.push(() => c.destroy());
-            E().copyBufferToBuffer(useBuffer(s).gpu, so, c, 0, n); E().copyBufferToBuffer(c, 0, d.gpu, dO, n); written.add(d);
-          } else { E().copyBufferToBuffer(useBuffer(s).gpu, so, useBuffer(d).gpu, dO, n); written.add(d); }
+            useBuffer(d, dO, dO + n); E().copyBufferToBuffer(useBuffer(s, so, so + n).gpu, so, c, 0, n); E().copyBufferToBuffer(c, 0, d.gpu, dO, n); wrote(d, dO, dO + n);
+          } else { E().copyBufferToBuffer(useBuffer(s, so, so + n).gpu, so, useBuffer(d, dO, dO + n).gpu, dO, n); wrote(d, dO, dO + n); }
           break;
         }
         case OP.BLIT_B2T: {
@@ -1192,7 +1288,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           const t = useTexture(tv);
           flush();
           upload(t, { x, y, z, w, hh, d, level: level + (tv.level0 ?? 0), slice: slice + (tv.slice0 ?? 0), h: s.h + so, bpr, bpi });
-          markWritten(t);
+          { const own = t.sh?.ver === t.ver; markWritten(t); if (own) t.sh.ver = t.ver; }
           break;
         }
         case OP.BLIT_T2B: {
@@ -1238,12 +1334,15 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
 
     collect();
     if (trace) log(`[gpu] batch ${seq}: submit (${readbacks} readbacks)`);
+    sendTransient();
     if (enc) queue.submit([enc.finish()]);
     // a validation error drops the whole command buffer: whose it was (the answer comes later, the batch does not wait)
-    device.popErrorScope().then((e) => { if (e) { st.n.droppedBatches++; dropped(st, 'webgpu', e.message, () => ({ seq: Number(seq), work: 'batch', batch: base64(cmds.subarray(0, 1 << 18)) })); tell(st, 'problems', `WebGPU error: ${e.message.split('\n')[0].slice(0, 220)}`); } }, () => {});
+    const touched = [...seen.keys()];
+    device.popErrorScope().then((e) => { if (e) { for (const b of touched) b.suspect = true; for (const t of [...shadows]) dropShadow(t); st.n.droppedBatches++; dropped(st, 'webgpu', e.message, () => ({ seq: Number(seq), work: 'batch', batch: base64(cmds.subarray(0, 1 << 18)) })); tell(st, 'problems', `WebGPU error: ${e.message.split('\n')[0].slice(0, 220)}`); } }, () => {});
     st.n.batches++; st.n.commands += n;
     const finish = () => {
       for (const b of destroyLater) b.destroy();
+      for (const c of chunks) if (c.size === CHUNK && transientPool.length < 8) transientPool.push(c); else c.gpu.destroy();   // (the queue has taken what it reads: a write to it later comes after)
       cur = null;
       if (owned(st, arena, 512) && dv().getUint32(arena, true) === MAGIC) dv().setBigUint64(arena + 16, seq, true);   // done_seq
       stats.batches++;
@@ -1475,9 +1574,10 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         if (s.kind === 'buffer') {
           const b = slot(s);
           if (!b) { empty(`${s.stage} buffer ${s.index}`); return { binding: e.binding, resource: { buffer: zeroBuffer() } }; }
-          const buf = b.buf.kind === 'buffer' ? cur.useBuffer(b.buf) : b.buf;
-          if (e.resource.type === 'storage' && b.buf.kind === 'buffer') cur.written.add(b.buf);   // the shader may write it
-          const base = b.off - (b.off % minAlign);
+          const base = b.off - (b.off % minAlign), mine = b.buf.kind === 'buffer';
+          if (!mine && e.resource.type !== 'storage') { const t = cur.transient(b.buf); return { binding: e.binding, resource: { buffer: t.gpu, offset: t.at + base, size: b.buf.size4 - base } }; }
+          const buf = mine ? cur.useBuffer(b.buf, base, b.buf.size4) : cur.ownBytes(b.buf);
+          if (e.resource.type === 'storage' && mine) cur.wrote(b.buf, base, b.buf.size4);   // the shader may write it
           const gpu = e.resource.type !== 'storage' ? subst?.get(b.buf) ?? buf.gpu : buf.gpu;
           if (base >= buf.size4) { dropped(cur.st, 'binding', `${s.stage} buffer ${s.index}: offset ${b.off} past its ${buf.size} bytes, zeros instead`); return { binding: e.binding, resource: { buffer: zeroBuffer() } }; }
           return { binding: e.binding, resource: { buffer: gpu, offset: base, size: buf.size4 - base } };
@@ -1509,10 +1609,8 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             else throw new Drop('shader', `uniform ${k} not supported yet`);
             words[f.offset / 4] = val >>> 0;
           }
-          const ub = device.createBuffer({ size: words.byteLength, usage: GU.UNIFORM | GU.COPY_DST });
-          queue.writeBuffer(ub, 0, words);
-          cur.destroyLater.push(ub);
-          return { binding: e.binding, resource: { buffer: ub } };
+          const t = cur.transient({ data: new Uint8Array(words.buffer), size4: words.byteLength });
+          return { binding: e.binding, resource: { buffer: t.gpu, offset: t.at, size: words.byteLength } };
         }
         if (snapshots && s.kind.startsWith('FetchSnapshot ')) return { binding: e.binding, resource: snapshots.get(Number(/\d+/.exec(s.kind)[0])).createView() };
         throw new Drop('shader', `binding source ${s.kind} not supported yet`);
@@ -1554,12 +1652,16 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     t.memNewer = false; t.gpuNewer = false; t.drawn = true; t.ver++;
     if (t.held?.h === t.mirror?.h) t.held.data.set(u8().subarray(t.held.h, t.held.h + t.held.data.length));
     const m = t.mirror ?? t.backing;
-    const rowBytes = Math.ceil(t.w / t.F.block[0]) * t.F.bytes, data0 = new Uint8Array(m.bpr * t.h);
+    const rowBytes = Math.ceil(t.w / t.F.block[0]) * t.F.bytes;
     if (!surfaceHas(m.h, m.bpr * (t.h - 1) + rowBytes)) return;
-    data0.set(new Uint8Array(memory(), m.h, m.bpr * (t.h - 1) + rowBytes)); stats.upBytes += data0.length;
-    let data = data0;
-    if (t.F.up) data = t.F.up(data);
-    queue.writeTexture({ texture: t.gpu }, data, { bytesPerRow: m.bpr, rowsPerImage: t.h }, [t.w, t.h, 1]);
+    if (t.sh) t.sh.ver = t.sh.ver === t.ver - 1 ? t.ver : t.sh.ver;   // (the version this call has just made is of what comes now)
+    if (!shadowed(null, t, 0, 0, t.w, t.h, m.h, m.bpr)) {
+      const data0 = new Uint8Array(m.bpr * t.h);
+      data0.set(new Uint8Array(memory(), m.h, m.bpr * (t.h - 1) + rowBytes)); stats.upBytes += data0.length; stats.upTexture += data0.length;
+      let data = data0;
+      if (t.F.up) data = t.F.up(data);
+      queue.writeTexture({ texture: t.gpu }, data, { bytesPerRow: m.bpr, rowsPerImage: t.h }, [t.w, t.h, 1]);
+    }
     stats.cpuUploads++;
   }
   // the GPU's copy of t into a staging buffer, on the queue after the batches still waiting; then f(src, row)
