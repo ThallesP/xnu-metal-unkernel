@@ -23,7 +23,7 @@ async function machine(jobs, setup = () => {}, timeoutMs = 60000) {
   const rpcSab = rpcBuffer(), go = new SharedArrayBuffer(16), g = new Int32Array(go);
   const { ex } = instance({ cpu: 0, module, memory, rpcSab });
   ex.xnu_smp_init(jobs.length);
-  new SmpArea(memory, ex.xnu_smp_area.value).i32[27] = Number(process.env.XNU_SMP_FUZZ ?? 0);
+  { const w = new SmpArea(memory, ex.xnu_smp_area.value).i32; w[27] = Number(process.env.XNU_SMP_FUZZ ?? 0); w[28] = Number(process.env.XNU_SMP_FAULT ?? 0); }
   setup(ex);
   const errors = [];
   const pool = new CpuPool({ entry: new URL('./cpu.mjs', import.meta.url), payload: { module, memory, rpcSab, go, jobs }, onError: (c, e) => errors.push(`cpu${c}: ${e.message}`) });
@@ -69,7 +69,7 @@ async function moves(order, n) {
   const rpcSab = rpcBuffer(), go = new SharedArrayBuffer(16), g = new Int32Array(go);
   const { ex } = instance({ cpu: 0, module, memory, rpcSab });
   ex.xnu_smp_init(jobs.length); ex.moves_setup();
-  new SmpArea(memory, ex.xnu_smp_area.value).i32[27] = Number(process.env.XNU_SMP_FUZZ ?? 0);
+  { const w = new SmpArea(memory, ex.xnu_smp_area.value).i32; w[27] = Number(process.env.XNU_SMP_FUZZ ?? 0); w[28] = Number(process.env.XNU_SMP_FAULT ?? 0); }
   const errors = [];
   const pool = new CpuPool({ entry: new URL('./cpu.mjs', import.meta.url), payload: { module, memory, rpcSab, go, jobs }, onError: (c, e) => errors.push(`cpu${c}: ${e.message}`) });
   for (let c = 0; c < jobs.length; c++) await pool.start(c);

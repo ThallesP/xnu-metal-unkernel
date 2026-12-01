@@ -401,7 +401,7 @@ open_window(void)
 	store(&ME->in_user, 1);
 	fuzz_point();
 	req = load(&ME->flush_req);
-	if (req != ME->flush_ack) {
+	if (req != ME->flush_ack && S->fault != 3) {
 		/* asked while it was not in user code: which ranges is not kept */
 		xnu_smp_flush_all();
 		ME->n_flush_done++;
@@ -486,6 +486,9 @@ xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end)
 	if (!S->unchecked && load(&S->lock) != 1 + self) {
 		xnu_smp_fail("xnu_smp_shootdown: without the kernel lock", self, load(&S->lock));
 	}
+	if (S->fault == 1) {
+		return;
+	}
 	fuzz_point();
 	fence();        /* the page-table stores before this, as everyone sees them */
 	for (smp_u32 c = 0; c < S->ncpus; c++) {
@@ -505,7 +508,7 @@ xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end)
 	}
 	for (smp_u32 c = 0; c < S->ncpus; c++) {
 		struct xnu_smp_cpu *p = CPU(c);
-		if (!(asked & (1u << c))) {
+		if (!(asked & (1u << c)) || S->fault == 2) {
 			continue;
 		}
 		for (smp_u32 n = 0; load(&p->in_user) && load(&p->flush_ack) != mine[c]; n++) {

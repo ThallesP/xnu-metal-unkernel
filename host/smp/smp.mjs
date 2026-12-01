@@ -12,7 +12,7 @@ const START = 0, READY = 16, DEAD = 32;             // words of shared.ctl, one 
 
 export class Smp {
   constructor(o, exports, log) {
-    this.cpu = o.cpu; this.ncpus = o.ncpus; this.ex = exports; this.log = log; this.others = o.others ?? null; this.fuzz = Number(o.fuzz ?? 0) | 0;
+    this.cpu = o.cpu; this.ncpus = o.ncpus; this.ex = exports; this.log = log; this.others = o.others ?? null; this.fuzz = Number(o.fuzz ?? 0) | 0; this.fault = Number(o.fault ?? 0) | 0;
     this.shared = o.shared ?? { rpc: rpcBuffer(), clock: new SharedArrayBuffer(8), ctl: new SharedArrayBuffer(256), base: clockBase() };
     this.ctl = new Int32Array(this.shared.ctl);
     this.rpc = new Rpc(this.shared.rpc, CPU0_CALLS);
@@ -57,7 +57,7 @@ export class Smp {
     this.area = new SmpArea(memory, ex.xnu_smp_area.value);
     if (this.cpu === 0) {
       new Uint32Array(memory.buffer, Number(ex.xnu_wasm_ncpus.value), 1)[0] = this.ncpus;
-      this.area.i32[G.fuzz / 4] = this.fuzz;
+      this.area.i32[G.fuzz / 4] = this.fuzz; this.area.i32[G.fault / 4] = this.fault;
     }
   }
   kwemu(kw) { this.kw = kw; }
