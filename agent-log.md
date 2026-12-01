@@ -2604,3 +2604,13 @@ Experiments (nothing here is on the live site, which is still 7f22d0a / bi-d3, 1
   frames at ~24 min, Finder desktop with menus, disk icon and full Dock by ~31 min; 0 page errors; loaded machine (other boots, 6-7 GB of swap).
   No frame rate yet (nothing was moving).
 Kernel classes fixed on the way: kernel-visible memory of user/pageable mappings and Mach OOL copies over 32 KiB (patch 0109).
+
+## 2026-11-30 (evening): the desktop driven in Chrome (lead)
+
+Local preview (not live), bi-d10 (memory64, 2 GiB), host at d3b3618, the used disk work/isa-warm12.img, persistent Chrome profile (a private context
+keeps OPFS in memory and its sync handle can't be reopened after a crash: harness, not page). Start 19:28:05: boot logo, loginwindow frames at 1:45, Dock at
+2:30 (a fresh disk took ~31 min in Chrome), pointer moves with the mouse (p.mouse), frames: 55 fps while the busy cursor
+animates, 34-39 while typing (counter, page). Apps: Finder window after ~8 min (login still running), Calculator opened by double click (window ~5 min
+later), 7 x 6 = 42 by mouse, the Tahoe wallpaper drew, TextEdit opened by `open -a` and typed text (4 min later; lowercase is my test's missing
+Shift). Wrong: a green strip at the top-left edge (0,0)-(11,176).
+Memory: wired pages 87,903 (bi-d8) -> 45,555 (bi-d10: GPU arenas 16 MiB, fibers 64 KiB). 4 GiB DRAM panicked on bi-d9 (data ranges); patch 0110 coming.
