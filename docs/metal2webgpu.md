@@ -145,6 +145,9 @@ Pieces:
 - `gpu/metal2webgpu/guest/m2w_guest.c`: the bridge's C ABI (145 `xm2v_*`
   functions) encoding into the arena: buffers live in the arena (zero copy),
   textures on the host, readbacks synchronous, events signaled at completion.
+- Large copies to and from a texture's memory: in place where the memory is a surface (the pages are touched first, as an untouched one has
+  no translation), else through the arena by bands of rows; a surface copy that fails is tried again at the next use. A full arena grows by
+  segments (`wasm_gpu_max_mb`, 64 MiB of arena and segments for a client). Looking for a lost copy: `XNU_GPU_CAPTURE=NAME` (guest data: local).
 - `port/iokit-wasm/XNUWasmGPU.cpp`: per-process 64 MiB arena (wired kernel
   memory = host linear memory), doorbell `xnu_host.gpu_submit`, user range
   translation (IOSurfaces); published only when the host has a GPU

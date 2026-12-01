@@ -2661,3 +2661,16 @@ and a failed copy is tried at the next use. These are faults of the code in any 
 XNU_GPU_CAPTURE=NAME (process name or pid): says for each copy of a texture 1024 wide or more which 512x512 tiles of the memory hold anything, each dispatch with its textures, and keeps the batches with
 their buffers (up to 1 MiB each, 256 MiB in all, guest data: local only) in cache/drops/capture-*.json. One run settles whether memory's tile 0 is empty before the copy (a writer is missing) or after.
 Arena segments: a full arena asks the kernel for a contiguous segment (selectors 3 grow, 4 release; info version 3). The kernel part is 96b9676 (bi-d15); with an older kernel nothing changes. The two halves have not run together yet.
+
+Boot 17 (bi-d15, guest bundle with e6111f8, host e730deb): no strip, 0 "arena full". What its 117 capture lines say: 39 dispatches of VTMTSComputeFunction1x1, each preceded by a whole write of the
+R8 (bpr 4096) and R16 (bpr 8192) planes of a 3840x2160 surface and followed by a read back of what changed. All 156 copies are "surface" (in place), none through the arena, so the fix that acted is
+the one that touches pages and asks again (inferred: the first copy is the one that would have been refused); neither bands nor segments served these copies. The first tile is in memory after
+dispatch 1 in both planes, and every later write carries it.
+Cause: the failed copy of the 17.7 MB plane, as good as established. 17694720 is that R16 plane (8192 x 2160) and nothing else's size here; the R8 plane (8847360) fits a 16 MiB arena; the failures were
+exactly two (a write and a read would be two), boot 16 has 389 batches and boots 11 and 17 have 391; the strip was one tile, the first. The strip's red and blue are 0 throughout and its green lies
+near what luma of the good frame with zero chroma gives (Y+135; mean difference -2.8, worst 31): luma there, chroma lost, not all zeros as in boot 11. Weak points: that fit is crude (950 of 1650 pixels
+saturate; on the rest the slope is wrong, the display's colour matching is not modelled); boot 16's command count is also 2247, where two lost one-command batches would make 2245; why only the first
+copies failed in boot 16 (something touched the pages after them) is not known; and boot 17 changed kernel, guest and host together, so it does not separate the fixes. Correction: "tile 0 takes another path"
+was wrong. The 39 dispatches are tiles 0 to 38.
+Not checked: the last tile (column 7 of the bottom row, 40th) is empty in the last read of WallpaperAgent's capture; no 40th dispatch is in any boot (39 in 11, 16, 17). The frame cannot show it: at 1024x768
+the image is cropped to source columns 480..3360 and that tile begins at 3584. It may be written by the CPU after the last read, or be missing; a wider display or a capture of VTDecoderXPCService would say.
