@@ -327,8 +327,8 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     throw new Error(`this kernel's memory reaches ${kvaTopMiB} MiB, but WebAssembly memory grows only to ${memoryLimitMiB} MiB in this browser (use a kernel built with XNU_WASM_KVA_GIB=4: ?w32=1)`);
   }
   let dramMiB = Number(env.XNU_DRAM_MIB || 1024);
-  const dramMax = kvaTopMiB ? (kvaTopMiB <= 4096 ? 2048 : kvaTopMiB - 3072) : Infinity;
-  if (dramMiB > dramMax) { log(`XNU_DRAM_MIB ${dramMiB} -> ${dramMax} (kernel VA top ${kvaTopMiB} MiB)`); dramMiB = dramMax; }
+  const dramMax = kvaTopMiB ? kvaTopMiB / 2 : Infinity;   // (wasm_init.c clamps to the same)
+  if (dramMiB > dramMax) { log(`XNU_DRAM_MIB ${dramMiB} is more than this kernel's ${kvaTopMiB} MiB of address space can hold beside its own memory: using ${dramMax}`); dramMiB = dramMax; }
   // 4 GiB layout with more than 1 GiB of RAM (patches/xnu/0047): the compressor's pool gets at most 512 MiB of kernel
   // VA (vm_compression_limit, in pages; the built-in boot-arg is rewritten: the first occurrence of a boot-arg wins).
   // XNU_COMPRESSOR_PAGES overrides it in any layout.

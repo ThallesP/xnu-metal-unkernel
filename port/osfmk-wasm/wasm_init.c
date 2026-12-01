@@ -134,6 +134,12 @@ static uint64_t
 wasm_dram_setup(uint64_t *base_out)
 {
 	uint64_t base = ((uint64_t)(uintptr_t)&__heap_base + PAGE_MAX_SIZE - 1) & ~(uint64_t)(PAGE_MAX_SIZE - 1);
+	const uint64_t most = ((uint64_t)VM_MAX_KERNEL_ADDRESS + 1) / 2;
+	if (xnu_wasm_dram_size > most) {
+		xnu_wasm_log("xnu-wasm: %llu MiB of RAM asked for, %llu MiB is the most a kernel of %llu MiB of address space has room for\n",
+		    xnu_wasm_dram_size >> 20, most >> 20, most >> 19);
+		xnu_wasm_dram_size = most;
+	}
 	uint64_t end = base + xnu_wasm_dram_size;
 	uint64_t have = (uint64_t)__builtin_wasm_memory_size(0) * 65536;
 

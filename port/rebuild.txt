@@ -58,3 +58,4 @@ osfmk/kern/ipc_kobject.c
 iokit/Kernel/IOUserClient.cpp
 osfmk/ipc/ipc_kmsg.c
 iokit/Kernel/IOMemoryDescriptor.cpp
+osfmk/kern/zalloc.c

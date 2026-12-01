@@ -177,6 +177,13 @@ wasm_pmap_bootstrap(vm_offset_t free_start, vm_offset_t phys_end)
 
 	simple_lock_init(&wasm_pmap_lock, 0);
 
+	/*
+	 * All of the kernel's VA exists from here on (untouched it costs nothing). Kernel memory that no page
+	 * was entered at is used too (pageable buffers only the kernel touches): past the end of linear
+	 * memory that was a wasm trap, whenever nothing near the top had been mapped yet.
+	 */
+	wasm_memory_cover((vm_offset_t)VM_MAX_KERNEL_ADDRESS + 1);
+
 	wasm_kva_base = (phys_end + (64ULL << 20) - 1) & ~((64ULL << 20) - 1);
 	wasm_kmap_pages = (unsigned)(((vm_offset_t)VM_MAX_KERNEL_ADDRESS + 1 - wasm_kva_base) >> PAGE_SHIFT);
 	wasm_kmap = (uint32_t *)boot_alloc(&cursor, wasm_kmap_pages * sizeof(uint32_t));

@@ -1,0 +1,71 @@
+From 6023558205dad6a768f9ba35712f1ed5162f3ce5 Mon Sep 17 00:00:00 2001
+From: xnu-wasm <xnu-wasm@localhost>
+Date: Mon, 30 Nov 2026 20:08:02 -0500
+Subject: [PATCH] wasm: more than 2 GiB of RAM leaves the data ranges room
+
+DRAM and the kernel map share 8 GiB. The zone map (2 GiB of VA) did not
+shrink with RAM, the data ranges did: 320 MiB private and 1556 shared at 2 GiB
+of RAM, 80 and 80 at 4 GiB, where fibers (private data) ran out and fork
+failed. Above 2 GiB of RAM the zones have 1 GiB of VA (512 MiB of it usable
+at most), private data 256 MiB, the pointer ranges 128 each; shared data
+then is 1729 MiB at 3 GiB and 670 at 4. 2 GiB and below are unchanged.
+---
+ osfmk/kern/zalloc.c | 15 +++++++++++++--
+ osfmk/vm/vm_kern.c  |  7 +++++--
+ 2 files changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
+index 5413cf3..fc1beb9 100644
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -179,9 +179,15 @@ extern uint64_t xnu_wasm_dram_size;
+ #define ZONE_MAP_MAX            (512ULL << 20)
+ #define ZONE_MAP_VA_SIZE        ((vm_size_t)(xnu_wasm_dram_size > (1ULL << 30) ? (768ULL << 20) : (1ULL << 30)))
+ #elif defined(__XNU_WASM__)
+-/* wasm: the whole kernel map is 8 GiB of linear memory (mach/arm/vm_param.h) */
++/*
++ * wasm: DRAM and the whole kernel map are 8 GiB of linear memory (mach/arm/vm_param.h). Above 2 GiB of
++ * RAM the zones get 1 GiB of VA, not 2: at 4 GiB the data ranges (fibers, IOSurfaces, GPU arenas) were
++ * left 80 MiB each and fork failed.
++ */
++extern uint64_t xnu_wasm_dram_size;
++#define XNU_WASM_ZONE_VA_DYNAMIC 1
+ #define ZONE_MAP_MAX            (1ULL << 30)
+-#define ZONE_MAP_VA_SIZE        (2ULL << 30)
++#define ZONE_MAP_VA_SIZE        ((vm_size_t)(xnu_wasm_dram_size > (2ULL << 30) ? (1ULL << 30) : (2ULL << 30)))
+ #elif XNU_PLATFORM_MacOSX
+ #define ZONE_MAP_MAX            (32ULL << 30)
+ #define ZONE_MAP_VA_SIZE        (128ULL << 30)
+@@ -10134,6 +10140,11 @@ zone_set_map_sizes(void)
+ 		    (uintptr_t)zsize, (uintptr_t)ZONE_MAP_MAX);
+ 		zsize = ZONE_MAP_MAX;
+ 	}
++#if defined(__XNU_WASM__)
++	if (zsizearg == 0 && zsize > ZONE_MAP_VA_SIZE / 2) {
++		zsize = ZONE_MAP_VA_SIZE / 2;   /* the zones' VA is divided between the submaps */
++	}
++#endif
+ 
+ 	zone_pages_wired_max = (uint32_t)atop(trunc_page(zsize));
+ 
+diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
+index adc71e1..4219740 100644
+--- a/osfmk/vm/vm_kern.c
++++ b/osfmk/vm/vm_kern.c
+@@ -3029,8 +3029,11 @@ kmem_readjust_ranges(
+ }
+ 
+ #if defined(__XNU_WASM__)
+-#define WASM_PTR_RANGE_MAX              ((vm_map_size_t)176 << 20)
+-#define WASM_PRIVATE_DATA_RANGE_MAX     ((vm_map_size_t)320 << 20)
++/* less of both above 2 GiB of RAM, where the shared data range would not hold a desktop (a thread's fiber is 64 KiB of private data) */
++extern uint64_t xnu_wasm_dram_size;
++#define WASM_BIG_RAM                    (xnu_wasm_dram_size > (2ULL << 30))
++#define WASM_PTR_RANGE_MAX              ((vm_map_size_t)(WASM_BIG_RAM ? 128 : 176) << 20)
++#define WASM_PRIVATE_DATA_RANGE_MAX     ((vm_map_size_t)(WASM_BIG_RAM ? 256 : 320) << 20)
+ #endif
+ 
+ __startup_func
+-- 
+2.56.1
+
