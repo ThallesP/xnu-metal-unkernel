@@ -19,6 +19,7 @@
 #include <vm/vm_kern_xnu.h>
 #include "xnu_smp.h"
 
+extern char xnu_wasm_boot_args[BOOT_LINE_LENGTH];
 extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 extern void machine_set_current_thread(thread_t thread);
 extern void cpu_machine_idle_init(boolean_t from_boot);
@@ -47,6 +48,13 @@ extern uint64_t xnu_host_abstime(void);
 /* the host sets it before xnu_wasm_start() (?cpus=N); wasm_dt.c makes the CPU nodes from it */
 __attribute__((used, visibility("default")))
 uint32_t xnu_wasm_ncpus = 1;
+
+/*
+ * No kernel preemption: a thread in the kernel keeps its CPU until it blocks or returns to user mode (where the AST is taken).
+ * boot-arg wasm_smp_preempt=1 turns it on. Why: pages move (wasm_pmap.c), and XNU holds phystokv() addresses across points
+ * where arm64 may preempt; IPIs make that common.
+ */
+int xnu_wasm_no_kernel_preemption = 1;
 
 /* kwemu's stack for each further CPU (its module is linked with one, in the emu area) */
 #define KWEMU_STACK  (256 * 1024)
@@ -118,6 +126,9 @@ xnu_wasm_smp_init(void)
 	xnu_smp_ctx_add((smp_u64 *)&xnu_wasm_in_interrupt);
 	xnu_smp_attach(0);
 	xnu_smp_lock();
+	if (strnstr(xnu_wasm_boot_args, "wasm_smp_preempt=1", sizeof(xnu_wasm_boot_args)) != NULL) {
+		xnu_wasm_no_kernel_preemption = 0;
+	}
 }
 
 /* XNUWasmPMGR::enableCPUCore(): everything the CPU needs is in CpuDataEntries (cpu_start()) */

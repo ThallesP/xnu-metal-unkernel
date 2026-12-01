@@ -1,0 +1,2 @@
+for c in counters mp sb mem cow sock hand mach signal; do echo "case $c"; ( time /usr/local/bin/smprace 4 2 $c ) 2>&1 | grep -E "ok |FAIL|real"; done
+echo end-of-script

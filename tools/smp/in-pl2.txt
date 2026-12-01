@@ -1,0 +1,4 @@
+p() { for i in 1 2 3 4; do perl -MPOSIX -e 1 || echo BADPERL; done; }
+for k in 1 2 3; do p & p & p & p & wait; done
+for i in 1 2 3 4 5 6; do perl -MPOSIX -e 1 & perl -MPOSIX -e 1 & ls -la / >/dev/null & md5 -q /bin/bash > /dev/null & wait; done
+echo end-of-script

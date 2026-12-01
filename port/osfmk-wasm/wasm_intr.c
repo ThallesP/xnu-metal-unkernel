@@ -69,7 +69,12 @@ xnu_wasm_interrupt_check(void)
 
 		/* locore return_to_kernel: preemption point */
 		if (get_preemption_level() == 0) {
+#if XNU_WASM_SMP
+			extern int xnu_wasm_no_kernel_preemption;       /* port/smp/wasm_smp.c */
+			while (!xnu_wasm_no_kernel_preemption && (getCpuDatap()->cpu_pending_ast & AST_URGENT)) {
+#else
 			while (getCpuDatap()->cpu_pending_ast & AST_URGENT) {
+#endif
 				ast_taken_kernel();
 			}
 		}

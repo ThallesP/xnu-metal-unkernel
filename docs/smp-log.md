@@ -25,3 +25,30 @@ Run: XNU_CPUS=N node tools/xnu-node/run.mjs BUILD/shared/xnu.wasm (XNU_SMP_FUZZ=
   | 2 CPUs | 1.06 | 2.38 (2.36-2.40) | 1.60 | 3.19 (3.06-3.46) |
   | 4 CPUs | 1.10 | 1.78 (1.72-1.78) | 1.54 | 1.72 (1.68-4.76) |
 - 11:15-11:21 desktop in Node on 2 CPUs (isa-warm18 clone, 4 GiB, GPU, kwemu 0022): Dock 99 s after start, 0 crash lines, process CPU 199 %.
+- 11:24-12:16 desktop in Node, series A, ONE run per kind (a first look; kernel k6 + 0022, isa-warm18 clone, 4 GiB, GPU; host load at start 4.3, 1.5, 2.0, 4.3). Seconds from the console
+  prompt to Dock and Finder; then load (1 min) 120 and 300 s after; WindowServer CPU; "visible" = in lsappinfo's visible list (not a window seen):
+  | | Dock | load +120 | load +300 | WS CPU +300 | TextEdit visible | Safari visible | WS CPU end | crash lines |
+  |---|---|---|---|---|---|---|---|---|
+  | bi-d19 | 70 | 302 | 246 | 0:12 | 97 | 197 | 4:16 | 0 |
+  | SMP 1 CPU | 83 | 311 | 271 | 0:31 | 135 | 256 | 4:26 | 0 |
+  | SMP 2 CPUs | 53 | 305 | 212 | 0:18 | 28 | 44 | 1:30 | 0 |
+  | SMP 4 CPUs | 151 | 334 | 199 | 0:47 | 21 | 38 | 2:14 | 58 |
+  4 CPUs' crash lines: AccessibilityUIServer 30 and com.apple.dock.extra 5 (abort, "Lazily named class 0x298cde490 wasn't named by lazy name handler", always that class),
+  ControlCenter 19 (abort, no reason), heard 4-5 (trap). NOT explained: the same class every time looks like a wrong page that stays (shared cache data), not a race; 0022 tears pairs.
+  CPU shares ([smpstat], 20 s): 2 CPUs user 63-92 lock 1-4 idle 0 kernel 6-34; 4 CPUs user 71-86 lock 5-15 idle 0 kernel 6-22; 1 CPU user 85-94 kernel 6-15.
+- Series B (12:16) was stopped in its first run: no result.
+- 12:20 no kernel preemption (k7, kwemu 0023): 2 of 4 boots still bad, so kernel preemption is not the cause of 0023's failure. Kernel preemption is now OFF by default in the SMP build
+  (boot-arg wasm_smp_preempt=1): XNU holds phystokv() addresses over preemption points and pages move (a suspicion for the 4-CPU desktop, not shown).
+- 12:30 bisect of 0023: A (simd128 flag only, no pair change) 4 of 6 boots bad (45-47 perl crashes each). B and C not run. The flag (LLVM vectorising kwemu) is enough to fail; only with
+  several CPUs. Suspects for the emulator agent: vectorised accesses to shared state, stack alignment of CPU 1.. (my kwemu stack top is page aligned), or a kernel bug that timing exposes.
+- Also open, by reading: kernel stores page contents and then the page-table entry with plain stores and no barrier; another CPU's kwemu may see the entry before the data on ARM. A
+  fence (atomic.fence) before entries are written in pmap_enter and pv_retarget is missing. This fits wrong data read once, not a page that stays wrong.
+
+## Next steps (exact)
+1. Fence before page-table entries become valid (wasm_pmap.c user_write_ptes, pv_retarget; a function in port/smp/xnu_smp.c, since the port has no atomics).
+2. Rebuild with tools/smp/build.sh OUT, KWEMU_O=0022's object (work/kwemu-smp/kwemu-jit-0022-atomics-mib16.o copied to a name ending in -jit.o); smp-cli.img must be made again
+   (cp -c work/macos-cli.img, boot bi-d19 with the injecting input, see the 09:41 entry: smprace in /usr/local/bin).
+3. The perl test (tools/smp/t.sh, in-pl2.txt) with A again after the fence: if A becomes good, the kernel was at fault; else B and C.
+4. The 4-CPU desktop again (tools/smp/desk.sh, q2.sh "4"), with no kernel preemption and the fence: do the lazily-named-class crashes stay? If so: checksum shared-cache data pages
+   (read in the guest through mmap against the file) when one appears.
+5. Series B (order 4 1 2 0), then macos cases, smprace and fuzz on the final kwemu; bi-d19's own list; 1-CPU slowdown split (0022 at 16 and 32 MiB, with and without atomics); Chrome.

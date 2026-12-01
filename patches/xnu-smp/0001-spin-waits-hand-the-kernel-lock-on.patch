@@ -1,20 +1,8 @@
---- a/osfmk/arm/machine_cpu.h
-+++ b/osfmk/arm/machine_cpu.h
-@@ -60,7 +60,11 @@
- 
- extern void init_cpu_timebase(boolean_t enable_fiq);
- 
-+#if defined(__XNU_WASM__) && XNU_WASM_SMP
-+#define cpu_pause() __builtin_arm_wfe() /* wasm, several CPUs: spinning hands the kernel lock on (docs/smp-plan-2.md) */
-+#else
- #define cpu_pause() do {} while (0)     /* Not for this architecture */
-+#endif
- bool
- wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cdp, bool unmask, bool check_cluster_recommendation);
- #endif /* _ARM_MACHINE_CPU_H_ */
+diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
+index eadffaf..d1eddcb 100644
 --- a/osfmk/arm/cpu_common.c
 +++ b/osfmk/arm/cpu_common.c
-@@ -456,6 +456,11 @@
+@@ -456,6 +456,11 @@ cpu_signal_internal(cpu_data_t *target_proc,
  			if (!swap_success && (current_proc->cpu_signal & signal)) {
  				cpu_handle_xcall(current_proc);
  			}
@@ -26,3 +14,52 @@
  		} while (!swap_success && ((current_mabs_time = mach_absolute_time()) < max_mabs_time));
  
  		/*
+diff --git a/osfmk/arm/machine_cpu.h b/osfmk/arm/machine_cpu.h
+index 253828c..c8381b0 100644
+--- a/osfmk/arm/machine_cpu.h
++++ b/osfmk/arm/machine_cpu.h
+@@ -60,7 +60,11 @@ extern void arm_init_idle_cpu(cpu_data_t *args);
+ 
+ extern void init_cpu_timebase(boolean_t enable_fiq);
+ 
++#if defined(__XNU_WASM__) && XNU_WASM_SMP
++#define cpu_pause() __builtin_arm_wfe() /* wasm, several CPUs: spinning hands the kernel lock on (docs/smp-plan-2.md) */
++#else
+ #define cpu_pause() do {} while (0)     /* Not for this architecture */
++#endif
+ bool
+ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cdp, bool unmask, bool check_cluster_recommendation);
+ #endif /* _ARM_MACHINE_CPU_H_ */
+diff --git a/osfmk/arm/machine_routines_common.c b/osfmk/arm/machine_routines_common.c
+index b65f76c..a86d3ff 100644
+--- a/osfmk/arm/machine_routines_common.c
++++ b/osfmk/arm/machine_routines_common.c
+@@ -1113,7 +1113,12 @@ ml_set_interrupts_enabled_with_debug(boolean_t enable, boolean_t __unused debug)
+ 		}
+ #endif  // SCHED_HYGIENE_DEBUG
+ 		if (get_preemption_level() == 0) {
++#if defined(__XNU_WASM__) && XNU_WASM_SMP
++			extern int xnu_wasm_no_kernel_preemption;       /* port/smp/wasm_smp.c */
++			while (!xnu_wasm_no_kernel_preemption && (thread->machine.CpuDatap->cpu_pending_ast & AST_URGENT)) {
++#else
+ 			while (thread->machine.CpuDatap->cpu_pending_ast & AST_URGENT) {
++#endif
+ #if __ARM_USER_PROTECT__
+ 				uintptr_t up = arm_user_protect_begin(thread);
+ #endif
+diff --git a/osfmk/arm/preemption_disable.c b/osfmk/arm/preemption_disable.c
+index 93fe829..df651eb 100644
+--- a/osfmk/arm/preemption_disable.c
++++ b/osfmk/arm/preemption_disable.c
+@@ -81,6 +81,11 @@ kernel_preempt_check(void)
+ 	 * Reload cpu_pending_ast: a context switch would cause it to change.
+ 	 * Now that interrupts are disabled, this will debounce false positives.
+ 	 */
++#if defined(__XNU_WASM__) && XNU_WASM_SMP
++	extern int xnu_wasm_no_kernel_preemption;       /* port/smp/wasm_smp.c */
++	if (xnu_wasm_no_kernel_preemption) {
++	} else
++#endif
+ 	if (current_thread()->machine.CpuDatap->cpu_pending_ast & AST_URGENT) {
+ 		ast_taken_kernel();
+ 	}

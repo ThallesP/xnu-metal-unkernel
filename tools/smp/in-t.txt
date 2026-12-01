@@ -1,0 +1,9 @@
+p() { for c in "ls -la /" "ps ax" "sw_vers" "id" "df" "sysctl hw" "plutil -p /System/Library/LaunchDaemons/com.apple.logd.plist" "sort /etc/services" "grep -c tcp /etc/services" "file /bin/ls" "otool -h /bin/ls" "xmllint --version" "sqlite3 :memory: .schema" "vm_stat" "md5 /bin/bash" "zsh -c :" "perl -MPOSIX -e 1" "awk BEGIN{for(i=0;i<9000;i++)s+=i;print+s}"; do $c > /dev/null 2>&1; done; }
+f() { awk 'BEGIN { for (i = 0; i < 200000; i++) { a[i % 1000] += i * 3 } print a[7] }' > /dev/null; }
+TIMEFORMAT='T %R %U %S'
+p; f
+time p
+time { p & p & p & p & wait; }
+time f
+time { f & f & f & f & wait; }
+echo end-of-script
