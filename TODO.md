@@ -5,12 +5,13 @@ at about 30 fps (measured there, not under Node), in Chrome; a Mac host is enoug
 closed software served. Keep production (what the site serves) apart from experiments, and say which a
 result is from.
 
-Production (live site) vs experiments, as of 2026-11-30 08:50:
-- Live (deployed 02:20, commit ed09088): Shell and Full boot to a text console, from a disk image made on
-  the user's Mac. `?gpu=1` is served but untested live with a desktop.
-- Experiments, Node only: WindowServer drawing, login (gui/501), HID input reaching WindowServer, the host
-  GPU path (AirWgsl -> WebGPU) and the software path (xnulinux's Metal driver + metal2vulkan + lavapipe
-  inside the guest). No Dock, Finder or desktop frame yet; no frame rate measured.
+Production (live site) vs experiments, as of 2026-12-01 12:20:
+- Live (7f22d0a on kernel bi-d3, redeployed 2026-12-01 07:57 with the guest's random numbers from crypto): Shell and Full boot to a text
+  console from a disk image made on the user's Mac. No desktop on the live site.
+- Experiments, local preview in Chrome (bi-d17, one CPU, 4 GiB): the desktop with mouse and keyboard; Dock ~2 min, Safari's window 3 min
+  after the click, example.com 12 min after Enter, Terminal to a zsh prompt. Frame rate not at 30 fps; slow mainly because of the login storm (load ~100
+  at 37 min). Try it: port 8803 (work/try17) with work/isa-warm18.img.
+- Experiments, Node only: the desktop on 2 and 4 emulated CPUs (branch smp), machine snapshots (text, single-user), ahead-of-time compile prototype.
 - Graphics decision (owner, 2026-11-30): WebGPU only. No WebGPU: the page says so and stops (no software
   rendering). The software path (xnulinux's Metal front-end over metal2vulkan + lavapipe, in the guest) is
   parked, not deleted: docs/metal-device.md, tools/xnu-gpu, patches/xnulinux/0001, the shader-cache and
@@ -40,17 +41,42 @@ History and how-tos: agent-log.md (read its last sections first).
 - Debugging: crash lines with backtraces, -disable_aslr + work/bin/cache-sym, user trace
   with syscall results, inject-lines.sh, OS_ACTIVITY_DT_MODE plist trick, `log stream`.
 
+## 0. Where to pick up (paused 2026-12-01 12:20; owner's order: several CPUs first)
+The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New York). Nothing of ours was running at the pause (ps, 12:20).
+1. [ ] Several CPUs (branch smp, worktree work/smp-tree, docs/smp-log.md there). Desktop in Node, ONE run each, kwemu 0022, isa-warm18 clone, 4 GiB
+       (Dock after start / TextEdit / Safari window after opening, settle 5 min): bi-d19 1 CPU 70 / 97 / 197 s; SMP kernel 1 CPU 83 / 135 / 256 s;
+       2 CPUs 53 / 28 / 44 s; 4 CPUs 151 / 21 / 38 s. The 4-CPU run had crash lines (AccessibilityUIServer 30, ControlCenter 19, dock.extra 5, heard 4,
+       all signal 6), the 2-CPU run none. Next: repeat (>=3 each, order alternated); why 4 CPUs reach the Dock later and crash; one thread alone
+       is 8-20 % slower on the SMP kernel (separate kernel atomics / kwemu atomics / table size); bi-d19's own full list; cryptexd's crash count
+       (4/5/11); then Chrome on 2 CPUs. No correctness verdict while kwemu tears pairs:
+2. [ ] kwemu pairs (LDP/STP, Q, 16-byte CASP/STXP) single-copy atomic. 0022 tears them between Workers; 0023 (object c1c88617, not committed) is WRONG on
+       several CPUs (9 of 15 boots on 4 CPUs; 0022 0 of 18). First a harness that starts CPUs as the kernel does and fails with it; then the fix; 20 clean
+       4-CPU boots. After: IC IVAU epochs (count first), shared compiled code between CPUs (registry design in agent notes), Chromium Workers, large ranges, ASID.
+3. [ ] Ahead-of-time / background whole-function compile (tools/kwemu-aot): must cover arbitrary and downloaded code (a recording only orders the work; one
+       session's functions cover 77 % of another's instructions; the cache slides per boot). Synthetic: 1.3x / 2.8x / 4.2-4.7x over the JIT; jitbench 0.85
+       unexplained. Deciding test: replay of recorded macOS code (uncommitted: tools/kwemu-aot/replay*, trace.mjs).
+4. [ ] Snapshots: text single-user works in Node. Uncommitted, unverified: saving only memory in use (tools/xnu-node/snapshot.mjs, run.mjs, host/gpustate.mjs,
+       tests/snapshot/*, tools/xnu-node/touched.c). Then one Node desktop save and resume (work/snapdesk/run.sh), multi-user, then Chrome.
+5. [ ] bi-d19 (one clock reading per crossing, flush counters): built, never booted alone or through the full list; bi-d18's null syscall is 1.27x bi-d17's.
+       More checker runs of kwemu 0022.
+6. [ ] First login done by the disk maker (docs/first-login-in-disk-maker.md): smallest test is comparing boots 1-3.
+7. [ ] tests/desktop/smoke.mjs end to end (its last steps have never passed); what the 12 minutes of the Safari page load are.
+8. [ ] Live site: full new build (bi-d17 or later + HEAD host) after local checks; then the desktop there.
+9. [ ] Not pushed: main since 4d944c7's successors (git push was refused by the safety check on 2026-12-01 10:22; owner can run `git push origin main`).
+       Three home-directory paths were in tests/stack-switching (42de94e, fixed in 175a437). At the very end: recount tokens from the JSONL logs.
+Dropped: stack switching instead of Asyncify (docs/stack-switching.md: 0.5-3 %, breaks snapshots and fiber migration).
+
 ## 1. Desktop on screen (critical path)
 - [x] WindowServer past user/temp dir, work intervals (privilege grant), HID shmem.
 - [x] WindowServer through WSInitialize: privileges, IOHIDSystem on IOResources +
       HIDParameters + getService; it composites with CompositorMetal on XnuCpuMetal.
 - [x] kwemu FEAT_FP16 and the rest of the ISA coverage scan's findings (f706082, patches/kwemu/0006; 262 probe classes match the Mac).
-- [ ] loginwindow to the autologin user xnu's session. First frames are on the display (WindowServer's logo and progress bar,
+- [x] (done 2026-11-30, desktop in Chrome, tag desktop-in-chrome-2026-11-30) loginwindow to the autologin user xnu's session. First frames are on the display (WindowServer's logo and progress bar,
       Node experiments); what stops the login is in the UserAccountUpdater item below.
 - [x] OD authentication: opendirectoryd crashed after each correct password (NULL SecureToken
       context: no APFS/AKS); tools/guest/od-nullsafe-lock.c. dscl -authonly works.
 - [x] Guest Metal on the host GPU in the page (?gpu=1, tests/browser/gpu.spec.mjs; 0.5 ms/frame).
-- [ ] WindowServer on the host GPU path: starts, composites and swaps frames. The login boot of 2026-11-30 was black (textures
+- [x] (desktop drawn in Chrome, hardware cursor plane 57532cc) WindowServer on the host GPU path: starts, composites and swaps frames. The login boot of 2026-11-30 was black (textures
       over guest memory never uploaded for sampling, 2 draws fetching the framebuffer); fixed in 69ee719, and the next boot
       (Node, experiment) showed the Apple logo and the progress bar: 193 draws, 0 dropped (agent-log). Not done: a frame
       compared with lavapipe's; anything after the logo.
@@ -71,7 +97,7 @@ History and how-tos: agent-log.md (read its last sections first).
       exits without answering. Booted out of launchd, the login keychain was made at once. Then loginwindow waits
       (through syslog's lock) for analyticsd, which exits 1: no /private/var/db/analyticsd. Booted out too, gui/501
       starts. make-disk: applekeystored's job off and the account homes are in (work/isa-login2.img has both); both shown in the HID fork's boot (analyticsd up, applekeystored refused).
-- [ ] Login stalls in UserAccountUpdater (ScreenTimeUAU waits for ScreenTimeAgent): every App-Sandboxed process died at launch
+- [x] (past it: the desktop works) Login stalls in UserAccountUpdater (ScreenTimeUAU waits for ScreenTimeAgent): every App-Sandboxed process died at launch
       ("invalid container extension": Sandbox call 5 answered without a token). Kernel fix 8cd36d2 (port/bsd-wasm/wasm_sandbox.c,
       probe tests/darwin/probes/sbxprobe.c, 9d05d7b) is committed; no multi-user or GUI boot of it with the login image yet.
       Next: a desktop boot with it running (2026-11-30); call layout in agent-log (~09:10).
@@ -81,7 +107,7 @@ History and how-tos: agent-log.md (read its last sections first).
 - [ ] ?gpu=1 on the 32-bit-memory kernel: the guest cannot open the GPU (64 MiB arena). The page picks the memory64 kernel for
       ?gpu=1 where it works and says why otherwise (99ccc37); the 32-bit case itself is open.
 - [x] Memory-pressure panic fixed; XNU_DRAM_MIB=2048; 8 GiB on branch wasm-16g-va.
-- [ ] Dock, Finder and menu bar frames; then the desktop in the page (canvas works); then a measured fps there (counter in place:
+- [ ] (Dock, Finder, menu bar and the desktop in the page: done in the local preview) a measured fps there (counter in place:
       46378e8, ?fps=1; no guest frame rate measured yet).
 - [ ] IOSurface held by a port after its last client stays in our table (leak; on a Mac it goes); traps 8 (accepted without
       effect) and 0x1a (CopyDataValueBytes, now fails) not implemented (96e209d).
@@ -90,7 +116,7 @@ History and how-tos: agent-log.md (read its last sections first).
 - [x] Apple's IOHIDFamily built into the kernel (tools/xnu-hid); the host's keyboard and
       pointer are a HID device (port/hid-wasm); page keys are HID usages (web/keymap.mjs).
       Event wire format verified against this Mac (tools/xnu-hid/check-layout.sh).
-- [ ] An IOHIDEventSystem in user space sees the kernel's event services (hidprobe finds
+- [x] (pointer and keys work in the desktop: 2387814) An IOHIDEventSystem in user space sees the kernel's event services (hidprobe finds
       0 so far; keys already reach the BSD console via the real IOHIDSystem); then
       WindowServer's cursor/keys.
 
@@ -111,14 +137,14 @@ History and how-tos: agent-log.md (read its last sections first).
       kwemu 0015 with 9 MiB (not separated from patches 0016-0018); 23 MiB more kernel data.
 - [ ] kwemu patches 0007-0009 (threshold 2^18, TPIDRRO inline, stats table index; 71f9a78): measured in single-user only (process
       churn wall -8 %, CPU -23 %). Not applied to work/unkernel. Keep or drop by a multi-user before/after.
-- [ ] SMP: one CPU now (kwemu supports several; one Worker per CPU). Study in docs/smp-plan.md (2ebaa14, from the code, nothing
+- [ ] (superseded by section 0.1) SMP: one CPU now (kwemu supports several; one Worker per CPU). Study in docs/smp-plan.md (2ebaa14, from the code, nothing
       run); not started, by decision.
 
 ## 4. Networking in multi-user
 - [x] DHCP/DNS/HTTPS by name in multi-user (tests/macos net-multi-user).
 
 ## 5. Apps ("any Mac program")
-- [ ] Terminal.app, Ghostty (Metal), Chrome (GPU process, sandbox).
+- [ ] Terminal.app and Safari open (local preview, 2026-12-01). Ghostty (Metal), Chrome (GPU process, sandbox).
 - [ ] Docker: QEMU TCG first (colima/lima), then Hypervisor.framework's kernel side
       (docs/hypervisor-plan.md: vCPU = kwemu at EL1 + stage 2).
 - [ ] JIT for guest programs (MAP_JIT / pthread_jit_write_protect_np): tests/darwin/probes/jitprobe.c.

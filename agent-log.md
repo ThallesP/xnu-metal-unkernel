@@ -2769,3 +2769,8 @@ S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB
 - Interleaved timings 11:10-11:14 (5 rounds, quiet, medians in s; bi-d19 / SMP 1 / 2 / 4 CPUs): 4 parallel shells 3.66 / 3.94 / 2.38 / 1.78; 4 parallel awks
   5.58 / 6.48 / 3.19 / 1.72; alone 0.92 / 0.99 / 1.06 / 1.10 and 1.35 / 1.57 / 1.60 / 1.54: one thread alone is 8-20 % slower. kwemu 0023 bad in 9 of 15 boots.
   net-multi-user crash lines 21 / 24 / 32 (1 / SMP 1 / 2 CPUs; cryptexd 4 / 5 / 11, not explained).
+
+- 2026-12-01 11:24-12:15 (SMP agent, Node, kwemu 0022, isa-warm18 clones, 4 GiB, one run each; scratchpad smp/runs/dk-a.txt). Seconds: Dock after start / TextEdit
+  visible after open / Safari visible after open (opened ~5 min after the Dock): bi-d19 70 / 97 / 197; SMP kernel 1 CPU 83 / 135 / 256; 2 CPUs 53 / 28 / 44;
+  4 CPUs 151 / 21 / 38. Load 5 min after the Dock (1-min average): 246 / 271 / 212 / 199. Crash lines: 4 CPUs AccessibilityUIServer 30, ControlCenter 19, dock.extra 5,
+  heard 4 (signal 6); none printed for the others. 4 CPUs: user 71-86 %, lock 5-15 %, idle 0. Not repeated; pairs tear in 0022. Owner paused the work at 12:20.
