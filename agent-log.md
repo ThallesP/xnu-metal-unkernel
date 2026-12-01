@@ -2762,3 +2762,10 @@ S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB
 - 10:18: the account's weekly limit (resets Dec 6, 13:00 New York) stopped the SMP, snapshot and AOT agents; agents run again since 10:46. SMP's 2-CPU
   net-multi-user run was cut off (no result). Uncommitted and unverified on main: the snapshot agent's sparse save (tools/xnu-node/snapshot.mjs, run.mjs,
   host/gpustate.mjs, tests/snapshot, touched.c) and the AOT agent's replay (tools/kwemu-aot/replay*, trace.mjs).
+
+- 2026-12-01 11:15-11:21 (SMP agent, branch smp ba5c02f, Node, kwemu 0022, experiment): macOS's desktop on 2 emulated CPUs: Dock 99 s after start, menu bar, wallpaper
+  and icons right (picture looked at by the lead), 0 crash lines, process CPU 199 % (busy or spinning: not separated). One run; the same boot on bi-d19, 1 and 4 CPUs
+  was still running, so no speedup of the desktop is known. 0022 tears pairs: no correctness verdict.
+- Interleaved timings 11:10-11:14 (5 rounds, quiet, medians in s; bi-d19 / SMP 1 / 2 / 4 CPUs): 4 parallel shells 3.66 / 3.94 / 2.38 / 1.78; 4 parallel awks
+  5.58 / 6.48 / 3.19 / 1.72; alone 0.92 / 0.99 / 1.06 / 1.10 and 1.35 / 1.57 / 1.60 / 1.54: one thread alone is 8-20 % slower. kwemu 0023 bad in 9 of 15 boots.
+  net-multi-user crash lines 21 / 24 / 32 (1 / SMP 1 / 2 CPUs; cryptexd 4 / 5 / 11, not explained).
