@@ -21,6 +21,7 @@
 #include <kern/thread.h>
 #include <kern/misc_protos.h>
 #include <kern/sched_prim.h>
+#include <kern/policy_internal.h>
 #include <vm/pmap.h>
 #include <vm/vm_map_xnu.h>
 #include <arm/cpu_data_internal.h>
@@ -288,6 +289,12 @@ xnu_wasm_user_tlb_flush(uint64_t root, uint64_t start, uint64_t end)
 	}
 }
 
+bool
+xnu_wasm_user_root_loaded(uint64_t root)
+{
+	return wasm_kw_ready && root == wasm_kw_pgd;
+}
+
 /* a nested (shared region) pmap changed: its tables are in the running task's */
 void
 xnu_wasm_user_tlb_flush_current(uint64_t start, uint64_t end)
@@ -433,15 +440,28 @@ user_interrupts(thread_t th)
 	cdp->cpu_int_state = NULL;
 }
 
+/*
+ * The crossings, as arm64 locore.s makes them: return_to_user resets the thread's I/O tier override, masks interrupts and takes the user
+ * ASTs, but not while the user's pc is in the commpage's preemption-free zone and the kernel was entered by an interrupt (it sets x15 so
+ * that the code leaves the zone and comes back), then recount_enter_user(); entering, fleh_dispatch64 calls recount_leave_user().
+ * Not here: the debug registers (arm_debug_set; kwemu has none), x18 (user register, kept), kernel integrity, MTE.
+ */
+extern uint32_t commpage_is_in_pfz64(addr64_t addr);
+extern unsigned long long xnu_wasm_counter_latch;       /* port/raw/wasm_sysreg.c */
+extern void recount_enter_user(void);
+extern void recount_leave_user(void);
+
 __dead2 void
 xnu_wasm_user_loop(void)
 {
 #if !XNU_WASM_SMP
 	kw_setup();
 #endif
+	bool pfz = false;       /* the kernel was entered by an interrupt: check the preemption-free zone before taking ASTs (locore's x28) */
 	for (;;) {
 		thread_t th = current_thread();
 
+		th->iotier_override = THROTTLE_LEVEL_NONE;
 		/* exception_return to EL0: interrupts masked, then the user ASTs */
 		(void)ml_set_interrupts_enabled(FALSE);
 		if (wasm_user_trace == 2) {
@@ -449,9 +469,18 @@ xnu_wasm_user_loop(void)
 			    proc_selfpid(), saved_state64(th->machine.upcb)->pc, getCpuDatap()->cpu_pending_ast, th->ast);
 		}
 		while (getCpuDatap()->cpu_pending_ast & AST_ALL) {
+			if (pfz) {
+				pfz = false;
+				arm_saved_state64_t *ss = saved_state64(th->machine.upcb);
+				if (commpage_is_in_pfz64(ss->pc)) {
+					ss->x[15] = 1;  /* user space comes back for the ASTs */
+					break;
+				}
+			}
 			ast_taken_user();
 			(void)ml_set_interrupts_enabled(FALSE);
 		}
+		pfz = false;
 		th = current_thread();
 		if (wasm_trace_syscall_thread == th) {
 			/* the traced syscall's result (BSD: carry set = error, x0 = errno; Mach
@@ -479,7 +508,12 @@ xnu_wasm_user_loop(void)
 		/* MRS CNTVCT_EL0 in user mode (mach_absolute_time): the host's counter
 		 * as of this run, not kwemu's retired-instruction count (user time ran
 		 * at the CPU's speed: 2 s busy read 4.7 s, a 2 s sleep read 0) */
-		kw_set_counter(wasm_kw_cpu, ml_get_hwclock());
+		/* one reading for both: the time user mode starts for recount, and the counter it sees. The work between it and
+		 * kw_run() (the registers copied in, about 0.1 us) counts as user time, and user space sees a clock that much old */
+		xnu_wasm_counter_latch = ml_get_hwclock();
+		kw_set_counter(wasm_kw_cpu, xnu_wasm_counter_latch);
+		recount_enter_user();
+		xnu_wasm_counter_latch = 0;
 		kw_clear_reservation(wasm_kw_cpu);
 		state_to_kw(th, &wasm_kw_regs);
 #if XNU_WASM_SMP
@@ -498,7 +532,9 @@ xnu_wasm_user_loop(void)
 		/* user code runs without the kernel lock; a shootdown, a kick or a host call for CPU 0 that interrupts it
 		 * is answered without the lock too, and it goes on */
 		if (xnu_smp_user_enter() != 0) {
+			recount_leave_user();
 			user_interrupts(th);
+			pfz = true;
 			continue;
 		}
 		uint32_t kind;
@@ -512,6 +548,7 @@ xnu_wasm_user_loop(void)
 #else
 		uint32_t kind = kw_run(wasm_kw_cpu, &wasm_kw_regs);
 #endif
+		recount_leave_user();
 
 		if (__improbable(xnu_wasm_prof)) {
 			xnu_wasm_prof_run(th, kind == KW_EV_BUDGET, kind == KW_EV_SYSCALL, kind == KW_EV_FAULT, wasm_kw_regs.pc, wasm_kw_regs.x,
@@ -581,6 +618,7 @@ xnu_wasm_user_loop(void)
 		case KW_EV_BUDGET:
 		case KW_EV_INTERRUPT:
 			user_interrupts(th);
+			pfz = true;
 			continue;
 		case KW_EV_SYSCALL:
 			/* SVC #0x80 (Darwin); pc is already past it, as ELR_EL1 would be */

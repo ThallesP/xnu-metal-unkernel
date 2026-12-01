@@ -470,6 +470,19 @@ sv_next_mapped(pmap_t pmap, vm_map_offset_t va)
 
 extern void xnu_wasm_user_tlb_flush_current(uint64_t start, uint64_t end);
 
+/* kern.wasm_flush: flushes by where they come from: calls, and those where no valid translation changed */
+enum { FL_ENTER, FL_ENTER_X, FL_REMOVE, FL_PROTECT, FL_PAGE_REMOVE, FL_PAGE_PROTECT, FL_REFMOD, FL_RETARGET, FL_NEST, FL_UNNEST, FL_SITES };
+uint64_t xnu_wasm_fl_calls[FL_SITES], xnu_wasm_fl_unchanged[FL_SITES], xnu_wasm_fl_loaded[FL_SITES], xnu_wasm_fl_pages[FL_SITES];
+extern bool xnu_wasm_user_root_loaded(uint64_t root);
+static void
+fl_count(unsigned site, pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, bool changed)
+{
+	xnu_wasm_fl_calls[site]++;
+	xnu_wasm_fl_unchanged[site] += !changed;
+	xnu_wasm_fl_loaded[site] += pmap->type == PMAP_TYPE_NESTED || xnu_wasm_user_root_loaded((uint64_t)pmap->ttep);
+	xnu_wasm_fl_pages[site] += (e - s) >> PAGE_SHIFT;
+}
+
 static void
 user_flush(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e)
 {
@@ -537,18 +550,23 @@ pv_retarget(ppnum_t pn)
 	struct wasm_pgmeta *m = pgmeta(pn);
 	vm_offset_t home = page_home(pn);
 	for (struct wasm_pv *pv = m->pv; pv; pv = pv->next) {
+		bool was = false;
 		for (unsigned i = 0; i < SV_SUBPAGES; i++) {
 			uint64_t *pte = sv_walk(pv->pmap, pv->va + (i << 12), false);
 #if XNU_WASM_SMP
 			if (pte && (*pte & (SV_V | SV_MOVING))) {
 				*pte = sv_make(home + (i << 12), (*pte & 0x3ff & ~SV_MOVING) | SV_V);
+				was = true;
 			}
 #else
 			if (pte && (*pte & SV_V)) {
-				*pte = sv_make(home + (i << 12), *pte & 0x3ff);
+				uint64_t to = sv_make(home + (i << 12), *pte & 0x3ff);
+				was |= *pte != to;
+				*pte = to;
 			}
 #endif
 		}
+		fl_count(FL_RETARGET, pv->pmap, pv->va, pv->va + PAGE_SIZE, was);
 #if !XNU_WASM_SMP       /* pv_break() has flushed, and an invalid entry is not cached */
 		user_flush(pv->pmap, pv->va, pv->va + PAGE_SIZE);
 #endif
@@ -599,12 +617,12 @@ home_to_pn(vm_offset_t addr)
 	return (ppnum_t)atop(kvtophys(addr));
 }
 
-static void
+static bool
 user_remove_page(pmap_t pmap, vm_map_offset_t va)
 {
 	uint64_t *pte = sv_walk(pmap, va, false);
 	if (pte == NULL || !(*pte & SV_V)) {
-		return;
+		return false;
 	}
 	ppnum_t pn = home_to_pn((vm_offset_t)((*pte >> SV_PPN_SHIFT) << 12));
 	for (unsigned i = 0; i < SV_SUBPAGES; i++) {
@@ -614,6 +632,7 @@ user_remove_page(pmap_t pmap, vm_map_offset_t va)
 		}
 	}
 	pv_remove(pn, pmap, va);
+	return true;
 }
 
 /* ---- kernel mappings ------------------------------------------------------ */
@@ -853,11 +872,17 @@ pmap_enter_options_addr(pmap_t pmap, vm_map_offset_t v, pmap_paddr_t pa, vm_prot
 			}
 			pv_add(pn, pmap, v);
 		}
+		bool fl_changed = false;
+		for (unsigned i = 0; i < SV_SUBPAGES; i++) {
+			uint64_t *q = sv_walk(pmap, v + (i << 12), true);
+			fl_changed |= (*q & SV_V) && *q != sv_make(page_home(pn) + (i << 12), sv_prot_bits(prot));
+		}
 		user_write_ptes(pmap, v, page_home(pn), sv_prot_bits(prot));
 		struct wasm_pgmeta *m = pgmeta(pn);
 		if (m) {
 			m->refmod |= VM_MEM_REFERENCED | ((prot & VM_PROT_WRITE) ? VM_MEM_MODIFIED : 0);
 		}
+		fl_count((prot & VM_PROT_EXECUTE) ? FL_ENTER_X : FL_ENTER, pmap, v, v + PAGE_SIZE, fl_changed);   /* executable: always flushed */
 		user_flush(pmap, v, v + PAGE_SIZE);
 	}
 	(void)flags;
@@ -895,15 +920,17 @@ pmap_remove_options(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, __unused 
 			kernel_unmap_page((vm_offset_t)va);
 		}
 	} else {
+		bool changed = false;
 		for (vm_map_offset_t va = s; va < e;) {
 			vm_map_offset_t n = sv_next_mapped(pmap, va);
 			if (n != va) {
 				va = trunc_page(n);   /* table spans are page multiples */
 				continue;
 			}
-			user_remove_page(pmap, va);
+			changed |= user_remove_page(pmap, va);
 			va += PAGE_SIZE;
 		}
+		fl_count(FL_REMOVE, pmap, s, e, changed);
 		user_flush(pmap, s, e);
 	}
 	PMAP_UNLOCK();
@@ -927,6 +954,7 @@ pmap_protect_options(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, vm_prot_
 	if (pmap == kernel_pmap) {
 		return;   /* no kernel protection without an MMU */
 	}
+	bool fl_changed = false;
 	PMAP_LOCK();
 	for (vm_map_offset_t va = trunc_page(s); va < e; va += 4096) {
 		vm_map_offset_t n = sv_next_mapped(pmap, va);
@@ -943,9 +971,11 @@ pmap_protect_options(pmap_t pmap, vm_map_offset_t s, vm_map_offset_t e, vm_prot_
 			if ((prot & VM_PROT_EXECUTE) && (*pte & SV_X)) {
 				keep |= SV_X;
 			}
+			fl_changed |= *pte != keep;
 			*pte = keep;
 		}
 	}
+	fl_count(FL_PROTECT, pmap, s, e, fl_changed);
 	user_flush(pmap, s, e);
 	PMAP_UNLOCK();
 }
@@ -968,7 +998,8 @@ pmap_page_protect_options(ppnum_t pn, vm_prot_t prot, __unused unsigned int opti
 		while (m->pv) {
 			pmap_t p = m->pv->pmap;
 			vm_map_offset_t va = m->pv->va;
-			user_remove_page(p, va);
+			bool was = user_remove_page(p, va);
+			fl_count(FL_PAGE_REMOVE, p, va, va + PAGE_SIZE, was);
 			user_flush(p, va, va + PAGE_SIZE);
 		}
 		if (m->kva) {
@@ -976,12 +1007,15 @@ pmap_page_protect_options(ppnum_t pn, vm_prot_t prot, __unused unsigned int opti
 		}
 	} else if ((prot & VM_PROT_WRITE) == 0) {
 		for (struct wasm_pv *pv = m->pv; pv; pv = pv->next) {
+			bool was = false;
 			for (unsigned i = 0; i < SV_SUBPAGES; i++) {
 				uint64_t *pte = sv_walk(pv->pmap, pv->va + (i << 12), false);
 				if (pte && (*pte & SV_V)) {
+					was |= (*pte & (SV_W | SV_D)) != 0;
 					*pte &= ~(SV_W | SV_D);
 				}
 			}
+			fl_count(FL_PAGE_PROTECT, pv->pmap, pv->va, pv->va + PAGE_SIZE, was);
 			user_flush(pv->pmap, pv->va, pv->va + PAGE_SIZE);
 		}
 	}
@@ -1156,6 +1190,7 @@ pmap_clear_refmod_options(ppnum_t pn, unsigned int mask, __unused unsigned int o
 					}
 				}
 				if (hit) {
+					fl_count(FL_REFMOD, pv->pmap, pv->va, pv->va + PAGE_SIZE, true);
 					user_flush(pv->pmap, pv->va, pv->va + PAGE_SIZE);
 				}
 			}
@@ -1540,6 +1575,7 @@ pmap_nest(pmap_t grand, pmap_t subord, addr64_t vstart, uint64_t size)
 		grand->nested_region_size = e0 - s0;
 	}
 	PMAP_UNLOCK();
+	fl_count(FL_NEST, grand, vstart, end, true);
 	user_flush(grand, vstart, end);
 	return KERN_SUCCESS;
 }
@@ -1601,6 +1637,7 @@ pmap_unnest_options(pmap_t grand, addr64_t vaddr, uint64_t size, __unused unsign
 		grand->nested_pmap = PMAP_NULL;   /* fully unnested */
 	}
 	PMAP_UNLOCK();
+	fl_count(FL_UNNEST, grand, s, e, true);
 	user_flush(grand, s, e);
 	return KERN_SUCCESS;
 }

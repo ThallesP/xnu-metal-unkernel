@@ -26,6 +26,13 @@ HOST("intr_pending") extern int host_intr_pending(void);
 
 extern void xnu_wasm_interrupt_check(void);
 
+/*
+ * A clock value read once and good for everything that reads the counter until it is 0 again: the kernel's return to user mode takes one
+ * reading for recount_enter_user() and for kwemu's counter (port/osfmk-wasm/wasm_user.c), interrupts masked. A host call is about 100 ns.
+ * (Several CPUs: set and cleared with the kernel lock held throughout, so only the CPU that set it can read it.)
+ */
+unsigned long long xnu_wasm_counter_latch;
+
 /* PSTATE.DAIF (D, A, I, F masked at reset), read by the host from memory */
 unsigned long long xnu_wasm_daif = 0x3c0;
 /* PSTATE.PAN (set: XNU panics on a context switch without it) */
@@ -36,7 +43,7 @@ unsigned long long xnu_wasm_pan = 1ULL << 22;   /* the kernel lock saves and res
 static unsigned long long wasm_pan = 1ULL << 22;
 #endif
 
-enum { R_OTHER, R_DAIF, R_DAIFSET, R_DAIFCLR, R_PAN };
+enum { R_OTHER, R_DAIF, R_DAIFSET, R_DAIFCLR, R_PAN, R_COUNTER };
 
 static int
 reg_kind(const char *r)
@@ -56,6 +63,13 @@ reg_kind(const char *r)
 	if (r[0] == 'p' && r[1] == 'a' && r[2] == 'n' && r[3] == '\0') {
 		return R_PAN;
 	}
+	/* CNTVCT_EL0, CNTVCTSS_EL0 and their S3_4_C15_C1x aliases */
+	if (r[0] == 'C' && r[1] == 'N' && r[2] == 'T' && r[3] == 'V' && r[4] == 'C' && r[5] == 'T') {
+		return R_COUNTER;
+	}
+	if (r[0] == 'S' && r[1] == '3' && r[2] == '_' && r[3] == '4' && r[4] == '_' && r[5] == 'C' && r[6] == '1' && r[7] == '5') {
+		return R_COUNTER;
+	}
 	return R_OTHER;
 }
 
@@ -67,6 +81,11 @@ __xnu_wasm_rsr64(const char *reg)
 		return xnu_wasm_daif;
 	case R_PAN:
 		return wasm_pan;
+	case R_COUNTER:
+		if (xnu_wasm_counter_latch) {
+			return xnu_wasm_counter_latch;
+		}
+		return host_rsr64(reg);
 	default:
 		return host_rsr64(reg);
 	}
