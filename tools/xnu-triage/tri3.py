@@ -142,9 +142,17 @@ def split(f):
     return f.split('/')[0], os.path.join(X, f)
 
 
+# XNU_ATOMICS_FILES: a file of source names compiled with real atomics (port/smp-atomics.txt; several CPUs)
+ATOMIC_FILES = set()
+if os.environ.get('XNU_ATOMICS_FILES'):
+    ATOMIC_FILES = {l.strip().split('/')[-1] for l in open(os.environ['XNU_ATOMICS_FILES']) if l.strip() and not l.startswith('#')}
+
+
 def cmd(f, t):
     comp, path = split(f)
     per = PER_OBJ.get((comp, os.path.basename(f)[:-2]), [])
+    if t == 'wasm64' and f.split('/')[-1] in ATOMIC_FILES:
+        per = per + ['-matomics']
     msrc = os.path.join(GEN, 'mig', 'src') + os.sep
     if path.startswith(msrc):  # MIG sources include their headers as "x.h"
         per = per + ['-iquote', os.path.join(GEN, 'mig', 'internal', os.path.dirname(path[len(msrc):]))]

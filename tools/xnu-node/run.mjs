@@ -221,7 +221,7 @@ if (process.env.XNU_GPU) {
 }
 // XNU_CPUS=N: several CPUs (docs/smp-plan-2.md): a kernel built with XNU_SMP=1 on a shared memory, xnu-cpu.wasm and kwemu-cpu.wasm next to it
 const cpus = Number(process.env.XNU_CPUS ?? 0);
-const smp = cpus ? { cpu: 0, ncpus: cpus, others: cpus < 2 ? null : { kernel: fs.readFileSync(path.replace(/xnu\.wasm$/, 'xnu-cpu.wasm')), kwemu: fs.readFileSync(path.replace(/xnu\.wasm$/, 'kwemu-cpu.wasm')), env: { ...process.env } } } : null;
+const smp = cpus ? { cpu: 0, ncpus: cpus, fuzz: process.env.XNU_SMP_FUZZ, others: cpus < 2 ? null : { kernel: fs.readFileSync(path.replace(/xnu\.wasm$/, 'xnu-cpu.wasm')), kwemu: fs.readFileSync(path.replace(/xnu\.wasm$/, 'kwemu-cpu.wasm')), env: { ...process.env } } } : null;
 const k = await createKernel({
   smp,
   kernel: kernelBytes,

@@ -91,6 +91,46 @@ xnu_smp_ctx_add(smp_u64 *word)
 	}
 }
 
+/* ---- fuzz ------------------------------------------------------------------ */
+
+/* XNU_SMP_FUZZ: the scheduling of CPUs at random, from a seed. Only delays and wake-ups that may happen anyway. */
+static smp_u32
+fuzz_rnd(void)
+{
+	smp_u64 x = ME->fuzz_state;
+	if (x == 0) {
+		x = ((smp_u64)S->fuzz << 32 | 0x9e3779b9u) * (2 * self + 1);
+	}
+	x ^= x << 13;
+	x ^= x >> 7;
+	x ^= x << 17;
+	ME->fuzz_state = x;
+	return (smp_u32)(x >> 32);
+}
+
+static void
+fuzz_point(void)
+{
+	smp_u32 r;
+
+	if (S->fuzz == 0) {
+		return;
+	}
+	r = fuzz_rnd();
+	for (volatile smp_u32 i = 0; i < (r & 3 ? r % 64 : r % 8192); i++) {
+	}
+	if ((r >> 8 & 15) == 0) {
+		or_(&CPU((r >> 16) % S->ncpus)->irq, XNU_SMP_KICK);     /* carries nothing: kw_run or a wait ends early */
+		notify(&CPU((r >> 16) % S->ncpus)->irq);
+	}
+}
+
+EXPORT smp_u32
+xnu_smp_fuzz_budget(smp_u32 normal)
+{
+	return S->fuzz == 0 ? normal : 1 + fuzz_rnd() % 2000;
+}
+
 /* ---- interrupts ------------------------------------------------------------ */
 
 EXPORT void
@@ -165,6 +205,7 @@ xnu_smp_lock(void)
 	if (!S->unchecked && load(&S->lock) == 1 + self) {
 		xnu_smp_fail("xnu_smp_lock: held by this CPU", self, 0);
 	}
+	fuzz_point();
 	if (load(&S->waiters) && load(&S->last_owner) == 1 + self && load(&S->in_a_row) >= LOCK_IN_A_ROW) {
 		smp_u32 gen = load(&S->lock_gen);
 		for (smp_u32 i = 0; i < 5 && load(&S->waiters) && load(&S->lock_gen) == gen; i++) {
@@ -221,6 +262,7 @@ xnu_smp_unlock(void)
 	for (smp_u32 i = 0; i < S->ctx_count; i++) {
 		ME->ctx[i] = *(smp_u64 *)(unsigned long)S->ctx_addr[i];
 	}
+	fuzz_point();
 	unlock_raw();
 }
 
@@ -347,6 +389,7 @@ open_window(void)
 	smp_u32 req, seen;
 
 	store(&ME->in_user, 1);
+	fuzz_point();
 	req = load(&ME->flush_req);
 	if (req != ME->flush_ack) {
 		/* asked while it was not in user code: which ranges is not kept */
@@ -433,6 +476,7 @@ xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end)
 	if (!S->unchecked && load(&S->lock) != 1 + self) {
 		xnu_smp_fail("xnu_smp_shootdown: without the kernel lock", self, load(&S->lock));
 	}
+	fuzz_point();
 	fence();        /* the page-table stores before this, as everyone sees them */
 	for (smp_u32 c = 0; c < S->ncpus; c++) {
 		struct xnu_smp_cpu *p = CPU(c);

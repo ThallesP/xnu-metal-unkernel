@@ -469,7 +469,11 @@ xnu_wasm_user_loop(void)
 		kw_set_counter(wasm_kw_cpu, ml_get_hwclock());
 		kw_clear_reservation(wasm_kw_cpu);
 		state_to_kw(th, &wasm_kw_regs);
+#if XNU_WASM_SMP
+		wasm_kw_cpu->budget = xnu_smp_fuzz_budget(USER_BUDGET);
+#else
 		wasm_kw_cpu->budget = USER_BUDGET;
+#endif
 
 #if XNU_WASM_SMP
 		/* user code runs without the kernel lock; a shootdown, a kick or a host call for CPU 0 that interrupts it

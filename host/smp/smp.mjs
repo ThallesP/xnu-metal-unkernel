@@ -2,7 +2,7 @@
 //   CPU 0:  { cpu: 0, ncpus, others: { kernel, kwemu, env } }   the bytes of xnu-cpu.wasm and kwemu-cpu.wasm (boot-iter.sh)
 //   others: { cpu, ncpus, memory, shared }                      made by startOthers(), in host/smp/kernel-cpu.mjs
 // and nothing of this is made without `smp`.
-import { SmpArea, IRQ, CPU0, CPU_SIZE, C } from './layout.mjs';
+import { SmpArea, G, IRQ, CPU0, CPU_SIZE, C } from './layout.mjs';
 import { makeClock, clockBase } from './clock.mjs';
 import { Rpc, rpcBuffer, CPU0_CALLS } from './rpc.mjs';
 import { CpuPool } from './cpus.mjs';
@@ -12,7 +12,7 @@ const START = 0, READY = 16, DEAD = 32;             // words of shared.ctl, one 
 
 export class Smp {
   constructor(o, exports, log) {
-    this.cpu = o.cpu; this.ncpus = o.ncpus; this.ex = exports; this.log = log; this.others = o.others ?? null;
+    this.cpu = o.cpu; this.ncpus = o.ncpus; this.ex = exports; this.log = log; this.others = o.others ?? null; this.fuzz = Number(o.fuzz ?? 0) | 0;
     this.shared = o.shared ?? { rpc: rpcBuffer(), clock: new SharedArrayBuffer(8), ctl: new SharedArrayBuffer(256), base: clockBase() };
     this.ctl = new Int32Array(this.shared.ctl);
     this.rpc = new Rpc(this.shared.rpc, CPU0_CALLS);
@@ -54,7 +54,10 @@ export class Smp {
     if (!ex.xnu_smp_area || !ex.xnu_wasm_ncpus) throw new Error('smp: this kernel is not built for several CPUs (XNU_SMP=1)');
     this.memory = memory;
     this.area = new SmpArea(memory, ex.xnu_smp_area.value);
-    if (this.cpu === 0) new Uint32Array(memory.buffer, Number(ex.xnu_wasm_ncpus.value), 1)[0] = this.ncpus;
+    if (this.cpu === 0) {
+      new Uint32Array(memory.buffer, Number(ex.xnu_wasm_ncpus.value), 1)[0] = this.ncpus;
+      this.area.i32[G.fuzz / 4] = this.fuzz;
+    }
   }
   kwemu(kw) { this.kw = kw; }
   // CPU 0, before boot(): a Worker for each other CPU, instantiated and waiting. (Not from cpu_start(): CPU 0 is in the kernel then, and its

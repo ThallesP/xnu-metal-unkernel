@@ -52,8 +52,7 @@ struct xnu_smp_cpu {
 	smp_u64 pad2[2];
 	smp_u64 ctx[XNU_SMP_CTX_WORDS];     /*  96  its values of the context words while another CPU holds the lock */
 	smp_u64 n_lock, n_lock_wait, n_yield, n_flush_sent, n_flush_wait, n_flush_done, n_idle;  /* 160 counters */
-	smp_u64 pad3;
-	/* 224 */
+	smp_u64 fuzz_state;     /* 216 */
 	smp_u64 pad4[4];
 } __attribute__((aligned(256)));
 
@@ -69,7 +68,8 @@ struct xnu_smp {
 	smp_u32 ctx_count;      /*  96 */
 	smp_u32 last_owner;     /* 100  1 + the CPU that had the lock last */
 	smp_u32 in_a_row;       /* 104  times it took it while others wanted it */
-	smp_u32 pad[37];
+	smp_u32 fuzz;           /* 108  not 0: random delays, lock drops and raises (the host sets it: XNU_SMP_FUZZ) */
+	smp_u32 pad[36];
 	struct xnu_smp_cpu cpu[XNU_SMP_MAX_CPUS];   /* 256 */
 };
 
@@ -117,6 +117,8 @@ smp_u32 xnu_smp_user_reenter(void);             /* after exit returned 0: open t
  */
 void xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end);
 void xnu_smp_set_root(smp_u64 root);            /* under the lock: this CPU's page table (kw_set_pgd drops its TLB) */
+
+smp_u32 xnu_smp_fuzz_budget(smp_u32 normal);    /* instructions until the next timer look: few, with fuzz */
 
 /* provided by the port (wasm_smp.c), or by the tests */
 void xnu_smp_flush_range(smp_u64 start, smp_u64 end);   /* kw_flush_tlb_range on this CPU */
