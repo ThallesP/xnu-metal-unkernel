@@ -117,7 +117,8 @@ async function launch() {
   page = ctx.pages()[0] ?? await ctx.newPage();
   page.on('pageerror', (e) => { pageErrors.push(e.message.slice(0, 300)); log(`pageerror ${e.message.slice(0, 160)}`); });
   page.on('crash', () => { dead = 'the page crashed'; });
-  page.on('console', (m) => { if (m.type() === 'error') pageErrors.push(`console: ${m.text().slice(0, 300)}`); });
+  // a missing favicon or a probe's 404 is the browser's message about a resource, not an error in the page
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) pageErrors.push(`console: ${m.text().slice(0, 300)}`); });
   await page.goto(URL0);
   await page.locator('#file').setInputFiles(IMAGE);
 }
@@ -127,7 +128,16 @@ const xnuState = () => page.evaluate(() => ({ state: window.xnu?.state, phase: w
 const outputTail = (n) => page.evaluate((n) => (window.xnu?.output ?? '').split('\n').slice(-n).join('\n'), n);
 
 // ---- pictures ---------------------------------------------------------------------------------------------------------------
-async function canvasBox() { const b = await page.locator('#gpuscreen').boundingBox(); if (!b) throw new StepFail('no #gpuscreen on the page'); return b; }
+// #gpuscreen is in the page only once the first GPU frame is shown: wait for it
+async function canvasBox() {
+  let b = null; const t = Date.now();
+  while (!(b = await page.locator('#gpuscreen').boundingBox().catch(() => null))) {
+    if (dead) throw new StepFail(dead);
+    if (Date.now() - t > TIMEOUT) throw new StepFail('no #gpuscreen on the page (no GPU frame yet?)');
+    await sleep(2000);
+  }
+  return b;
+}
 async function shot() {
   const b = await canvasBox();
   const buf = await page.screenshot({ clip: { x: b.x, y: b.y, width: b.width, height: b.height } });
