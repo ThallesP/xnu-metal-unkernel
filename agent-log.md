@@ -2660,4 +2660,4 @@ cannot hold; (2) the plugin marked such a failed copy as done, so it was never t
 and a failed copy is tried at the next use. These are faults of the code in any case; only a boot says if one of them is the strip.
 XNU_GPU_CAPTURE=NAME (process name or pid): says for each copy of a texture 1024 wide or more which 512x512 tiles of the memory hold anything, each dispatch with its textures, and keeps the batches with
 their buffers (up to 1 MiB each, 256 MiB in all, guest data: local only) in cache/drops/capture-*.json. One run settles whether memory's tile 0 is empty before the copy (a writer is missing) or after.
-Arena segments: a full arena asks the kernel for a contiguous segment (selectors 3 grow, 4 release; info version 3). The kernel part is not written; without it nothing changes.
+Arena segments: a full arena asks the kernel for a contiguous segment (selectors 3 grow, 4 release; info version 3). The kernel part is 96b9676 (bi-d15); with an older kernel nothing changes. The two halves have not run together yet.

@@ -76,8 +76,9 @@ test('the plugin answers the table, and yes to nothing else', { skip: fs.existsS
       assert.match(r.stdout, /^plane 0 wrong$/m, JSON.stringify(env) + r.stderr.slice(-300)); assert.match(r.stderr.trim().split('\n').at(-1), want, JSON.stringify(env));
     }
     const grown = spawnSync(path.join(d, 'q'), [path.join(d, 'b/XnuCpuMetal.bundle'), '25'], { encoding: 'utf8', env: { ...process.env, ARENA: '8', GROW: '56', DYLD_INSERT_LIBRARIES: path.join(d, 'i.dylib') } });
-    assert.match(grown.stdout, /^max 67108864; ok ok (ok|nil) ok nil$/m, grown.stderr.slice(-600));
+    assert.match(grown.stdout, /^max 58720256; ok ok (ok|nil) ok nil$/m, grown.stderr.slice(-600));
     assert.ok((grown.stderr.match(/^grow/gm) ?? []).length >= 3 && (grown.stderr.match(/^release/gm) ?? []).length >= 2, grown.stderr);
+    assert.doesNotMatch(grown.stderr, /still mapped/);
     const full = spawnSync(path.join(d, 'q'), [path.join(d, 'b/XnuCpuMetal.bundle'), '25'], { encoding: 'utf8', env: { ...process.env, ARENA: '8', DYLD_INSERT_LIBRARIES: path.join(d, 'i.dylib') } });
     assert.match(full.stdout, /^max 4194304; nil nil nil nil nil$/m);   // (a kernel without it)
     const ftable = execFileSync(path.join(d, 'q'), [path.join(d, 'b/XnuCpuMetal.bundle'), '23'], { ...q, env: { ...process.env, DYLD_INSERT_LIBRARIES: path.join(d, 'i.dylib') } }).toString().trim();

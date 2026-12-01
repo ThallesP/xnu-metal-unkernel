@@ -35,7 +35,7 @@ static kern_return_t my_call(io_connect_t c, uint32_t s, const uint64_t *in, uin
 	if (s == 0) { out[0] = 0x100000; out[1] = gSize; out[2] = getenv("GROW") ? 3 : getenv("TRANSLATE") ? 2 : 1; }
 	else if (s == 1) { if (in[0] >= 0x100000) copies((uint8_t *)arena + (in[0] - 0x100000), in[1]); *(volatile uint64_t *)(arena + 16) = in[2]; }
 	else if (s == 3) { const char *g = getenv("GROW"); if (!g || (gTotal += in[0]) > (uint64_t)atoi(g) << 20) { gTotal -= g ? in[0] : 0; return 0xe00002bd; } gSegs++; gSegP[gSegs] = calloc(1, in[0]); gSegN[gSegs] = in[0]; out[0] = gSegs; out[1] = 0x40000000ull * gSegs; out[2] = in[0]; fprintf(stderr, "grow %llu\n", in[0]); }
-	else if (s == 4) { gTotal -= gSegN[in[0]]; fprintf(stderr, "release %llu of %llu\n", in[0], gSegN[in[0]]); }
+	else if (s == 4) { gTotal -= gSegN[in[0]]; fprintf(stderr, "release %llu of %llu%s\n", in[0], gSegN[in[0]], gSegP[in[0]] ? " still mapped" : ""); }
 	else if (s == 2) { static uint64_t last; out[0] = last == in[0] ? in[0] : 0; last = in[0]; }
 	return 0;
 }

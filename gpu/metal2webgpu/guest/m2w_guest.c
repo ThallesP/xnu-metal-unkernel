@@ -126,6 +126,7 @@ static Seg *seg_grow(uint64_t len) {
 	}
 	mach_vm_address_t addr = 0; mach_vm_size_t size = 0;
 	if (IOConnectMapMemory64(g_conn, (uint32_t)out[0], mach_task_self(), &addr, &size, kIOMapAnywhere) != KERN_SUCCESS || size < len) {
+		if (addr) IOConnectUnmapMemory64(g_conn, (uint32_t)out[0], mach_task_self(), addr);   /* (mapped, it stays wired) */
 		IOConnectCallScalarMethod(g_conn, kM2WRelease, out, 1, NULL, NULL); return NULL;
 	}
 	s->type = (uint32_t)out[0]; s->h = out[1]; s->size = size; s->free = malloc(sizeof *s->free); s->free->off = 0; s->free->len = size; s->free->next = NULL;
@@ -349,7 +350,9 @@ EXPORT size_t xm2v_device_name(const Dev *d, char *out, size_t size) {
 static void add_device_methods(void);
 /* Metal reads the device's name and limits as it registers it, before any framework asks for families: the class
  * XnuCpuMetal made for it exists by then, so its methods are completed here */
-EXPORT uint64_t xm2v_device_max_buffer_length(const Dev *d) { (void)d; add_device_methods(); return g_info_version >= 3 ? 64ull << 20 : g_arena_size / 2; }
+EXPORT uint64_t xm2v_device_max_buffer_length(const Dev *d) { (void)d; add_device_methods();
+	/* the kernel's cap is 64 MiB of arena and segments (wasm_gpu_max_mb; WindowServer, whose arena is 64, has more) */
+	return g_info_version < 3 ? g_arena_size / 2 : g_arena_size < 64ull << 20 ? (64ull << 20) - g_arena_size : 64ull << 20; }
 EXPORT bool xm2v_device_max_threads_per_threadgroup(const Dev *d, uint64_t out[3]) { (void)d; add_device_methods(); out[0] = 256; out[1] = 256; out[2] = 64; return true; }
 EXPORT bool xm2v_device_supports_family(const Dev *d, int64_t f) {
 	add_device_methods();
