@@ -192,7 +192,7 @@ locked(void)
 	}
 }
 
-#define LOCK_SPINS 200
+#define LOCK_SPINS 4000          /* about 10 us: most holds are shorter, and blocking costs a wake-up (5-10 us) and its kick */
 /*
  * A kicked CPU needs microseconds to wake, so one that takes and drops the lock all the time would keep it: after this
  * many times in a row it waits (bounded) until someone else has had it. (Measured in tests/smp: without it a CPU that moved
