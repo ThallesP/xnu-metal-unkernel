@@ -377,8 +377,8 @@ email=$(git config user.email 2>/dev/null || true)
 if [ -n "$email" ]; then
   hits=$(for f in $(find "$OUT" -type f); do
     case "$f" in
-      *.tar.gz|*.tgz) c=$(tar -xzOf "$f" 2>/dev/null | LC_ALL=C grep -acF "$email") || true ;;
-      *) c=$(LC_ALL=C grep -acF "$email" "$f") || true ;;
+      (*.tar.gz|*.tgz) c=$(tar -xzOf "$f" 2>/dev/null | LC_ALL=C grep -acF "$email") || true ;;
+      (*) c=$(LC_ALL=C grep -acF "$email" "$f") || true ;;
     esac
     [ "${c:-0}" = 0 ] || echo "  ${f#"$OUT"}: $c"
   done)
