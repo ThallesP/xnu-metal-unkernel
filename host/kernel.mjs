@@ -586,7 +586,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       }
       stats.switches++;
       if (snapRequest) { const cb = snapRequest; snapRequest = null; cb(capture(to)); }
-      next = enter(to);
+      next = smp ? () => enter(to)() : enter(to);   // (several CPUs: enter after the yield, which calls the kernel)
     }
   }
 
