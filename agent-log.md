@@ -2774,3 +2774,6 @@ S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB
   visible after open / Safari visible after open (opened ~5 min after the Dock): bi-d19 70 / 97 / 197; SMP kernel 1 CPU 83 / 135 / 256; 2 CPUs 53 / 28 / 44;
   4 CPUs 151 / 21 / 38. Load 5 min after the Dock (1-min average): 246 / 271 / 212 / 199. Crash lines: 4 CPUs AccessibilityUIServer 30, ControlCenter 19, dock.extra 5,
   heard 4 (signal 6); none printed for the others. 4 CPUs: user 71-86 %, lock 5-15 %, idle 0. Not repeated; pairs tear in 0022. Owner paused the work at 12:20.
+  Limits of these numbers: "visible" is lsappinfo's list, not a window seen; host load at the start ~4.3 for bi-d19 and 1 CPU, 1.5 and 2.0 for 2 and 4 CPUs (flatters them).
+  35 of the 4-CPU aborts name one lazily named class, 19 are ControlCenter without a reason, the rest heard: not explained. kwemu 0023 variant A (only the simd128 flag)
+  fails in 4 of 6 boots with several CPUs. Process note: the SMP agent killed its own scripts by name match at 09:37 (hit its own shell) and 12:17; by pid only from now on.

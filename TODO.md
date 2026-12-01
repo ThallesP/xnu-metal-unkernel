@@ -46,11 +46,13 @@ The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New Yo
 1. [ ] Several CPUs (branch smp, worktree work/smp-tree, docs/smp-log.md there). Desktop in Node, ONE run each, kwemu 0022, isa-warm18 clone, 4 GiB
        (Dock after start / TextEdit / Safari window after opening, settle 5 min): bi-d19 1 CPU 70 / 97 / 197 s; SMP kernel 1 CPU 83 / 135 / 256 s;
        2 CPUs 53 / 28 / 44 s; 4 CPUs 151 / 21 / 38 s. The 4-CPU run had crash lines (AccessibilityUIServer 30, ControlCenter 19, dock.extra 5, heard 4,
-       all signal 6), the 2-CPU run none. Next: repeat (>=3 each, order alternated); why 4 CPUs reach the Dock later and crash; one thread alone
+       all signal 6), the 2-CPU run none. Limits: "visible" is lsappinfo's list, not a window seen; the bi-d19 and 1-CPU runs started at host load
+       ~4.3, the others at 1.5-2.0, so the ratios are flattered. The agent's next steps: a fence before page-table entries become valid (missing, by reading), then
+       the perl test with 0023 variant A (the simd128 flag alone fails in 4 of 6 boots), then series B (work/smp-cli.img with smprace must be remade). Next: repeat (>=3 each, order alternated); why 4 CPUs reach the Dock later and crash; one thread alone
        is 8-20 % slower on the SMP kernel (separate kernel atomics / kwemu atomics / table size); bi-d19's own full list; cryptexd's crash count
        (4/5/11); then Chrome on 2 CPUs. No correctness verdict while kwemu tears pairs:
 2. [ ] kwemu pairs (LDP/STP, Q, 16-byte CASP/STXP) single-copy atomic. 0022 tears them between Workers; 0023 (object c1c88617, not committed) is WRONG on
-       several CPUs (9 of 15 boots on 4 CPUs; 0022 0 of 18). First a harness that starts CPUs as the kernel does and fails with it; then the fix; 20 clean
+       several CPUs (9 of 15 boots on 4 CPUs; 0022 0 of 18). Variant A (simd128 flag only) fails too, so suspect the flag or a kernel ordering gap, not only the pair code (notes: work/kwemu-jit/NOTES-SMP.md). First a harness that starts CPUs as the kernel does and fails with it; then the fix; 20 clean
        4-CPU boots. After: IC IVAU epochs (count first), shared compiled code between CPUs (registry design in agent notes), Chromium Workers, large ranges, ASID.
 3. [ ] Ahead-of-time / background whole-function compile (tools/kwemu-aot): must cover arbitrary and downloaded code (a recording only orders the work; one
        session's functions cover 77 % of another's instructions; the cache slides per boot). Synthetic: 1.3x / 2.8x / 4.2-4.7x over the JIT; jitbench 0.85
