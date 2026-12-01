@@ -3,20 +3,43 @@
 // dylib that plays the XNUWasmGPU user client for it (an arena, batches done at once).
 #ifdef INTERPOSE
 #include <IOKit/IOKitLib.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define IP(new, old) __attribute__((used, section("__DATA,__interpose"))) static struct { const void *a, *b; } ip_##old = { (void *)new, (void *)old }
-static char *arena; enum { SIZE = 64 << 20 };
+static char *arena; static uint64_t gSize = 64 << 20;
 static io_service_t my_get(mach_port_t p, CFDictionaryRef d) { CFStringRef c = CFDictionaryGetValue(d, CFSTR("IOProviderClass")); if (c && CFEqual(c, CFSTR("XNUWasmGPU"))) { CFRelease(d); return 0x7777; } return IOServiceGetMatchingService(p, d); }
 static kern_return_t my_open(io_service_t s, task_port_t t, uint32_t ty, io_connect_t *c) { if (s == 0x7777) { *c = 0x7778; return 0; } return IOServiceOpen(s, t, ty, c); }
 static kern_return_t my_rel(io_object_t o) { return o == 0x7777 ? 0 : IOObjectRelease(o); }
-static kern_return_t my_map(io_connect_t c, uint32_t t, task_port_t k, mach_vm_address_t *a, mach_vm_size_t *n, IOOptionBits o) { if (c != 0x7778) return IOConnectMapMemory64(c, t, k, a, n, o); arena = calloc(1, SIZE); *a = (mach_vm_address_t)arena; *n = SIZE; return 0; }
+static uint64_t gTotal, gSegN[32]; static int gSegs; static void *gSegP[32];
+static kern_return_t my_map(io_connect_t c, uint32_t t, task_port_t k, mach_vm_address_t *a, mach_vm_size_t *n, IOOptionBits o) { if (c == 0x7778 && t) { *a = (mach_vm_address_t)gSegP[t]; *n = gSegN[t]; return 0; } if (getenv("ARENA")) gSize = (uint64_t)atoi(getenv("ARENA")) << 20; if (c != 0x7778) return IOConnectMapMemory64(c, t, k, a, n, o); arena = calloc(1, gSize); *a = (mach_vm_address_t)arena; *n = gSize; return 0; }
+// the host's part of a texture's copies, for a texture of its own: what is written is kept, what is read comes from it. COPIES in the environment:
+// how many commands it took goes to stderr. TRANSLATE: 1: memory that is no arena's has an address the second time it is asked; ARENA: MiB
+static uint8_t *gTex; static uint64_t gW, gH, gCopies, gDirect;
+static void copies(const uint8_t *b, uint64_t len) {
+	for (uint64_t p = 0; p + 8 <= len;) {
+		uint32_t op = *(uint32_t *)(b + p), n = *(uint32_t *)(b + p + 4); const uint64_t *f = (const uint64_t *)(b + p + 8);
+		if (n < 8) return;
+		if (op == 3 && f[2] == 30) { gW = f[3]; gH = f[4]; free(gTex); gTex = calloc(gW * gH, 2); }
+		if ((op == 6 || op == 7) && gTex) {
+			uint8_t *m = f[11] >= 0x100000 && f[11] < 0x100000 + gSize ? (uint8_t *)arena + (f[11] - 0x100000) : (uint8_t *)(uintptr_t)f[11]; gCopies++; if (m == (uint8_t *)(uintptr_t)f[11]) gDirect++;
+			for (uint64_t y = 0; y < f[5]; y++) { uint8_t *t = gTex + ((f[2] + y) * gW + f[1]) * 2; if (op == 6) memcpy(t, m + y * f[9], f[4] * 2); else memcpy(m + y * f[9], t, f[4] * 2); }
+			if (getenv("COPIES")) fprintf(stderr, "copies %llu direct %llu\n", gCopies, gDirect);
+		}
+		p += n;
+	}
+}
+static kern_return_t my_unmap(io_connect_t c, uint32_t t, task_port_t k, mach_vm_address_t a) { if (c != 0x7778) return IOConnectUnmapMemory64(c, t, k, a); free(gSegP[t]); gSegP[t] = NULL; return 0; }
 static kern_return_t my_call(io_connect_t c, uint32_t s, const uint64_t *in, uint32_t nin, uint64_t *out, uint32_t *nout) {
 	if (c != 0x7778) return IOConnectCallScalarMethod(c, s, in, nin, out, nout);
-	if (s == 0) { out[0] = 0x100000; out[1] = SIZE; out[2] = 1; } else if (s == 1) *(volatile uint64_t *)(arena + 16) = in[2];
+	if (s == 0) { out[0] = 0x100000; out[1] = gSize; out[2] = getenv("GROW") ? 3 : getenv("TRANSLATE") ? 2 : 1; }
+	else if (s == 1) { if (in[0] >= 0x100000) copies((uint8_t *)arena + (in[0] - 0x100000), in[1]); *(volatile uint64_t *)(arena + 16) = in[2]; }
+	else if (s == 3) { const char *g = getenv("GROW"); if (!g || (gTotal += in[0]) > (uint64_t)atoi(g) << 20) { gTotal -= g ? in[0] : 0; return 0xe00002bd; } gSegs++; gSegP[gSegs] = calloc(1, in[0]); gSegN[gSegs] = in[0]; out[0] = gSegs; out[1] = 0x40000000ull * gSegs; out[2] = in[0]; fprintf(stderr, "grow %llu\n", in[0]); }
+	else if (s == 4) { gTotal -= gSegN[in[0]]; fprintf(stderr, "release %llu of %llu%s\n", in[0], gSegN[in[0]], gSegP[in[0]] ? " still mapped" : ""); }
+	else if (s == 2) { static uint64_t last; out[0] = last == in[0] ? in[0] : 0; last = in[0]; }
 	return 0;
 }
-IP(my_get, IOServiceGetMatchingService); IP(my_open, IOServiceOpen); IP(my_rel, IOObjectRelease); IP(my_map, IOConnectMapMemory64); IP(my_call, IOConnectCallScalarMethod);
+IP(my_get, IOServiceGetMatchingService); IP(my_open, IOServiceOpen); IP(my_rel, IOObjectRelease); IP(my_map, IOConnectMapMemory64); IP(my_unmap, IOConnectUnmapMemory64); IP(my_call, IOConnectCallScalarMethod);
 #else
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -60,6 +83,16 @@ static void make(id d, int k) {
 			id p = [NSClassFromString(@"XcmComputePipeline") alloc]; MTLVisibleFunctionTableDescriptor *x = [MTLVisibleFunctionTableDescriptor visibleFunctionTableDescriptor]; x.functionCount = 3;
 			id<MTLVisibleFunctionTable> t = [(id<MTLComputePipelineState>)p newVisibleFunctionTableWithDescriptor:x]; [t setFunction:nil atIndex:1]; id<MTLFunctionHandle> none[3] = { nil, nil, nil }; [t setFunctions:none withRange:NSMakeRange(0, 3)]; [t setFunction:nil atIndex:99]; t.label = @"a table";
 			printf("table %s %s %lu %s %s\n", class_getName(object_getClass(t)), t.gpuResourceID._impl ? "has an id" : "no id", t.allocatedSize, t.label.UTF8String, [t conformsToProtocol:@protocol(MTLVisibleFunctionTable)] && ![(id<MTLComputePipelineState>)p functionHandleWithFunction:nil] ? "conforms" : "no"); t = nil; return; }
+		case 24: {   // a plane of a 4K image, rows padded, up and down: the same bytes and nothing around them, whatever the arena's size
+			MTLTextureDescriptor *x = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG8Unorm width:3840 height:2160 mipmapped:NO]; x.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; id<MTLTexture> t = [d newTextureWithDescriptor:x];
+			size_t bpr = 8192, n = bpr * 2159 + 7680; uint8_t *a = malloc(n), *b = malloc(n + 64); for (size_t i = 0; i < n; i++) a[i] = (uint8_t)(i * 7 + (i >> 9)); memset(b, 0xee, n + 64);
+			[t replaceRegion:MTLRegionMake2D(0, 0, 3840, 2160) mipmapLevel:0 withBytes:a bytesPerRow:bpr]; [t getBytes:b bytesPerRow:bpr fromRegion:MTLRegionMake2D(0, 0, 3840, 2160) mipmapLevel:0];
+			size_t bad = 0; for (size_t i = 0; i < n + 64; i++) bad += b[i] != (i < n && i % bpr < 7680 ? a[i] : 0xee); printf("plane %zu wrong\n", bad); return; }
+		case 25: {   // more memory than the arena has: written to its end, given back when it goes, and nil past the kernel's cap
+			__weak id<MTLBuffer> w; printf("max %lu;", (unsigned long)[(id<MTLDevice>)d maxBufferLength]);
+			for (int k = 0; k < 3; k++) @autoreleasepool { id<MTLBuffer> b = [d newBufferWithLength:20 << 20 options:0]; w = b; if (!b) { printf(" nil"); continue; } memset(b.contents, 0x5a, 20 << 20); uint8_t *p = b.contents; printf(" %s", p[0] == 0x5a && p[(20 << 20) - 1] == 0x5a ? "ok" : "bad"); }
+			@autoreleasepool { id<MTLCommandQueue> q = [d newCommandQueue]; for (int k = 0; k < 4; k++) { id<MTLCommandBuffer> cb = [q commandBuffer]; [cb commit]; [cb waitUntilCompleted]; } usleep(300000); }
+			id<MTLBuffer> a = [d newBufferWithLength:30 << 20 options:0], b = [d newBufferWithLength:30 << 20 options:0]; printf(" %s %s\n", a ? "ok" : "nil", b ? "ok" : "nil"); return; }
 		default: return;
 	}
 	if (called == -2) { called = -1; dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)); printf("make %s: handler %s\n", name, called < 0 ? "never" : called == 2 ? "object" : called == 1 ? "error" : "nothing"); }

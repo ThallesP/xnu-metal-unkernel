@@ -736,7 +736,8 @@ pmap_create_options(ledger_t ledger, __unused vm_map_size_t size, unsigned int f
 	p->tte = (tt_entry_t *)root;
 	p->ttep = (pmap_paddr_t)(uintptr_t)root;
 	p->min = MACH_VM_MIN_ADDRESS;
-	p->max = (flags & PMAP_CREATE_64BIT) ? MACH_VM_MAX_ADDRESS : VM_MAX_ADDRESS;
+	p->is_64bit = (flags & PMAP_CREATE_64BIT) != 0;      /* vm_map_fork() makes the child's as this one */
+	p->max = p->is_64bit ? MACH_VM_MAX_ADDRESS : VM_MAX_ADDRESS;
 	p->ledger = ledger;
 	if (ledger) {
 		ledger_reference(ledger);
@@ -780,7 +781,8 @@ pmap_destroy(pmap_t pmap)
 		/* drop the shared tables first: removing or freeing them is the subordinate's business */
 		pmap_unnest(pmap, pmap->nested_region_addr, pmap->nested_region_size);
 	}
-	pmap_remove(pmap, pmap->min, pmap->max);
+	/* all of it, whatever pmap->max says: the commpage is past the end of a map made without PMAP_CREATE_64BIT */
+	pmap_remove(pmap, MACH_VM_MIN_ADDRESS, MACH_VM_MAX_ADDRESS);
 	PMAP_LOCK();
 	pt_free_tree((uint64_t *)pmap->tte, 3);
 	PMAP_UNLOCK();

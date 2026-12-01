@@ -14,6 +14,12 @@
  * Selectors: 0 info -> (arena host address, size, protocol version);
  * 1 submit (host address, length, seq); 2 translate (user address, length)
  * -> the host address of a user range if it lies in a live IOSurface, else 0.
+ * 3 grow (bytes) -> memory type, host address, size of a new segment: wired kernel memory like the arena, at its own
+ * address, of at least that size; the client maps it as that memory type. 4 release (memory type): for a segment nothing
+ * in which is in use by the host; the host is told it goes before it is freed. A grow that does not fit is kIOReturnNoMemory,
+ * as if the arena were full. A segment lives until it is released or the client goes (with its process); a submit may lie
+ * in the arena or in one segment. At most kMaxSegments, and 64 MiB of arena and segments together (wasm_gpu_max_mb) but
+ * for WindowServer (wasm_gpu_ws_max_mb, 256). kern.wasm_wired counts them.
  * Boot-args: wasm_gpu_arena_mb (default 64; less, down to 8, where that does not fit) for WindowServer, which
  * composes what everyone draws; wasm_gpu_client_arena_mb (default 16) for the others, most of which open the device
  * and never draw (boot 12: 23 of 24). wasm_gpu_trace=1.
@@ -49,11 +55,23 @@ xnu_wasm_gpu_range(const void *base, uint64_t len, uint32_t kind)
 	}
 }
 
-static uint32_t gArenaMB = 64, gClientArenaMB = 16, gTrace;
+/* a segment of the arena at arenaH */
+static void
+segment_range(const void *base, uint64_t len, uint64_t arenaH)
+{
+	if (xnu_host_gpu_present()) {
+		xnu_host_gpu_submit((uint64_t)(uintptr_t)base, len, 0, 3 | (arenaH << 8));
+	}
+}
+
+static uint32_t gArenaMB = 64, gClientArenaMB = 16, gMaxMB = 64, gWSMaxMB = 256, gTrace;
+static SInt32 gSegments;                /* kern.wasm_wired */
+static SInt64 gSegmentBytes;
 static SInt32 gArenas;                  /* kern.wasm_wired */
 static SInt64 gArenaBytes, gArenaPeak;
 static constexpr uint32_t kMagic = 0x4757324du, kVersion = 1;
-static constexpr uint32_t kInfoVersion = 2;   /* 2: translate answers for IOSurface memory only */
+static constexpr uint32_t kInfoVersion = 3;   /* 2: translate answers for IOSurface memory only; 3: grow and release (3, 4) */
+static constexpr uint32_t kMaxSegments = 32;
 static constexpr uint64_t kMinArena = 8ull << 20;
 
 class XNUWasmGPU : public IOService
@@ -71,7 +89,14 @@ public:
 	task_t task;
 	IOService *owner;
 	IOBufferMemoryDescriptor *arena;
-	uint64_t arenaH, arenaSize;
+	uint64_t arenaH, arenaSize, maxBytes, segBytes;
+	IOLock *segLock;
+	struct { IOBufferMemoryDescriptor *mem; uint64_t h, size; } seg[kMaxSegments];   /* memory type i + 1 */
+
+	IOReturn grow(uint64_t bytes, uint64_t *type, uint64_t *h, uint64_t *size);
+	IOReturn releaseSegment(uint64_t type);
+	bool inMemory(uint64_t h, uint64_t len);
+	void dropSegment(uint32_t i);           /* under segLock */
 
 	bool initWithTask(task_t owningTask, void *securityID, UInt32 type) APPLE_KEXT_OVERRIDE;
 	IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
@@ -84,11 +109,13 @@ public:
 OSDefineMetaClassAndStructors(XNUWasmGPUUserClient, IOUserClient);
 
 extern "C" void
-xnu_wasm_gpu_counts(uint64_t out[3])
+xnu_wasm_gpu_counts(uint64_t out[5])
 {
 	out[0] = (uint64_t)gArenas;
 	out[1] = (uint64_t)gArenaBytes;
 	out[2] = (uint64_t)gArenaPeak;
+	out[3] = (uint64_t)gSegments;
+	out[4] = (uint64_t)gSegmentBytes;
 }
 
 IOReturn
@@ -118,7 +145,13 @@ XNUWasmGPUUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 t
 	/* wired memory at one kernel address; half of it as often as it takes (the guest asks for the size) */
 	char name[32] = "";
 	proc_selfname(name, sizeof(name));
-	const uint32_t wantMB = strncmp(name, "WindowServer", sizeof(name)) == 0 ? gArenaMB : gClientArenaMB;
+	const bool ws = strncmp(name, "WindowServer", sizeof(name)) == 0;
+	const uint32_t wantMB = ws ? gArenaMB : gClientArenaMB;
+	maxBytes = (uint64_t)(ws ? gWSMaxMB : gMaxMB) << 20;
+	segLock = IOLockAlloc();
+	if (segLock == NULL) {
+		return false;
+	}
 	for (arenaSize = (uint64_t)wantMB << 20; arena == NULL && arenaSize >= kMinArena; ) {
 		arena = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
 		    kIODirectionInOut | kIOMemoryKernelUserShared, arenaSize, page_size);
@@ -160,9 +193,102 @@ XNUWasmGPUUserClient::clientClose(void)
 	return kIOReturnSuccess;
 }
 
+/* the host may be using the arena or a segment until it is told the range goes; then neither reads nor writes there */
+void
+XNUWasmGPUUserClient::dropSegment(uint32_t i)
+{
+	xnu_wasm_gpu_range(seg[i].mem->getBytesNoCopy(), seg[i].size, 0);
+	OSDecrementAtomic(&gSegments);
+	OSAddAtomic64(-(SInt64)seg[i].size, &gSegmentBytes);
+	segBytes -= seg[i].size;
+	seg[i].mem->release();
+	seg[i].mem = NULL;
+}
+
+IOReturn
+XNUWasmGPUUserClient::grow(uint64_t bytes, uint64_t *type, uint64_t *h, uint64_t *size)
+{
+	if (bytes == 0 || bytes > maxBytes) {
+		return kIOReturnNoMemory;
+	}
+	bytes = round_page_64(bytes);
+	IOLockLock(segLock);
+	uint32_t i = 0;
+	while (i < kMaxSegments && seg[i].mem) {
+		i++;
+	}
+	if (i == kMaxSegments || arenaSize + segBytes + bytes > maxBytes) {
+		IOLockUnlock(segLock);
+		return kIOReturnNoMemory;
+	}
+	IOBufferMemoryDescriptor *m = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
+	    kIODirectionInOut | kIOMemoryKernelUserShared, bytes, page_size);
+	if (m == NULL) {
+		IOLockUnlock(segLock);
+		return kIOReturnNoMemory;
+	}
+	bzero(m->getBytesNoCopy(), bytes);      /* user space maps it */
+	seg[i].mem = m;
+	seg[i].h = (uint64_t)(uintptr_t)m->getBytesNoCopy();
+	seg[i].size = bytes;
+	segBytes += bytes;
+	OSIncrementAtomic(&gSegments);
+	OSAddAtomic64((SInt64)bytes, &gSegmentBytes);
+	*type = i + 1;
+	*h = seg[i].h;
+	*size = bytes;
+	segment_range(m->getBytesNoCopy(), bytes, arenaH);
+	IOLockUnlock(segLock);
+	if (gTrace) {
+		xnu_wasm_log("xnu-wasm: gpu: segment %u, %llu KiB at 0x%llx, for pid %d\n", i + 1, bytes >> 10, *h, proc_selfpid());
+	}
+	return kIOReturnSuccess;
+}
+
+IOReturn
+XNUWasmGPUUserClient::releaseSegment(uint64_t type)
+{
+	IOReturn r = kIOReturnBadArgument;
+	IOLockLock(segLock);
+	if (type >= 1 && type <= kMaxSegments && seg[type - 1].mem) {
+		dropSegment((uint32_t)type - 1);
+		r = kIOReturnSuccess;
+	}
+	IOLockUnlock(segLock);
+	return r;
+}
+
+/* a batch lies whole in the arena (after its header) or in one segment */
+bool
+XNUWasmGPUUserClient::inMemory(uint64_t h, uint64_t len)
+{
+	if (h + len < h) {
+		return false;
+	}
+	if (h >= arenaH + 4096 && h + len <= arenaH + arenaSize) {
+		return true;
+	}
+	bool in = false;
+	IOLockLock(segLock);
+	for (uint32_t i = 0; i < kMaxSegments && !in; i++) {
+		in = seg[i].mem && h >= seg[i].h && h + len <= seg[i].h + seg[i].size;
+	}
+	IOLockUnlock(segLock);
+	return in;
+}
+
 void
 XNUWasmGPUUserClient::free()
 {
+	for (uint32_t i = 0; segLock && i < kMaxSegments; i++) {
+		if (seg[i].mem) {
+			dropSegment(i);
+		}
+	}
+	if (segLock) {
+		IOLockFree(segLock);
+		segLock = NULL;
+	}
 	/* the host may still be replaying a batch from this arena, or reading results back for it */
 	if (arena) {
 		*(uint32_t *)arena->getBytesNoCopy() = 0;
@@ -177,11 +303,24 @@ XNUWasmGPUUserClient::free()
 IOReturn
 XNUWasmGPUUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory)
 {
-	if (type != 0 || arena == NULL) {
+	IOBufferMemoryDescriptor *m = NULL;
+	if (type == 0) {
+		m = arena;
+		if (m) {
+			m->retain();
+		}
+	} else if (type <= kMaxSegments) {
+		IOLockLock(segLock);
+		m = seg[type - 1].mem;
+		if (m) {
+			m->retain();
+		}
+		IOLockUnlock(segLock);
+	}
+	if (m == NULL) {
 		return kIOReturnBadArgument;
 	}
-	arena->retain();
-	*memory = arena;
+	*memory = m;
 	*options = 0;
 	return kIOReturnSuccess;
 }
@@ -204,7 +343,7 @@ XNUWasmGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 			return kIOReturnBadArgument;
 		}
 		uint64_t h = a->scalarInput[0], len = a->scalarInput[1], seq = a->scalarInput[2];
-		if (len && (h < arenaH + 4096 || h + len > arenaH + arenaSize || h + len < h)) {
+		if (len && !inMemory(h, len)) {
 			return kIOReturnBadArgument;
 		}
 		if (gTrace) {
@@ -241,6 +380,13 @@ XNUWasmGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 		a->scalarOutput[0] = xnu_wasm_surface_contains(base, end - va) ? base : 0;
 		return kIOReturnSuccess;
 	}
+	case 3:   /* grow */
+		if (a->scalarInputCount < 1 || a->scalarOutputCount < 3) {
+			return kIOReturnBadArgument;
+		}
+		return grow(a->scalarInput[0], &a->scalarOutput[0], &a->scalarOutput[1], &a->scalarOutput[2]);
+	case 4:   /* release */
+		return a->scalarInputCount < 1 ? kIOReturnBadArgument : releaseSegment(a->scalarInput[0]);
 	default:
 		return kIOReturnUnsupported;
 	}
@@ -257,6 +403,8 @@ xnu_wasm_gpu_publish(IOService *parent)
 	if (gClientArenaMB < (kMinArena >> 20)) {
 		gClientArenaMB = kMinArena >> 20;
 	}
+	PE_parse_boot_argn("wasm_gpu_max_mb", &gMaxMB, sizeof(gMaxMB));
+	PE_parse_boot_argn("wasm_gpu_ws_max_mb", &gWSMaxMB, sizeof(gWSMaxMB));
 	PE_parse_boot_argn("wasm_gpu_trace", &gTrace, sizeof(gTrace));
 	if (!xnu_host_gpu_present()) {
 		return;   /* no host GPU: Metal stays on the guest's own device (lavapipe) */

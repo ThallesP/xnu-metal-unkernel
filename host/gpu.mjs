@@ -236,7 +236,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const owned = (st, h, n) => {
     if (st?.dead || !(n >= 0) || !Number.isSafeInteger(h) || h < 0) return false;
     if (st && h >= st.at) { const a = ranges.get(st.at); if (a?.kind === 2 && h + n <= st.at + a.len) return true; }
-    for (const [a, x] of ranges) if (x.kind === 1 && h >= a && h + n <= a + x.len) return true;
+    for (const [a, x] of ranges) if ((x.kind === 1 || (x.kind === 3 && x.of === st?.at)) && h >= a && h + n <= a + x.len) return true;   // a surface, or a segment more of its arena
     return false;
   };
   const inSurface = (h) => { for (const [a, x] of ranges) if (x.kind === 1 && h >= a && h < a + x.len) return true; return false; };
@@ -316,10 +316,20 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     for (; i < n; i++) if (A[i] !== what[at + i]) hit(i, i + 1);
     if (first >= 0) run(at + first, at + last);
   }
+  // XNU_GPU_CAPTURE=NAME (or a pid): what that process's batches do to big textures, and the batches with their buffers' contents. Per copy of a
+  // texture of 1024 or more: which of its 512x512 tiles have anything but zeros ('#' much, '+' some, '.' none), by rows
+  const capture = env.XNU_GPU_CAPTURE, captured = (st) => !!capture && (st.who.startsWith(`${capture} `) || st.who.includes(` ${capture} `));
+  let captures = 0, capturedBytes = 0;
+  function tiles(h, w, hh, bpr, B) {
+    const m = u8(), out = [];
+    for (let y = 0; y < hh; y += 512) { let row = ''; for (let x = 0; x < w; x += 512) { let n = 0, k = 0; for (let j = y; j < Math.min(hh, y + 512); j += 16) for (let i = x; i < Math.min(w, x + 512); i += 16) { k++; for (let b = 0; b < B; b++) if (m[h + j * bpr + i * B + b]) { n++; break; } } row += n > k / 2 ? '#' : n ? '+' : '.'; } out.push(row); }
+    return out.join('/');
+  }
+  const captureCopy = (st, what, t, h, w, hh, bpr) => { if (w >= 1024 && hh >= 512 && owned(st, h, bpr * (hh - 1) + w * t.F.bytes)) log(`[gpu] capture ${st.who}: ${what} texture ${t.what} ${inSurface(h) ? 'surface' : 'arena'} 0x${h.toString(16)} bpr ${bpr}: ${tiles(h, w, hh, bpr, t.F.bytes)}`); };
   // the kernel's word on a range
   function memoryRange(h, len, kind) {
     for (const [a, x] of [...ranges]) if (kind === 0 ? a === h : h < a + x.len && a < h + len) gone(a, x);
-    if (kind) ranges.set(h, { len, kind });
+    if (kind) ranges.set(h, { len, kind: kind % 256, of: Math.floor(kind / 256) });   // (3: a segment of the arena at `of`)
   }
   function gone(a, x) {
     ranges.delete(a);
@@ -327,6 +337,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       const st = arenas.get(a);
       if (!st) return;
       st.dead = true; arenas.delete(a);
+      for (const [b, y] of [...ranges]) if (y.kind === 3 && y.of === a) ranges.delete(b);
       ended.push({ who: st.who, n: st.n, problems: st.problems, notes: st.notes, drops: st.drops });
       if (latest && [...st.objects.values()].includes(latest)) latest = null;
       const free = () => { for (const o of [...st.objects.values(), ...st.retired.values()]) if (o.kind === 'texture' || o.kind === 'buffer') { o.gpu?.destroy(); dropShadow(o); o.filt?.tex.destroy(); } st.objects.clear(); st.retired.clear(); };
@@ -528,6 +539,12 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const O = st.objects;
     if (st.dead || !owned(st, arena, 512)) { if (!st.dead && !st.unowned) { st.unowned = true; log(`[gpu] arena 0x${arena.toString(16)}: the kernel did not say it is an arena (an older kernel): its work is not run`); } return; }
     if (dv().getUint32(arena, true) !== MAGIC || !owned(st, h, len)) return;   // the process closed its arena
+    if (captured(st) && captures < 2000 && capturedBytes < 256 << 20) {   // (with the buffers' contents: up to 1 MiB each, 256 MiB in all)
+      captures++;
+      const work = u8().slice(h, h + len), bufs = [...st.objects].filter(([, o]) => o.kind === 'buffer' && !o.refused && o.size <= 1 << 20 && owned(st, o.h, o.size)).map(([id, o]) => ({ id, size: o.size, data: base64(u8().slice(o.h, o.h + o.size)) }));
+      const json = JSON.stringify({ process: st.who, kind: 'capture', seq: Number(seq), batch: base64(work), buffers: bufs, objects: [...st.objects].map(([id, o]) => ({ id, kind: o.kind, what: o.what })) });
+      capturedBytes += json.length; cache?.keepDrop?.(`capture-${String(seq).padStart(6, '0')}-${st.who.replace(/[^\w]+/g, '-')}`, json);
+    }
     const cmds = u8().slice(h, h + len);   // a copy: the guest may reuse the memory once the batch is done
     const c = new DataView(cmds.buffer);
     let enc = null, pass = null, passKind = null;
@@ -845,6 +862,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         writeParts(st, parts, `${t.what} into memory`);
         stats.downBytes += cols * F.bytes * rows * d;
         if (held) { if (held.newer) { held.newer = false; if (t.mirror?.h === to) t.memNewer = true; } stats.partialWriteBacks++; }
+        if (captured(st)) captureCopy(st, `read ${held ? 'of what changed ' : ''}from`, t, to, w, hh, bpr);
         sb.unmap(); sb.destroy(); then?.();
       });
     };
@@ -997,6 +1015,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           // a copy of a surface taken by a texture the GPU may write: kept, to tell later what it wrote
           if (t === base) base.held = !x && !y && !z && !level && !slice && w === base.w && hh === base.h && d === 1 && base.usage & 6 && base.F.block[0] === 1 && inSurface(src)
             ? { h: src, bpr, data: bytes(st, src, bpr * (hh - 1) + w * base.F.bytes, base.what), newer: false } : null;
+          if (captured(st)) captureCopy(st, `write at ${x},${y} into`, base, src, w, hh, bpr);
           const before = base.ver;
           upload(base, { x, y, z, w, hh, d, level: level + (t.level0 ?? 0), slice: slice + (t.slice0 ?? 0), h: src, bpr, bpi });
           if (base.ver !== before || base.backing) { const own = base.sh?.ver === base.ver; markWritten(t); if (own) base.sh.ver = base.ver; } else base.drawn = true;
@@ -1272,6 +1291,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           const sub = hazards(v, bind, true);
           pass.setPipeline(pipelineOf(v));
           bindGroups(pass, v, bind, {}, null, sub);
+          if (captured(st)) log(`[gpu] capture ${st.who}: dispatch ${cs.pipeline.what} ${groups} of ${[tx, ty, tz]}, textures ${[...bind[2].textures].map(([i, t]) => `${i}: ${t.what}`).join('; ')}`);
           pass.dispatchWorkgroups(...groups);
           stats.dispatches++; st.n.dispatches++;
           break;

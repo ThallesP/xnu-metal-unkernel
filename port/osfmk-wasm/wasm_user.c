@@ -35,6 +35,10 @@ extern void proc_selfname(char *buf, int size);
 extern int xnu_wasm_port_receiver(mach_port_name_t name, char *buf, int size, mach_port_name_t *rname);
 
 extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
+extern bool xnu_wasm_prof;
+extern uint64_t xnu_wasm_prof_budget(uint64_t budget);
+extern void xnu_wasm_prof_run(thread_t th, uint32_t is_budget, uint32_t is_syscall, uint32_t is_fault, uint64_t pc, const uint64_t *x,
+    uint64_t instructions, uint64_t ticks);
 extern void xnu_wasm_fiber_user_restart(void) __dead2;
 extern void xnu_wasm_daif_write_raw(unsigned long long daif);
 extern void sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, bool did_initiate_panic_lockdown);
@@ -73,8 +77,13 @@ struct kw_cpu {
 
 enum { KW_EV_BUDGET, KW_EV_SYSCALL, KW_EV_FAULT, KW_EV_ILLEGAL, KW_EV_BREAKPOINT, KW_EV_MISALIGNED, KW_EV_INTERRUPT };
 enum { KW_ACCESS_READ, KW_ACCESS_WRITE, KW_ACCESS_EXEC };
-#define KW_CPU_SIZE (9 * 1024 * 1024)
-#define KW_ABI_VERSION 4
+/* MiB of struct kw_cpu, as kwemu was built (patches/kwemu/0018: zig build
+ * -Dkwemu-mib=N; its default is 9). kw_setup panics on another size. */
+#ifndef KW_CPU_MIB
+#define KW_CPU_MIB 9
+#endif
+#define KW_CPU_SIZE (KW_CPU_MIB * 1024 * 1024)
+#define KW_ABI_VERSION (KW_CPU_MIB == 9 ? 4 : KW_CPU_MIB * 256 + 4)
 
 #define KW(name) __attribute__((import_module("kwemu"), import_name(#name)))
 KW(kw_cpu_init) extern void kw_cpu_init(struct kw_cpu *cpu);
@@ -214,7 +223,11 @@ kw_setup(void)
 		return;
 	}
 	if (kw_abi_version() != KW_ABI_VERSION) {
-		panic("xnu-wasm: kwemu ABI %u, the port speaks %u", kw_abi_version(), KW_ABI_VERSION);
+		uint32_t theirs = kw_abi_version();
+		xnu_wasm_log("xnu-wasm: this kernel and this kwemu do not belong together: the kernel was built with KW_CPU_MIB=%u (ABI %u), "
+		    "kwemu is ABI %u (%u MiB). Build kwemu with zig build -Dkwemu-mib=%u, or the kernel with "
+		    "XNU_EXTRA_CFLAGS=-DKW_CPU_MIB=%u.\n", KW_CPU_MIB, KW_ABI_VERSION, theirs, theirs == 4 ? 9 : theirs >> 8, KW_CPU_MIB, theirs == 4 ? 9 : theirs >> 8);
+		panic("xnu-wasm: kwemu ABI %u, the port speaks %u", theirs, KW_ABI_VERSION);
 	}
 #if XNU_WASM_SMP
 	if (xnu_smp_self() == 0) {      /* the others': xnu_wasm_user_prepare_cpu() */
@@ -475,6 +488,12 @@ xnu_wasm_user_loop(void)
 		wasm_kw_cpu->budget = USER_BUDGET;
 #endif
 
+		uint64_t prof_budget = 0, prof_t0 = 0;
+		if (__improbable(xnu_wasm_prof)) {      /* wasm_prof.c */
+			wasm_kw_cpu->budget = prof_budget = xnu_wasm_prof_budget(USER_BUDGET);
+			prof_t0 = ml_get_hwclock();
+		}
+
 #if XNU_WASM_SMP
 		/* user code runs without the kernel lock; a shootdown, a kick or a host call for CPU 0 that interrupts it
 		 * is answered without the lock too, and it goes on */
@@ -494,6 +513,10 @@ xnu_wasm_user_loop(void)
 		uint32_t kind = kw_run(wasm_kw_cpu, &wasm_kw_regs);
 #endif
 
+		if (__improbable(xnu_wasm_prof)) {
+			xnu_wasm_prof_run(th, kind == KW_EV_BUDGET, kind == KW_EV_SYSCALL, kind == KW_EV_FAULT, wasm_kw_regs.pc, wasm_kw_regs.x,
+			    prof_budget - wasm_kw_cpu->budget, ml_get_hwclock() - prof_t0);
+		}
 		kw_to_state(&wasm_kw_regs, th);
 		const struct kw_event *ev = &wasm_kw_cpu->ev;
 		if (wasm_user_trace && kind != KW_EV_BUDGET && wasm_user_traced()) {

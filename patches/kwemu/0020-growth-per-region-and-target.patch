@@ -1,0 +1,346 @@
+diff --git a/src/a64/jit/tests.zig b/src/a64/jit/tests.zig
+index 5755b86..56a9221 100644
+--- a/src/a64/jit/tests.zig
++++ b/src/a64/jit/tests.zig
+@@ -175,6 +175,37 @@ test "a64 jit: two blocks on two pages that branch to each other form a region"
+     }
+ }
+ 
++test "a64 jit: a region grows with all the blocks it leaves to" {
++    // A counts x0 and goes to B (odd) or C (even), on pages of their own,
++    // which go back to A.
++    var ms: [2]Machine = .{ try Machine.init(t.allocator), try Machine.init(t.allocator) };
++    defer for (&ms) |*m| m.deinit();
++    for (&ms) |*m| {
++        m.code(0x20000, &.{ movz_x1_5, b(0x20004, 0x10000) });
++        m.code(0x24000, &.{ movz_x2_3, b(0x24004, 0x10000) });
++        // add x0, x0, #1; and x3, x0, #1; cbnz x3, B; b C
++        m.code(0x10000, &.{ 0x9100_0400, 0x9240_0003, 0xb500_0003 | (((0x20000 - 0x10008) >> 2) << 5), b(0x1000c, 0x24000) });
++        m.regs.pc = 0x10000;
++        if (jc.enabled) m.cpu.priv.jit.grow_threshold = 16384;
++    }
++    const kt = ms[0].run(1_000_000);
++    const kr = ms[1].runRef(1_000_000);
++    try t.expectEqual(kr, kt);
++    try t.expectEqual(ms[1].cpu.icount, ms[0].cpu.icount);
++    try t.expect(std.mem.eql(u8, std.mem.asBytes(&ms[0].regs), std.mem.asBytes(&ms[1].regs)));
++    if (!jc.enabled or refused(&ms[0]) or !jc.tail_ok) return;
++    const st = jitStats(&ms[0]);
++    var most: usize = 0;
++    for (st.owner, st.members) |o, mm| {
++        if (o == 0) continue;
++        var n: usize = 0;
++        for (mm) |m| n += @intFromBool(m != 0);
++        most = @max(most, n);
++    }
++    try t.expect(most >= 3); // A, B and C in one
++    try t.expect(st.exit_grows >= 1 and st.exit_grows <= 6); // at most two per region
++}
++
+ test "a64 jit: a flush asked for during a compile looks the block up again" {
+     if (!jc.enabled) return error.SkipZigTest;
+     var m = try Machine.init(t.allocator);
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index 0abf4fd..985a1cd 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -223,9 +223,7 @@ inline fn chainIndex(pc: u64) usize {
+ pub const BlockState = if (enabled) extern struct {
+     /// never / countdown / compiled | ref_bit? | pool entry (see above).
+     st: u32 = never,
+-    /// Times `run` entered this compiled block right after compiled code
+-    /// of another region left towards it (see `noteExit`).
+-    hits: u32 = 0,
++    unused: u32 = 0,
+     /// (Priv.chain_gen << 32) | op when `run` last found the block valid
+     /// and entered its code (see `checkedEntry`).
+     key: u64 = 0,
+@@ -246,9 +244,9 @@ pub const State = if (enabled) extern struct {
+     max_bytes: u32,
+     /// Most members per region (`max_members`; tests lower it).
+     region_max: u32,
+-    /// Exits from a region towards a compiled block of another region, per
+-    /// KiB of the region's module, after which that block joins the region
+-    /// (`noteHot`; -Dkwemu-jit-grow, tests change it).
++    /// Exits from a region towards compiled blocks of other regions, per KiB
++    /// of the region's module, after which those it leaves to most often join
++    /// it (`noteHot`; -Dkwemu-jit-grow, tests change it).
+     grow_threshold: u32,
+     /// Set by `enter`: the entered block; on return, the block the result
+     /// code refers to (a region stores the member it left from).
+@@ -291,6 +289,14 @@ pub const State = if (enabled) extern struct {
+     page: [npool]u64,
+     /// Per pool entry: module size in bytes.
+     size: [npool]u16,
++    /// Per pool entry, for `noteHot`: the blocks it left to most often (block
++    /// index + 1, 0: none) and how often (a Misra-Gries count: at most the
++    /// true one, less by at most exit_sum / (exit_top + 1)), and all of its
++    /// exits, since it was installed or last looked at; whether it has grown.
++    exit_to: [npool][exit_top]MemberIdx,
++    exit_n: [npool][exit_top]u32,
++    exit_sum: [npool]u32,
++    grown: [npool]u8,
+     /// AES tables the compiled AES ops read cpu-relative (`AesTab`;
+     /// A64's AESE/AESD/AESMC/AESIMC).
+     aes: AesTab,
+@@ -375,7 +381,6 @@ pub fn forgetHost(cpu: *Cpu) void {
+     const bs: [*]volatile Block = &cpu.priv.blocks;
+     for (0..cpu.priv.blocks.len) |i| {
+         bs[i].jx.st = never;
+-        bs[i].jx.hits = 0;
+     }
+     probed = false;
+     askHost(st);
+@@ -634,9 +639,14 @@ pub noinline fn enter(cpu: *Cpu, b: *Block, x: [*]u64, jl: u64) u64 {
+     return pool[s & slot_mask](@intFromPtr(x), @intFromPtr(cpu), irqp, (jl << 8) | memberOf(b));
+ }
+ 
++/// Exits that chain before one returns to `run` and is counted for all of
++/// them, as the exit of the region it happens to come from: a prime, so that
++/// a loop over several callers does not always show the same one.
+ inline fn chainUses(cpu: *Cpu) u32 {
+-    return @min(1024, cpu.priv.jit.grow_threshold);
++    return @min(1021, cpu.priv.jit.grow_threshold);
+ }
++/// Targets counted per region (9 MiB have room for no more).
++const exit_top = if (kwemu.mib == 9) 4 else 8;
+ 
+ /// `run` looked compiled block b up and is about to enter it: compiled code
+ /// may enter it too from now on, as a member or (chaining) from elsewhere.
+@@ -971,9 +981,10 @@ pub const Error = error{ Unsupported, Overflow };
+ // breadth-first order, then warm blocks of its page that lead to one of
+ // these, and the members of an open region of its page that is linked to
+ // them by a branch and has room (which is then replaced).
+-// They grow later along hot exits (`noteHot`): a block compiled in another
+-// region (a self-loop's own module included), on any page, that `run`
+-// often enters right after the region left joins it as a guest. A member that is re-decoded only loses its own
++// They grow later along hot exits (`noteHot`), at most twice: the blocks
++// compiled in other regions (a self-loop's own module included), on any
++// page, that the region itself often leaves to join it as guests, all in
++// one recompile, with what their modules hold behind them. A member that is re-decoded only loses its own
+ // entry (`dropMember`); copies of it in other regions fail the op check
+ // from then on. A region is freed when no home member is left (a member
+ // re-decoded, or its ops dropped from the tenured ring), when the clock
+@@ -992,6 +1003,10 @@ pub const Region = struct {
+     /// The pool entry of a region whose members this one has taken over:
+     /// freed when this one is installed (it stays if that fails).
+     replaces: ?u32 = null,
++    /// A grow: the members it had before (the first ones).
++    base: usize = 0,
++    /// The pool entry it was installed in.
++    at: usize = npool,
+     /// Member being emitted.
+     cur: usize = 0,
+     /// Nesting levels of the dispatch loop and of the current member's loop.
+@@ -1638,12 +1653,16 @@ pub fn Jit(comptime I: type) type {
+             }
+             if (b.op == kwemu.op_gone) return;
+             var kept: usize = 0;
+-            for (rg.idx[0..rg.n]) |x| {
++            var base: usize = 0;
++            for (rg.idx[0..rg.n], 0..) |x, k| {
+                 if (cpu.priv.blocks[x].op == kwemu.op_gone) continue;
+                 rg.idx[kept] = x;
+                 kept += 1;
++                if (k < rg.base) base += 1;
+             }
+             rg.n = kept;
++            rg.base = base;
++            if (!hot and rg.n == rg.base) return; // nothing is left to add
+             var closed = false;
+             var limit: usize = b.n;
+             const len = while (true) {
+@@ -1656,6 +1675,12 @@ pub fn Jit(comptime I: type) type {
+                     error.Overflow => {
+                         closed = true;
+                         if (grow) |g| {
++                            // Fewer of the added ones; never its own members.
++                            if (rg.n - rg.base > 1) {
++                                rg.n = rg.base + (rg.n - rg.base) / 2;
++                                st.shortened += 1;
++                                continue;
++                            }
+                             st.page[g] |= page_closed;
+                             return;
+                         }
+@@ -1704,6 +1729,9 @@ pub fn Jit(comptime I: type) type {
+             if (rg.n == 1 and selfLoop(cpu, b)) closed = true;
+             if (rg.n >= @min(st.region_max, max_members)) closed = true;
+             st.page[i] = page | (if (closed) page_closed else 0);
++            rg.at = i;
++            st.grown[i] = 0;
++            exitsClear(st, i);
+             for (0..max_members) |m| {
+                 st.members[i][m] = if (m < rg.n) @intCast(rg.idx[m] + 1) else 0;
+                 if (m >= rg.n) continue;
+@@ -1722,56 +1750,149 @@ pub fn Jit(comptime I: type) type {
+         /// `run` must look b up again (`windowClose`).
+         pub inline fn noteExit(cpu: *Cpu, s: u32, b: *Block) bool {
+             if (b.jx.st < compiled or b.jx.st & slot_mask == s or s >= npool) return false;
+-            // noteHot's first test, inline: most such exits leave closed regions.
++            // Most such exits leave closed regions.
+             if (cpu.priv.jit.page[s] & page_closed != 0) return false;
+             return noteHot(cpu, s, b);
+         }
+ 
+-        /// Region growth along hot exits: a block compiled in another region
+-        /// (on any page, the region's own included) that `run` entered
+-        /// `grow_threshold` times per KiB of the region's module right after a
+-        /// region left towards it, joins the region that left last as a guest
+-        /// member (it keeps its own module, which `run` still enters). Calls,
+-        /// returns and jumps into other pages (libc, PLT stubs, functions that
+-        /// span pages), blocks of the page compiled into other modules, and
+-        /// self-loops entered from the region (their module stays their home)
+-        /// then stay inside one module. Closed or full regions are left alone
+-        /// (`noteExit` tests closed ones before the call).
++        fn exitsClear(st: *State, i: usize) void {
++            for (0..exit_top) |k| {
++                st.exit_to[i][k] = 0;
++                st.exit_n[i][k] = 0;
++            }
++            st.exit_sum[i] = 0;
++        }
++
++        /// w exits of the region in pool entry i towards block index me - 1.
++        fn exitsAdd(st: *State, i: usize, me: MemberIdx, w: u32) void {
++            st.exit_sum[i] +|= w;
++            const to = &st.exit_to[i];
++            const n = &st.exit_n[i];
++            var least: usize = 0;
++            for (0..exit_top) |k| {
++                if (to[k] == me) {
++                    n[k] +|= w;
++                    return;
++                }
++                if (n[k] < n[least]) least = k;
++            }
++            const d = @min(w, n[least]);
++            if (d > 0) {
++                for (0..exit_top) |k| n[k] -= d;
++            }
++            for (0..exit_top) |k| if (n[k] == 0) {
++                to[k] = 0;
++            };
++            if (w > d) {
++                to[least] = me;
++                n[least] = w - d;
++            }
++        }
++
++        /// Region growth along hot exits. An open region's exits towards blocks
++        /// compiled in other regions (on any page, its own included) are counted
++        /// by target. When they reach `grow_threshold` per KiB of its module (a
++        /// grow recompiles all of it), the targets with an eighth or more of them
++        /// join it as guests (they keep their own modules, which `run` still
++        /// enters), in one recompile, with the blocks of their modules that they
++        /// lead to: calls, returns and jumps into other pages (libc, PLT stubs,
++        /// functions that span pages), blocks of the page compiled into other
++        /// modules, and self-loops entered from the region then stay inside one
++        /// module. A block that many regions call joins only those whose own exits
++        /// to it pay for the copy. It ends there: a region is closed when it is
++        /// full, when its exits are spread over too many targets (those that would
++        /// join have less than half of them), and after a second grow. (Refusing
++        /// a second grow unless the first had halved its share of all exits made
++        /// call_poly, fib20 and msgsend of jitbench 1.2 to 2 times slower.)
+         noinline fn noteHot(cpu: *Cpu, s: u32, b: *Block) bool {
+             const st = &cpu.priv.jit;
+-            // Called on every such exit: only the cheap tests before counting.
+-            if (st.page[s] & page_closed != 0) return false;
+             // This exit, and those that chained since `run` last saw one here.
+             const ce = &st.chain[chainIndex(b.pc)];
+-            b.jx.hits += if ((ce.key ^ b.pc) << 16 == 0) 1 + chainUses(cpu) -| (ce.member >> 8) else 1;
+-            // A grow recompiles the whole region: the bigger it is, the more exits
+-            // it takes (grow_threshold per KiB of module).
+-            if (b.jx.hits < st.grow_threshold *| @max(1, st.size[s] >> 10)) return false;
+-            b.jx.hits = 0;
++            const w: u32 = if ((ce.key ^ b.pc) << 16 == 0) 1 + chainUses(cpu) -| (ce.member >> 8) else 1;
++            if (st.grow_threshold == std.math.maxInt(u32)) return false; // never
++            const me: MemberIdx = @intCast(blockIndex(cpu, b) + 1);
+             // Already a member with this decode: the region stopped before it
+             // (budget, interrupt, a page revalidated since).
+-            const me = blockIndex(cpu, b) + 1;
+             for (st.members[s], st.member_op[s]) |m, o| {
+                 if (m == me and o == @as(u16, @truncate(b.op))) return false;
+             }
++            exitsAdd(st, s, me, w);
++            const sum: u64 = st.exit_sum[s];
++            if (sum < st.grow_threshold *| @max(1, st.size[s] >> 10)) return false;
++            const second = st.grown[s] != 0;
+             const limit = @min(st.region_max, max_members);
+             var rg: Region = .{ .cpu = cpu };
+             for (st.members[s]) |m| {
+                 if (m != 0 and usable(cpu, &cpu.priv.blocks[m - 1])) addMember(&rg, m - 1);
+             }
++            rg.base = rg.n;
+             if (rg.n == 0 or rg.n >= limit) {
+-                st.page[s] |= page_closed; // full: stop counting its exits
++                st.page[s] |= page_closed; // stop counting its exits
++                return false;
++            }
++            var taken: u64 = 0;
++            for (st.exit_to[s], st.exit_n[s]) |t, n| {
++                if (t == 0 or @as(u64, n) * 8 < sum) continue;
++                taken += n;
++            }
++            if (taken * 2 < sum) {
++                st.page[s] |= page_closed;
+                 return false;
+             }
+-            addMember(&rg, blockIndex(cpu, b));
++            // Those left to most often first.
++            var done: [exit_top]bool = @splat(false);
++            while (rg.n < limit) {
++                var best: ?usize = null;
++                for (0..exit_top) |k| {
++                    if (done[k] or st.exit_to[s][k] == 0 or @as(u64, st.exit_n[s][k]) * 8 < sum) continue;
++                    if (best == null or st.exit_n[s][k] > st.exit_n[s][best.?]) best = k;
++                }
++                const k = best orelse break;
++                done[k] = true;
++                const c = &cpu.priv.blocks[st.exit_to[s][k] - 1];
++                if (c != b and (c.jx.st < compiled or !usable(cpu, c) or !current(cpu, c))) continue;
++                addMember(&rg, st.exit_to[s][k] - 1);
++            }
++            behind(cpu, &rg, limit);
++            exitsClear(st, s);
++            if (rg.n == rg.base) return false;
+             rg.grown = true;
+             rg.replaces = s;
+             windowOpen(cpu);
+             install(cpu, &rg, st.page[s] & ~page_closed, s);
++            if (rg.at < npool) {
++                st.grown[rg.at] = 1;
++                if (second) st.page[rg.at] |= page_closed;
++            }
+             // Making room in the tenured ring may have dropped b's ops.
+             return windowClose(cpu) or b.op == kwemu.op_gone;
+         }
+ 
++        /// Blocks that the added members (from rg.base on) lead to and that are
++        /// compiled in the module of the one that leads to them, breadth first.
++        fn behind(cpu: *Cpu, rg: *Region, limit: usize) void {
++            var q = rg.base;
++            while (q < rg.n and rg.n < limit) : (q += 1) {
++                const m = rg.block(q);
++                const home = slotOf(m);
++                if (home == 0) continue;
++                for (I.ops(cpu, m)) |o| {
++                    for (I.targets(o, m)) |t| {
++                        if (rg.n == limit) return;
++                        const pc = t orelse continue;
++                        if (rg.memberAt(pc) != null) continue;
++                        const set = kwemu.blockSet(pc);
++                        for (cpu.priv.blocks[set..][0..2], set..) |*c, i| {
++                            if (c.pc == pc and slotOf(c) == home and usable(cpu, c) and current(cpu, c)) {
++                                addMember(rg, @intCast(i));
++                                break;
++                            }
++                        }
++                    }
++                }
++            }
++        }
++
+         /// A decoded block that may be a region member: a self-loop only as a
+         /// guest (compiled in its own module).
+         fn usable(cpu: *Cpu, b: *const Block) bool {

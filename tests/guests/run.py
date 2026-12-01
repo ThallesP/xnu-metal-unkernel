@@ -81,6 +81,7 @@ def run(build, guest, timeout):
         img = os.path.join(build, guest + '.img')
         if not make(img):
             return guest, ['SKIP: cannot make the image here'], 0, ''
+        t = time.time()  # the guest's time, not the image's (hdiutil takes 1 to 12 s)
         boot = ['--disk', img]
         want = [norm(l) for l in want]
     else:

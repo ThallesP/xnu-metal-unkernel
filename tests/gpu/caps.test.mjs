@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { host, metallib, root, str, u64, done } from './harness.mjs';
 
 const src = fs.readFileSync(path.join(root, 'gpu/metal2webgpu/guest/m2w_proto.h'), 'utf8');
@@ -70,6 +70,17 @@ test('the plugin answers the table, and yes to nothing else', { skip: fs.existsS
     assert.deepEqual(list('samples'), [1]); assert.deepEqual(list('amplification'), [1]); assert.deepEqual(list('counters'), []); assert.deepEqual(list('rateMap'), []);
     assert.match(out, /^value sparseTileSizeInBytes 0$/m);
     // the objects of what is not offered: none, with an error where there is a place for one, and no handler left uncalled
+    // a 17 MB plane through arenas of any size, and in place once its pages have been touched (m2w_guest.c staged, translate)
+    for (const [env, want] of [[{ ARENA: '64' }, /copies \d+ direct 0/], [{ ARENA: '8' }, /copies \d+ direct 0/], [{ ARENA: '8', TRANSLATE: '1' }, /copies 2 direct 2/]]) {
+      const r = spawnSync(path.join(d, 'q'), [path.join(d, 'b/XnuCpuMetal.bundle'), '24'], { encoding: 'utf8', env: { ...process.env, ...env, COPIES: '1', DYLD_INSERT_LIBRARIES: path.join(d, 'i.dylib') } });
+      assert.match(r.stdout, /^plane 0 wrong$/m, JSON.stringify(env) + r.stderr.slice(-300)); assert.match(r.stderr.trim().split('\n').at(-1), want, JSON.stringify(env));
+    }
+    const grown = spawnSync(path.join(d, 'q'), [path.join(d, 'b/XnuCpuMetal.bundle'), '25'], { encoding: 'utf8', env: { ...process.env, ARENA: '8', GROW: '56', DYLD_INSERT_LIBRARIES: path.join(d, 'i.dylib') } });
+    assert.match(grown.stdout, /^max 58720256; ok ok (ok|nil) ok nil$/m, grown.stderr.slice(-600));
+    assert.ok((grown.stderr.match(/^grow/gm) ?? []).length >= 3 && (grown.stderr.match(/^release/gm) ?? []).length >= 2, grown.stderr);
+    assert.doesNotMatch(grown.stderr, /still mapped/);
+    const full = spawnSync(path.join(d, 'q'), [path.join(d, 'b/XnuCpuMetal.bundle'), '25'], { encoding: 'utf8', env: { ...process.env, ARENA: '8', DYLD_INSERT_LIBRARIES: path.join(d, 'i.dylib') } });
+    assert.match(full.stdout, /^max 4194304; nil nil nil nil nil$/m);   // (a kernel without it)
     const ftable = execFileSync(path.join(d, 'q'), [path.join(d, 'b/XnuCpuMetal.bundle'), '23'], { ...q, env: { ...process.env, DYLD_INSERT_LIBRARIES: path.join(d, 'i.dylib') } }).toString().trim();
     assert.equal(ftable, 'table M2WFunctionTable has an id 16 a table conforms');
     const made = Array.from({ length: 23 }, (_, k) => execFileSync(path.join(d, 'q'), [path.join(d, 'b/XnuCpuMetal.bundle'), String(k)], { ...q, env: { ...process.env, DYLD_INSERT_LIBRARIES: path.join(d, 'i.dylib') } }).toString().trim());

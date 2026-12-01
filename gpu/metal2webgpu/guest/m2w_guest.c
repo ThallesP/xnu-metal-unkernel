@@ -20,6 +20,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <IOKit/IOKitLib.h>
 #include <dlfcn.h>
 #include <dispatch/dispatch.h>
@@ -79,21 +80,25 @@ EXPORT const char *xm2v_last_error(void) { return g_err[0] ? g_err : NULL; }
 /* ---- the arena ---- */
 static io_connect_t g_conn;
 static uint8_t *g_arena;           /* user address */
-static uint64_t g_arena_size, g_arena_h, g_info_version;
+static uint64_t g_arena_size, g_info_version;
 static struct m2w_header *g_hdr;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct Blk { uint64_t off, len; struct Blk *next; } Blk;   /* free list, sorted by offset */
-static Blk *g_free;
+/* the arena (type 0), and memory asked for when it was full (info version 3): each contiguous for the host */
+typedef struct Seg { uint8_t *base; uint64_t size, h; uint32_t type; Blk *free; } Seg;
+#define SEGS 17
+static Seg g_seg[SEGS];
+#define SPARE (16ull << 20)   /* what is asked for at least; one empty segment no larger is kept */
 
-static uint64_t h_of(const void *p) { return g_arena_h + (uint64_t)((const uint8_t *)p - g_arena); }
-static bool in_arena(const void *p) { return (const uint8_t *)p >= g_arena && (const uint8_t *)p < g_arena + g_arena_size; }
+static Seg *seg_of(const void *p) {
+	for (int i = 0; i < SEGS; i++) { uint8_t *b = __atomic_load_n(&g_seg[i].base, __ATOMIC_ACQUIRE); if (b && (const uint8_t *)p >= b && (const uint8_t *)p < b + g_seg[i].size) return &g_seg[i]; }
+	return NULL;
+}
+static uint64_t h_of(const void *p) { Seg *s = seg_of(p); return s ? s->h + (uint64_t)((const uint8_t *)p - s->base) : 0; }
 
-static void *arena_alloc(uint64_t len, uint64_t align) {
-	if (align < 256) align = 256;
-	len = (len + 255) & ~255ull;
-	pthread_mutex_lock(&g_lock);
-	for (Blk **pp = &g_free; *pp; pp = &(*pp)->next) {
+static void *seg_alloc(Seg *s, uint64_t len, uint64_t align) {
+	for (Blk **pp = &s->free; *pp; pp = &(*pp)->next) {
 		Blk *b = *pp;
 		uint64_t start = (b->off + align - 1) & ~(align - 1);
 		if (start + len > b->off + b->len) continue;
@@ -103,24 +108,66 @@ static void *arena_alloc(uint64_t len, uint64_t align) {
 			b->len = head; if (tail) b->next = t; else free(t);
 		} else if (tail) { b->off += len; b->len = tail; }
 		else { *pp = b->next; free(b); }
-		pthread_mutex_unlock(&g_lock);
-		return g_arena + start;
+		return s->base + start;
 	}
-	pthread_mutex_unlock(&g_lock);
-	err("GPU arena full (%llu bytes asked)", (unsigned long long)len);
 	return NULL;
 }
+/* under g_lock */
+static Seg *seg_grow(uint64_t len) {
+	if (g_info_version < 3) return NULL;
+	Seg *s = NULL;
+	for (int i = 1; i < SEGS && !s; i++) if (!g_seg[i].base) s = &g_seg[i];
+	if (!s) return NULL;
+	uint64_t in[1] = { len > SPARE ? len : SPARE }, out[3] = {0}; uint32_t outn = 3;
+	if (IOConnectCallScalarMethod(g_conn, kM2WGrow, in, 1, out, &outn) != KERN_SUCCESS) {
+		if (in[0] == len) return NULL;
+		in[0] = len; outn = 3;   /* (no room for more than is asked) */
+		if (IOConnectCallScalarMethod(g_conn, kM2WGrow, in, 1, out, &outn) != KERN_SUCCESS) return NULL;
+	}
+	mach_vm_address_t addr = 0; mach_vm_size_t size = 0;
+	if (IOConnectMapMemory64(g_conn, (uint32_t)out[0], mach_task_self(), &addr, &size, kIOMapAnywhere) != KERN_SUCCESS || size < len) {
+		if (addr) IOConnectUnmapMemory64(g_conn, (uint32_t)out[0], mach_task_self(), addr);   /* (mapped, it stays wired) */
+		IOConnectCallScalarMethod(g_conn, kM2WRelease, out, 1, NULL, NULL); return NULL;
+	}
+	s->type = (uint32_t)out[0]; s->h = out[1]; s->size = size; s->free = malloc(sizeof *s->free); s->free->off = 0; s->free->len = size; s->free->next = NULL;
+	__atomic_store_n(&s->base, (uint8_t *)addr, __ATOMIC_RELEASE);
+	return s;
+}
+/* a segment nothing is allocated in (so no batch uses it: theirs is freed when they are done) goes back, but for one spare */
+static void seg_trim(Seg *s) {
+	if (s == &g_seg[0] || !s->free || s->free->len != s->size) return;
+	bool spare = s->size > SPARE;
+	for (int i = 1; i < SEGS && !spare; i++) spare = &g_seg[i] != s && g_seg[i].base && g_seg[i].free && g_seg[i].free->len == g_seg[i].size;
+	if (!spare) return;
+	uint8_t *base = s->base; uint64_t in[1] = { s->type };
+	__atomic_store_n(&s->base, NULL, __ATOMIC_RELEASE); free(s->free); s->free = NULL;
+	IOConnectUnmapMemory64(g_conn, s->type, mach_task_self(), (mach_vm_address_t)(uintptr_t)base);
+	IOConnectCallScalarMethod(g_conn, kM2WRelease, in, 1, NULL, NULL);
+}
+static void *arena_alloc(uint64_t len, uint64_t align) {
+	if (align < 256) align = 256;
+	len = (len + 255) & ~255ull;
+	void *p = NULL;
+	pthread_mutex_lock(&g_lock);
+	for (int i = 0; i < SEGS && !p; i++) if (g_seg[i].base) p = seg_alloc(&g_seg[i], len, align);
+	if (!p) { Seg *s = seg_grow(len); if (s) p = seg_alloc(s, len, align); }
+	pthread_mutex_unlock(&g_lock);
+	if (!p) err("GPU arena full (%llu bytes asked)", (unsigned long long)len);
+	return p;
+}
 static void arena_free(void *p, uint64_t len) {
-	if (!p) return;
-	uint64_t off = (uint64_t)((uint8_t *)p - g_arena);
+	Seg *s = p ? seg_of(p) : NULL;
+	if (!s) return;
+	uint64_t off = (uint64_t)((uint8_t *)p - s->base);
 	len = (len + 255) & ~255ull;
 	pthread_mutex_lock(&g_lock);
-	Blk **pp = &g_free;
+	Blk **pp = &s->free;
 	while (*pp && (*pp)->off < off) pp = &(*pp)->next;
 	Blk *b = malloc(sizeof *b); b->off = off; b->len = len; b->next = *pp; *pp = b;
 	if (b->next && b->off + b->len == b->next->off) { Blk *n = b->next; b->len += n->len; b->next = n->next; free(n); }
-	for (Blk *q = g_free; q && q->next; q = q->next)
+	for (Blk *q = s->free; q && q->next; q = q->next)
 		if (q->off + q->len == q->next->off) { Blk *n = q->next; q->len += n->len; q->next = n->next; free(n); }
+	seg_trim(s);
 	pthread_mutex_unlock(&g_lock);
 }
 
@@ -277,12 +324,13 @@ static Dev *open_device(void) {
 	uint64_t out[3] = {0}; uint32_t outn = 3;
 	kr = IOConnectCallScalarMethod(g_conn, kM2WInfo, NULL, 0, out, &outn);
 	if (kr != KERN_SUCCESS) { err("arena info: 0x%x", kr); return NULL; }
-	g_arena = (uint8_t *)addr; g_arena_size = size; g_arena_h = out[0]; g_info_version = out[2];
+	g_arena = (uint8_t *)addr; g_arena_size = size; g_info_version = out[2];
 	g_hdr = (struct m2w_header *)g_arena;
-	g_free = malloc(sizeof *g_free); g_free->off = M2W_HEADER_SIZE; g_free->len = size - M2W_HEADER_SIZE; g_free->next = NULL;
+	Blk *all = malloc(sizeof *all); all->off = M2W_HEADER_SIZE; all->len = size - M2W_HEADER_SIZE; all->next = NULL;
+	g_seg[0] = (Seg){ g_arena, size, out[0], 0, all };
 	pthread_t t; pthread_create(&t, NULL, reaper, NULL); pthread_detach(t);
 	if (tracing()) fprintf(stderr, "m2w: arena %llu MiB at %p (host 0x%llx)\n", (unsigned long long)(size >> 20), g_arena,
-	    (unsigned long long)g_arena_h);
+	    (unsigned long long)out[0]);
 	g_open = true;
 	char who[96]; snprintf(who, sizeof who, "%d %s (uid %u)", getpid(), getprogname(), getuid());
 	note(0, who);
@@ -302,7 +350,9 @@ EXPORT size_t xm2v_device_name(const Dev *d, char *out, size_t size) {
 static void add_device_methods(void);
 /* Metal reads the device's name and limits as it registers it, before any framework asks for families: the class
  * XnuCpuMetal made for it exists by then, so its methods are completed here */
-EXPORT uint64_t xm2v_device_max_buffer_length(const Dev *d) { (void)d; add_device_methods(); return g_arena_size / 2; }
+EXPORT uint64_t xm2v_device_max_buffer_length(const Dev *d) { (void)d; add_device_methods();
+	/* the kernel's cap is 64 MiB of arena and segments (wasm_gpu_max_mb; WindowServer, whose arena is 64, has more) */
+	return g_info_version < 3 ? g_arena_size / 2 : g_arena_size < 64ull << 20 ? (64ull << 20) - g_arena_size : 64ull << 20; }
 EXPORT bool xm2v_device_max_threads_per_threadgroup(const Dev *d, uint64_t out[3]) { (void)d; add_device_methods(); out[0] = 256; out[1] = 256; out[2] = 64; return true; }
 EXPORT bool xm2v_device_supports_family(const Dev *d, int64_t f) {
 	add_device_methods();
@@ -341,9 +391,22 @@ EXPORT Buf *xm2v_buffer_new_page_aligned(Dev *d, uint64_t len, uint64_t opts, co
 /* the host address of memory the host may use in place: the arena, or (kM2WTranslate of an info version 2 kernel) an IOSurface; else 0.
  * An older kernel answers for any memory that is contiguous at the moment: not asked */
 static uint64_t translate(const void *p, uint64_t len) {
-	if (in_arena(p)) return (uint64_t)((const uint8_t *)p - g_arena) + len <= g_arena_size ? h_of(p) : 0;
+	Seg *own = seg_of(p);
+	if (own) return (uint64_t)((const uint8_t *)p - own->base) + len <= own->size ? h_of(p) : 0;
 	if (g_info_version < 2) return 0;
 	uint64_t in[2] = { (uint64_t)(uintptr_t)p, len }, out[1] = {0}; uint32_t outn = 1;
+	if (IOConnectCallScalarMethod(g_conn, kM2WTranslate, in, 2, out, &outn) != KERN_SUCCESS) return 0;
+	if (out[0] || !len) return out[0];
+	/* a page this process has not touched yet has no translation: a surface is mapped as it is used. Touched,
+	 * if it is all readable, and asked once more */
+	mach_vm_address_t a = (mach_vm_address_t)(uintptr_t)p, end = a + len;
+	for (mach_vm_address_t at = a; at < end;) {
+		mach_vm_size_t n = 0; vm_region_basic_info_data_64_t info; mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64; mach_port_t name = MACH_PORT_NULL; mach_vm_address_t r = at;
+		if (mach_vm_region(mach_task_self(), &r, &n, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &name) != KERN_SUCCESS || r > at || !(info.protection & VM_PROT_READ)) return 0;
+		at = r + n;
+	}
+	for (mach_vm_address_t at = a & ~0xfffull; at < end; at += 4096) (void)*(volatile const uint8_t *)(uintptr_t)(at < a ? a : at);
+	outn = 1; out[0] = 0;
 	if (IOConnectCallScalarMethod(g_conn, kM2WTranslate, in, 2, out, &outn) != KERN_SUCCESS) return 0;
 	return out[0];
 }
@@ -484,9 +547,6 @@ static struct texel texel_of(uint64_t f) {
 	for (size_t i = 0; i < sizeof kTexels / sizeof kTexels[0]; i++) if (kTexels[i].format == f) return kTexels[i];
 	return (struct texel){ 0, 0, 1, 1 };   /* not known: whole strides */
 }
-static uint64_t region_bytes(struct texel x, uint64_t bpr, uint64_t bpi, uint64_t h, uint64_t d) {
-	return bpi && d > 1 ? bpi * d : bpr * ((h + x.bh - 1) / x.bh);
-}
 /* copy a region row by row: Metal touches w texels of each of h rows (of d images), not whole strides */
 static void copy_region(uint8_t *dst, const uint8_t *src, uint64_t bpr, uint64_t bpi, uint64_t w, uint64_t h, uint64_t d, struct texel x) {
 	uint64_t rows = (h + x.bh - 1) / x.bh, row = x.bytes ? (w + x.bw - 1) / x.bw * x.bytes : bpr, img = bpi ? bpi : bpr * rows;
@@ -494,42 +554,57 @@ static void copy_region(uint8_t *dst, const uint8_t *src, uint64_t bpr, uint64_t
 	for (uint64_t k = 0; k < d; k++)
 		for (uint64_t r = 0; r < rows; r++) memcpy(dst + k * img + r * bpr, src + k * img + r * bpr, row);
 }
+/* what the region's copy touches: not the last row's padding, which may lie past a surface's end */
+static uint64_t region_span(struct texel x, uint64_t bpr, uint64_t bpi, uint64_t w, uint64_t h, uint64_t d) {
+	uint64_t rows = (h + x.bh - 1) / x.bh, row = x.bytes ? (w + x.bw - 1) / x.bw * x.bytes : bpr, img = bpi ? bpi : bpr * rows;
+	return img * ((d ? d : 1) - 1) + bpr * (rows ? rows - 1 : 0) + row;
+}
+/* through the arena, by as many rows as it has room for (a plane of a 4K image is larger than most processes' arenas) */
+static bool staged(const Tex *t, uint32_t op, uint8_t *mem, uint64_t bpr, uint64_t bpi, uint64_t x, uint64_t y, uint64_t z, uint64_t w, uint64_t h, uint64_t d, uint64_t lvl, uint64_t slice, struct texel x_) {
+	uint64_t rows = (h + x_.bh - 1) / x_.bh, img = bpi ? bpi : bpr * rows; bool ok = true;
+	if (!rows) return true;
+	for (uint64_t k = 0; ok && k < (d ? d : 1); k++) {
+		uint64_t band = rows; uint8_t *st = NULL;
+		const uint64_t most = g_arena_size / 4;
+		if (band * bpr > most) band = most / bpr ? most / bpr : 1;
+		while (!(st = arena_alloc(band * bpr, 256)) && band > 1) band = (band + 1) / 2;
+		if (!st) return false;
+		const uint64_t size = band * bpr;
+		for (uint64_t r = 0; ok && r < rows; r += band) {
+			uint64_t n = rows - r < band ? rows - r : band, hh = (r + n) * x_.bh > h ? h - r * x_.bh : n * x_.bh;
+			uint8_t *at = mem + k * img + r * bpr;
+			if (op == M2W_TEXTURE_WRITE) copy_region(st, at, bpr, 0, w, hh, 1, x_);
+			Vec v = {0}; CMD(&v, op, t->id, x, y + r * x_.bh, z + k, w, hh, 1, lvl, slice, bpr, 0, h_of(st));
+			ok = roundtrip(&v); free(v.p);
+			if (ok && op == M2W_TEXTURE_READ) copy_region(at, st, bpr, 0, w, hh, 1, x_);
+		}
+		arena_free(st, size);
+	}
+	return ok;
+}
 EXPORT bool xm2v_texture_replace_region(const Tex *t, uint64_t x, uint64_t y, uint64_t z, uint64_t w, uint64_t h, uint64_t d,
     uint64_t lvl, uint64_t slice, const void *bytes, uint64_t bpr, uint64_t bpi) {
 	if (!t) return false;
 	struct texel x_ = texel_of(t->d.pixel_format);
-	uint64_t n = region_bytes(x_, bpr, bpi, h, d);
+	uint64_t n = region_span(x_, bpr, bpi, w, h, d);
 	/* memory the host can read in place (an IOSurface: wired, contiguous): no staging copy */
 	uint64_t direct = n >= 65536 ? translate(bytes, n) : 0;
-	if (direct) {
-		Vec v = {0}; CMD(&v, M2W_TEXTURE_WRITE, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, direct);
-		bool ok = roundtrip(&v); free(v.p);
-		return ok;
-	}
-	uint8_t *st = arena_alloc(n, 256); if (!st) return false;
-	copy_region(st, bytes, bpr, bpi, w, h, d ? d : 1, x_);
-	Vec v = {0}; CMD(&v, M2W_TEXTURE_WRITE, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, h_of(st));
-	bool ok = roundtrip(&v); free(v.p); arena_free(st, n);
+	if (!direct) return staged(t, M2W_TEXTURE_WRITE, (uint8_t *)(uintptr_t)bytes, bpr, bpi, x, y, z, w, h, d, lvl, slice, x_);
+	Vec v = {0}; CMD(&v, M2W_TEXTURE_WRITE, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, direct);
+	bool ok = roundtrip(&v); free(v.p);
 	return ok;
 }
 EXPORT bool xm2v_texture_get_bytes(const Tex *t, void *out, uint64_t bpr, uint64_t bpi, uint64_t x, uint64_t y, uint64_t z,
     uint64_t w, uint64_t h, uint64_t d, uint64_t lvl, uint64_t slice) {
 	if (!t) return false;
 	struct texel x_ = texel_of(t->d.pixel_format);
-	uint64_t n = region_bytes(x_, bpr, bpi, h, d);
+	uint64_t n = region_span(x_, bpr, bpi, w, h, d);
 	/* straight into memory the host can write in place (an IOSurface XnuCpuMetal syncs after each command
 	 * buffer): no staging copy, and the host knows the texture's mirror (the display presents it from the GPU) */
 	uint64_t direct = n >= 65536 ? translate(out, n) : 0;
-	if (direct) {
-		Vec v = {0}; CMD(&v, M2W_TEXTURE_READ, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, direct);
-		bool ok = roundtrip(&v); free(v.p);
-		return ok;
-	}
-	uint8_t *st = arena_alloc(n, 256); if (!st) return false;
-	Vec v = {0}; CMD(&v, M2W_TEXTURE_READ, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, h_of(st));
+	if (!direct) return staged(t, M2W_TEXTURE_READ, out, bpr, bpi, x, y, z, w, h, d, lvl, slice, x_);
+	Vec v = {0}; CMD(&v, M2W_TEXTURE_READ, t->id, x, y, z, w, h, d, lvl, slice, bpr, bpi, direct);
 	bool ok = roundtrip(&v); free(v.p);
-	if (ok) copy_region(out, st, bpr, bpi, w, h, d ? d : 1, x_);
-	arena_free(st, n);
 	return ok;
 }
 

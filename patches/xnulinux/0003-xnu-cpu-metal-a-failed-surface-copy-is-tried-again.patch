@@ -1,0 +1,32 @@
+--- a/gpu/xnu-cpu-metal/src/xnu-cpu-metal-bundle/XnuCpuMetalPlugin.mm
++++ b/gpu/xnu-cpu-metal/src/xnu-cpu-metal-bundle/XnuCpuMetalPlugin.mm
+@@ -548,6 +548,7 @@
+         if (!_iosurface || !_handle) return;
+         XcmSurfaceVersion version = xcmSurfaceVersion(_iosurface);   // before the copy: a later write makes another
+         if (_iosurfaceSyncedIn && version == _iosurfaceVersion) return;
++        bool copied = true;   // a copy that failed is tried again at the next use
+         if (IOSurfaceLock(_iosurface, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess) {
+             if (_iosurfaceIsYCbCrBacking && _buffer && _buffer->_handle) {
+                 void *src = IOSurfaceGetBaseAddress(_iosurface);
+@@ -559,12 +560,18 @@
+                 void *base = nullptr;
+                 size_t bpr = 0;
+                 if (xcmIOSurfacePlaneLayout(_iosurface, _iosurfacePlane, _width, _height, _pixelFormat, &base, &bpr)) {
+-                    xm2v_texture_replace_region(_handle, 0, 0, 0, _width, _height, 1, 0, 0, base, bpr, 0);
++                    copied = xm2v_texture_replace_region(_handle, 0, 0, 0, _width, _height, 1, 0, 0, base, bpr, 0);
+                 }
+             }
+             IOSurfaceUnlock(_iosurface, kIOSurfaceLockReadOnly, nullptr);
+-            _iosurfaceVersion = version;
+-            _iosurfaceSyncedIn = YES;
++            if (copied) {
++                _iosurfaceVersion = version;
++                _iosurfaceSyncedIn = YES;
++            } else {
++                os_log_error(OS_LOG_DEFAULT, "XnuCpuMetal: syncFromIOSurface failed (sid=0x%x plane=%lu %lux%lu): %{public}s",
++                             IOSurfaceGetID(_iosurface), (unsigned long)_iosurfacePlane, (unsigned long)_width, (unsigned long)_height,
++                             xm2v_last_error() ?: "?");
++            }
+         }
+     }
+ }

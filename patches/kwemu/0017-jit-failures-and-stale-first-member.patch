@@ -1,0 +1,532 @@
+diff --git a/build.zig b/build.zig
+index df27080..da04eda 100644
+--- a/build.zig
++++ b/build.zig
+@@ -52,12 +52,13 @@ pub fn build(b: *std.Build) void {
+     // kw_run = the A64 reference loop (src/a64/run.zig runRef) instead of
+     // the decoded-op tier: the oracle, for comparisons in the kernel.
+     const a64_ref = b.option(bool, "kwemu-a64-ref", "kwemu: kw_run runs the A64 reference interpreter instead of the decoded-op tier (default: false)") orelse false;
++    const jit_check = b.option(bool, "kwemu-jit-check", "kwemu: check the JIT's tables after every change of them (slow; default: false)") orelse false;
+     // Programs of the A64 tier's randomized block fuzz (src/a64/tier_tests.zig)
+     // in `zig build test`, and the first seed.
+     const a64_fuzz = b.option(u32, "kwemu-a64-fuzz", "kwemu: programs in the A64 tier-vs-reference block fuzz of zig build test (default: 0 = 300)") orelse 0;
+     const a64_fuzz_seed = b.option(u64, "kwemu-a64-fuzz-seed", "kwemu: first seed of the A64 block fuzz (default: 1)") orelse 1;
+-    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed);
+-    const kw_opts_jit_mod = if (jit) kw_opts_mod else kwOptions(b, stats, true, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed);
++    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, jit_check);
++    const kw_opts_jit_mod = if (jit) kw_opts_mod else kwOptions(b, stats, true, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, jit_check);
+     const wasm64 = b.resolveTargetQuery(.{
+         .cpu_arch = .wasm64,
+         .os_tag = .freestanding,
+@@ -215,11 +216,12 @@ pub fn build(b: *std.Build) void {
+     test_step.dependOn(&a64_e2e.step);
+ }
+ 
+-fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64) *std.Build.Module {
++fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64, jit_check: bool) *std.Build.Module {
+     const o = b.addOptions();
+     o.addOption(bool, "a64_ref", a64_ref);
+     o.addOption(u32, "a64_fuzz", a64_fuzz);
+     o.addOption(u64, "a64_fuzz_seed", a64_fuzz_seed);
++    o.addOption(bool, "jit_check", jit_check);
+     o.addOption(bool, "stats", stats);
+     o.addOption(bool, "jit", jit);
+     o.addOption(u32, "jit_threshold", jit_threshold);
+diff --git a/src/a64/jit/branch.zig b/src/a64/jit/branch.zig
+index 7cf328a..ec7193e 100644
+--- a/src/a64/jit/branch.zig
++++ b/src/a64/jit/branch.zig
+@@ -496,6 +496,7 @@ const Pair = struct {
+ /// Whether some module of m's CPU holds a region of several members.
+ fn regionFormed(m: *Machine) bool {
+     if (!jc.enabled) return false;
++    if (jt.refused(m)) return true; // it could not
+     const st = &m.cpu.priv.jit;
+     for (st.owner, st.members) |o, ms| {
+         if (o != 0 and ms[1] != 0) return true;
+@@ -650,7 +651,7 @@ test "a64 jit branch: the budget ends at every position of compiled loops" {
+         if (i > 0 and jc.enabled) try tt.expect(regionFormed(&p.m[0]));
+         for (1..100) |budget| _ = try p.go(l.regs, budget);
+         for ([_]u64{ 997, 998, 999, 1000, 1001, 4096 }) |budget| _ = try p.go(l.regs, budget);
+-        if (jc.enabled) try tt.expectEqual(@as(u64, 0), p.m[0].cpu.priv.jit.handbacks);
++        if (jc.enabled) if (!jt.refused(&p.m[0])) try tt.expectEqual(@as(u64, 0), p.m[0].cpu.priv.jit.handbacks);
+     }
+ }
+ 
+@@ -665,6 +666,7 @@ const guest_loop: Loop = .{ .p0 = &(.{ movz(3, 3), encCbz(true, false, 9, 0x1000
+ /// code copied into a module that is not its home).
+ fn guestAt(m: *Machine, pc: u64) bool {
+     if (!jc.enabled) return false;
++    if (jt.refused(m)) return true; // it could not
+     const st = &m.cpu.priv.jit;
+     for (&m.cpu.priv.blocks, 0..) |*b, i| {
+         if (b.pc != pc or b.jx.st < jc.compiled) continue;
+@@ -686,11 +688,11 @@ test "a64 jit branch: a self-loop runs inside a region as a guest: exact budgets
+     for (1..100) |budget| _ = try p.go(guest_loop.regs, budget);
+     for ([_]u64{ 997, 998, 999, 1000, 1001, 4096 }) |budget| _ = try p.go(guest_loop.regs, budget);
+     if (!jc.enabled) return;
+-    try tt.expectEqual(@as(u64, 0), p.m[0].cpu.priv.jit.handbacks);
++    if (!jt.refused(&p.m[0])) try tt.expectEqual(@as(u64, 0), p.m[0].cpu.priv.jit.handbacks);
+     // Most passes stay in the region: few entries per 10000 instructions.
+     const before = p.m[0].cpu.priv.jit.entries;
+     _ = try p.go(guest_loop.regs, 10000);
+-    try tt.expect(p.m[0].cpu.priv.jit.entries - before < 50);
++    try tt.expect(p.m[0].cpu.priv.jit.entries - before < 50 or jt.refused(&p.m[0]));
+     // A changed code epoch (a stand-in compiled code reads; `run` reads the
+     // real one): every poll stops, and the budget still ends exactly.
+     var fake: u64 = p.m[0].cpu.priv.a64.seen_epoch +% 1;
+@@ -736,7 +738,9 @@ test "a64 jit branch: an interrupt raised during a compile stops compiled loops
+         Other.m = null;
+         Other.at = if (l.p0.len == 4) 1 else 2;
+         jt.hook = .{ .call = &Other.call };
+-        try tt.expectEqual(@as(u32, mach.EV_INTERRUPT), m.run(100_000));
++        const ev = m.run(100_000);
++        if (jt.refused(&m)) continue;
++        try tt.expectEqual(@as(u32, mach.EV_INTERRUPT), ev);
+         try tt.expectEqual(want, m.cpu.icount);
+         try tt.expectEqual(@as(u64, 0x10000), m.regs.pc);
+     }
+@@ -797,7 +801,9 @@ test "a64 jit branch: compiled loops leave when another CPU rewrites their code
+         Other.at = at;
+         m.cpu.priv.jit.grow_threshold = 1;
+         jt.hook = .{ .call = &Other.call };
+-        try tt.expectEqual(@as(u32, mach.EV_SYSCALL), m.run(100_000));
++        const ev = m.run(100_000);
++        if (jt.refused(&m) or !jc.tail_ok) continue; // other compiles, another count
++        try tt.expectEqual(@as(u32, mach.EV_SYSCALL), ev);
+         try tt.expectEqual(want, m.cpu.icount);
+         try tt.expectEqual(@as(u64, 0x10004), m.regs.pc);
+         if (l.p0.len > 4) try tt.expect(regionFormed(&m));
+diff --git a/src/a64/jit/emit.zig b/src/a64/jit/emit.zig
+index e1f6849..a2ec6e9 100644
+--- a/src/a64/jit/emit.zig
++++ b/src/a64/jit/emit.zig
+@@ -402,6 +402,8 @@ fn reload(e: *Emit) void {
+ 
+ // ---- the core's hooks (jitcore.zig, `Jit`) ----------------------------------------
+ 
++/// One past the last local any module uses (V8 takes 50,000).
++pub const max_locals = cm.n_locals_simd;
+ pub const l_npc = cm.l_npc;
+ pub const l_code = cm.l_code;
+ pub const l_va = cm.l_va;
+diff --git a/src/a64/jit/tests.zig b/src/a64/jit/tests.zig
+index eecdc3d..426e8f2 100644
+--- a/src/a64/jit/tests.zig
++++ b/src/a64/jit/tests.zig
+@@ -61,6 +61,13 @@ fn b(from: u64, to: u64) u32 {
+     return 0x1400_0000 | (@as(u32, @truncate((to -% from) >> 2)) & 0x3ff_ffff);
+ }
+ 
++/// The host refused a module of m's CPU (test/kwemu-jit-host.mjs, `fail`): what
++/// must be compiled for a test's claim about compiled code is not there (what
++/// the guest sees is checked all the same).
++pub fn refused(m: *Machine) bool {
++    return jc.enabled and m.cpu.priv.jit.fails != 0;
++}
++
+ fn jitStats(m: *Machine) if (jc.enabled) *jc.State else void {
+     if (jc.enabled) return &m.cpu.priv.jit;
+ }
+@@ -75,7 +82,7 @@ test "a64 jit: a hand-back resumes at op k of the same decode with XZR = 0" {
+     try t.expectEqual(@as(u64, 1), m.regs.x[0]);
+     try t.expectEqual(@as(u64, 0x10010), m.regs.pc);
+     try t.expectEqual(@as(u64, 4), m.cpu.icount);
+-    if (jc.enabled) {
++    if (jc.enabled and !refused(&m)) {
+         const st = jitStats(&m);
+         try t.expect(st.compiles >= 1);
+         try t.expect(st.handbacks >= 1);
+@@ -96,7 +103,7 @@ test "a64 jit: a compiled self-loop retires exactly its budget" {
+         try t.expectEqual(budget, m.cpu.icount);
+         try t.expectEqual(@as(u64, if (budget % 2 == 0) 0x10000 else 0x10004), m.regs.pc);
+         try t.expectEqual(@as(u64, 7), m.regs.x[0]);
+-        if (jc.enabled and budget >= 1000) try t.expect(jitStats(&m).entries <= 2);
++        if (jc.enabled and budget >= 1000 and !refused(&m)) try t.expect(jitStats(&m).entries <= 2);
+     }
+ }
+ 
+@@ -111,7 +118,9 @@ test "a64 jit: a compiled self-loop polls *irq_pending at its back edge" {
+     defer hook = .{};
+     // The interrupt is raised during the compile: the first pass runs, the
+     // back edge sees it.
+-    try t.expectEqual(@as(u32, mach.EV_INTERRUPT), m.run(100_000));
++    const ev = m.run(100_000);
++    if (refused(&m)) return;
++    try t.expectEqual(@as(u32, mach.EV_INTERRUPT), ev);
+     try t.expectEqual(@as(u64, 2), m.cpu.icount);
+     try t.expectEqual(@as(u64, 0x10000), m.regs.pc);
+ }
+@@ -131,6 +140,7 @@ test "a64 jit: a compiled self-loop polls the code epoch at its back edge" {
+         try t.expectEqual(@as(u64, 1000), m.cpu.icount);
+         try t.expectEqual(@as(u64, 0x10000), m.regs.pc);
+         const entries = jitStats(&m).entries;
++        if (refused(&m)) continue;
+         if (changed) try t.expect(entries >= 450) else try t.expectEqual(@as(u64, 1), entries);
+     }
+ }
+@@ -156,7 +166,7 @@ test "a64 jit: two blocks on two pages that branch to each other form a region"
+         try t.expectEqual(kr, kt);
+         try t.expectEqual(ms[1].cpu.icount, ms[0].cpu.icount);
+         try t.expect(std.mem.eql(u8, std.mem.asBytes(&ms[0].regs), std.mem.asBytes(&ms[1].regs)));
+-        if (jc.enabled and budget >= 1000) {
++        if (jc.enabled and budget >= 1000 and !refused(&ms[0])) {
+             const st = jitStats(&ms[0]);
+             // The first region grew along its exit to the other page.
+             try t.expect(st.exit_grows >= 1);
+@@ -175,7 +185,7 @@ test "a64 jit: a flush asked for during a compile looks the block up again" {
+     try t.expectEqual(@as(u32, mach.EV_SYSCALL), m.run(100));
+     try t.expectEqual(@as(u64, 5), m.regs.x[1]);
+     try t.expectEqual(@as(u64, 3), m.cpu.icount);
+-    try t.expect(hook.flushes >= 1);
++    try t.expect(hook.flushes >= 1 or refused(&m));
+ }
+ 
+ /// ADDs per chain page: with the branch, one block (`tier.max_block`).
+@@ -214,6 +224,55 @@ fn shrinkArena(m: *Machine, nursery: u64, tenured: u64) void {
+     m.cpu.resetCache();
+ }
+ 
++test "a64 jit: exits of a region whose first member has no module any more" {
++    if (!jc.enabled) return error.SkipZigTest;
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    m.cpu.priv.jit.grow_threshold = 1;
++    // A: movz x1, #5; cbnz x5, C; cbz x9, B; svc.  B, on the same page: movz x0,
++    // #1; cbnz x5, C; cbz x9, A; svc.  C: movz x2, #3; svc.
++    const cbnz = struct {
++        fn f(from: u64, to: u64) u32 {
++            return 0xb500_0000 | (@as(u32, @truncate((to - from) >> 2)) << 5) | 5;
++        }
++    }.f;
++    const cbz9 = struct {
++        fn f(from: u64, to: u64) u32 {
++            return 0xb400_0000 | ((@as(u32, @truncate((to -% from) >> 2)) & 0x7ffff) << 5) | 9;
++        }
++    }.f;
++    m.code(0x30000, &.{ movz_x2_3, svc });
++    var page: [68]u32 = @splat(svc);
++    page[0..4].* = .{ movz_x1_5, cbnz(0x10004, 0x30000), cbz9(0x10008, 0x10100), svc };
++    page[64..68].* = .{ movz_x0_1, cbnz(0x10104, 0x30000), cbz9(0x10108, 0x10000), svc };
++    m.code(0x10000, &page);
++    m.regs.pc = 0x30000;
++    try t.expectEqual(@as(u32, mach.EV_SYSCALL), m.run(100)); // C is compiled
++    m.regs.pc = 0x10000;
++    try t.expectEqual(@as(u32, mach.EV_BUDGET), m.run(2000));
++    const st = jitStats(&m);
++    const i = for (st.owner, st.members, 0..) |o, ms, i| {
++        if (o != 0 and ms[1] != 0) break i;
++    } else return if (refused(&m)) {} else error.TestUnexpectedResult;
++    // Its first member is decoded again, as after a remap (dropMember, a new
++    // block that counts): the region stays for the other one.
++    const first = &m.cpu.priv.blocks[st.members[i][0] - 1];
++    const other = &m.cpu.priv.blocks[st.members[i][1] - 1];
++    try t.expect(first.jx.st >= jc.compiled and other.jx.st >= jc.compiled);
++    jc.drop(m.cpu, first);
++    try t.expect(st.owner[i] != 0);
++    first.jx.st = 300_000; // a countdown whose low bits are no pool entry
++    st.threshold = 300_000;
++    // The other member leaves towards C, with the first one's entry long gone.
++    for (0..50) |_| {
++        m.regs.x[5] = 1;
++        m.regs.pc = other.pc;
++        m.cpu.flushAll();
++        try t.expectEqual(@as(u32, mach.EV_SYSCALL), m.run(100));
++        try t.expectEqual(@as(u64, 3), m.regs.x[2]);
++    }
++}
++
+ test "a64 jit: nursery resets and the tenured ring keep running the right code" {
+     // Nursery of 600 slots (a reset every pass); tenured rings that hold
+     // less than everything compiled (the oldest go), or all of it.
+@@ -231,7 +290,7 @@ test "a64 jit: nursery resets and the tenured ring keep running the right code"
+         try t.expectEqual(ms[1].cpu.icount, ms[0].cpu.icount);
+         try t.expect(std.mem.eql(u8, std.mem.asBytes(&ms[0].regs), std.mem.asBytes(&ms[1].regs)));
+         try t.expectEqual(@as(u64, 6 * 19 * chain_adds), ms[0].regs.x[3]);
+-        if (jc.enabled and ten >= 4096) {
++        if (jc.enabled and ten >= 4096 and !refused(&ms[0])) {
+             // Everything is compiled once (eager host: at its first pass) and
+             // stays compiled across the nursery resets of later passes.
+             const st = jitStats(&ms[0]);
+diff --git a/src/a64/tier_tests.zig b/src/a64/tier_tests.zig
+index a784867..05d5cfc 100644
+--- a/src/a64/tier_tests.zig
++++ b/src/a64/tier_tests.zig
+@@ -442,9 +442,11 @@ test "a64 tier: an interrupt stop inside a compiled region names the member that
+         try t.expectEqual(@as(u64, 0), m.cpu.priv.a64.stop_block);
+     } else {
+         try t.expectEqual(@as(u64, 0x10200), m.cpu.priv.a64.stop_block);
+-        if (jc.enabled) {
+-            // One entry into the region at A, which ran on to C.
+-            try t.expectEqual(entries + 1, m.cpu.priv.jit.entries);
++        if (jc.enabled and m.cpu.priv.jit.fails != 0) {
++            // the host refused a module
++        } else if (jc.enabled) {
++            // One entry, at A, which ran on to C (by tail calls or in a region).
++            if (jc.tail_ok) try t.expectEqual(entries + 1, m.cpu.priv.jit.entries);
+             try t.expectEqual(@intFromEnum(tier.StopTier.compiled), m.cpu.priv.a64.stop_tier);
+         } else try t.expectEqual(@intFromEnum(tier.StopTier.decoded), m.cpu.priv.a64.stop_tier);
+     }
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index 9b99026..9c5bd40 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -322,7 +322,7 @@ fn Stub(comptime id: u32) type {
+             const off = @offsetOf(Cpu, "priv") + @offsetOf(@FieldType(Cpu, "priv"), "jit") + @offsetOf(State, "last_stub");
+             const p: *volatile u32 = @ptrFromInt(cpu + off);
+             p.* = id;
+-            return jl << 8; // handed back at op 0, nothing retired
++            return jl & ~@as(u64, 0xff); // handed back at op 0, nothing retired
+         }
+     };
+ }
+@@ -460,6 +460,45 @@ fn freeSlot(cpu: *Cpu, i: usize, why: Why) void {
+     st.owner[i] = 0;
+     kw_host_jit_free(tableSlot(i));
+     st.frees += 1;
++    check(cpu);
++}
++
++/// -Dkwemu-jit-check: what compiled code can reach is consistent. Every
++/// block that has a module is a member of it in its place; every pool entry
++/// in use has such a block; every entry of the chain table that is valid now
++/// leads to the module and member of a block at its pc whose key is
++/// current. Called after every install, failed install, free and flush.
++pub fn check(cpu: *Cpu) void {
++    if (!enabled or !options.jit_check) return;
++    const st = &cpu.priv.jit;
++    for (&cpu.priv.blocks, 0..) |*b, x| {
++        if (b.jx.st < compiled) continue;
++        const i = b.jx.st & slot_mask;
++        if (i >= npool) @panic("jit check: pool entry out of range");
++        if (st.owner[i] == 0) @panic("jit check: block in a free pool entry");
++        const m = memberOf(b);
++        if (m >= max_members or st.members[i][m] != x + 1) @panic("jit check: block is not the member it names");
++        if (b.op == kwemu.op_gone) @panic("jit check: compiled block without ops");
++    }
++    for (0..npool) |i| {
++        if (st.owner[i] == 0) continue;
++        for (st.members[i]) |m| {
++            if (m != 0 and slotOf(&cpu.priv.blocks[m - 1]) == i + 1) break;
++        } else @panic("jit check: module without a home member");
++    }
++    const gen = cpu.priv.chain_gen;
++    for (&st.chain, 0..) |*c, x| {
++        const pc = c.key ^ (gen << 48);
++        if (pc >> 48 != 0 or c.key == 0 or chainIndex(pc) != x) continue; // not valid now
++        const set = kwemu.blockSet(pc);
++        for (cpu.priv.blocks[set..][0..2]) |*b| {
++            if (b.pc != pc) continue;
++            if (b.jx.st < compiled) @panic("jit check: chain to a block that is not compiled");
++            if (tableSlot(b.jx.st & slot_mask) != c.slot or memberOf(b) != c.member & 0xff) @panic("jit check: chain to another module or member");
++            if (b.jx.key != (gen << 32) | b.op) @panic("jit check: chain to a block without a current key");
++            break;
++        } else @panic("jit check: chain to a pc without a block");
++    }
+ }
+ 
+ /// A block is about to be overwritten: drop its code. A region with other
+@@ -610,8 +649,14 @@ pub inline fn chainFill(cpu: *Cpu, b: *Block) void {
+ }
+ 
+ /// The pool entry of the module compiled code left last.
++/// `npool` when member 0 has another home or none by now (decoded again, its
++/// ops dropped): the module may go on running for its other members.
+ pub inline fn lastSlot(cpu: *Cpu) u32 {
+-    return cpu.priv.blocks[@intCast(cpu.priv.jit.cur_first)].jx.st & slot_mask;
++    const first = cpu.priv.jit.cur_first;
++    const s = cpu.priv.blocks[@intCast(first)].jx.st;
++    const i = s & slot_mask;
++    if (s < compiled or i >= npool or cpu.priv.jit.members[i][0] != first + 1) return npool;
++    return i;
+ }
+ 
+ /// chain_gen wrapped in the 16 bits a chain key has.
+@@ -942,6 +987,9 @@ pub const Region = struct {
+     /// Grown along hot exits (`noteHot`): indirect branches count as edges of
+     /// its cycles too (`regSets`).
+     grown: bool = false,
++    /// The pool entry of a region whose members this one has taken over:
++    /// freed when this one is installed (it stays if that fails).
++    replaces: ?u32 = null,
+     /// Member being emitted.
+     cur: usize = 0,
+     /// Nesting levels of the dispatch loop and of the current member's loop.
+@@ -1558,8 +1606,12 @@ pub fn Jit(comptime I: type) type {
+         /// `grow`: rg is the region in pool entry grow.? with a block added. If it
+         /// does not fit the buffer, that region stays as it is (closed) instead of
+         /// being cut: a cut would drop members, which then run interpreted until
+-        /// they get hot again. Otherwise member 0 is the block that got hot, which
+-        /// is never compiled again if this fails. Called inside the window
++        /// they get hot again. Otherwise member 0 is the block that got hot. When
++        /// the host does not take the module (any reason: the engine's limits,
++        /// memory, an instantiation error), nothing has changed but a pool entry
++        /// the clock may have emptied: the region that was to be replaced stays and
++        /// takes no further members, and member 0, if it got hot, is never compiled
++        /// again (it runs interpreted), so this ends. Called inside the window
+         /// (`windowOpen`).
+         fn install(cpu: *Cpu, rg: *Region, page: u64, grow: ?u32) void {
+             const st = &cpu.priv.jit;
+@@ -1619,23 +1671,30 @@ pub fn Jit(comptime I: type) type {
+                     },
+                 }
+             };
+-            if (grow) |g| {
+-                // (Making room in the tenured ring may have freed it already.)
+-                if (st.owner[g] != 0) freeSlot(cpu, g, .exit_grow);
+-                st.exit_grows += 1;
+-            }
+             const i = allocSlot(cpu);
++            // The region it replaces (making room in the tenured ring or the pool
++            // may have freed it already).
++            const old: ?u32 = if (rg.replaces) |o| (if (st.owner[o] != 0) o else null) else null;
+             // A guest-only module would never be entered (cut down to its guests).
+             var home = false;
+-            for (rg.idx[0..rg.n]) |x| home = home or cpu.priv.blocks[x].jx.st < compiled;
++            for (rg.idx[0..rg.n]) |x| {
++                const s = cpu.priv.blocks[x].jx.st;
++                home = home or s < compiled or (old != null and s & slot_mask == old.?);
++            }
+             if (!home) return;
+             st.max_bytes = @max(st.max_bytes, @as(u32, @intCast(len)));
+             st.size[i] = @intCast(len);
+             if (kw_host_jit_compile(&st.buf, len, tableSlot(i), compile_warm) < 0) {
+                 if (hot) b.jx.st = never;
++                if (old) |o| st.page[o] |= page_closed;
+                 st.fails += 1;
++                check(cpu);
+                 return;
+             }
++            if (old) |o| {
++                freeSlot(cpu, o, if (hot) .grow else .exit_grow);
++                if (hot) st.grows += 1 else st.exit_grows += 1;
++            }
+             st.owner[i] = rg.idx[0] + 1;
+             // A self-loop's own module takes no members either: `findRegion` would
+             // otherwise pull it into the next region of its page (kbench fp's dgemm
+@@ -1652,6 +1711,7 @@ pub fn Jit(comptime I: type) type {
+             }
+             st.members_total += rg.n;
+             st.compiles += 1;
++            check(cpu);
+         }
+ 
+         /// `run` is about to enter compiled block `b` right after compiled code of
+@@ -1659,7 +1719,7 @@ pub fn Jit(comptime I: type) type {
+         /// Cheap unless b is compiled in another region. True: a grow compiled, and
+         /// `run` must look b up again (`windowClose`).
+         pub inline fn noteExit(cpu: *Cpu, s: u32, b: *Block) bool {
+-            if (b.jx.st < compiled or b.jx.st & slot_mask == s) return false;
++            if (b.jx.st < compiled or b.jx.st & slot_mask == s or s >= npool) return false;
+             // noteHot's first test, inline: most such exits leave closed regions.
+             if (cpu.priv.jit.page[s] & page_closed != 0) return false;
+             return noteHot(cpu, s, b);
+@@ -1703,8 +1763,9 @@ pub fn Jit(comptime I: type) type {
+             }
+             addMember(&rg, blockIndex(cpu, b));
+             rg.grown = true;
++            rg.replaces = s;
+             windowOpen(cpu);
+-            install(cpu, &rg, st.page[s], s);
++            install(cpu, &rg, st.page[s] & ~page_closed, s);
+             // Making room in the tenured ring may have dropped b's ops.
+             return windowClose(cpu) or b.op == kwemu.op_gone;
+         }
+@@ -1767,7 +1828,7 @@ pub fn Jit(comptime I: type) type {
+                 if (b == from) jx(cpu, Jx.next_self, 1);
+                 if (b.jx.st == never) jx(cpu, Jx.next_never, 1);
+             }
+-            if (b.jx.st >= compiled) {
++            if (b.jx.st >= compiled and slot < npool) {
+                 const s = b.jx.st & slot_mask;
+                 const st = &cpu.priv.jit;
+                 const nc: Nx = if (s == slot)
+@@ -1926,6 +1987,9 @@ pub fn Jit(comptime I: type) type {
+             e.patch(body);
+             I.emitHelpers(&e);
+             e.patch(code_sec);
++            // Never hand out a module the engine must refuse (the locals are the
++            // ISA's, a fixed number; the buffer bounds everything else).
++            if (e.top >= I.max_locals) return error.Unsupported;
+             if (!e.ok) return error.Overflow;
+             return e.pos;
+         }
+@@ -2066,8 +2130,7 @@ pub fn Jit(comptime I: type) type {
+                 for (st.members[i]) |m| {
+                     if (m != 0 and rg.n < limit and usable(cpu, &cpu.priv.blocks[m - 1])) addMember(rg, m - 1);
+                 }
+-                freeSlot(cpu, i, .grow);
+-                st.grows += 1;
++                rg.replaces = @intCast(i);
+             }
+         }
+ 
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 62332d1..75e6f5c 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -321,6 +321,7 @@ pub const Cpu = extern struct {
+             x[i].tag = invalid_tag;
+             x[i].gen = 0;
+         }
++        if (jc.enabled) jc.check(self);
+     }
+ 
+     pub fn flushRange(self: *Cpu, start: u64, end: u64) void {
+diff --git a/test/a64-test.mjs b/test/a64-test.mjs
+index bf3e121..0ee1199 100644
+--- a/test/a64-test.mjs
++++ b/test/a64-test.mjs
+@@ -154,6 +154,7 @@ const modes = [
+   ["wasm64", (elf, args) => runWasm(elf, args)],
+   ["wasm64+jit", (elf, args) => runWasm(elf, args, jitModule, createJitHost({ eager: true }))],
+   ["wasm64+jit/thr", (elf, args) => runWasm(elf, args, jitModule, createJitHost())],
++  ["wasm64+jit/fail", (elf, args) => runWasm(elf, args, jitModule, createJitHost({ eager: true, fail: "0.3:7" }))],
+   ["wasm64+jit/nosimd", (elf, args) => runWasm(elf, args, jitModule, createJitHost({ eager: true, simd: false }))],
+   ["lockstep", runLockstep],
+ ];
+diff --git a/test/kwemu-jit-host.mjs b/test/kwemu-jit-host.mjs
+index de184f7..df6717b 100644
+--- a/test/kwemu-jit-host.mjs
++++ b/test/kwemu-jit-host.mjs
+@@ -17,14 +17,21 @@
+ // environment turns it off); strict: a compile into a
+ // slot that is already installed is an error (it is legal after a second
+ // kw_cpu_init, which forgets its slots). Errors are collected in stats.errors.
++// fail (default: KWEMU_JIT_FAIL in the environment, "RATE:SEED[:SLOT,...]"):
++// that share of the compiles, and every one into these slots, fails as an
++// engine may: refused, a module that does not compile, an import that does
++// not link (stats.injected). Nothing is installed then.
+ // Every compile also calls the new f with cpu = 0, which must return 0 at
+ // once (what js/core/jit.ts does to have V8 compile it inside the call), and
+ // then the export kwemu_test_compile_hook, if the instance has one (the unit
+ // tests' stand-in for another CPU acting during a compile).
+-export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0" } = {}) {
++export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fail = process.env.KWEMU_JIT_FAIL } = {}) {
++  const [failRate, failSeed, failSlots] = fail ? [Number(fail.split(":")[0]), Number(fail.split(":")[1] ?? 1) >>> 0, (fail.split(":")[2] ?? "").split(",").filter(Boolean).map(Number)] : [0, 1, []];
++  let seed = failSeed || 1;
++  const rnd = () => ((seed ^= seed << 13), (seed ^= seed >>> 17), (seed = (seed ^ (seed << 5)) >>> 0) / 2 ** 32);
+   let mem, table, hook, big = true;
+   const saved = new Map();
+-  const stats = { compiles: 0, frees: 0, failures: 0, bytes: 0, compileNs: 0n, errors: [] };
++  const stats = { compiles: 0, frees: 0, failures: 0, injected: 0, bytes: 0, compileNs: 0n, errors: [] };
+   const idx = (slot) => (big ? BigInt(slot) : slot);
+   const imports = {
+     kw_host_jit_caps: () => (available ? 1 : 0) | (mem32 ? 2 : 0) | (eager ? 4 : 0) | (table_ ? 16 : 0) | (simd ? 32 : 0),
+@@ -33,6 +40,16 @@ export function createJitHost({ available = true, eager = false, mem32 = false,
+       try {
+         if (!table) throw new Error("the module does not export __indirect_function_table");
+         const bytes = new Uint8Array(mem.buffer, Number(ptr), Number(len)).slice();
++        if (fail && (rnd() < failRate || failSlots.includes(Number(slot)))) {
++          stats.injected++;
++          const how = Math.floor(rnd() * 3);
++          try {
++            if (how === 1) bytes[8 + Math.floor(rnd() * 60)] ^= 0x55; // not a module
++            if (how === 2) new WebAssembly.Instance(new WebAssembly.Module(bytes), {}); // LinkError
++            if (how === 1) new WebAssembly.Module(bytes);
++          } catch {}
++          return -1;
++        }
+         const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { memory: mem, table } });
+         if (saved.has(slot)) {
+           if (strict) stats.errors.push(`compile into installed slot ${slot}`);

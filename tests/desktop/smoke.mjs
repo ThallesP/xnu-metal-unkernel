@@ -49,7 +49,8 @@ for (const [what, f] of [['--site', SITE], ['--image', IMAGE]]) if (!fs.existsSy
 fs.mkdirSync(OUT, { recursive: true }); fs.mkdirSync(PROFILE, { recursive: true });
 const QUERY = `multiuser=1&gpu=1&fps=1&w32=0&XNU_DRAM_MIB=${DRAM}&XNU_BOOTARGS=-disable_aslr${args.query ? '&' + args.query : ''}`;
 const URL0 = `http://localhost:${PORT}/?${QUERY}`;
-const SHELL_PROMPT = /xnu-wasm# $/;
+// the console prompt anywhere in the output: the guest's log keeps printing after it, so it is rarely the last line
+const SHELL_PROMPT = /xnu-wasm# /;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const REF = JSON.parse(fs.readFileSync(path.join(HERE, 'ref/calc-42.json'), 'utf8'));
 
@@ -112,12 +113,15 @@ async function launch() {
   dead = null; pageErrors = [];
   ctx = await chromium.launchPersistentContext(PROFILE, {
     headless: !!args.headless, viewport: { width: 1280, height: 1000 },
-    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--enable-gpu', '--unlimited-storage'],
+    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--enable-gpu', '--unlimited-storage',
+      // the display may sleep or the window be covered: Chrome must go on drawing it
+      '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'],
   });
   page = ctx.pages()[0] ?? await ctx.newPage();
   page.on('pageerror', (e) => { pageErrors.push(e.message.slice(0, 300)); log(`pageerror ${e.message.slice(0, 160)}`); });
   page.on('crash', () => { dead = 'the page crashed'; });
-  page.on('console', (m) => { if (m.type() === 'error') pageErrors.push(`console: ${m.text().slice(0, 300)}`); });
+  // a missing favicon or a probe's 404 is the browser's message about a resource, not an error in the page
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) pageErrors.push(`console: ${m.text().slice(0, 300)}`); });
   await page.goto(URL0);
   await page.locator('#file').setInputFiles(IMAGE);
 }
@@ -127,7 +131,16 @@ const xnuState = () => page.evaluate(() => ({ state: window.xnu?.state, phase: w
 const outputTail = (n) => page.evaluate((n) => (window.xnu?.output ?? '').split('\n').slice(-n).join('\n'), n);
 
 // ---- pictures ---------------------------------------------------------------------------------------------------------------
-async function canvasBox() { const b = await page.locator('#gpuscreen').boundingBox(); if (!b) throw new StepFail('no #gpuscreen on the page'); return b; }
+// #gpuscreen is in the page only once the first GPU frame is shown: wait for it
+async function canvasBox() {
+  let b = null; const t = Date.now();
+  while (!(b = await page.locator('#gpuscreen').boundingBox().catch(() => null))) {
+    if (dead) throw new StepFail(dead);
+    if (Date.now() - t > TIMEOUT) throw new StepFail('no #gpuscreen on the page (no GPU frame yet?)');
+    await sleep(2000);
+  }
+  return b;
+}
 async function shot() {
   const b = await canvasBox();
   const buf = await page.screenshot({ clip: { x: b.x, y: b.y, width: b.width, height: b.height } });
@@ -144,7 +157,7 @@ let shellN = 0;
 // Runs one command in the guest's console shell (root); returns { out, code }. The marker has the exit code after a colon: the
 // echo of what we typed has "$?" there, not digits, so only the real output matches.
 async function sh(cmd, { timeout = TIMEOUT } = {}) {
-  await waitFor('console shell prompt', async () => SHELL_PROMPT.test(await outputTail(1)), { timeout, every: 2000 });
+  await waitFor('console shell prompt', async () => SHELL_PROMPT.test(await page.evaluate(() => window.xnu?.output ?? '')), { timeout, every: 2000 });
   const id = `${Date.now().toString(36)}${shellN++}`;
   const start = await page.evaluate(() => window.xnu.output.length);
   const line = `{ ${cmd}; } 2>&1; echo XT${id}:$?\n`;   // one line
@@ -155,6 +168,18 @@ async function sh(cmd, { timeout = TIMEOUT } = {}) {
   return { out: text.slice(0, text.search(rx)).trim(), code };   // (with the echo of the command line, if the tty echoes)
 }
 const asUser = (cmd) => `launchctl asuser 501 ${cmd}`;
+// `open` fails while login is still setting up (LaunchServices is not ready): try again until it succeeds or the time is up
+async function openIt(target) {
+  const t0 = Date.now(); let r, tries = 0;
+  for (;;) {
+    tries++; r = await sh(asUser(`/usr/bin/open ${target}`));
+    if (r.code === 0 || Date.now() - t0 > TIMEOUT) break;
+    await sleep(20000);
+  }
+  if (r.code !== 0) note(`open ${target} exited ${r.code} after ${tries} tries: ${r.out.slice(0, 200)}`);
+  else if (tries > 1) note(`open ${target} succeeded at try ${tries} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+  return r;
+}
 
 // ---- steps' pieces -------------------------------------------------------------------------------------------------------
 async function bootToRunning() {
@@ -202,8 +227,7 @@ async function pointerSteps() {
 let finderWin = null;
 async function openFinder() {
   const { im: before } = await shot();
-  const r = await sh(asUser('/usr/bin/open /System/Applications'));
-  if (r.code !== 0) note(`open /System/Applications exited ${r.code}: ${r.out.slice(0, 200)}`);
+  await openIt('/System/Applications');
   const win = await waitFor('a Finder window', async () => {
     const { im } = await shot(); const w = P.findLightWindow(im);
     return w && P.diffFraction(before, im, [w.x, w.y, w.w, w.h]) > 0.1 ? w : null;
@@ -251,7 +275,7 @@ async function openCalculator() {
     catch (e) { if (!(e instanceof WaitTimeout)) throw e; note('the double click opened nothing in time; falling back to open -a'); how = null; }
   } else note('Calculator icon not found in the Finder window (not scrolled to it, or another layout); using open -a');
   if (!calcInfo) {
-    const r = await sh(asUser('/usr/bin/open -a Calculator')); if (r.code) note(`open -a Calculator exited ${r.code}: ${r.out.slice(0, 200)}`);
+    await openIt('-a Calculator');
     calcInfo = await waitFor('Calculator after open -a', seen);
     how = 'open -a Calculator' + (icon ? ' (double click failed)' : ' (icon not found)');
   }
@@ -299,7 +323,7 @@ async function guestText() {
 }
 async function textEdit() {
   const { im: before } = await shot(); const lw0 = P.findLightWindow(before);
-  const r = await sh(asUser('/usr/bin/open -a TextEdit')); if (r.code) note(`open -a TextEdit exited ${r.code}: ${r.out.slice(0, 200)}`);
+  await openIt('-a TextEdit');
   const win = await waitFor('a TextEdit window', async () => {
     const { im } = await shot(); const w = P.findLightWindow(im); if (!w) return null;
     const changed = !lw0 || Math.hypot(w.x - lw0.x, w.y - lw0.y) > 15 || Math.abs(w.h - lw0.h) > 40 || Math.abs(w.w - lw0.w) > 40;
@@ -358,7 +382,7 @@ async function counterStep(label) {
 
 async function shutdown() {
   // type it without waiting for the marker (the shell goes away)
-  await waitFor('console shell prompt', async () => SHELL_PROMPT.test(await outputTail(1)), { every: 2000 });
+  await waitFor('console shell prompt', async () => SHELL_PROMPT.test(await page.evaluate(() => window.xnu?.output ?? '')), { every: 2000 });
   await page.evaluate(() => window.xnu.type('shutdown -h now\n'));
   await waitFor('the guest to shut down', async () => { const s = await xnuState(); if (s.state === 'error') fail(`error during shutdown: ${s.error}`); return s.state === 'done'; }, { every: 3000 });
   const { halted, res } = await page.evaluate(() => ({ halted: /CPU halted|PowerOff/.test(window.xnu.output), res: String(window.xnu.result) }));

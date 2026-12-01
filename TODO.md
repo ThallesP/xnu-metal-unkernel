@@ -105,6 +105,10 @@ History and how-tos: agent-log.md (read its last sections first).
 - [ ] Multi-user load: the guest is CPU-bound, 25-30 % of user instructions interpreted
       (agent-log perf section; XNU_KW_STATS=1). Open: boot-to-loginwindow budget, an A/B of
       the launchd overrides (XNU_VM_PROFILE=1, off: one boot was slower), kwemu cache sizes.
+- [ ] Flip the default size of kwemu's state from 9 to 32 MiB (patches/kwemu/0018): one commit with KW_CPU_MIB in
+      port/osfmk-wasm/wasm_user.c, scripts/setup.sh (-Dkwemu-mib=32) and the shared work/unkernel build. Until then
+      build with XNU_EXTRA_CFLAGS=-DKW_CPU_MIB=32 and zig build -Dkwemu-mib=32. bi-d14: launches 7-17 % faster than
+      kwemu 0015 with 9 MiB (not separated from patches 0016-0018); 23 MiB more kernel data.
 - [ ] kwemu patches 0007-0009 (threshold 2^18, TPIDRRO inline, stats table index; 71f9a78): measured in single-user only (process
       churn wall -8 %, CPU -23 %). Not applied to work/unkernel. Keep or drop by a multi-user before/after.
 - [ ] SMP: one CPU now (kwemu supports several; one Worker per CPU). Study in docs/smp-plan.md (2ebaa14, from the code, nothing
