@@ -2727,3 +2727,14 @@ Not proven: that WindowServer uses it in the guest; IsVirtualDevice there; the C
   "WindowServer is the top cost" was the software wait cursor and is fixed as above; no measurement of what the 12 minutes of the page load were.
 - Checks built: tests/desktop (smoke test; its last steps never ran to the end), bi-d17/d18 full lists pass, bi-d16 is out (kwemu 0021 bug).
 - Try-out for the owner: work/try17 (site-d17) on port 8803, isa-warm18.img.
+
+## 2026-12-01: snapshots, stage 1 (Node, no GPU)
+
+Before: `--snapshot-save/-load` (b0c19b4, 11-29, tried on one multi-user cli boot: 240 MiB, resume 0.8-1.2 s; no test; `--snapshot-load` never sent
+`--input` any more since 89842dd). It cloned the disk over `--disk` before checking anything, and checked only the two wasm hashes.
+Now (d0: "Snapshots: ..." commits, tests/snapshot): one file, sha256, stamp, disk clone or in place (used once), refusal before any change, else a normal boot; kernel export
+`xnu_wasm_resumed` (port file handed to the kernel fork, in bi-d18, not in main's port/ yet) runs clock_wakeup_calendar; that also makes
+libcorecrypto's process generator reseed (5 s of CLOCK_MONOTONIC, disassembled). Single-user on bi-d18: all passed (see b8779b2, 72342e9).
+Measured: save 132 MiB (480 MiB of 8 GiB memory not zero) in 3-4 s, reads all of linear memory: 7-8 GiB footprint while saving; resume 0.3-0.9 s.
+Not done: multi-user resume (the reference boot hung in a by-name curl without an alarm: not snapshot related, the boot was ended), first-draw control, kills that hit (4 of 10 did).
+S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB) and buffers are guest memory; what a replay lacks is the contents of textures without backing and library bytes.
