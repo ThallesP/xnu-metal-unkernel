@@ -2709,3 +2709,21 @@ Not as asked: host/gpu.mjs does not blend planes into its blit. A plane there wo
 Tests: tests/gpu/planes.test.mjs 9 (position, clipping, alpha, scaling, formats against a reference), tests/browser/planes.spec.mjs (Chromium's screenshot against compose(), pointer).
 Both kernel files compile for both address-space layouts. tests/darwin/probes/planeprobe.c: single-user probe of the driver and of IsVirtualDevice.
 Not proven: that WindowServer uses it in the guest; IsVirtualDevice there; the CPU it saves. A kernel with it needs this host code (a new import).
+
+## 2026-12-01, 07:13 to 09:05: Safari, Terminal and the hardware cursor in Chrome (lead; local preview, not the live site)
+
+- First try of Safari (bi-d15, net=1): window 310 s after the click (two other desktops running), typing works, Enter crashed the kernel at 07:36
+  ("memory access out of bounds" in necp_client_global_tree_RB_REMOVE_COLOR). Cause (kernel fork): host/kernel.mjs random_bytes, the kernel's only
+  entropy, was a 32-bit LCG in doubles with a 419-byte loop after 15,177 bytes: equal uuids and ids. Fixed 19bd57f (crypto by default; XNU_SEED=n for a proper
+  seeded generator). The live site served the old one until today: redeployed 07:57 with only that function and the matching source archive, and verified
+  (the most frequent 16-byte block in 64,000 random bytes: 10 times before, 1 after, both kernels, with the control against the live site before the deploy).
+  Anything made in guests before holds predictable values (keys, TLS identities).
+- Second try (bi-d17: cursor plane 57532cc + kwemu 0022; HEAD host c47112e; warm18 with no sleep timers; 4 GiB; net=1): Dock ~2 min after start,
+  menu bar and clock at 4 min; "layer 1 set" and 6354 cursor images on the plane against 4653 GPU frames; WindowServer 13 s CPU in the first 3.5 min
+  and 7:10 in 37 min (boots 4 and 5: 478-583 s in 11-12 min). Safari's window 182 s after the click; example.com loaded 12 minutes after Enter (07 to
+  08:43), over the network through the preview's wisp proxy; no crash. Terminal: login with the set-user-ID bit, zsh prompt, commands answer in seconds.
+  Load average 104/182/234 at 37 min uptime: the login storm lasts that long. Shutdown clean in about 1 min.
+- Wrong or open: the guest ran with a display-sleep timer of 10 min and a machine-sleep timer of 1 min until today (1613245; warm18 has them at 0);
+  "WindowServer is the top cost" was the software wait cursor and is fixed as above; no measurement of what the 12 minutes of the page load were.
+- Checks built: tests/desktop (smoke test; its last steps never ran to the end), bi-d17/d18 full lists pass, bi-d16 is out (kwemu 0021 bug).
+- Try-out for the owner: work/try17 (site-d17) on port 8803, isa-warm18.img.
