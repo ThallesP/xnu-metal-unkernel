@@ -5,12 +5,12 @@
 //   node gpu/metal2webgpu/scan/pretranslate.mjs REQUESTS.jsonl CACHE_DIR [PACK.json]
 //   node gpu/metal2webgpu/scan/pretranslate.mjs --check REQUESTS.jsonl CACHE_DIR
 //     translates nothing: how many of a boot's requests the directory (a pack's) would have served, and why not the others
-//   (XNU_AIRWGSL: the wasm; XNU_HOSTCAPS: a file of hostcaps.mjs, default this host's WebGPU device asked now: the key holds its
-//   features and limits, so an older file serves nothing; XNU_METALLIBS: a list file, default the GUI's)
+//   (XNU_AIRWGSL: the wasm; XNU_HOSTCAPS: a file of hostcaps.mjs, default this host's WebGPU device asked now: the key holds what the
+//   translator reads of it (hostFacts in host/gpu.mjs); XNU_METALLIBS: a list file, default the GUI's)
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { hash64, translationKey, nodeShaderCache, renderState, sortBindings } from '../../../host/gpu.mjs';
+import { hash64, hostFacts, translationKey, nodeShaderCache, renderState, sortBindings } from '../../../host/gpu.mjs';
 import { checkModule } from '../airwgsl-js/source-id.mjs';
 
 const check = process.argv[2] === '--check', [reqFile, dir, pack] = process.argv.slice(check ? 3 : 2);
@@ -61,7 +61,7 @@ for (const line of fs.readFileSync(reqFile, 'utf8').split('\n')) {
   let at = 0;
   // the module records exactly as host/gpu.mjs moduleBlob builds them (the key hashes the JSON text)
   req.modules = fns.map((f, i) => { const m = { off: at, len: parts[i].length, function: f.function, function_type: f.at.type, constants: f.constants ?? [], ...(f.link !== undefined ? { link: f.link, stage: f.stage } : {}) }; blob.set(parts[i], at); at += parts[i].length; return m; });
-  req.features = caps.features; req.wgsl_language_features = caps.wgsl_language_features; req.limits = caps.limits;
+  Object.assign(req, hostFacts(caps));
   if (caps.math) { req.math = caps.math; req.fast_math = true; }
   const reqBytes = new TextEncoder().encode(JSON.stringify(req));
   const key = translationKey(awHash, reqBytes, blob);

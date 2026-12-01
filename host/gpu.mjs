@@ -90,6 +90,20 @@ export function renderState(colors, { fmts = [], prim, samples, cull, front, dep
     depthStencil: depth ? depthStencilState(depth) : null, targets };
 }
 
+// what a translation depends on of the host: the features, WGSL language features and limits the translator reads (AirWgsl's sources:
+// tests/gpu/pack.test.mjs checks that it reads no other), so that hosts that differ in others share translations
+export const HOST_FACTS = {
+  features: ['clip-distances', 'dual-source-blending', 'shader-f16', 'subgroups', 'texture-component-swizzle', ...FORMAT_FEATURES],
+  wgsl: ['subgroup_id'],
+  // each with the most that is asked of it: Metal's tables, this guest's threadgroups (256, 256, 64), what Chrome gives where more is of no use
+  limits: { maxStorageBuffersPerShaderStage: 31, maxStorageBuffersInVertexStage: 31, maxStorageBuffersInFragmentStage: 31, maxStorageTexturesPerShaderStage: 128,
+    maxStorageTexturesInVertexStage: 128, maxStorageTexturesInFragmentStage: 128, maxComputeWorkgroupSizeX: 1024, maxComputeWorkgroupSizeY: 1024, maxComputeWorkgroupSizeZ: 64,
+    maxComputeInvocationsPerWorkgroup: 1024, maxComputeWorkgroupStorageSize: 32768, maxBindGroups: 4, maxInterStageShaderVariables: 28, maxUniformBufferBindingSize: 65536 },
+};
+export const hostFacts = ({ features, wgsl_language_features, limits }) => ({
+  features: HOST_FACTS.features.filter((f) => features.includes(f)).sort(), wgsl_language_features: HOST_FACTS.wgsl.filter((f) => wgsl_language_features.includes(f)),
+  limits: Object.fromEntries(Object.entries(HOST_FACTS.limits).filter(([k]) => limits[k] !== undefined).map(([k, most]) => [k, Math.min(limits[k], most)])),
+});
 // a request's bindings by slot: the order the application set them in changes no translation, and would be another key
 export function sortBindings(bindings) {
   for (const b of bindings) { b.buffers.sort((x, y) => x - y); b.textures.sort((x, y) => x.index - y.index); b.samplers.sort((x, y) => x.index - y.index); }
@@ -115,6 +129,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   for (const k in adapter.limits) if (typeof adapter.limits[k] === 'number') requiredLimits[k] = adapter.limits[k];
   const device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
   const wgslFeatures = [...(gpu.wgslLanguageFeatures ?? [])].sort(), deviceLimits = requiredLimits;
+  const facts = hostFacts({ features: [...device.features], wgsl_language_features: wgslFeatures, limits: deviceLimits });
   const queue = device.queue, features = new Set(device.features);
   const formatOf = (() => { const m = new Map(); return (v) => { let f = m.get(v); if (!f) m.set(v, f = resolveFormat(v, features)); return f; }; })();
   const trace = !!env.XNU_GPU_TRACE;
@@ -1304,8 +1319,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const recorded = new Set();
   function compile(req, blob) {
     stats.compiles++;
-    req.features = [...device.features].sort();
-    req.wgsl_language_features = wgslFeatures; req.limits = deviceLimits;
+    Object.assign(req, facts);
     if (math) { req.math = math; req.fast_math = true; }
     const reqBytes = new TextEncoder().encode(JSON.stringify(req));
     // the translation cache: AirWgsl's answer by (translator build, request incl. constants and bindings, AIR bytes)
@@ -1734,6 +1748,7 @@ fn q(x: f32) -> f32 {
     drops,
     surfaceCpu,
     report,
+    facts,
     // a displayed frame onPixels has not had yet: read it now; a Promise for it (null: none pending)
     flushPixels() {
       if (!pixelsTimer) return null;

@@ -1,5 +1,6 @@
 // A pack (gpu/metal2webgpu/scan/pretranslate.mjs) made from what one run recorded serves the next run: every translation and
-// no miss, whatever order the slots are set in; made for another host's capabilities it serves nothing, and --check says so.
+// no miss, whatever order the slots are set in; made for another host's capabilities, of those a translation
+// depends on, it serves nothing, and --check says so.
 //   node --test tests/gpu/pack.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { nodeShaderCache } from '../../host/gpu.mjs';
+import { HOST_FACTS, nodeShaderCache } from '../../host/gpu.mjs';
 import { host, metallib, root, str, u64, done } from './harness.mjs';
 
 const lib = metallib(path.join(root, 'tests/gpu/robust.metal')), d = fs.mkdtempSync(path.join(os.tmpdir(), 'pack-'));
@@ -33,9 +34,21 @@ test('a run, its pack, the next run', async () => {
   for (const backwards of [false, true]) { const s = await run(pack, backwards); assert.equal(s.cacheMisses, 0); assert.equal(s.cacheHits, 2); }
   // made for another host
   const caps = JSON.parse(execFileSync(process.execPath, [path.join(root, 'gpu/metal2webgpu/scan/hostcaps.mjs')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
-  caps.limits.maxTextureDimension2D--; fs.writeFileSync(path.join(d, 'caps'), JSON.stringify(caps));
+  // in what no translation depends on: the same keys; in what one does: none served
+  caps.limits.maxTextureDimension2D--; caps.features.push('timestamp-query'); caps.wgsl_language_features.push('another'); fs.writeFileSync(path.join(d, 'caps'), JSON.stringify(caps));
+  const alike = path.join(d, 'alike'); fs.mkdirSync(alike); pre([reqs, alike], { XNU_HOSTCAPS: path.join(d, 'caps') });
+  assert.equal((await run(alike, false)).cacheHits, 2);
+  caps.limits.maxStorageBuffersPerShaderStage--; fs.writeFileSync(path.join(d, 'caps'), JSON.stringify(caps));
   fs.mkdirSync(other); pre([reqs, other], { XNU_HOSTCAPS: path.join(d, 'caps') });
   assert.match(pre(['--check', reqs, other]), /^ +2 same functions, another state/m);
   assert.equal((await run(other, false)).cacheHits, 0);
+});
+test('the translator reads no more of the host than is in the keys', () => {
+  const up = path.join(root, 'third_party/AirWgsl/upstream/src'), patches = path.join(root, 'third_party/AirWgsl/patches'), text = [];
+  const walk = (p) => { for (const e of fs.readdirSync(p, { withFileTypes: true })) { const f = path.join(p, e.name); if (e.isDirectory()) walk(f); else if (f.endsWith('.rs')) text.push(fs.readFileSync(f, 'utf8')); } };
+  walk(up); for (const f of fs.readdirSync(patches)) text.push(fs.readFileSync(path.join(patches, f), 'utf8').split('\n').filter((l) => l[0] === '+').map((l) => l.slice(1)).join('\n'));
+  const all = text.join('\n'), get = (re) => [...new Set([...all.matchAll(re)].map((m) => m[1]))];
+  const known = new Set([...HOST_FACTS.features, ...HOST_FACTS.wgsl, ...Object.keys(HOST_FACTS.limits), 'subgroupMaxSize']);   // (subgroupMaxSize: not a limit of WebGPU's, never given)
+  assert.deepEqual([...get(/features\s*\.contains\("([\w-]+)"\)/g), ...get(/(?:has\(host,\s*|Storage::Feature\()"([\w-]+)"/g), ...get(/limits\s*\.get\("(\w+)"\)/g), ...get(/"(max(?:Storage|Sampled|Bind|Uniform|Inter|Compute|Color)\w+)"/g)].filter((x) => !known.has(x)), []);
 });
 done(test);
