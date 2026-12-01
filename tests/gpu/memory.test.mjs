@@ -25,6 +25,22 @@ async function setup() {
 const begin = (t, clear = [0.25, 0.5, 0.75, 1]) => [20, 1, t, 0, 0, 2, 1, ...clear.map(f64), 0, 0, 0, f64(1)];
 const A = [ARENA, SIZE], far = 32 << 20;
 
+test('a surface written by parts: a texture of it goes back with what the GPU wrote, not with its old copy of the rest', async () => {
+  const H = await setup(), S = far, N = 128 * 128 * 4, px = (x, y) => H.dv.getUint32(S + (y * 128 + x) * 4, true); H.range(S, N, 1); H.u8.fill(0, S, S + N);
+  const tile = (x, y, w, h, v) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) H.dv.setUint32(S + (j * 128 + i) * 4, v, true); };
+  const make = (id) => [[3, id, 2, 70, 128, 128, 1, 1, 1, 1, 7, 0, 0], [6, id, 0, 0, 0, 128, 128, 1, 0, 0, 512, 0, S]], draw = (id, x) => [[20, 1, id, 0, 0, 1, 1, ...[0, 0, 0, 0].map(f64), 0, 0, 0, f64(1)], [27, x, 0, 64, 64], [21, 12], [28, 3, 0, 3, 1, 0], [30]], back = (id) => [7, id, 0, 0, 0, 128, 128, 1, 0, 0, 512, 0, S];
+  await H.run([9, 1, H.put(lib), lib.length, H.alloc(65536), 65536], [10, 10, 1, str('vs'), 0], [10, 11, 1, str('solid'), 0], H.process(ARENA).pipeline(12, 10, 11, 70));
+  await H.run(...make(30), ...make(31));                 // two textures of the surface take their copies
+  tile(0, 64, 64, 64, 0x11223344);                       // the CPU writes a part
+  await H.run(...draw(30, 0)); await H.run(...draw(31, 64));
+  await H.run(back(30)); await H.run(back(31));          // each goes back after its work
+  assert.deepEqual([px(5, 5), px(70, 5), px(5, 70), px(70, 70)], [0x80808080, 0x80808080, 0x11223344, 0]);
+  // and a texture that missed a part has it at its next use
+  await H.run([3, 40, 2, 70, 128, 128, 1, 1, 1, 1, 5, 0, 0], [54, 31, 0, 0, 0, 0, 0, 128, 128, 1, 40, 0, 0, 0, 0, 0]);
+  const at = H.alloc(N); await H.run([7, 40, 0, 0, 0, 128, 128, 1, 0, 0, 512, 0, at]); const got = (x, y) => H.dv.getUint32(at + (y * 128 + x) * 4, true);
+  assert.deepEqual([got(5, 5), got(70, 5), got(5, 70)], [0x80808080, 0x80808080, 0x11223344]);
+  assert.equal(H.clean(A, [S, N]), null); assert.deepEqual(H.drops(), {});
+});
 test('a buffer, a read-back, a blit and a linear texture outside what the process owns: refused and counted, nothing written', async () => {
   for (const [what, cmds] of Object.entries({
     'a filled buffer': [[1, 5, 4096, far], [50, 5, 0, 4096, 0]], 'a filled buffer (bytes)': [[1, 5, 4096, far], [50, 5, 1, 4001, 7]],

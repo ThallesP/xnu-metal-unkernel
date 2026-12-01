@@ -200,7 +200,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   let inflight = 0;   // batches queued or waiting on a readback
   let mirrorSeq = 0;  // order of whole-texture copies back into surfaces (scanoutTexture)
   const keepScanout = !!env.XNU_GPU_SCANOUT_READBACK;
-  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0; stats.memoryRefused = 0; stats.castCopies = 0; stats.unbound = 0;
+  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.partialWriteBacks = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0; stats.memoryRefused = 0; stats.castCopies = 0; stats.unbound = 0;
   let ctx = null;
   if (canvas) {
     ctx = canvas.getContext('webgpu');
@@ -224,6 +224,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     for (const [a, x] of ranges) if (x.kind === 1 && h >= a && h + n <= a + x.len) return true;
     return false;
   };
+  const inSurface = (h) => { for (const [a, x] of ranges) if (x.kind === 1 && h >= a && h < a + x.len) return true; return false; };
   const need = (st, h, n, what) => { if (!owned(st, h, n)) { stats.memoryRefused++; throw new Drop('memory', `${what}: 0x${h.toString(16)}+${n} is ${st.dead ? 'of a process that is gone' : 'not in the arena or a live surface'}`); } };
   // as their own small buffer: WebGPU bindings (Dawn's under Node) take offsets into a memory64 buffer above 4 GiB badly
   const bytes = (st, h, n, what) => { need(st, h, n, what); stats.upBytes += n; return new Uint8Array(memory(), h, n).slice(); };
@@ -258,7 +259,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     }
     for (const st of arenas.values()) for (const o of st.objects.values()) {   // a surface's textures: no memory behind them any more
       const m = o.mirror?.h ?? o.backing?.h;
-      if (o.kind === 'texture' && m >= a && m < a + x.len) { o.mirror = null; o.shadow = null; o.gpuNewer = false; o.memNewer = false; }
+      if (o.kind === 'texture' && m >= a && m < a + x.len) { o.mirror = null; o.shadow = null; o.held = null; o.gpuNewer = false; o.memNewer = false; }
     }
   }
 
@@ -682,7 +683,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
       }
     };
     // a texture's part into guest memory, once the batch's work so far is done
-    const download = (t, { x, y, z, w, h: hh, d, level, slice, to, bpr, bpi }, then = null) => {
+    const download = (t, { x, y, z, w, h: hh, d, level, slice, to, bpr, bpi }, then = null, held = null) => {
       const F = t.F, [bw, bh] = F.block;
       if (t.depth && !/^(depth16unorm|stencil8)$/.test(t.format)) throw new Drop('format', `${t.what}: WebGPU cannot read ${t.format} back`);
       endPass();
@@ -698,12 +699,27 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         for (let k = 0; k < d; k++) for (let y2 = 0; y2 < rows; y2++) {
           let line = src.subarray((k * rows + y2) * row, (k * rows + y2) * row + cols * F.hostBytes);
           if (F.down) line = F.down(line.slice());
-          parts.push([to + k * image + y2 * bpr, line]);
+          if (held) changedRuns(t, held, y2, line, to + y2 * bpr, F.bytes, parts); else parts.push([to + k * image + y2 * bpr, line]);
         }
         writeParts(st, parts, `${t.what} into memory`);
         stats.downBytes += cols * F.bytes * rows * d;
+        if (held) { if (held.newer) { held.newer = false; if (t.mirror?.h === to) t.memNewer = true; } stats.partialWriteBacks++; }
         sb.unmap(); sb.destroy(); then?.();
       });
+    };
+    // a surface's texture goes back whole after each command buffer (XnuCpuMetal), though the work wrote a part: another texture of the surface, or
+    // the CPU, may have written the rest since this one took its copy (VideoToolbox makes an image of 512x512 tiles, each written by itself).
+    // Only what differs from the copy taken goes back; what else has changed in memory is newer than the texture
+    const changedRuns = (t, held, y, line, at, texel, parts) => {
+      const was = held.data.subarray(y * held.bpr, y * held.bpr + line.length), mem = u8().subarray(at, at + line.length), n = line.length;
+      for (let i = 0; i < n;) {
+        let same = true; for (let k = 0; k < texel; k++) if (line[i + k] !== was[i + k]) { same = false; break; }
+        if (same) { if (!held.newer) for (let k = 0; k < texel; k++) if (mem[i + k] !== was[i + k]) { held.newer = true; break; } i += texel; continue; }
+        const from = i;
+        for (; i < n; i += texel) { let eq = true; for (let k = 0; k < texel; k++) if (line[i + k] !== was[i + k]) { eq = false; break; } if (eq) break; }
+        parts.push([at + from, line.subarray(from, i)]);
+      }
+      was.set(line);
     };
     // guest bytes into a texture's part
     const upload = (t, { x = 0, y = 0, z = 0, w = t.w, hh = t.h, d = 1, level = 0, slice = 0, h: from, bpr, bpi = 0 }) => {
@@ -800,7 +816,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           if (w > max || hh > max || gd > (type === 7 ? device.limits.maxTextureDimension3D : device.limits.maxTextureArrayLayers)) no('format', `larger than this host's ${max}`);
           if (bh && !owned(st, bh, bpr * (Math.ceil(hh / F.block[1]) - 1) + Math.ceil(w / F.block[0]) * F.bytes)) { stats.memoryRefused++; no('memory', `its memory 0x${bh.toString(16)} is not in the arena or a live surface`); }
           const viewFormats = sibling(F.webgpu) ? [sibling(F.webgpu)] : [];
-          const o = keep(id, { kind: 'texture', what, type, mtlFormat: fmt, F, format: F.webgpu, bpp: F.hostBytes, depth: F.depth, w, h: hh, d, gw: w, gh: hh, gd, mips, samples, layers, refs: 1, ver: 0, viewFormats, storage: !!(usage & 2),
+          const o = keep(id, { kind: 'texture', what, type, mtlFormat: fmt, F, format: F.webgpu, bpp: F.hostBytes, depth: F.depth, w, h: hh, d, gw: w, gh: hh, gd, mips, samples, layers, usage, refs: 1, ver: 0, viewFormats, storage: !!(usage & 2),
             backing: bh ? { h: bh, bpr } : null });
           device.pushErrorScope('validation');
           o.gpu = device.createTexture({ size: [align(w, F.block[0]), align(hh, F.block[1]), gd], format: F.webgpu, mipLevelCount: mips, sampleCount: samples, dimension: type === 7 ? '3d' : '2d', usage: tu, viewFormats });
@@ -836,6 +852,9 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           const t = obj(gi(), 'texture'), base = useTexture(t), x = gi(), y = gi(), z = gi(), w = gi(), hh = gi(), d = gi(), level = gi(),
             slice = gi(), bpr = gi(), bpi = gi(), src = gi();
           flush();
+          // a copy of a surface taken by a texture the GPU may write: kept, to tell later what it wrote
+          if (t === base) base.held = !x && !y && !z && !level && !slice && w === base.w && hh === base.h && d === 1 && base.usage & 6 && base.F.block[0] === 1 && inSurface(src)
+            ? { h: src, bpr, data: bytes(st, src, bpr * (hh - 1) + w * base.F.bytes, base.what), newer: false } : null;
           upload(base, { x, y, z, w, hh, d, level: level + (t.level0 ?? 0), slice: slice + (t.slice0 ?? 0), h: src, bpr, bpi });
           markWritten(t);
           break;
@@ -856,7 +875,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
               break;
             }
           }
-          download(t, { x, y, z, w, h: hh, d, level, slice, to: dst, bpr, bpi });
+          download(t, { x, y, z, w, h: hh, d, level, slice, to: dst, bpr, bpi }, null, t.held && t.mirror?.h === dst && t.held.h === dst && t.held.bpr === bpr && w === t.w && hh === t.h ? t.held : null);
           break;
         }
         case OP.SAMPLER_NEW: {
@@ -1519,6 +1538,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   // a texture whose memory the CPU wrote: the GPU's copy is replaced before its next use
   function syncFromMemory(t) {
     t.memNewer = false; t.gpuNewer = false; t.drawn = true; t.ver++;
+    if (t.held?.h === t.mirror?.h) t.held.data.set(u8().subarray(t.held.h, t.held.h + t.held.data.length));
     const m = t.mirror ?? t.backing;
     const rowBytes = Math.ceil(t.w / t.F.block[0]) * t.F.bytes, data0 = new Uint8Array(m.bpr * t.h);
     if (!surfaceHas(m.h, m.bpr * (t.h - 1) + rowBytes)) return;
