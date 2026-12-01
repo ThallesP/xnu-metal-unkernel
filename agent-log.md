@@ -2653,7 +2653,7 @@ holds all. tests/gpu/order.test.mjs: order within a process, two waiting, a proc
 
 ## 2026-12-01: the green strip, full arenas
 
-Not proven: the strip's cause. It was there with bi-d11, whose arenas were 64 MiB (docs entry above), so "the arena was full" cannot be all of it. In boot 11 (39 dispatches refused) the whole of the image
+Not proven: the strip's cause. Every boot known to show it has the 16 MiB arenas (bi-d11 too: 7ca8da8 is in it), which fits a copy that failed. In boot 11 (64 MiB) (39 dispatches refused) the whole of the image
 was green (0,135,0) and in boot 16 (39 run) only its first 512x512 tile (0,255,0): zero YCbCr, a tile nobody filled in the copy that was drawn.
 Found on the way and fixed: (1) translate answers 0 while the process has not touched a page, so a large surface went through a staging copy of the whole region, 17.7 MB here, which a 16 MiB arena
 cannot hold; (2) the plugin marked such a failed copy as done, so it was never tried again (patch 0003). Now pages are touched and the question asked again, the staging copy goes by bands of rows,
