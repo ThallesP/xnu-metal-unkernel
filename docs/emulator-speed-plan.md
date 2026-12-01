@@ -164,7 +164,7 @@ interpreted instruction cost what a compiled one does today (1.7x by smp-plan's 
    guest functions. Chrome's wasm code cache kept warmed functions over a browser restart (section 8); for OPFS bytes and in a Worker it is unknown (E4).
    Memory32 against 64: no difference in our own runs (docs/any-host.md).
  - Indirect branches and returns: exits are 37 % indirect. A table keyed by pc, one compare-and-tail per site
-   (inline cache), `RET` predicted to the instruction after the guest call when both are in the unit. `return_call_indirect` chaining gained almost
+   (inline cache), `RET` predicted to the instruction after the guest call when both are in the unit. `call_indirect` chaining gained almost
    nothing upstream because registers are written back and reloaded at each hop: the gain must come from *longer units*, not cheaper hops.
  - Self-modifying and JIT code (JavaScriptCore, `MAP_JIT`): unsigned, writable pages are not in the store. The existing exact
    tracking (code marks, `code_flag`, IC IVAU, `smc`) stays and the dynamic tier serves them.
