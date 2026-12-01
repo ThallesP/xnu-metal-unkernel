@@ -74,7 +74,11 @@ export function hfsVolume(raw, name, print) {
 export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, events = null, gpu = null, memoryLimitMiB = 0 }) {
   const log = (s) => print(s + '\n');
   let mem, ex;
-  const dec = new TextDecoder();
+  const dec0 = new TextDecoder();
+  // a shared kernel memory (tools/xnu-link/shared_memory.mjs): browsers refuse views of it in TextDecoder and
+  // getRandomValues, so those get a copy; with a memory of its own nothing is copied
+  const own = (u8) => (u8.buffer instanceof ArrayBuffer ? u8 : u8.slice());
+  const dec = { decode: (u8) => dec0.decode(own(u8)) };
   const cstr = (p) => {
     const u8 = new Uint8Array(mem.buffer);
     let e = Number(p);
@@ -213,7 +217,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     // entropy: deterministic (seeded) unless XNU_RANDOM=1, so boots reproduce
     random_bytes(buf, len) {
       const out = view(buf, len);
-      if (env.XNU_RANDOM) { crypto.getRandomValues(out); return; }
+      if (env.XNU_RANDOM) { const r = own(out); crypto.getRandomValues(r); if (r !== out) out.set(r); return; }
       for (let i = 0; i < out.length; i++) { seed = (seed * 1103515245 + 12345) >>> 0; out[i] = seed >>> 24; }
     },
     user_set_root(root) { if (env.XNU_TRACE_MMU) log(`[mmu] root 0x${root.toString(16)}`); },
@@ -263,8 +267,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   const jitIdx = (slot) => (typeof kwTable.length === 'bigint' ? BigInt(slot) : Number(slot));
   stats.jitCompiles = 0; stats.jitBytes = 0; stats.jitFailures = 0; stats.jitMs = 0;
   const jitImports = {
+    // bit 3 (cap_shared): the blocks import a shared memory and poll the interrupt word with an atomic load
     // bit 1 (cap_mem32): a memory64-lowered kernel (tools/xnu-link/lower32.sh): the blocks import a 32-bit memory and table
-    kw_host_jit_caps: () => (env.XNU_JIT === '0' || !kwTable ? 0 : 1 | (mem32 ? 2 : 0) | 16 | (env.XNU_JIT_SIMD === '0' ? 0 : 32)),
+    kw_host_jit_caps: () => (env.XNU_JIT === '0' || !kwTable ? 0 : 1 | (mem32 ? 2 : 0) | (mem.buffer instanceof ArrayBuffer ? 0 : 8) | 16 | (env.XNU_JIT_SIMD === '0' ? 0 : 32)),
     kw_host_jit_compile(ptr, len, slot, flags) {
       const t0 = performance.now();
       stats.jitBuf = ptr;   // XNU_KW_STATS: finds kwemu's cpu (kw_debug_cpu_of_jit_buf)
@@ -307,7 +312,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     const at = Number(ex.xnu_wasm_boot_args.value), u8b = new Uint8Array(mem.buffer);
     let e = at; while (u8b[e]) e++;
     const drop = new Set(env.XNU_BOOTARGS_DROP.split(','));
-    const kept = new TextDecoder().decode(u8b.subarray(at, e)).split(' ').filter((t) => t && !drop.has(t)).join(' ');
+    const kept = dec.decode(u8b.subarray(at, e)).split(' ').filter((t) => t && !drop.has(t)).join(' ');
     u8b.fill(0, at, e); u8b.set(new TextEncoder().encode(kept), at);
   }
   if (env.XNU_BOOTARGS && ex.xnu_wasm_boot_args) {
@@ -336,7 +341,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   if (poolPages && ex.xnu_wasm_boot_args) {
     const at = Number(ex.xnu_wasm_boot_args.value), u8b = new Uint8Array(mem.buffer);
     let e = at; while (u8b[e]) e++;
-    const line = new TextDecoder().decode(u8b.subarray(at, e)).replace(/vm_compression_limit=\d+/, `vm_compression_limit=${poolPages}`);
+    const line = dec.decode(u8b.subarray(at, e)).replace(/vm_compression_limit=\d+/, `vm_compression_limit=${poolPages}`);
     u8b.fill(0, at, e); u8b.set(new TextEncoder().encode(line), at);
   }
   if (ex.xnu_wasm_dram_size instanceof WebAssembly.Global) {

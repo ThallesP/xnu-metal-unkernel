@@ -68,5 +68,13 @@ case "$KWEMU_O" in
   *) python3 "$ROOT/tools/xnu-link/table32.py" "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" > /dev/null ;;
 esac
 python3 "$ROOT/tools/xnu-link/kwemu_layout.py" "$OUT/xnu-noasync.wasm" "$OUT/kwemu.wasm"
+# XNU_SHARED_MIB=8192 (the kernel's VA top; docs/smp-plan-2.md S0): the same kernel and kwemu on a shared memory, in $OUT/shared
+if [ -n "${XNU_SHARED_MIB:-}" ]; then
+  mkdir -p "$OUT/shared"
+  node "$ROOT/tools/xnu-link/shared_memory.mjs" primary "$OUT/xnu.wasm" "$OUT/shared/xnu.wasm" --max-mib "$XNU_SHARED_MIB"
+  node "$ROOT/tools/xnu-link/shared_memory.mjs" secondary "$OUT/xnu.wasm" "$OUT/shared/xnu-cpu.wasm" --max-mib "$XNU_SHARED_MIB"
+  node "$ROOT/tools/xnu-link/shared_memory.mjs" import "$OUT/kwemu.wasm" "$OUT/shared/kwemu.wasm" --max-mib "$XNU_SHARED_MIB"
+  node "$ROOT/tools/xnu-link/shared_memory.mjs" import-nodata "$OUT/kwemu.wasm" "$OUT/shared/kwemu-cpu.wasm" --max-mib "$XNU_SHARED_MIB"
+fi
 t3=$(date +%s); echo "[iter] compile $((t1-t0))s link $((t2-t1))s asyncify $((t3-t2))s"
 node "$ROOT/tools/xnu-node/run.mjs" "$OUT/xnu.wasm" --boot ${XNU_RAMDISK:+--ramdisk "$XNU_RAMDISK"} ${XNU_DISK:+--disk "$XNU_DISK"}
