@@ -47,4 +47,5 @@ if (ool.length !== 16 || refused.length) why.push(`IOKit out-of-line: ${ool.leng
 if (schema.length !== 6 || schema.some((m) => m[1] !== m[2])) why.push(`channel schema: ${schema.length} of 6, versions ${schema.map((m) => m[1]).join(' ')}`);
 if (moved.length !== 3 || moved.some(([s, g, , b]) => b || s !== g || s === 0)) why.push(`channel data: ${JSON.stringify(moved)}`);
 console.log(`messages ${msg?.[0] ?? '-'}; ${ool.length} dictionaries; schema ${schema.map((m) => m[1]).join(' ')}; moved ${moved.map((m) => `${m[2]} KiB`).join(', ')}; RAM ${dram}; ${Math.round((Date.now() - t0) / 1000)} s`);
+if (why.length) console.log(out.split('\n').filter((l) => /^(\[nexus|port \d|transfer|register|instance|skychan|oolmsg|xnu-wasm: (crash|unimpl: kernel map))/.test(l)).join('\n'));
 done(why.length ? 1 : 0, why.length ? `FAIL: ${why.join('; ')}` : 'PASS');
