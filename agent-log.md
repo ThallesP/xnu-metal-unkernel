@@ -2650,3 +2650,14 @@ mistakes made on purpose are each caught. Model frames, Chromium: RenderBox 65 -
 
 Pipelines: a batch that waits for one steps aside with its process's later batches (in order); other processes' batches run meanwhile (stats.asides). Not only pipelines could: a wait for a read-back still
 holds all. tests/gpu/order.test.mjs: order within a process, two waiting, a process that ends while it waits, whose error is whose. pipelineWaitMs is now what each process waited, not what all did.
+
+## 2026-12-01: the green strip, full arenas
+
+Not proven: the strip's cause. It was there with bi-d11, whose arenas were 64 MiB (docs entry above), so "the arena was full" cannot be all of it. In boot 11 (39 dispatches refused) the whole of the image
+was green (0,135,0) and in boot 16 (39 run) only its first 512x512 tile (0,255,0): zero YCbCr, a tile nobody filled in the copy that was drawn.
+Found on the way and fixed: (1) translate answers 0 while the process has not touched a page, so a large surface went through a staging copy of the whole region, 17.7 MB here, which a 16 MiB arena
+cannot hold; (2) the plugin marked such a failed copy as done, so it was never tried again (patch 0003). Now pages are touched and the question asked again, the staging copy goes by bands of rows,
+and a failed copy is tried at the next use. These are faults of the code in any case; only a boot says if one of them is the strip.
+XNU_GPU_CAPTURE=NAME (process name or pid): says for each copy of a texture 1024 wide or more which 512x512 tiles of the memory hold anything, each dispatch with its textures, and keeps the batches with
+their buffers (up to 1 MiB each, 256 MiB in all, guest data: local only) in cache/drops/capture-*.json. One run settles whether memory's tile 0 is empty before the copy (a writer is missing) or after.
+Arena segments: a full arena asks the kernel for a contiguous segment (selectors 3 grow, 4 release; info version 3). The kernel part is not written; without it nothing changes.

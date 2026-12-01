@@ -41,6 +41,15 @@ test('a surface written by parts: a texture of it goes back with what the GPU wr
   assert.deepEqual([got(5, 5), got(70, 5), got(5, 70)], [0x80808080, 0x80808080, 0x11223344]);
   assert.equal(H.clean(A, [S, N]), null); assert.deepEqual(H.drops(), {});
 });
+test('a segment more of an arena is that process\'s alone, until it goes or the process does', async () => {
+  const SEG = 48 << 20, KIND = 3 + ARENA * 256;
+  const H = await setup(); H.range(SEG, 1 << 20, KIND);
+  await H.run([1, 5, 4096, SEG + 4096], [50, 5, 0, 4096, 7]); assert.equal(H.u8[SEG + 4096], 7); assert.deepEqual(H.drops(), {});
+  const B = ARENA + SIZE, other = encode([[1, 6, 4096, SEG + 16384], [50, 6, 0, 4096, 9]]);   // (its batch in its own arena: only the buffer is refused)
+  H.arena(B); H.u8.set(other, B + 8192); H.g.submit(BigInt(B + 8192), BigInt(other.length), BigInt(B), 1n); await H.settle(); assert.equal(H.u8[SEG + 16384], 0xa5); assert.ok(H.drops().memory);
+  H.range(SEG, 1 << 20, 0); await H.run([50, 5, 0, 4096, 8]); assert.equal(H.u8[SEG + 4096], 7);
+  H.range(SEG, 1 << 20, KIND); H.range(ARENA, SIZE, 0); H.submit([[1, 7, 4096, SEG], [50, 7, 0, 4096, 9]]); await H.settle(); assert.equal(H.u8[SEG], 0xa5);
+});
 test('a buffer, a read-back, a blit and a linear texture outside what the process owns: refused and counted, nothing written', async () => {
   for (const [what, cmds] of Object.entries({
     'a filled buffer': [[1, 5, 4096, far], [50, 5, 0, 4096, 0]], 'a filled buffer (bytes)': [[1, 5, 4096, far], [50, 5, 1, 4001, 7]],
