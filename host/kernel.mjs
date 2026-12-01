@@ -18,7 +18,6 @@
 // driver, pexpert/arm/pe_serial.c wasm_serial_*).
 import { makeSysregs } from './sysregs.mjs';
 import { funcSigs, SIG_CODES } from './wasmsig.mjs';
-import { Smp } from './smp/smp.mjs';
 
 class Unimplemented extends Error {}
 // the guest halted (xnu_host.halt): ends the run cleanly, not an error
@@ -97,7 +96,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   let sigs = null;
   let seed = Number(env.XNU_SEED ?? 1);
   // several CPUs (host/smp/smp.mjs; a kernel built with XNU_SMP=1): null with one
-  const smp = smpOpt ? new Smp(smpOpt, () => ex, log) : null;
+  const smp = smpOpt ? new (await import('./smp/smp.mjs')).Smp(smpOpt, () => ex, log) : null;
   const now24MHz = smp ? smp.now24MHz : () => performance.now() * 24000;
   let lastNet = -1e9;
   const netRx = [];
