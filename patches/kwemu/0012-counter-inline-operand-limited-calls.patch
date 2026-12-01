@@ -1,0 +1,368 @@
+diff --git a/src/a64/classify.zig b/src/a64/classify.zig
+index b1dc71c..9732ec8 100644
+--- a/src/a64/classify.zig
++++ b/src/a64/classify.zig
+@@ -9,13 +9,17 @@
+ //!
+ //! usage: kwemu-a64-classify words.txt
+ //!   input: one word per line, 8 hex digits first, anything after ignored
+-//!   output: "<word> <group> ok|ILLEGAL <op>" per input line, same order
++//!   output: "<word> <group> ok|ILLEGAL <op> inline|call" per input line, same
++//!   order; the last says what compiled code (with SIMD) does: translate it,
++//!   or call the interpreter (jit/emit.zig, `generic`)
+ //! test/a64-coverage.mjs builds the corpora and the report on top of it.
+ 
+ const std = @import("std");
+ const decode = @import("decode.zig");
+ const ops = @import("ops.zig");
+ const mach = @import("machine.zig");
++const jit = @import("jit/emit.zig");
++const jc = @import("../emu/jitcore.zig");
+ 
+ pub fn main(init: std.process.Init) !u8 {
+     const io = init.io;
+@@ -28,6 +32,7 @@ pub fn main(init: std.process.Init) !u8 {
+     const input = try std.Io.Dir.cwd().readFileAlloc(io, args[1], gpa, .limited(1 << 30));
+     defer gpa.free(input);
+ 
++    jc.simd_ok = true;
+     var m = try mach.Machine.init(gpa);
+     defer m.deinit();
+     const code_va: u64 = 0x10000;
+@@ -53,7 +58,10 @@ pub fn main(init: std.process.Init) !u8 {
+         // would keep the block it decoded from the previous word).
+         const ev = m.runRef(1);
+         const ok = ev != mach.EV_ILLEGAL;
+-        try out.print(gpa, "{x:0>8} {s} {s} {s}\n", .{ w, @tagName(decode.route(w)), if (ok) "ok" else "ILLEGAL", @tagName(ops.decode(w, code_va).op.h) });
++        // PAuth words as KW_ISA_PAUTH_NOP has the tier decode them.
++        const d = ops.decode(w, code_va).op;
++        const op = if (d.h == .generic) (if (ops.pauthNop(w)) |l| l.op else d) else d;
++        try out.print(gpa, "{x:0>8} {s} {s} {s} {s}\n", .{ w, @tagName(decode.route(w)), if (ok) "ok" else "ILLEGAL", @tagName(op.h), if (jit.inlined(op)) "inline" else "call" });
+     }
+     try std.Io.File.stdout().writeStreamingAll(io, out.items);
+     return 0;
+diff --git a/src/a64/jit/emit.zig b/src/a64/jit/emit.zig
+index 8a42098..bdf3075 100644
+--- a/src/a64/jit/emit.zig
++++ b/src/a64/jit/emit.zig
+@@ -39,6 +39,7 @@ const jc = @import("../../emu/jitcore.zig");
+ const tier = @import("../tier.zig");
+ const cm = @import("common.zig");
+ const opexec = @import("../opexec.zig");
++const dec = @import("../decode.zig");
+ const gen = @import("generic.zig");
+ const vec = @import("vec.zig");
+ const atomic = @import("atomic.zig");
+@@ -154,6 +155,15 @@ pub fn supported(o: Op) bool {
+     };
+ }
+ 
++/// Whether compiled code translates o (else it calls the interpreter, or,
++/// without the table, hands it back).
++pub fn inlined(o: Op) bool {
++    return switch (family(o.h)) {
++        .none => gen.decode(o.aux()) != null or atomic.decode(o.aux()) != null or xzrLoad(o) != null or vec.decode(o.aux()) != null,
++        else => supported(o),
++    };
++}
++
+ pub fn usage(o: Op) Use {
+     return switch (family(o.h)) {
+         .alu => alu.usage(o),
+@@ -205,6 +215,7 @@ fn xzrLoad(o: Op) ?Op {
+ /// the block must end after it (it stored into decoded code, IC IVAU):
+ /// leave as a side exit to the next instruction.
+ fn generic(e: *Emit, o: Op, at: At) void {
++    if (light(@truncate(o.aux()))) |l| return lightCall(e, o, at, l);
+     const u = e.use.?.*;
+     if (!e.x.stale) spill(e, u);
+     e.get(jc.l_x);
+@@ -232,6 +243,114 @@ fn generic(e: *Emit, o: Op, at: At) void {
+     e.close();
+ }
+ 
++/// The registers a `generic` word may read and those it may write (a
++/// superset), for words that read and write nothing else but FPCR and FPSR:
++/// no NZCV, no memory, no pc. Such a word either retires or is ILLEGAL
++/// (having written nothing).
++const Light = struct { read: Use = .{}, write: Use = .{} };
++
++fn light(raw: u32) ?Light {
++    const V = struct {
++        fn r(n: u32) Use {
++            return .{ .vread = @as(u32, 1) << @intCast(n & 31) };
++        }
++        fn x(n: u32) Use { // 31: SP, harmless where it is XZR
++            return .{ .read = @as(u32, 1) << @intCast(n & 31) };
++        }
++    };
++    const d = raw & 31;
++    const n = (raw >> 5) & 31;
++    const a = (raw >> 10) & 31;
++    const m = (raw >> 16) & 31;
++    var l: Light = .{};
++    switch (dec.route(raw)) {
++        .simd_arith => { // by element of H lanes: Vm is bits 19..16
++            l.read = V.r(n).with(V.r(m)).with(V.r(m & 15));
++            l.write = V.r(d);
++        },
++        .crypto => {
++            l.read = V.r(n).with(V.r(m)).with(V.r(a));
++            l.write = V.r(d);
++        },
++        .simd_move => {
++            l.read = V.r(n).with(V.r(m)).with(V.x(n));
++            l.write = V.r(d);
++            if (raw & 0xbf20_8c00 == 0x0e00_0000) { // TBL, TBX
++                for (1..4) |j| l.read.add(V.r(n + @as(u32, @intCast(j))));
++            } else if (raw & 0x9fe0_8400 == 0x0e00_0400) l.write.add(V.x(d)); // copy: UMOV, SMOV
++        },
++        .fp => {
++            if (raw & 0x5f00_0000 == 0x1f00_0000) { // 3 source
++                l.read = V.r(n).with(V.r(m)).with(V.r(a));
++                l.write = V.r(d);
++            } else if (raw & 0x5f20_0000 == 0x1e00_0000 or raw & 0x5f20_fc00 == 0x1e20_0000) { // conversions with X (fixed point, integer)
++                if (raw & 0x001f_0000 == 0x001e_0000) return null; // FJCVTZS: NZCV
++                l.read = V.r(n).with(V.x(n));
++                l.write = V.r(d).with(V.x(d));
++            } else switch ((raw >> 10) & 3) {
++                // 1 source, immediate; the rest of this column is FCMP (NZCV)
++                0 => {
++                    if ((raw >> 10) & 15 == 8) return null; // compare
++                    l.read = V.r(n);
++                    l.write = V.r(d);
++                },
++                2 => { // 2 source
++                    l.read = V.r(n).with(V.r(m));
++                    l.write = V.r(d);
++                },
++                else => return null, // FCCMP, FCSEL
++            }
++        },
++        // CRC32, PACGA and the rest of 2 source, 1 source (but the PAuth words)
++        .dp_reg => {
++            if (raw & 0x7fe0_0000 != 0x1ac0_0000 and raw & 0x7fff_0000 != 0x5ac0_0000) return null;
++            l.read = V.x(n).with(V.x(m));
++            l.write = V.x(d);
++        },
++        else => return null,
++    }
++    return l;
++}
++
++/// `generic` for a word with known operands: only those are written back
++/// (where the module wrote them) and loaded again, and lazy NZCV stays as
++/// it is, so compiled code around it keeps its registers in locals. What it
++/// writes is written back first too: an ILLEGAL word leaves it as it was.
++/// Where the registers are in memory already (`stale`) they stay there.
++fn lightCall(e: *Emit, o: Op, at: At, l: Light) void {
++    const u = e.use.?.*;
++    const was_stale = e.x.stale;
++    const mod_x = (l.read.read | l.write.read) & u.write;
++    const mod_v = (l.read.vread | l.write.vread) & u.vwrite;
++    if (!was_stale) {
++        for (0..32) |s| {
++            if (mod_x & (@as(u32, 1) << @intCast(s)) != 0) store(e, W.i64_store, 3, @intCast(s), cm.local(@intCast(s)));
++        }
++        for (0..32) |n| {
++            if (mod_v & (@as(u32, 1) << @intCast(n)) != 0) cm.storeV(e, @intCast(n));
++        }
++    }
++    e.get(jc.l_x);
++    e.get(jc.l_cpu);
++    e.k64(o.aux());
++    e.k64(at.pc);
++    e.callTable(@intFromPtr(&opexec.jitGeneric));
++    e.op(W.i64_eqz);
++    e.op(W.i32_eqz);
++    e.open(W.@"if", W.void_t);
++    e.handBack(at.k, at.pc);
++    e.close();
++    if (was_stale) return;
++    const live_x = l.write.read & (u.read | u.write);
++    const live_v = l.write.vread & (u.vread | u.vwrite);
++    for (0..32) |s| {
++        if (live_x & (@as(u32, 1) << @intCast(s)) != 0) load(e, W.i64_load, 3, @intCast(s), cm.local(@intCast(s)));
++    }
++    for (0..32) |n| {
++        if (live_v & (@as(u32, 1) << @intCast(n)) != 0) cm.loadV(e, @intCast(n));
++    }
++}
++
+ /// Write back what the module's code wrote (lazy NZCV first).
+ fn spill(e: *Emit, u: Use) void {
+     e.site = 4;
+@@ -475,7 +594,11 @@ fn genGeneric(r: std.Random, out: []u32, pc: u64) usize {
+         14 => 0xd51b_4420 | (n & 30), // msr fpsr, xN
+         15 => 0xd53b_4200 | d, // mrs xD, nzcv
+         16 => 0xd51b_4200 | d, // msr nzcv, xD
+-        17 => 0xd53b_e040 | d, // mrs xD, cntvct_el0
++        17 => @as(u32, switch (r.uintLessThan(u32, 3)) {
++            0 => 0xd53b_e040, // mrs xD, cntvct_el0
++            1 => 0xd53b_e020, // cntpct_el0
++            else => 0xd53b_e0c0, // cntvctss_el0
++        }) | d,
+         18 => 0xd503_3bbf, // dmb ish
+         19 => 0xc85f_fc00 | (ex << 5) | d, // ldaxr xD, [xEX]
+         20 => 0xc800_fc00 | (r.uintLessThan(u32, 19) << 16) | (ex << 5) | kt.anyReg(r) & 30, // stlxr wS, xT, [xEX]
+diff --git a/src/a64/jit/generic.zig b/src/a64/jit/generic.zig
+index 4263127..de0ab21 100644
+--- a/src/a64/jit/generic.zig
++++ b/src/a64/jit/generic.zig
+@@ -36,6 +36,7 @@ const Use = jit.Use;
+ const Emit = jit.Emit;
+ const At = jit.At;
+ const W = jc.W;
++const counter_off = jc.priv_off + @offsetOf(@FieldType(Cpu, "priv"), "a64") + @offsetOf(a64_state.Priv, "counter");
+ const tpidrro_off = jc.priv_off + @offsetOf(@FieldType(Cpu, "priv"), "a64") + @offsetOf(a64_state.Priv, "tpidrro");
+ 
+ pub const Kind = enum(u8) {
+@@ -60,6 +61,10 @@ pub const Kind = enum(u8) {
+     /// Xt = the u64 at cpu + k (MRS TPIDRRO_EL0: a64.tpidrro, Darwin's thread
+     /// pointer; EL0 cannot write it, kw_set_tpidrro does between runs)
+     mrs_cpu,
++    /// Xt = the u64 at cpu + k unless it is 0, else handed back (MRS
++    /// CNTVCT_EL0, CNTPCT_EL0, CNTVCTSS_EL0: a64.counter, the host's clock;
++    /// 0 where the counter is the instructions retired)
++    mrs_counter,
+     /// NZCV = compare of Sn/Dn with Sm/Dm or +0 (FCMP, FCMPE)
+     fcmp,
+     /// Sd/Dd = Sn/Dn op Sm/Dm (FMUL, FDIV, FADD, FSUB: op 0..3; h: double)
+@@ -133,6 +138,8 @@ pub fn decode(raw: u32) ?Fast {
+         0xd53b_4420 => return .{ .kind = .mrs_fp, .d = d, .h = 1 }, // FPSR
+         0xd53b_4200 => return .{ .kind = .mrs_nzcv, .d = d },
+         0xd53b_00e0 => return .{ .kind = .mrs_k, .d = d, .k = branch.dczid },
++        // CNTVCT_EL0, CNTPCT_EL0, CNTVCTSS_EL0
++        0xd53b_e040, 0xd53b_e020, 0xd53b_e0c0 => return .{ .kind = .mrs_counter, .d = d, .k = counter_off },
+         0xd53b_d060 => return .{ .kind = .mrs_cpu, .d = d, .k = tpidrro_off },
+         else => {},
+     }
+@@ -260,7 +267,7 @@ pub fn usage(f: Fast) Use {
+         .movi => cm.wr(vlo(f.d)),
+         .logic => cm.rd(vlo(f.n)).with(cm.rd(vlo(f.m))).with(cm.wr(vlo(f.d))),
+         .dup => cm.rd(xs(f.n)).with(cm.wr(vlo(f.d))),
+-        .mrs_fp, .mrs_k, .mrs_cpu => cm.wr(xs(f.d)),
++        .mrs_fp, .mrs_k, .mrs_cpu, .mrs_counter => cm.wr(xs(f.d)),
+         .mrs_nzcv => cm.wr(xs(f.d)).with(.{ .flags_read = true }),
+         .fcmp => cm.rd(vlo(f.n)).with(if (f.zero) .{} else cm.rd(vlo(f.m))).with(.{ .flags_write = true }),
+         .farith, .fminmax => cm.rd(vlo(f.n)).with(cm.rd(vlo(f.m))).with(cm.wr(vlo(f.d))),
+@@ -412,6 +419,18 @@ pub fn emit(e: *Emit, f: Fast, at: At) void {
+             e.mem(W.i64_load, 3, f.k);
+             cm.set(e, xs(f.d));
+         },
++        .mrs_counter => {
++            e.get(jc.l_cpu);
++            e.addr();
++            e.mem(W.i64_load, 3, f.k);
++            e.tee(cm.l_t);
++            e.op(W.i64_eqz);
++            e.open(W.@"if", W.void_t);
++            e.handBack(at.k, at.pc);
++            e.close();
++            e.get(cm.l_t);
++            cm.set(e, xs(f.d));
++        },
+         .fcmp => {
+             const dbl = f.h == 1;
+             // NaN operands (FPSR.IOC, unordered) and FPCR.FZ (denormal
+diff --git a/src/a64/jit/kindtest.zig b/src/a64/jit/kindtest.zig
+index 0942d62..56e932f 100644
+--- a/src/a64/jit/kindtest.zig
++++ b/src/a64/jit/kindtest.zig
+@@ -186,6 +186,9 @@ pub fn kind(comptime h: ops.H, gen: Gen, opt: Opt) !void {
+         regs.sp = data_va + 0x3800;
+         regs.pc = code_va;
+         const fill = r.int(u8);
++        // CNTVCT_EL0: the instructions retired (0) or the host's clock
++        const counter: u64 = if (r.boolean()) 0 else r.int(u64) | 1;
++        for (&p.m) |*m| m.cpu.priv.a64.counter = counter;
+         for (&p.m, 0..) |*m, j| {
+             for (0..2) |k| @memcpy(m.bytes(p.code[j][k]), std.mem.sliceAsBytes(prog[k * 1024 ..][0..1024]));
+             for (0..4) |k| for (m.bytes(p.data[j][k]), 0..) |*b, q| {
+diff --git a/src/emu/harness_wasm.zig b/src/emu/harness_wasm.zig
+index e634d89..5eea590 100644
+--- a/src/emu/harness_wasm.zig
++++ b/src/emu/harness_wasm.zig
+@@ -5,7 +5,8 @@
+ //! Imports (module "env"): host_write(fd: i32, ptr, len), host_now_ns() -> f64.
+ //! Exports: kwh_buf(len) -> ptr (scratch for ELF image + NUL-separated argv),
+ //!          kwh_run(elf_len, args_len, flags) -> exit status
+-//!          (flags: 1 = stats, 2 = verbose, 4 = reference interpreter).
++//!          (flags: 1 = stats, 2 = verbose, 4 = reference interpreter, 8 =
++//!          a host counter, as kw_set_counter before every run, 16 = PAUTH_NOP).
+ 
+ const std = @import("std");
+ const kw = @import("kw_h");
+@@ -68,6 +69,8 @@ export fn kwh_run(elf_len: usize, args_len: usize, flags: u32) i32 {
+         hostWrite(2, ": cannot load guest\n");
+         return -2;
+     };
++    if (flags & 8 != 0) kw.kw_set_counter(m.cpu, nowNs());
++    if (flags & 16 != 0) _ = kw.kw_set_isa(m.cpu, kw.kw_isa_supported() | kw.KW_ISA_PAUTH_NOP);
+     const status = m.run();
+     phys_used = @intCast(m.next_frame);
+     return status;
+diff --git a/test/jit/insndiff.py b/test/jit/insndiff.py
+index 03afd66..6d9064d 100644
+--- a/test/jit/insndiff.py
++++ b/test/jit/insndiff.py
+@@ -50,8 +50,8 @@ C = {
+  'fcmp': lambda: pick(lambda: 0x1e202000 | bit() << 22 | r3() << 16 | r3() << 5 | bit(2) << 3,
+                       lambda: 0x1e200400 | bit() << 22 | r3() << 16 | bit(4) << 12 | r3() << 5 | bit() << 4 | bit(4),
+                       lambda: 0x1e200c00 | bit() << 22 | r3() << 16 | bit(4) << 12 | r3() << 5 | r3(),
+-                      lambda: sthree(R.choice([0, 1]), R.choice([0, 1]), 0x1c), lambda: sthree(1, bit(), 0x1d)),
+- 'fround': lambda: pick(lambda: s1(R.choice([8, 9, 10, 11, 12, 14, 15])), lambda: misc(R.choice([0, 1]), R.choice([0, 1]), R.choice([0x18, 0x19]))),
++                      lambda: sthree(*R.choice([(0, 0), (1, 0), (1, 1)]), 0x1c), lambda: sthree(1, bit(), 0x1d)),
++ 'fround': lambda: pick(lambda: s1(R.choice([8, 9, 10, 11, 12, 14, 15])), lambda: misc(*R.choice([(0, 0, 0x18), (0, 1, 0x18), (1, 0, 0x18), (0, 0, 0x19), (0, 1, 0x19), (1, 0, 0x19), (1, 1, 0x19)]))),
+  'fcvt': lambda: pick(lambda: 0x1e200000 | bit() << 31 | bit() << 22 | R.choice([0, 1, 4, 5, 8, 9, 16, 17, 24, 25, 2, 3]) << 16 | r3() << 5 | r3(),
+                       lambda: R.choice([0x1e624000, 0x1e22c000, 0x1e23c000, 0x1e63c000, 0x1ee24000, 0x1ee2c000]) | r3() << 5 | r3(),
+                       lambda: smisc(bit(), R.choice([0, 1]), R.choice([0x1a, 0x1b])), lambda: smisc(bit(), 0, R.choice([0x1c, 0x1d])),
+@@ -60,7 +60,7 @@ C = {
+                          lambda: elem(9, bit()), lambda: three(0, 0, 0x1b), lambda: misc(1, 1, 0x1f), lambda: misc(bit(), 1, 0x0f)),
+  'vfma': lambda: pick(lambda: three(0, bit(), 0x19), lambda: elem(R.choice([1, 5]), bit()), lambda: three(0, bit(), 0x1f)),
+  'vfminmax': lambda: pick(lambda: three(0, bit(), R.choice([0x1e, 0x18])), lambda: three(1, bit(), R.choice([0x1e, 0x18])), lambda: three(1, 0, 0x1a),
+-                          lambda: 0x7e30d800 | bit() << 22 | r3() << 5 | r3(), lambda: 0x7e30c800 | bit() << 23 | bit() << 22 | R.choice([0, 0x7000]) | r3() << 5 | r3() if 0 else 0x7e30d800 | bit() << 22 | r3() << 5 | r3(),
++                          lambda: 0x7e30d800 | bit() << 22 | r3() << 5 | r3(), 
+                           lambda: 0x6e30c800 | bit() << 23 | r3() << 5 | r3(), lambda: 0x6e30f800 | bit() << 23 | r3() << 5 | r3(),
+                           lambda: 0x7e30c800 | bit() << 23 | bit() << 22 | r3() << 5 | r3(), lambda: 0x7e30f800 | bit() << 23 | bit() << 22 | r3() << 5 | r3()),
+  'vfcmp': lambda: pick(lambda: three(0, 0, 0x1c), lambda: three(1, bit(), 0x1c), lambda: three(1, bit(), 0x1d), lambda: misc(bit(), 1, R.choice([0x0c, 0x0d])), lambda: misc(0, 1, 0x0e),
+diff --git a/test/jit/jitbench.c b/test/jit/jitbench.c
+index afc3f85..b6af7ee 100644
+--- a/test/jit/jitbench.c
++++ b/test/jit/jitbench.c
+@@ -149,6 +149,14 @@ NI static void t_ldxp(u64 n) { for (u64 i = 0; i < n; i++) __asm__ volatile("1:
+ NI static void t_casp(u64 n) { for (u64 i = 0; i < n; i++) __asm__ volatile("caspal x2,x3,x4,x5,[%0]" :: "r"(buf) : "x2", "x3", "x4", "x5", "memory"); }
+ NI static void t_crc(u64 n) { u64 c = 1; for (u64 i = 0; i < n; i++) __asm__ volatile("crc32cx %w0,%w0,%1" : "+r"(c) : "r"(i)); sink = c; }
+ 
++/* one op the JIT calls the interpreter for, among 20 live X and 8 V registers */
++NI static void t_call_ctx(u64 n) { u64 x[20]; for (int i = 0; i < 20; i++) x[i] = i; uint8x16_t v[6]; for (int i = 0; i < 6; i++) v[i] = B16(i); u64 c = 1;
++	u64 a = x[0], b = x[1], d = x[2], e = x[3], f = x[4], g = x[5], h = x[6], j = x[7], k = x[8], l = x[9], m = x[10], o = x[11];
++	uint8x16_t p = v[0], q = v[1], r = v[2], s = v[3];
++	for (u64 i = 0; i < n; i++) { a += b; d ^= a; e += d; f ^= e; g += f; h ^= g; j += h; k ^= j; l += k; m ^= l; o += m; b ^= o; p = vaddq_u8(p, q); r = veorq_u8(r, p); s = vaddq_u8(s, r); q = veorq_u8(q, s);
++		__asm__ volatile("crc32cx %w0,%w0,%1" : "+r"(c) : "r"(i)); OPAQUE_R(a); OPAQUE_W(p); OPAQUE_R(d); OPAQUE_R(e); OPAQUE_R(f); OPAQUE_R(g); OPAQUE_R(h); OPAQUE_R(j); OPAQUE_R(k); OPAQUE_R(l); OPAQUE_R(m); OPAQUE_W(q); OPAQUE_W(r); OPAQUE_W(s); }
++	sink = c + o + vgetq_lane_u8(q, 0); }
++
+ #define NS 4096
+ double sa[NS], sb[NS], scc[NS];
+ float fa[NS], fb[NS];
+@@ -228,7 +236,7 @@ int main(int c, char **v)
+ 	R(v_fadd4s_exact); R(v_fadd4s); R(v_fadd2d); R(v_fadd2s); R(v_fmul4s); R(v_fmla4s); R(v_fmla2d); R(v_fmla2d_el); R(v_fmul2d_el); R(v_faddp2d); R(v_faddp_d); R(v_fabd2d);
+ 	R(v_scvtf2d); R(v_scvtf4s); R(v_fcvtzs2d); R(v_fcvtzs4s); R(v_fcvtl); R(v_fcvtn); R(v_frintm4s); R(v_fcmgt4s); R(v_fcmeq_nan); R(v_fmax4s); R(v_fmaxnm_scalar); R(v_fmulx_el_s); R(v_frecpe);
+ 	R(v_add); R(v_tbl); R(v_uaddlv); R(v_uadalp); R(v_uaddlp); R(v_uqadd); R(v_sqxtun); R(v_rshrn); R(v_urshr); R(v_ushl16b); R(v_uhadd); R(v_uabd); R(v_uabal); R(v_clz); R(v_rbit); R(v_sqrdmulh); R(v_udot); R(v_mul16b); R(v_addhn); R(v_dup_s_el);
+-	R(ld1); R(ld2); R(ld3); R(ld4); R(st4); R(ldxp); R(casp); R(crc);
++	R(ld1); R(ld2); R(ld3); R(ld4); R(st4); R(ldxp); R(casp); R(crc); R(call_ctx);
+ 	run("stream_triad", t_stream_triad, 4); run("stream_scalar", t_stream_scalar, 4); run("neon_dot", t_neon_dot, 4); run("neon_u8", t_neon_u8, 4);
+ 	R(bcond); R(call); R(call2); R(call_ind); R(call_poly); R(call_seq8); run("fib20", t_fib20, 1); R(switch); R(msgsend);
+ 	R(memcpy64); R(memcpy1k); run("memcpy64k", t_memcpy64k, 16); run("memcpy1M", t_memcpy1M, 2); run("copyq64k", t_copyq, 16); run("copyx64k", t_copyx, 16); run("bytes4k", t_bytes, 16);
+diff --git a/test/jit/run.mjs b/test/jit/run.mjs
+index 93e7d83..6dfaf41 100644
+--- a/test/jit/run.mjs
++++ b/test/jit/run.mjs
+@@ -16,6 +16,6 @@ const image = await readFile(elf), ab = new TextEncoder().encode([elf, ...args].
+ const big = (x) => process.env.MEM32 ? x : BigInt(x);
+ const ptr = Number(ex.kwh_buf(big(image.length + ab.length)));
+ new Uint8Array(mem.buffer, ptr).set(image); new Uint8Array(mem.buffer, ptr + image.length).set(ab);
+-const st = ex.kwh_run(big(image.length), big(ab.length), 1);
++const st = ex.kwh_run(big(image.length), big(ab.length), 1 | (process.env.COUNTER ? 8 : 0) | (process.env.PAC ? 16 : 0));
+ if (jit.stats.errors.length) console.error(jit.stats.errors.slice(0, 3));
+ process.stderr.write(`status ${st} compiles ${jit.stats.compiles} bytes ${jit.stats.bytes}\n`);

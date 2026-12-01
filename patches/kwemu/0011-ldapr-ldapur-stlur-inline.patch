@@ -1,0 +1,642 @@
+diff --git a/src/a64/crypto_tests.zig b/src/a64/crypto_tests.zig
+index f9fadfb..6768c6d 100644
+--- a/src/a64/crypto_tests.zig
++++ b/src/a64/crypto_tests.zig
+@@ -429,7 +429,7 @@ test "a64 crypto: implemented features, kw_set_isa, reserved encodings" {
+     defer m.deinit();
+     const all = c.featureBit(.aes) | c.featureBit(.sha1) | c.featureBit(.sha2) | c.featureBit(.crc32) | c.featureBit(.sha512) | c.featureBit(.sha3);
+     try t.expectEqual(all, c.implemented & all);
+-    try t.expectEqual(c.implemented, m.cpu.priv.a64.isa); // kw_cpu_init enables all
++    try t.expectEqual(c.implemented & ~c.featureBit(.pauth_nop), m.cpu.priv.a64.isa); // kw_cpu_init enables all but PAUTH_NOP
+     const Case = struct { w: u32, f: c.Feature };
+     const cases = [_]Case{
+         .{ .w = 0x4e284820, .f = .aes }, // aese v0.16b, v1.16b
+@@ -488,7 +488,7 @@ test "a64 crypto: implemented features, kw_set_isa, reserved encodings" {
+         0x5e680820, // sha1h with size = 01
+         0x9ac24020, 0x9ac24820, 0x1ac24c20, 0x1ac25c20, // crc32b/w with sf = 1, crc32x/cx with sf = 0
+         0x3ac24020, // crc32b with S = 1
+-        0x1ac26020, 0x1ac27020, // 2-source opcode 0110xx, 0111xx
++        0x1ac27020, // 2-source opcode 0111xx
+         0xce60c020, 0xce60c420, 0xce60c820, 0xce60cc20, // O = 1: SM3PARTW1/2, SM4EKEY, unallocated
+         0xce609020, 0xce60a020, // sha512h with bit 12 or 13 set
+         0xcec08820, 0xcec08c20, // two-register SHA512 opcodes 10, 11
+diff --git a/src/a64/jit/atomic.zig b/src/a64/jit/atomic.zig
+index b8f4c0d..2effaaa 100644
+--- a/src/a64/jit/atomic.zig
++++ b/src/a64/jit/atomic.zig
+@@ -5,7 +5,7 @@
+ //! falling back to an interpreter call). Semantics: excl.zig and lse.zig,
+ //! which these must match exactly, also in the exclusive monitor:
+ //!
+-//!   LDAR, STLR (B, H, W, X)          an aligned load / store
++//!   LDAR, LDAPR, STLR (B, H, W, X)   an aligned load / store
+ //!   LDXR, LDAXR (B, H, W, X)         load, then open the monitor: Hart.resv
+ //!                                    = va, Hart.resv_val = the value,
+ //!                                    Priv.excl_size = bytes, excl_val2 = 0
+@@ -114,6 +114,8 @@ pub fn decode(raw: u32) ?A {
+     // Atomic memory operations: size 111 V 00 A R 1 Rs o3 opc 00 Rn Rt (V = 0)
+     if (raw & 0x3f20_0c00 == 0x3820_0000) {
+         const opc: u4 = @intCast((raw >> 12) & 7);
++        // LDAPR (FEAT_LRCPC: A = 1, R = 0, Rs = 31, o3 = 1, opc = 100; lse.zig)
++        if (raw & 0x3fff_fc00 == 0x38bf_c000) return .{ .kind = .ldar, .size = size, .t = t, .n = n };
+         const op: lse.Op = if (raw & (1 << 15) == 0) @enumFromInt(opc) else if (opc == 0) .swp else return null;
+         return .{ .kind = .ldop, .size = size, .t = t, .n = n, .s = rs, .op = op };
+     }
+@@ -604,7 +606,8 @@ fn genAtomic(r: std.Random, out: []u32, pc: u64) usize {
+             i += 1;
+         },
+         4 => {
+-            out[i] = if (r.uintLessThan(u32, 3) == 0) 0xd50b_7420 | (if (r.uintLessThan(u32, 8) == 0) r.uintLessThan(u32, 32) else n) else ldarW(size, n, dataReg(r)); // dc zva, xN (any register now and then)
++            out[i] = if (r.uintLessThan(u32, 3) == 0) (size << 30) | 0x38bf_c000 | (n << 5) | dataReg(r) // ldapr
++            else if (r.uintLessThan(u32, 3) == 0) 0xd50b_7420 | (if (r.uintLessThan(u32, 8) == 0) r.uintLessThan(u32, 32) else n) else ldarW(size, n, dataReg(r)); // dc zva, xN (any register now and then)
+             i += 1;
+         },
+         5 => {
+@@ -655,7 +658,11 @@ test "a64 jit atomic: decode against the reference" {
+     try std.testing.expect(decode(0x4820_7c00) == null); // casp
+     try std.testing.expect(decode(0xf8e0_0000).?.kind == .ldop); // ldaddal
+     try std.testing.expect(decode(0xf8e0_8000).?.op == .swp); // swpal
+-    try std.testing.expect(decode(0xf8e0_9000) == null); // o3 = 1, opc != 0 (LDAPR, ...)
++    try std.testing.expect(decode(0xf8e0_9000) == null); // o3 = 1, opc != 0
++    try std.testing.expect(decode(0xf8bf_c041).?.kind == .ldar); // ldapr x1, [x2]
++    try std.testing.expect(decode(0xf8be_c041) == null); // Rs != 31
++    try std.testing.expect(decode(0xf8ff_c041) == null); // R = 1
++    try std.testing.expect(decode(0xfcbf_c041) == null); // V = 1
+     try std.testing.expect(decode(0xfce0_0000) == null); // V = 1
+     try std.testing.expect(decode(0xc8e0_fc00).?.kind == .cas); // casal
+     try std.testing.expect(decode(0xc8e0_fc00 & ~@as(u32, 0x7c00)) == null); // Rt2 != 31
+diff --git a/src/a64/ldst.zig b/src/a64/ldst.zig
+index 34b573c..2f6df34 100644
+--- a/src/a64/ldst.zig
++++ b/src/a64/ldst.zig
+@@ -33,14 +33,19 @@ pub fn exec(s: c.St, inst: u32) c.Error!c.Exit {
+ 
+ /// LDAPUR/STLUR and LDAPURS (FEAT_LRCPC2, every arm64e CPU has it): `size
+ /// 011001 opc 0 imm9 00 Rn Rt`, a load-acquire (RCpc) or store-release at
+-/// [Xn|SP + imm9]. One CPU (and seq_cst SMP accesses) cannot tell the
+-/// ordering from a plain access. opc 00 STLUR, 01 LDAPUR (zero-extend),
++/// [Xn|SP + imm9]. One CPU cannot tell the ordering from a plain access (the
++/// tier decodes them as LDUR/STUR then: ops.rcpcUnscaled). opc 00 STLUR, 01 LDAPUR (zero-extend),
+ /// 10 LDAPURS to 64 bits (size 0..2), 11 LDAPURS to 32 bits (size 0..1).
+ fn rcpcUnscaled(s: c.St, inst: u32) c.Error!c.Exit {
+     const size: u2 = @intCast(c.bits(inst, 31, 30));
+     const opc = c.bits(inst, 23, 22);
+     const t = c.rd(inst);
+     const va = c.xsp(s, c.rn(inst)) +% c.sextN(c.bits(inst, 20, 12), 9);
++    // The accesses are plain ones: where CPUs share the memory, a barrier
++    // gives the order (a store may not move before what precedes it, nothing
++    // after a load may move before it).
++    if (opc == 0) c.barrier(s);
++    defer if (opc != 0) c.barrier(s);
+     switch (opc) {
+         0 => try storeN(s, size, va, c.xr(s, t)),
+         1 => c.setX(s, t, try loadN(s, size, va)),
+diff --git a/src/a64/ops.zig b/src/a64/ops.zig
+index 2757bd7..5d01ac4 100644
+--- a/src/a64/ops.zig
++++ b/src/a64/ops.zig
+@@ -650,9 +650,21 @@ fn ldst(inst: u32, pc: u64) Decoded {
+     if (inst & 0x3b00_0000 == 0x1800_0000) return literal(inst, pc);
+     if (inst & 0x3800_0000 == 0x2800_0000) return pair(inst, pc);
+     if (inst & 0x3800_0000 == 0x3800_0000) return single(inst, pc);
++    if (inst & 0x3f20_0c00 == 0x1900_0000 and !c.smp) return rcpcUnscaled(inst, pc);
+     return generic(inst, pc, false);
+ }
+ 
++/// LDAPUR, LDAPURS, STLUR (FEAT_LRCPC2; ldst.zig rcpcUnscaled): on one CPU
++/// the LDUR, LDURS or STUR of the same size and offset, whose encoding
++/// differs in bits 29..24 only. The allocated forms are the same but for
++/// PRFUM (size 3, opc 2), which has no ordered counterpart.
++fn rcpcUnscaled(inst: u32, pc: u64) Decoded {
++    const size = bits(inst, 31, 30);
++    const opc = bits(inst, 23, 22);
++    if ((size == 3 and opc >= 2) or (size == 2 and opc == 3)) return generic(inst, pc, false);
++    return single((inst & 0xc0ff_ffff) | 0x3800_0000, pc);
++}
++
+ const ld_i = [4]H{ .ldr8_i, .ldr16_i, .ldr32_i, .ldr64_i };
+ const ld_w = [4]H{ .ldr8_w, .ldr16_w, .ldr32_w, .ldr64_w };
+ const ld_r = [4]H{ .ldr8_r, .ldr16_r, .ldr32_r, .ldr64_r };
+diff --git a/src/a64/tests_excl.zig b/src/a64/tests_excl.zig
+index a1d968b..bf7d047 100644
+--- a/src/a64/tests_excl.zig
++++ b/src/a64/tests_excl.zig
+@@ -527,7 +527,6 @@ test "a64 system: what EL0 may not do is ILLEGAL" {
+         0xd4000002, 0xd4000003, // hvc, smc
+         0xd4400000, 0xd4a00001, 0xd4a00002, 0xd4a00003, // hlt, dcps1..3
+         0xd69f03e0, 0xd6bf03e0, // eret, drps
+-        0xd65f0bff, 0xd71f0820, 0xd63f081f, // retaa, braa, blraaz
+         0xd5033a3f, // dsb nXS (FEAT_XS)
+         0xd503307f, // tcommit
+         0xd503301f, // barrier op2 = 0 (unallocated)
+@@ -558,7 +557,6 @@ test "a64 system: what EL0 may not do is ILLEGAL" {
+         msr(3, 3, 14, 0, 0, 0), // msr cntfrq_el0
+         msr(3, 3, 0, 0, 1, 0), // msr ctr_el0
+         msr(3, 3, 13, 0, 3, 0), // msr tpidrro_el0
+-        0x54000010, // bc.eq (FEAT_HBC)
+         0xf4fb0209, // cbne (FEAT_CMPBR, static corpus)
+     };
+     for (words) |w| {
+diff --git a/src/a64/tests_lse.zig b/src/a64/tests_lse.zig
+index a414c89..4570d87 100644
+--- a/src/a64/tests_lse.zig
++++ b/src/a64/tests_lse.zig
+@@ -332,7 +332,6 @@ test "a64 lse: ILLEGAL while disabled, reserved neighbours ILLEGAL, ID_AA64ISAR0
+         ldop(3, 0, 0, .add, 1, 3, 2) | (1 << 15) | (1 << 12), // o3 = 1, opc = 001 (ST64BV0, RCWCLR)
+         ldop(3, 0, 0, .add, 1, 3, 2) | (1 << 15) | (2 << 12),
+         ldop(3, 0, 0, .add, 1, 3, 2) | (1 << 15) | (3 << 12), // ST64B, LD64B
+-        ldop(3, 1, 0, .add, 31, 3, 2) | (1 << 15) | (4 << 12), // LDAPR (FEAT_LRCPC)
+         ldop(3, 0, 0, .add, 1, 3, 2) | (1 << 15) | (5 << 12),
+         ldop(3, 0, 0, .add, 1, 3, 2) | (1 << 15) | (7 << 12),
+         casw(3, 0, 0, 1, 3, 2) & ~@as(u32, 1 << 10), // CAS with Rt2 != 11111
+diff --git a/test/jit/insndiff.c b/test/jit/insndiff.c
+new file mode 100644
+index 0000000..4a4b4d7
+--- /dev/null
++++ b/test/jit/insndiff.c
+@@ -0,0 +1,91 @@
++// SPDX-License-Identifier: MIT
++/* Runs every word of words.S (insndiff.py) from STATES register states under
++ * several FPCR values and prints a hash per word and FPCR. */
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++typedef uint64_t u64;
++typedef uint32_t u32;
++extern char words_code[];
++extern u64 words_n;
++extern u32 words_w[];
++struct st { u64 x[8]; u64 v[16]; u64 fpcr, fpsr, nzcv, base; };
++static u64 buf[64] __attribute__((aligned(64)));
++static u64 s = 0x9e3779b97f4a7c15ull;
++static u64 rnd(void) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s * 0x2545f4914f6cdd1dull; }
++static const u32 e32[] = { 0, 0x80000000, 1, 0x807fffff, 0x00800000, 0x00800001, 0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000, 0x7fc00000, 0x7fa00001, 0xffc12345, 0x3f800000, 0xbf800000, 0x3f000000, 0xbf000000, 0x3fc00000, 0x40200000, 0xc0200000, 0x4b000000, 0x4b7fffff, 0x4b800000, 0x4f000000, 0xcf000000, 0x4effffff, 0x4f7fffff, 0x5f000000, 0x5f7fffff, 0x3f7fffff, 0x3f800001, 0x3effffff, 0x33800000, 0x34000000, 0x01000000, 0x7e800000, 0x7f000000 };
++static const u64 e64[] = { 0, 1ull << 63, 1, 0x800fffffffffffffull, 0x0010000000000000ull, 0x0010000000000001ull, 0x7fefffffffffffffull, 0xffefffffffffffffull, 0x7ff0000000000000ull, 0xfff0000000000000ull, 0x7ff8000000000000ull, 0x7ff4000000000001ull, 0xfff8000000012345ull, 0x3ff0000000000000ull, 0xbff0000000000000ull, 0x3fe0000000000000ull, 0xbfe0000000000000ull, 0x3ff8000000000000ull, 0x4004000000000000ull, 0xc004000000000000ull, 0x4330000000000000ull, 0x433fffffffffffffull, 0x4340000000000000ull, 0x43e0000000000000ull, 0xc3e0000000000000ull, 0x43efffffffffffffull, 0x43f0000000000000ull, 0x41dfffffffc00000ull, 0xc1e0000000000000ull, 0xc1e0000000200000ull, 0x41efffffffe00000ull, 0x3fdfffffffffffffull, 0x3cb0000000000000ull, 0x3ca0000000000000ull, 0x36a0000000000000ull, 0x47efffffe0000000ull, 0x47effffff0000000ull, 0x3810000000000000ull, 0x380fffffffffffffull, 0x0360000000000000ull, 0x0380000000000000ull };
++static u64 val(void)
++{
++	u64 k = rnd();
++	switch (k >> 60) {
++	case 0: case 1: return e64[(k & 0xffff) % (sizeof e64 / 8)];
++	case 2: case 3: case 4: return (u64)e32[(k & 0xffff) % (sizeof e32 / 4)] | (u64)e32[((k >> 16) & 0xffff) % (sizeof e32 / 4)] << 32;
++	case 5: { double d = (double)(int64_t)(rnd() % 2001 - 1000) / 4; u64 r; memcpy(&r, &d, 8); return r; }
++	case 6: { float f[2] = { (float)(int)(rnd() % 2001 - 1000) / 4, (float)(int)(rnd() % 999) * 0.37f }; u64 r; memcpy(&r, f, 8); return r; }
++	case 7: { double d = (double)(int64_t)rnd() * 0x1p-60; u64 r; memcpy(&r, &d, 8); return r; }
++	case 8: { float f[2] = { (float)(int)rnd() * 0x1p-30f, (float)(int)rnd() * 0x1p-28f }; u64 r; memcpy(&r, f, 8); return r; }
++	case 9: { u64 r = rnd(); return (r & 0x800fffffffffffffull) | (0x3f0ull + (rnd() & 31)) << 52; }
++	case 10: { u64 r = rnd(); return (r & 0x807fffff807fffffull) | (0x70ull + (rnd() & 31)) << 23 | (0x70ull + (rnd() & 31)) << 55; }
++	case 11: return rnd() & 0xff00ff00ff00ffull;
++	case 12: return (u64)0 - (rnd() & 0xffff);
++	case 13: { u64 b = rnd() & 0xff; return b * 0x0101010101010101ull; }
++	default: return rnd();
++	}
++}
++/* x0 = struct st *, x1 = code */
++void call(struct st *, void *);
++__asm__(
++#ifdef __APPLE__
++	".globl _call\n.p2align 4\n_call:\n"
++#else
++	".globl call\n.p2align 4\ncall:\n"
++#endif
++	"stp x29,x30,[sp,#-96]!\n stp d8,d9,[sp,#16]\n stp x19,x20,[sp,#32]\n mov x19,x0\n mov x9,x1\n"
++	"ldp q0,q1,[x19,#64]\n ldp q2,q3,[x19,#96]\n ldp q4,q5,[x19,#128]\n ldp q6,q7,[x19,#160]\n"
++	"ldp x10,x11,[x19,#192]\n msr fpcr,x10\n msr fpsr,x11\n ldp x10,x8,[x19,#208]\n msr nzcv,x10\n"
++	"ldp x0,x1,[x19]\n ldp x2,x3,[x19,#16]\n ldp x4,x5,[x19,#32]\n ldp x6,x7,[x19,#48]\n"
++	"blr x9\n"
++	"mrs x10,nzcv\n mrs x11,fpsr\n msr fpcr,xzr\n msr fpsr,xzr\n"
++	"stp x0,x1,[x19]\n stp x2,x3,[x19,#16]\n stp x4,x5,[x19,#32]\n stp x6,x7,[x19,#48]\n"
++	"stp q0,q1,[x19,#64]\n stp q2,q3,[x19,#96]\n stp q4,q5,[x19,#128]\n stp q6,q7,[x19,#160]\n"
++	"str x11,[x19,#200]\n str x10,[x19,#208]\n"
++	"ldp x19,x20,[sp,#32]\n ldp d8,d9,[sp,#16]\n ldp x29,x30,[sp],#96\n ret\n");
++static const u64 fpcrs[] = { 0, 1 << 22, 2 << 22, 3 << 22, 1 << 24, 1 << 25, 3 << 24 };
++int main(int argc, char **argv)
++{
++	long one = argc > 1 ? atol(argv[1]) : -1;   /* word index: print every state */
++	for (u64 w = 0; w < words_n; w++) {
++		if (one >= 0 && (u64)one != w) continue;
++		for (int c = 0; c < 7; c++) {
++			u64 h = 1469598103934665603ull;
++			s = 0x9e3779b97f4a7c15ull + w * 0x1234567 ;
++			for (int k = 0; k < STATES; k++) {
++				struct st t, t0;
++				for (int i = 0; i < 8; i++) t.x[i] = val();
++				for (int i = 0; i < 16; i++) t.v[i] = val();
++				t.fpcr = fpcrs[c];
++				t.fpsr = k & 1 ? 0x10 : (k & 2 ? 0x9f : 0);
++				t.nzcv = (rnd() >> 60) << 28;
++				t.base = (u64)(buf + 32);
++				for (int i = 0; i < 64; i++) buf[i] = i * 0x0123456789abcdefull + k;
++				t0 = t;
++				call(&t, words_code + 16 * w);
++				u64 f[32];
++				memcpy(f, &t, sizeof t);
++				f[27] = 0;   /* base */
++				if (one >= 0) {
++					printf("fpcr %llx k %d fpsr0 %llx:", (unsigned long long)t.fpcr, k, (unsigned long long)t0.fpsr);
++					for (int i = 0; i < 27; i++) if (((u64 *)&t)[i] != ((u64 *)&t0)[i]) printf(" [%d] %llx->%llx", i, (unsigned long long)((u64 *)&t0)[i], (unsigned long long)((u64 *)&t)[i]);
++					printf(" | v:"); for (int i = 0; i < 16; i++) printf(" %llx", (unsigned long long)t0.v[i]);
++					printf("\n");
++				}
++				for (int i = 0; i < 28; i++) h = (h ^ f[i]) * 1099511628211ull, h ^= h >> 29;
++				for (int i = 0; i < 64; i++) h = (h ^ buf[i]) * 1099511628211ull, h ^= h >> 29;
++			}
++			printf("%08x %d %llx #%llu\n", words_w[w], c, (unsigned long long)h, (unsigned long long)w);
++		}
++	}
++	return 0;
++}
+diff --git a/test/jit/insndiff.py b/test/jit/insndiff.py
+new file mode 100644
+index 0000000..03afd66
+--- /dev/null
++++ b/test/jit/insndiff.py
+@@ -0,0 +1,118 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: MIT
++"""Differential test of instruction classes: the same random words on a real
++arm64 CPU (the Mac this runs on), kwemu's interpreter and kwemu's JIT.
++  insndiff.py CLASS[,CLASS...]|all COUNT SEED WORK_DIR HARNESS-jit.wasm
++Each word runs from STATES register states (edge values) under several FPCR values, with FPSR starting clear and with
++IXC set; a hash of V0..V7, X0..X7, NZCV, FPSR and the data buffer is printed per word and FPCR, and the three outputs must be
++the same. The word is called in a function of its own, so the JIT compiles it (eager host) with the state loaded from memory."""
++import os, random, subprocess, sys
++HERE = os.path.dirname(os.path.abspath(__file__))
++cls, count, seed, W, H = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5]
++R = random.Random(seed)
++r3 = lambda: R.randrange(8)
++bit = lambda n=1: R.getrandbits(n)
++def fp2(op):        # scalar 2-source
++    return 0x1e200800 | R.randrange(2) << 22 | r3() << 16 | op << 12 | r3() << 5 | r3()
++def s1(op): return 0x1e204000 | R.randrange(2) << 22 | op << 15 | r3() << 5 | r3()
++def three(U, a, opc, q=None):    # vector three-same FP: U, bit 23, opcode 15..11, sz
++    sz = bit(); Q = 1 if sz else (bit() if q is None else q)
++    return Q << 30 | U << 29 | 0x0e200400 | a << 23 | sz << 22 | r3() << 16 | opc << 11 | r3() << 5 | r3()
++def sthree(U, a, opc):           # scalar three-same FP
++    return 0x5e200400 | U << 29 | a << 23 | bit() << 22 | r3() << 16 | opc << 11 | r3() << 5 | r3()
++def misc(U, a, opc):
++    sz = bit(); Q = 1 if sz else bit()
++    return Q << 30 | U << 29 | 0x0e200800 | a << 23 | sz << 22 | opc << 12 | r3() << 5 | r3()
++def smisc(U, a, opc): return 0x5e200800 | U << 29 | a << 23 | bit() << 22 | opc << 12 | r3() << 5 | r3()
++def pick(*f): return R.choice(f)()
++def elem(opc, scalar):
++    sz = bit(); Q = 1 if scalar or sz else bit(); L = 0 if sz else bit(); H_ = bit()
++    return (0x5f000000 if scalar else 0x0f000000 | Q << 30) | 1 << 23 | sz << 22 | L << 21 | r3() << 16 | opc << 12 | H_ << 11 | r3() << 5 | r3()
++def tsame(Us, ops, sizes=(0, 1, 2)):
++    z = R.choice(sizes); Q = 1 if z == 3 else bit()
++    return Q << 30 | R.choice(Us) << 29 | 0x0e200400 | z << 22 | r3() << 16 | R.choice(ops) << 11 | r3() << 5 | r3()
++def imisc(U, opc, z, q=None): return (bit() if q is None else q) << 30 | U << 29 | 0x0e200800 | z << 22 | opc << 12 | r3() << 5 | r3()
++def shimm(U, opc, zs=(0, 1, 2, 3), right=True, narrow=False):
++    z = R.choice(zs); es = 8 << z; Q = 1 if z == 3 else bit()
++    immhb = es + R.randrange(es) if not right else 2 * es - R.randrange(1, es + 1)
++    return Q << 30 | U << 29 | 0x0f000400 | immhb << 16 | opc << 11 | r3() << 5 | r3()
++def tdiff(U, opc, zs): return bit() << 30 | U << 29 | 0x0e200000 | R.choice(zs) << 22 | r3() << 16 | opc << 12 | r3() << 5 | r3()
++X8 = 8
++C = {
++ 'acq': lambda: pick(lambda: bit(2) << 30 | 0x38bfc000 | X8 << 5 | r3(),                      # ldapr*
++                     # LDAPUR*, STLUR*: inside 16 bytes (across them a real CPU faults, FEAT_LSE2)
++                     lambda: (lambda w: w | (R.randrange(-4, 4) * 16 + R.randrange(17 - (1 << (w >> 30)))) % 512 << 12 | X8 << 5 | r3())(
++                         R.choice([0x19400000, 0x59400000, 0x99400000, 0xd9400000, 0x19000000, 0x59000000, 0x99000000, 0xd9000000,
++                                   0x19800000, 0x59800000, 0x99800000, 0x19c00000, 0x59c00000])),
++                     lambda: bit(2) << 30 | R.choice([0x08dffc00, 0x089ffc00]) | X8 << 5 | r3()),
++ 'farith': lambda: pick(lambda: fp2(R.randrange(9)), lambda: s1(R.choice([0, 1, 2, 3])), lambda: sthree(1, 1, 0x1a)),
++ 'fmadd': lambda: 0x1f000000 | bit() << 22 | bit() << 21 | r3() << 16 | bit() << 15 | r3() << 10 | r3() << 5 | r3(),
++ 'fcmp': lambda: pick(lambda: 0x1e202000 | bit() << 22 | r3() << 16 | r3() << 5 | bit(2) << 3,
++                      lambda: 0x1e200400 | bit() << 22 | r3() << 16 | bit(4) << 12 | r3() << 5 | bit() << 4 | bit(4),
++                      lambda: 0x1e200c00 | bit() << 22 | r3() << 16 | bit(4) << 12 | r3() << 5 | r3(),
++                      lambda: sthree(R.choice([0, 1]), R.choice([0, 1]), 0x1c), lambda: sthree(1, bit(), 0x1d)),
++ 'fround': lambda: pick(lambda: s1(R.choice([8, 9, 10, 11, 12, 14, 15])), lambda: misc(R.choice([0, 1]), R.choice([0, 1]), R.choice([0x18, 0x19]))),
++ 'fcvt': lambda: pick(lambda: 0x1e200000 | bit() << 31 | bit() << 22 | R.choice([0, 1, 4, 5, 8, 9, 16, 17, 24, 25, 2, 3]) << 16 | r3() << 5 | r3(),
++                      lambda: R.choice([0x1e624000, 0x1e22c000, 0x1e23c000, 0x1e63c000, 0x1ee24000, 0x1ee2c000]) | r3() << 5 | r3(),
++                      lambda: smisc(bit(), R.choice([0, 1]), R.choice([0x1a, 0x1b])), lambda: smisc(bit(), 0, R.choice([0x1c, 0x1d])),
++                      lambda: 0x1e000000 | bit() << 22 | (lambda sf: sf << 31 | (R.randrange(64) if sf else R.randrange(32, 64)) << 10)(bit()) | R.choice([2, 3, 24, 25]) << 16 | r3() << 5 | r3()),
++ 'vfarith': lambda: pick(lambda: three(0, 0, 0x1a), lambda: three(0, 1, 0x1a), lambda: three(1, 0, 0x1b), lambda: three(1, 0, 0x1f), lambda: three(1, 1, 0x1a),
++                         lambda: elem(9, bit()), lambda: three(0, 0, 0x1b), lambda: misc(1, 1, 0x1f), lambda: misc(bit(), 1, 0x0f)),
++ 'vfma': lambda: pick(lambda: three(0, bit(), 0x19), lambda: elem(R.choice([1, 5]), bit()), lambda: three(0, bit(), 0x1f)),
++ 'vfminmax': lambda: pick(lambda: three(0, bit(), R.choice([0x1e, 0x18])), lambda: three(1, bit(), R.choice([0x1e, 0x18])), lambda: three(1, 0, 0x1a),
++                          lambda: 0x7e30d800 | bit() << 22 | r3() << 5 | r3(), lambda: 0x7e30c800 | bit() << 23 | bit() << 22 | R.choice([0, 0x7000]) | r3() << 5 | r3() if 0 else 0x7e30d800 | bit() << 22 | r3() << 5 | r3(),
++                          lambda: 0x6e30c800 | bit() << 23 | r3() << 5 | r3(), lambda: 0x6e30f800 | bit() << 23 | r3() << 5 | r3(),
++                          lambda: 0x7e30c800 | bit() << 23 | bit() << 22 | r3() << 5 | r3(), lambda: 0x7e30f800 | bit() << 23 | bit() << 22 | r3() << 5 | r3()),
++ 'vfcmp': lambda: pick(lambda: three(0, 0, 0x1c), lambda: three(1, bit(), 0x1c), lambda: three(1, bit(), 0x1d), lambda: misc(bit(), 1, R.choice([0x0c, 0x0d])), lambda: misc(0, 1, 0x0e),
++                       lambda: smisc(bit(), 1, R.choice([0x0c, 0x0d])), lambda: smisc(0, 1, 0x0e)),
++ 'vfcvt': lambda: pick(lambda: misc(bit(), bit(), R.choice([0x1a, 0x1b])), lambda: misc(bit(), 0, R.choice([0x1c, 0x1d])),
++                       lambda: bit() << 30 | R.choice([0x0e216800, 0x0e616800, 0x0e217800, 0x0e617800, 0x2e616800]) | r3() << 5 | r3()),
++ 'vfest': lambda: pick(lambda: misc(bit(), 1, 0x1d), lambda: smisc(bit(), 1, 0x1d), lambda: sthree(0, bit(), 0x1f)),
++ 'vint': lambda: pick(lambda: tsame((0, 1), (0, 2, 4, 14, 15, 16, 18), (0, 1, 2)), lambda: tsame((0, 1), (1, 5, 8, 10), (0, 1, 2, 3)), lambda: tsame((0, 1), (9, 11, 8, 10)),
++                      lambda: tsame((0, 1), (22,), (1, 2)), lambda: tsame((0,), (19,), (0, 1, 2)), lambda: tsame((1,), (19,), (0,))),
++ 'vimisc': lambda: pick(lambda: imisc(0, 4, R.randrange(3)), lambda: imisc(1, 4, R.randrange(3)), lambda: imisc(1, 5, 1), lambda: imisc(bit(), 2, R.randrange(3)), lambda: imisc(bit(), 6, R.randrange(3)),
++                        lambda: imisc(bit(), 0x14, R.randrange(3)), lambda: imisc(1, 0x12, R.randrange(3)), lambda: imisc(1, 0x13, R.randrange(3)), lambda: imisc(bit(), 7, R.randrange(3)),
++                        lambda: (lambda z: (1 if z == 2 else bit()) << 30 | bit() << 29 | 0x0e303800 | z << 22 | r3() << 5 | r3())(R.randrange(3))),
++ 'vshift': lambda: pick(lambda: shimm(bit(), R.choice([4, 6, 0, 2])), lambda: shimm(0, R.choice([16, 17]), (0, 1, 2)), lambda: shimm(bit(), R.choice([18, 19]), (0, 1, 2)), lambda: shimm(1, R.choice([16, 17]), (0, 1, 2)),
++                        lambda: shimm(bit(), 14, right=False), lambda: shimm(1, 12, right=False)),
++ 'vlong': lambda: pick(lambda: tdiff(bit(), R.choice([5, 7]), (0, 1, 2)), lambda: tdiff(bit(), R.choice([4, 6]), (0, 1, 2)), lambda: tdiff(0, R.choice([9, 11, 13]), (1, 2)), lambda: tdiff(bit(), R.choice([0, 1, 2, 3, 8, 10, 12]), (0, 1, 2))),
++ 'vdot': lambda: pick(lambda: bit() << 30 | bit() << 29 | 0x0e809400 | r3() << 16 | r3() << 5 | r3(), lambda: bit() << 30 | bit() << 29 | 0x0f80e000 | bit() << 21 | r3() << 16 | bit() << 11 | r3() << 5 | r3()),
++ 'vstruct': lambda: (lambda sel, rm, q, z, l, opc, ld: (q << 30 | ld << 22 | opc << 12 | (z if not (opc in (0, 4, 8) and z == 3 and q == 0) else 2) << 10 | X8 << 5 | R.randrange(5)) | 0x0c000000)(0, 0, bit(), bit(2), 0, R.choice([0, 4, 8, 2, 6, 7, 10]), bit()),
++ 'vsstruct': lambda: bit() << 30 | 0x0d000000 | 1 << 22 | bit() << 21 | R.choice([0, 1, 6, 7]) << 13 | bit(2) << 10 | X8 << 5 | R.randrange(5),
++ 'crc': lambda: pick(lambda: (lambda z: (0x80000000 if z == 3 else 0) | 0x1ac04000 | r3() << 16 | bit() << 12 | z << 10 | r3() << 5 | r3())(bit(2))),
++}
++names = list(C) if cls == 'all' else cls.split(',')
++words = []
++for n in names:
++    for _ in range(count):
++        words.append((n, C[n]() & 0xffffffff))
++os.makedirs(W, exist_ok=True)
++with open(f'{W}/words.S', 'w') as f:
++    f.write('.text\n.p2align 4\n')
++    for pre in ('_words_code', 'words_code'): f.write(f'.globl {pre}\n{pre}:\n')
++    for n, w in words: f.write(f'.inst 0x{w:08x}\nret\nnop\nnop\n')
++    f.write('.data\n.p2align 3\n')
++    for pre in ('_words_n', 'words_n'): f.write(f'.globl {pre}\n{pre}:\n')
++    f.write(f'.quad {len(words)}\n')
++    for pre in ('_words_w', 'words_w'): f.write(f'.globl {pre}\n{pre}:\n')
++    for n, w in words: f.write(f'.long 0x{w:08x}\n')
++def sh(*a, **k): return subprocess.run(a, check=True, **k)
++st = os.environ.get('STATES', '48')
++sh('zig', 'cc', '-target', 'aarch64-linux-musl', '-mcpu=generic+v8_4a+rcpc_immo+lse+dotprod+fullfp16', '-static', '-O1', f'-DSTATES={st}', f'{HERE}/insndiff.c', f'{W}/words.S', '-o', f'{W}/insndiff.elf', stderr=subprocess.DEVNULL)
++sh('clang', '-arch', 'arm64', '-O1', f'-DSTATES={st}', f'{HERE}/insndiff.c', f'{W}/words.S', '-o', f'{W}/insndiff.mac')
++def out(cmd, **env):
++    p = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, **env})
++    return p.stdout.split('\n'), p.stderr
++mac, e0 = out([f'{W}/insndiff.mac'])
++run = ['node', f'{HERE}/run.mjs', H, f'{W}/insndiff.elf']
++res = {'interp': out(run, NOJIT='1'), 'jit': out(run, EAGER='1'), 'nosimd': out(run, EAGER='1', KWEMU_JIT_SIMD='0')}
++bad = 0
++for k, (o, e) in res.items():
++    if len(o) != len(mac): print(f'{k}: {len(o)} lines, mac {len(mac)}: {e[-300:]} {e0[-200:]}'); bad += 1
++for i, l in enumerate(mac):
++    ws = {k: (o[i] if i < len(o) else None) for k, (o, e) in res.items()}
++    if all(v == l for v in ws.values()): continue
++    bad += 1
++    if bad <= 20: print('mac', l, '|', ' | '.join(f'{k} {v if v != l else "="}' for k, v in ws.items()))
++print(f'insndiff {cls} seed {seed}: {len(words)} words, {len(mac) - 1} results, {bad} differences; {res["jit"][1].strip().splitlines()[-1]}')
++sys.exit(bad != 0)
+diff --git a/test/jit/jitbench.c b/test/jit/jitbench.c
+new file mode 100644
+index 0000000..afc3f85
+--- /dev/null
++++ b/test/jit/jitbench.c
+@@ -0,0 +1,237 @@
++// SPDX-License-Identifier: MIT
++/* Time per loop of one instruction class, the same code in the emulator and
++ * on an arm64 host:  jitbench [name-substring]
++ *   "B name ns/iter iters"; every FP loop stays finite.
++ * emulator: zig cc -target aarch64-linux-musl -mcpu=generic+v8_4a+rcpc_immo+lse -static -O2
++ * Mac:      clang -arch arm64 -O2 -march=armv8.6-a */
++#include <arm_neon.h>
++#include <math.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++
++typedef uint64_t u64;
++static volatile u64 sink;
++static u64 now(void)
++{
++	struct timespec t;
++	clock_gettime(CLOCK_MONOTONIC, &t);
++	return t.tv_sec * 1000000000ull + t.tv_nsec;
++}
++static const char *only;
++static u64 target_ns = 30000000;
++static void run(const char *name, void (*f)(u64), u64 n)
++{
++	if (only && !strstr(name, only))
++		return;
++	for (;;) {
++		u64 a = now();
++		f(n);
++		u64 d = now() - a;
++		if (d >= target_ns)
++			break;
++		n = d < target_ns / 64 ? n * 8 : (u64)((double)n * target_ns * 1.2 / d) + 1;
++	}
++	double best = 1e300;
++	for (int r = 0; r < 4; r++) {
++		u64 a = now();
++		f(n);
++		double w = (double)(now() - a) / n;
++		if (w < best)
++			best = w;
++	}
++	printf("B %s %.3f %llu\n", name, best, (unsigned long long)n);
++	fflush(stdout);
++}
++#define NI __attribute__((noinline))
++#define OPAQUE_W(x) __asm__ volatile("" : "+w"(x))
++#define OPAQUE_R(x) __asm__ volatile("" : "+r"(x))
++#define MEM __asm__ volatile("" ::: "memory")
++
++static u64 av[8] __attribute__((aligned(64)));
++
++NI static void t_alu(u64 n) { u64 x = 1; for (u64 i = 0; i < n; i++) { x = x * 5 + (x >> 7); OPAQUE_R(x); } sink = x; }
++NI static void t_ldr(u64 n) { u64 s = 0; for (u64 i = 0; i < n; i++) { u64 v; __asm__ volatile("ldr %0,[%1]" : "=r"(v) : "r"(av)); s += v; } sink = s; }
++NI static void t_ldapr(u64 n) { u64 s = 0; for (u64 i = 0; i < n; i++) { u64 v; __asm__ volatile("ldapr %0,[%1]" : "=r"(v) : "r"(av)); s += v; } sink = s; }
++NI static void t_ldaprb(u64 n) { u64 s = 0; for (u64 i = 0; i < n; i++) { u64 v; __asm__ volatile("ldaprb %w0,[%1]" : "=r"(v) : "r"(av)); s += v; } sink = s; }
++NI static void t_ldapur(u64 n) { u64 s = 0; for (u64 i = 0; i < n; i++) { u64 v; __asm__ volatile("ldapur %0,[%1,#8]" : "=r"(v) : "r"(av)); s += v; } sink = s; }
++NI static void t_stlur(u64 n) { for (u64 i = 0; i < n; i++) { __asm__ volatile("stlur %0,[%1,#8]" : : "r"(i), "r"(av) : "memory"); } }
++NI static void t_stlr(u64 n) { for (u64 i = 0; i < n; i++) { __asm__ volatile("stlr %0,[%1]" : : "r"(i), "r"(av) : "memory"); } }
++NI static void t_ldadd(u64 n) { for (u64 i = 0; i < n; i++) { __asm__ volatile("ldadd %0,%0,[%1]" : : "r"(1ul), "r"(av) : "memory"); } }
++NI static void t_cntvct(u64 n) { u64 s = 0; for (u64 i = 0; i < n; i++) { u64 v; __asm__ volatile("mrs %0,cntvct_el0" : "=r"(v)); s += v; } sink = s; }
++
++#define SC2(name, insn, init, step) \
++	NI static void t_##name(u64 n) { double x = init, k = step; for (u64 i = 0; i < n; i++) { __asm__ volatile(insn : "+w"(x) : "w"(k)); } sink = (u64)x; }
++SC2(fadd_exact, "fadd %d0,%d0,%d1", 1, 1.5)
++SC2(fadd, "fadd %d0,%d0,%d1", 1, 0.1)
++SC2(fmul, "fmul %d0,%d0,%d1", 1, 0.99999999999)
++SC2(fdiv, "fdiv %d0,%d1,%d0", 1.7, 3.0)
++SC2(fadd_s, "fadd %s0,%s0,%s1", 1, 0.1f)
++SC2(fnmul, "fnmul %d0,%d0,%d1", 1, 0.99999999999)
++SC2(fabd, "fabd %d0,%d0,%d1", 1, 0.7)
++SC2(fmax, "fmax %d0,%d0,%d1", 1, 0.7)
++SC2(frintm, "frintm %d0,%d1", 1, 2.7)
++SC2(frinta, "frinta %d0,%d1", 1, 2.7)
++SC2(scvtf_d, "scvtf %d0,%d1", 1, 2.7)
++NI static void t_fmadd(u64 n) { double x = 1, k = 0.9999999, c = 0.5; for (u64 i = 0; i < n; i++) __asm__ volatile("fmadd %d0,%d0,%d1,%d2" : "+w"(x) : "w"(k), "w"(c)); sink = (u64)x; }
++NI static void t_fmadd_s(u64 n) { float x = 1, k = 0.9999999f, c = 0.5f; for (u64 i = 0; i < n; i++) __asm__ volatile("fmadd %s0,%s0,%s1,%s2" : "+w"(x) : "w"(k), "w"(c)); sink = (u64)x; }
++NI static void t_fmadd_exact(u64 n) { double x = 1, k = 0.5, c = 0.5; for (u64 i = 0; i < n; i++) __asm__ volatile("fmadd %d0,%d0,%d1,%d2" : "+w"(x) : "w"(k), "w"(c)); sink = (u64)x; }
++NI static void t_fsqrt(u64 n) { double x = 2; for (u64 i = 0; i < n; i++) { __asm__ volatile("fsqrt %d0,%d0\n fadd %d0,%d0,%d1" : "+w"(x) : "w"(1.0)); } sink = (u64)x; }
++NI static void t_fcvtzs(u64 n) { double x = 2.5; u64 s = 0; for (u64 i = 0; i < n; i++) { u64 k; __asm__ volatile("fcvtzs %0,%d1" : "=r"(k) : "w"(x)); s += k; } sink = s; }
++NI static void t_fcvtms(u64 n) { double x = 2.5; u64 s = 0; for (u64 i = 0; i < n; i++) { u64 k; __asm__ volatile("fcvtms %0,%d1" : "=r"(k) : "w"(x)); s += k; } sink = s; }
++NI static void t_fcvtzs_dd(u64 n) { double x = 2.5, s = 0; for (u64 i = 0; i < n; i++) { __asm__ volatile("fcvtzs %d0,%d1" : "=w"(s) : "w"(x)); } sink = (u64)s; }
++NI static void t_fcvt_hs(u64 n) { float x = 2.5f, s = 0; for (u64 i = 0; i < n; i++) { __asm__ volatile("fcvt %h0,%s1" : "=w"(s) : "w"(x)); } sink = (u64)s; }
++NI static void t_fcmp(u64 n) { double x = 1; u64 c = 0; for (u64 i = 0; i < n; i++) { c += x > 3.5; OPAQUE_W(x); } sink = c; }
++NI static void t_fcmp_nan(u64 n) { double x = NAN; u64 c = 0; for (u64 i = 0; i < n; i++) { c += x != x; OPAQUE_W(x); } sink = c; }
++NI static void t_fcmp_inf(u64 n) { double x = INFINITY; u64 c = 0; for (u64 i = 0; i < n; i++) { c += x > 2; OPAQUE_W(x); } sink = c; }
++NI static void t_fadd_inf(u64 n) { double x = INFINITY; for (u64 i = 0; i < n; i++) { __asm__ volatile("fadd %d0,%d0,%d1" : "+w"(x) : "w"(1.0)); } sink = x > 1; }
++NI static void t_fccmp(u64 n) { double x = 1, y = 2; u64 c = 0; for (u64 i = 0; i < n; i++) { u64 k; __asm__ volatile("fcmp %d1,%d2\n fccmp %d1,%d2,#0,ne\n cset %0,gt" : "=r"(k) : "w"(x), "w"(y) : "cc"); c += k; } sink = c; }
++
++#define VEC2(name, type, insn, init, step) \
++	NI static void t_##name(u64 n) { type x = init, k = step; for (u64 i = 0; i < n; i++) { __asm__ volatile(insn : "+w"(x) : "w"(k)); } sink = (u64)vgetq_lane_u64((uint64x2_t)x, 0); }
++#define F4(x) vdupq_n_f32(x)
++#define D2(x) vdupq_n_f64(x)
++#define B16(x) vdupq_n_u8(x)
++VEC2(v_fadd4s_exact, float32x4_t, "fadd %0.4s,%0.4s,%1.4s", F4(1), F4(0))
++VEC2(v_fadd4s, float32x4_t, "fadd %0.4s,%0.4s,%1.4s", F4(1), F4(0.1f))
++VEC2(v_fadd2d, float64x2_t, "fadd %0.2d,%0.2d,%1.2d", D2(1), D2(0.1))
++VEC2(v_fadd2s, float32x4_t, "fadd %0.2s,%0.2s,%1.2s", F4(1), F4(0.1f))
++VEC2(v_fmul4s, float32x4_t, "fmul %0.4s,%0.4s,%1.4s", F4(1), F4(0.9999999f))
++VEC2(v_fmla4s, float32x4_t, "fmla %0.4s,%1.4s,%1.4s", F4(1), F4(0.1f))
++VEC2(v_fmla2d, float64x2_t, "fmla %0.2d,%1.2d,%1.2d", D2(1), D2(0.1))
++VEC2(v_fmla2d_el, float64x2_t, "fmla %0.2d,%1.2d,%1.d[0]", D2(1), D2(0.1))
++VEC2(v_fmul2d_el, float64x2_t, "fmul %0.2d,%0.2d,%1.d[0]", D2(1), D2(0.9999999999))
++VEC2(v_faddp2d, float64x2_t, "faddp %0.2d,%1.2d,%1.2d", D2(1), D2(0.1))
++VEC2(v_faddp_d, float64x2_t, "faddp %d0,%1.2d", D2(1), D2(0.1))
++VEC2(v_fabd2d, float64x2_t, "fabd %0.2d,%0.2d,%1.2d", D2(1), D2(0.1))
++VEC2(v_scvtf2d, float64x2_t, "scvtf %0.2d,%1.2d", D2(1), D2(0.1))
++VEC2(v_scvtf4s, float32x4_t, "scvtf %0.4s,%1.4s", F4(1), F4(0.1f))
++VEC2(v_fcvtzs2d, float64x2_t, "fcvtzs %0.2d,%1.2d", D2(1), D2(2.6))
++VEC2(v_fcvtzs4s, float32x4_t, "fcvtzs %0.4s,%1.4s", F4(1), F4(2.6f))
++VEC2(v_fcvtl, float64x2_t, "fcvtl %0.2d,%1.2s", D2(1), D2(2.6))
++VEC2(v_fcvtn, float64x2_t, "fcvtn %0.2s,%1.2d", D2(1), D2(2.6))
++VEC2(v_frintm4s, float32x4_t, "frintm %0.4s,%1.4s", F4(1), F4(2.6f))
++VEC2(v_fcmgt4s, float32x4_t, "fcmgt %0.4s,%0.4s,%1.4s", F4(1), F4(2.6f))
++VEC2(v_fcmeq_nan, float32x4_t, "fcmeq %0.4s,%1.4s,%1.4s", F4(1), F4(NAN))
++VEC2(v_fmax4s, float32x4_t, "fmax %0.4s,%0.4s,%1.4s", F4(1), F4(2.6f))
++VEC2(v_fmaxnm_scalar, float64x2_t, "fmaxnm %d0,%d0,%d1", D2(1), D2(2.6))
++VEC2(v_fmulx_el_s, float32x4_t, "fmul %s0,%s0,%1.s[1]", F4(1), F4(0.9999999f))
++VEC2(v_frecpe, float32x4_t, "frecpe %0.4s,%1.4s", F4(1), F4(2.6f))
++VEC2(v_add, uint8x16_t, "add %0.4s,%0.4s,%1.4s", B16(1), B16(1))
++VEC2(v_tbl, uint8x16_t, "tbl %0.16b,{%1.16b},%0.16b", B16(1), B16(3))
++VEC2(v_uaddlv, uint8x16_t, "uaddlv %h0,%1.16b", B16(1), B16(3))
++VEC2(v_uadalp, uint8x16_t, "uadalp %0.8h,%1.16b", B16(1), B16(3))
++VEC2(v_uaddlp, uint8x16_t, "uaddlp %0.8h,%1.16b", B16(1), B16(3))
++VEC2(v_uqadd, uint8x16_t, "uqadd %0.16b,%0.16b,%1.16b", B16(1), B16(3))
++VEC2(v_sqxtun, uint8x16_t, "sqxtun %0.8b,%1.8h", B16(1), B16(3))
++VEC2(v_rshrn, uint8x16_t, "rshrn %0.8b,%1.8h,#8", B16(1), B16(3))
++VEC2(v_urshr, uint8x16_t, "urshr %0.8h,%1.8h,#8", B16(1), B16(3))
++VEC2(v_ushl16b, uint8x16_t, "ushl %0.16b,%1.16b,%1.16b", B16(1), B16(3))
++VEC2(v_uhadd, uint8x16_t, "uhadd %0.16b,%0.16b,%1.16b", B16(1), B16(3))
++VEC2(v_uabd, uint8x16_t, "uabd %0.16b,%0.16b,%1.16b", B16(1), B16(3))
++VEC2(v_uabal, uint8x16_t, "uabal %0.8h,%1.8b,%1.8b", B16(1), B16(3))
++VEC2(v_clz, uint8x16_t, "clz %0.4s,%1.4s", B16(1), B16(3))
++VEC2(v_rbit, uint8x16_t, "rbit %0.16b,%1.16b", B16(1), B16(3))
++VEC2(v_sqrdmulh, uint8x16_t, "sqrdmulh %0.8h,%0.8h,%1.8h", B16(1), B16(3))
++VEC2(v_udot, uint8x16_t, "udot %0.4s,%1.16b,%1.16b", B16(1), B16(3))
++VEC2(v_mul16b, uint8x16_t, "mul %0.16b,%0.16b,%1.16b", B16(1), B16(3))
++VEC2(v_addhn, uint8x16_t, "addhn %0.8b,%1.8h,%1.8h", B16(1), B16(3))
++VEC2(v_dup_s_el, uint8x16_t, "mov %s0,%1.s[1]", B16(1), B16(3))
++static uint8_t buf[8192] __attribute__((aligned(64)));
++NI static void t_ld1(u64 n) { for (u64 i = 0; i < n; i++) __asm__ volatile("ld1 {v0.16b},[%0]\n st1 {v0.16b},[%0]" :: "r"(buf) : "v0", "memory"); }
++NI static void t_ld2(u64 n) { for (u64 i = 0; i < n; i++) __asm__ volatile("ld2 {v0.16b,v1.16b},[%0]" :: "r"(buf) : "v0", "v1", "memory"); }
++NI static void t_ld4(u64 n) { for (u64 i = 0; i < n; i++) __asm__ volatile("ld4 {v0.16b,v1.16b,v2.16b,v3.16b},[%0]" :: "r"(buf) : "v0", "v1", "v2", "v3", "memory"); }
++NI static void t_st4(u64 n) { for (u64 i = 0; i < n; i++) __asm__ volatile("st4 {v0.16b,v1.16b,v2.16b,v3.16b},[%0]" :: "r"(buf) : "v0", "v1", "v2", "v3", "memory"); }
++NI static void t_ld3(u64 n) { for (u64 i = 0; i < n; i++) __asm__ volatile("ld3 {v0.16b,v1.16b,v2.16b},[%0]" :: "r"(buf) : "v0", "v1", "v2", "memory"); }
++NI static void t_ldxp(u64 n) { for (u64 i = 0; i < n; i++) __asm__ volatile("1: ldaxp x9,x10,[%0]\n stlxp w11,x9,x10,[%0]\n cbnz w11,1b" :: "r"(buf) : "x9", "x10", "x11", "memory"); }
++NI static void t_casp(u64 n) { for (u64 i = 0; i < n; i++) __asm__ volatile("caspal x2,x3,x4,x5,[%0]" :: "r"(buf) : "x2", "x3", "x4", "x5", "memory"); }
++NI static void t_crc(u64 n) { u64 c = 1; for (u64 i = 0; i < n; i++) __asm__ volatile("crc32cx %w0,%w0,%1" : "+r"(c) : "r"(i)); sink = c; }
++
++#define NS 4096
++double sa[NS], sb[NS], scc[NS];
++float fa[NS], fb[NS];
++NI static void t_stream_triad(u64 n) { for (u64 i = 0; i < n; i++) { float64x2_t k = vdupq_n_f64(0.4); for (int j = 0; j < NS; j += 2) vst1q_f64(sa + j, vfmaq_f64(vld1q_f64(sb + j), vld1q_f64(scc + j), k)); MEM; } }
++NI static void t_stream_scalar(u64 n) { for (u64 i = 0; i < n; i++) { double k = 0.4; OPAQUE_W(k); for (int j = 0; j < NS; j++) { sa[j] = __builtin_fma(scc[j], k, sb[j]); MEM; } } }
++NI static void t_neon_dot(u64 n) { float32x4_t s = F4(0); for (u64 i = 0; i < n; i++) { for (int j = 0; j < NS; j += 4) s = vfmaq_f32(s, vld1q_f32(fa + j), vld1q_f32(fb + j)); s = vmulq_f32(s, F4(0.01f)); } sink = (u64)vgetq_lane_f32(s, 0); }
++NI static void t_neon_u8(u64 n) { for (u64 i = 0; i < n; i++) { for (int j = 0; j < 4096; j += 16) { uint8x16_t v = vld1q_u8(buf + j); v = vrhaddq_u8(v, vshrq_n_u8(v, 1)); vst1q_u8(buf + j, veorq_u8(v, vdupq_n_u8(1))); } } }
++
++NI static void t_bcond(u64 n) { u64 x = 12345, c = 0; for (u64 i = 0; i < n; i++) { x = x * 6364136223846793005ull + 1442695040888963407ull; if (x >> 62 == 1) c++; else if (x >> 61 & 1) c += 2; else c ^= i; OPAQUE_R(c); } sink = c; }
++NI static u64 callee(u64 x) { OPAQUE_R(x); return x + 1; }
++NI static void t_call(u64 n) { u64 x = 0; for (u64 i = 0; i < n; i++) x = callee(x); sink = x; }
++NI static u64 callee2(u64 x) { u64 a = callee(x); return callee(a) + x; }
++NI static void t_call2(u64 n) { u64 x = 0; for (u64 i = 0; i < n; i++) x = callee2(x); sink = x; }
++static u64 (*volatile fp)(u64) = callee;
++NI static void t_call_ind(u64 n) { u64 x = 0; for (u64 i = 0; i < n; i++) x = fp(x); sink = x; }
++#define CE(k) NI static u64 ce##k(u64 x) { OPAQUE_R(x); return x * k + 1; }
++CE(3) CE(5) CE(7) CE(9) CE(11) CE(13) CE(15) CE(17)
++static u64 (*volatile tab[8])(u64) = { ce3, ce5, ce7, ce9, ce11, ce13, ce15, ce17 };
++NI static void t_call_poly(u64 n) { u64 x = 1; for (u64 i = 0; i < n; i++) x = tab[(x >> 20) & 7](x * 6364136223846793005ull); sink = x; }
++NI static void t_call_seq8(u64 n) { u64 x = 1; for (u64 i = 0; i < n; i++) for (int k = 0; k < 8; k++) x = tab[k](x); sink = x; }
++NI static int fib(int n) { OPAQUE_R(n); return n < 2 ? n : fib(n - 1) + fib(n - 2); }
++NI static void t_fib20(u64 n) { for (u64 i = 0; i < n; i++) sink += fib(20); }
++NI static void t_switch(u64 n) { u64 x = 1, a = 0; for (u64 i = 0; i < n; i++) { switch (x & 7) { case 0: a += 1; break; case 1: a ^= x; break; case 2: a -= 3; break; case 3: a *= 5; break; case 4: a |= 9; break; case 5: a += x; break; case 6: a >>= 1; break; default: a = ~a; } OPAQUE_R(a); x = x * 6364136223846793005ull + 1442695040888963407ull; x = (x >> 33) | (x << 31); } sink = a; }
++/* objc_msgSend's shape: load the class, mask, hash into a bucket table, compare, branch to the method */
++static struct { u64 sel; u64 (*imp)(u64); } cache[64];
++static struct { u64 isa; } objs[4];
++__asm__(
++#ifdef __APPLE__
++	".globl _msg\n.p2align 4\n_msg:\n"
++#else
++	".globl msg\n.p2align 4\nmsg:\n"
++#endif
++	"cmp x0,#0\n b.le 9f\n ldr x14,[x0]\n and x16,x14,#0x7ffffffffffff8\n eor x12,x1,x1,lsr #7\n and x12,x12,#63\n add x13,x16,x12,lsl #4\n"
++	"1: ldp x17,x9,[x13],#-16\n cmp x9,x1\n b.ne 8f\n eor x10,x10,x1\n br x17\n 8: cbz x9,9f\n cmp x13,x16\n b.hs 1b\n 9: mov x0,#0\n ret\n");
++extern u64 msg_(void *o, u64 sel) __asm__(
++#ifdef __APPLE__
++	"_msg"
++#else
++	"msg"
++#endif
++);
++static struct { u64 (*imp)(u64); u64 sel; } mc[65];
++NI static void t_msgsend(u64 n)
++{
++	u64 x = 0;
++	for (int s = 1; s < 5; s++) { u64 h = (s * 8) ^ ((s * 8) >> 7); mc[h & 63].sel = s * 8; mc[h & 63].imp = tab[s]; }
++	objs[0].isa = (u64)mc;
++	for (u64 i = 0; i < n; i++) x += msg_(&objs[0], 8 + 8 * (i & 3));
++	sink = x;
++}
++NI static void t_memcpy(u64 n, char *d, const char *s, size_t k) { for (u64 i = 0; i < n; i++) { OPAQUE_R(d); memcpy(d, s, k); MEM; } }
++static char *big, *big2;
++NI static void t_memcpy64(u64 n) { t_memcpy(n, big, big2, 64); }
++NI static void t_memcpy1k(u64 n) { t_memcpy(n, big, big2, 1024); }
++NI static void t_memcpy64k(u64 n) { t_memcpy(n, big, big2, 65536); }
++NI static void t_memcpy1M(u64 n) { t_memcpy(n, big, big2, 1 << 20); }
++NI static void t_copyq(u64 n) { for (u64 i = 0; i < n; i++) { const char *s = big2; char *d = big, *e = big + 65536; __asm__ volatile("1: ldp q0,q1,[%0],#32\n ldp q2,q3,[%0],#32\n stp q0,q1,[%1],#32\n stp q2,q3,[%1],#32\n cmp %1,%2\n b.ne 1b" : "+r"(s), "+r"(d) : "r"(e) : "v0", "v1", "v2", "v3", "memory", "cc"); } }
++NI static void t_copyx(u64 n) { for (u64 i = 0; i < n; i++) { const char *s = big2; char *d = big, *e = big + 65536; __asm__ volatile("1: ldp x9,x10,[%0],#16\n stp x9,x10,[%1],#16\n cmp %1,%2\n b.ne 1b" : "+r"(s), "+r"(d) : "r"(e) : "x9", "x10", "memory", "cc"); } }
++NI static void t_bytes(u64 n) { for (u64 i = 0; i < n; i++) { u64 c = 0; for (int j = 0; j < 4096; j++) { c += big[j]; OPAQUE_R(c); } sink = c; } }
++NI static void t_list(u64 n) { void **p = (void **)big; for (u64 i = 0; i < n; i++) p = *p; sink = (u64)p; }
++static void mklist(void) { void **q = (void **)big; for (int i = 0; i < 512; i++) q[i * 8] = &q[((i * 197 + 61) % 512) * 8]; }
++static int cmpi(const void *a, const void *b) { return (*(int *)a > *(int *)b) - (*(int *)a < *(int *)b); }
++NI static void t_qsort(u64 n) { static int a[1024]; for (u64 i = 0; i < n; i++) { u64 x = 7; for (int j = 0; j < 1024; j++) { x = x * 6364136223846793005ull + 1442695040888963407ull; a[j] = x >> 33; } qsort(a, 1024, 4, cmpi); } sink = a[5]; }
++NI static void t_strhash(u64 n) { for (u64 i = 0; i < n; i++) { u64 h = 5381; for (const char *s = "objectForKeyedSubscript:withOptions:completion:"; *s; s++) { h = h * 33 + (unsigned char)*s; OPAQUE_R(h); } sink = h; } }
++
++int main(int c, char **v)
++{
++	only = c > 1 && v[1][0] != '-' ? v[1] : 0;
++	if (c > 2) target_ns = atoll(v[2]) * 1000000ull;
++	big = aligned_alloc(16384, 2 << 20); big2 = aligned_alloc(16384, 2 << 20);
++	memset(big, 1, 2 << 20); memset(big2, 2, 2 << 20);
++	for (int i = 0; i < NS; i++) { sb[i] = i * 0.37; scc[i] = i * 0.11 + 1; fa[i] = i * 0.001f; fb[i] = 1.5f - i * 0.0002f; }
++#define R(x) run(#x, t_##x, 2000)
++	R(alu); R(ldr); R(ldapr); R(ldaprb); R(ldapur); R(stlur); R(stlr); R(ldadd); R(cntvct);
++	R(fadd_exact); R(fadd); R(fmul); R(fdiv); R(fsqrt); R(fadd_s); R(fnmul); R(fabd); R(fmax); R(frintm); R(frinta); R(scvtf_d);
++	R(fmadd); R(fmadd_s); R(fmadd_exact); R(fcvtzs); R(fcvtms); R(fcvtzs_dd); R(fcvt_hs); R(fcmp); R(fcmp_nan); R(fcmp_inf); R(fadd_inf); R(fccmp);
++	R(v_fadd4s_exact); R(v_fadd4s); R(v_fadd2d); R(v_fadd2s); R(v_fmul4s); R(v_fmla4s); R(v_fmla2d); R(v_fmla2d_el); R(v_fmul2d_el); R(v_faddp2d); R(v_faddp_d); R(v_fabd2d);
++	R(v_scvtf2d); R(v_scvtf4s); R(v_fcvtzs2d); R(v_fcvtzs4s); R(v_fcvtl); R(v_fcvtn); R(v_frintm4s); R(v_fcmgt4s); R(v_fcmeq_nan); R(v_fmax4s); R(v_fmaxnm_scalar); R(v_fmulx_el_s); R(v_frecpe);
++	R(v_add); R(v_tbl); R(v_uaddlv); R(v_uadalp); R(v_uaddlp); R(v_uqadd); R(v_sqxtun); R(v_rshrn); R(v_urshr); R(v_ushl16b); R(v_uhadd); R(v_uabd); R(v_uabal); R(v_clz); R(v_rbit); R(v_sqrdmulh); R(v_udot); R(v_mul16b); R(v_addhn); R(v_dup_s_el);
++	R(ld1); R(ld2); R(ld3); R(ld4); R(st4); R(ldxp); R(casp); R(crc);
++	run("stream_triad", t_stream_triad, 4); run("stream_scalar", t_stream_scalar, 4); run("neon_dot", t_neon_dot, 4); run("neon_u8", t_neon_u8, 4);
++	R(bcond); R(call); R(call2); R(call_ind); R(call_poly); R(call_seq8); run("fib20", t_fib20, 1); R(switch); R(msgsend);
++	R(memcpy64); R(memcpy1k); run("memcpy64k", t_memcpy64k, 16); run("memcpy1M", t_memcpy1M, 2); run("copyq64k", t_copyq, 16); run("copyx64k", t_copyx, 16); run("bytes4k", t_bytes, 16);
++	mklist(); R(list); run("qsort1k", t_qsort, 2); R(strhash);
++	return 0;
++}
+diff --git a/test/jit/run.mjs b/test/jit/run.mjs
+new file mode 100644
+index 0000000..93e7d83
+--- /dev/null
++++ b/test/jit/run.mjs
+@@ -0,0 +1,21 @@
++// SPDX-License-Identifier: MIT
++// run.mjs HARNESS.wasm ELF [args...]   env: EAGER=1, MEM32=1 (harness lowered), NOJIT=1
++import { readFile } from "node:fs/promises";
++import { createJitHost } from "../kwemu-jit-host.mjs";
++const [hp, elf, ...args] = process.argv.slice(2);
++const module = await WebAssembly.compile(await readFile(hp));
++const jit = createJitHost({ available: !process.env.NOJIT, eager: !!process.env.EAGER, mem32: !!process.env.MEM32, simd: process.env.KWEMU_JIT_SIMD !== "0" });
++let mem; const dec = new TextDecoder();
++if (process.env.DUMP) { const orig = jit.imports.kw_host_jit_compile; let k = 0; const fs = await import("node:fs");
++  jit.imports.kw_host_jit_compile = (p, l, s, f) => { fs.writeFileSync(process.env.DUMP + "/" + (k++) + ".wasm", new Uint8Array(mem.buffer, Number(p), Number(l)).slice()); return orig(p, l, s, f); }; }
++const inst = await WebAssembly.instantiate(module, { unkernel: jit.imports, env: {
++  host_write: (fd, p, l) => { (fd === 2 ? process.stderr : process.stdout).write(dec.decode(new Uint8Array(mem.buffer, Number(p), Number(l)))); },
++  host_now_ns: () => Number(process.hrtime.bigint()) } });
++const ex = inst.exports; mem = ex.memory; jit.attach(ex);
++const image = await readFile(elf), ab = new TextEncoder().encode([elf, ...args].join("\0") + "\0");
++const big = (x) => process.env.MEM32 ? x : BigInt(x);
++const ptr = Number(ex.kwh_buf(big(image.length + ab.length)));
++new Uint8Array(mem.buffer, ptr).set(image); new Uint8Array(mem.buffer, ptr + image.length).set(ab);
++const st = ex.kwh_run(big(image.length), big(ab.length), 1);
++if (jit.stats.errors.length) console.error(jit.stats.errors.slice(0, 3));
++process.stderr.write(`status ${st} compiles ${jit.stats.compiles} bytes ${jit.stats.bytes}\n`);

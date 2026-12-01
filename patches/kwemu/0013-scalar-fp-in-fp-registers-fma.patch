@@ -1,0 +1,885 @@
+diff --git a/src/a64/jit/common.zig b/src/a64/jit/common.zig
+index 5759d34..717d928 100644
+--- a/src/a64/jit/common.zig
++++ b/src/a64/jit/common.zig
+@@ -223,6 +223,10 @@ pub const S = struct {
+     pub const i32x4_extract_lane = 0x1b;
+     pub const i32x4_replace_lane = 0x1c;
+     pub const i64x2_extract_lane = 0x1d;
++    pub const f32x4_extract_lane = 0x1f;
++    pub const f32x4_replace_lane = 0x20;
++    pub const f64x2_extract_lane = 0x21;
++    pub const f64x2_replace_lane = 0x22;
+     pub const i64x2_replace_lane = 0x1e;
+     pub const i8x16_eq = 0x23;
+     pub const i8x16_ne = 0x24;
+@@ -307,6 +311,11 @@ pub const S = struct {
+     pub const f64x2_div = 0xf3;
+     pub const f64x2_min = 0xf4;
+     pub const f64x2_max = 0xf5;
++    // relaxed SIMD (only where jc.fma_ok: the engine has it, and it is fused)
++    pub const f32x4_relaxed_madd = 0x105;
++    pub const f32x4_relaxed_nmadd = 0x106;
++    pub const f64x2_relaxed_madd = 0x107;
++    pub const f64x2_relaxed_nmadd = 0x108;
+     pub const i32x4_trunc_sat_f32x4_s = 0xf8;
+     pub const i32x4_trunc_sat_f32x4_u = 0xf9;
+     pub const f32x4_convert_i32x4_s = 0xfa;
+diff --git a/src/a64/jit/emit.zig b/src/a64/jit/emit.zig
+index bdf3075..af98d25 100644
+--- a/src/a64/jit/emit.zig
++++ b/src/a64/jit/emit.zig
+@@ -717,7 +717,7 @@ fn genFp(r: std.Random, out: []u32, pc: u64) usize {
+     const vm = v.reg(r);
+     const ftype: u32 = r.uintLessThan(u32, 2) << 22; // single, double
+     const x9: u32 = 9;
+-    switch (r.uintLessThan(u32, 18)) {
++    switch (r.uintLessThan(u32, 26)) {
+         0, 1, 2 => { // an edge value into Vd: top 16 bits by MOVZ, low bits by MOVK
+             const dbl = r.boolean();
+             const exps = [_]u32{ 0, 1, 2, 3, 579, 580, 581, 0x3fe, 0x3ff, 0x400, 0x433, 0x434, 1459, 1460, 1461, 0x7fd, 0x7fe, 0x7ff };
+@@ -797,6 +797,19 @@ fn genFp(r: std.Random, out: []u32, pc: u64) usize {
+             out[1] = 0x1e20_0c00 | ftype | (vm << 16) | (r.uintLessThan(u32, 16) << 12) | (vn << 5) | vd;
+             return 2;
+         },
++        18 => out[0] = 0x1e20_8800 | ftype | (vm << 16) | (vn << 5) | vd, // fnmul
++        19 => out[0] = 0x1e24_4000 | ftype | (r.uintLessThan(u32, 8) << 15) | (vn << 5) | vd, // frint*
++        20 => out[0] = 0x1e20_0000 | (r.uintLessThan(u32, 2) << 31) | ftype | (r.uintLessThan(u32, 4) << 19) | (r.uintLessThan(u32, 2) << 18) | (r.uintLessThan(u32, 2) << 16) | (vn << 5) | kt.dst(r), // fcvt[npmza][su] (others ILLEGAL)
++        21 => { // fcmp, fccmp(e), and a use of the flags
++            out[0] = 0x1e20_2000 | ftype | (vm << 16) | (vn << 5) | (r.uintLessThan(u32, 4) << 3);
++            out[1] = 0x1e20_0400 | ftype | (v.reg(r) << 16) | (r.uintLessThan(u32, 16) << 12) | (v.reg(r) << 5) | r.uintLessThan(u32, 32);
++            out[2] = 0x9a9f_07e0 | (r.uintLessThan(u32, 14) << 12) | kt.dst(r); // cset
++            return 3;
++        },
++        22 => out[0] = 0x7ea0_d400 | ftype | (vm << 16) | (vn << 5) | vd, // fabd
++        23 => out[0] = 0x7e30_d800 | ftype | (vn << 5) | vd, // faddp
++        24 => out[0] = 0x5f80_1000 | ftype | (r.uintLessThan(u32, 2) << 21) | (vm << 16) | (r.uintLessThan(u32, 4) << 14) | (r.uintLessThan(u32, 2) << 11) | (vn << 5) | vd, // fmla, fmls, fmul by element
++        25 => out[0] = 0x5e21_0800 | (r.uintLessThan(u32, 2) << 29) | (r.uintLessThan(u32, 2) << 23) | ftype | ((10 + r.uintLessThan(u32, 4)) << 12) | (vn << 5) | vd, // fcvt*, scvtf, ucvtf (scalar)
+         15 => out[0] = 0x1e22_0000 | (r.uintLessThan(u32, 2) << 31) | ftype | (r.uintLessThan(u32, 2) << 16) | ((if (r.boolean()) x9 else kt.anyReg(r)) << 5) | vd, // scvtf, ucvtf
+         else => out[0] = 0x1e38_0000 | (r.uintLessThan(u32, 2) << 31) | ftype | (r.uintLessThan(u32, 2) << 16) | (vn << 5) | (if (r.uintLessThan(u32, 8) == 0) 31 else kt.dst(r)), // fcvtzs, fcvtzu
+     }
+diff --git a/src/a64/jit/generic.zig b/src/a64/jit/generic.zig
+index de0ab21..bec1b4d 100644
+--- a/src/a64/jit/generic.zig
++++ b/src/a64/jit/generic.zig
+@@ -67,7 +67,10 @@ pub const Kind = enum(u8) {
+     mrs_counter,
+     /// NZCV = compare of Sn/Dn with Sm/Dm or +0 (FCMP, FCMPE)
+     fcmp,
+-    /// Sd/Dd = Sn/Dn op Sm/Dm (FMUL, FDIV, FADD, FSUB: op 0..3; h: double)
++    /// NZCV = the condition k holds ? compare as fcmp : shift (FCCMP, FCCMPE)
++    fccmp,
++    /// Sd/Dd = Sn/Dn op Sm/Dm (FMUL, FDIV, FADD, FSUB, FNMUL, FABD: op 0..5;
++    /// h: double; mi: the lane of Vm, for the by-element FMUL and FADDP)
+     farith,
+     /// Sd/Dd = sqrt(Sn/Dn) (FSQRT)
+     fsqrt,
+@@ -82,11 +85,13 @@ pub const Kind = enum(u8) {
+     fminmax,
+     /// Sd/Dd = ±Sa/Da ± Sn/Dn * Sm/Dm (FMADD, FMSUB, FNMADD, FNMSUB: op = (o1<<1)|o0; h: double)
+     fmadd,
+-    /// Sd/Dd = Wn/Xn (SCVTF, UCVTF (integer): op 1 unsigned; q: Xn)
++    /// Sd/Dd = Wn/Xn (v: Sn/Dn) (SCVTF, UCVTF (integer): op 1 unsigned; q: 64 bits)
+     cvtf,
+-    /// Wd/Xd = Sn/Dn rounded towards zero (FCVTZS, FCVTZU (integer): op 1
+-    /// unsigned; q: Xd)
++    /// Wd/Xd (v: Sd/Dd) = Sn/Dn rounded as `shift` says (Rnd) to an integer
++    /// (FCVT[NPMZA][SU]: op 1 unsigned; q: 64 bits)
+     cvtz,
++    /// Sd/Dd = Sn/Dn rounded to integral (FRINT*: op the rounding, Rnd)
++    frint,
+     /// Dd = Sn (h 0) or Sd = Dn (h 1) (FCVT)
+     fcvt,
+ };
+@@ -105,6 +110,10 @@ pub const Fast = struct {
+     q: bool = false,
+     /// fcmp: compare with +0.0
+     zero: bool = false,
++    /// cvtf, cvtz: the integer is in a V register
++    v: bool = false,
++    /// farith, fmadd: the element of Vm (S or D units)
++    mi: u8 = 0,
+     /// logic: 0 AND, 1 BIC, 2 ORR, 3 ORN, 4 EOR
+     op: u8 = 0,
+     mask: u64 = 0,
+@@ -114,6 +123,18 @@ pub const Fast = struct {
+     raw: u32 = 0,
+ };
+ 
++/// How cvtz and frint round: to nearest (even), up, down, to zero, to
++/// nearest (away), and FRINTX, FRINTI (as FPCR says; X raises IXC).
++const Rnd = struct {
++    const n = 0;
++    const p = 1;
++    const m = 2;
++    const z = 3;
++    const a = 4;
++    const x = 6;
++    const i = 7;
++};
++
+ fn bits(x: u32, comptime hi: u5, comptime lo: u5) u32 {
+     return c.bits(x, hi, lo);
+ }
+@@ -187,11 +208,47 @@ pub fn decode(raw: u32) ?Fast {
+     }
+     // FCMP, FCMPE (single, double; register or #0.0)
+     if (raw & 0xffa0_fc07 == 0x1e20_2000) {
+-        return .{ .kind = .fcmp, .n = n, .m = m, .h = @intCast(bits(raw, 22, 22)), .zero = raw & 8 != 0 };
++        return .{ .kind = .fcmp, .n = n, .m = m, .h = @intCast(bits(raw, 22, 22)), .zero = raw & 8 != 0, .raw = raw };
++    }
++    // FCCMP, FCCMPE (single, double): the slow path runs the FCMP(E) of its operands
++    if (raw & 0xffa0_0c00 == 0x1e20_0400) {
++        return .{ .kind = .fccmp, .n = n, .m = m, .h = @intCast(bits(raw, 22, 22)), .k = ops.condMask(@intCast(bits(raw, 15, 12))), .shift = @intCast(raw & 15), .raw = 0x1e20_2000 | (raw & 0x005f_03f0) };
+     }
++    if (decodeSimdFp(raw, d, n, m)) |f| return f;
+     return decodeFp(raw, d, n, m);
+ }
+ 
++/// The scalar forms of AdvSIMD FP (simd_fp.zig, simd_long.zig): FABD, FADDP,
++/// FMUL/FMLA/FMLS by element, conversions between integer and FP in V registers.
++fn decodeSimdFp(raw: u32, d: u8, n: u8, m: u8) ?Fast {
++    const h: u8 = @intCast(bits(raw, 22, 22));
++    if (raw & 0xffa0_fc00 == 0x7ea0_d400) return .{ .kind = .farith, .d = d, .n = n, .m = m, .h = h, .op = 5, .raw = raw }; // FABD
++    if (raw & 0xffbf_fc00 == 0x7e30_d800) return .{ .kind = .farith, .d = d, .n = n, .m = n, .mi = 1, .h = h, .op = 2, .raw = raw }; // FADDP
++    if (raw & 0xff80_f400 == 0x5f80_9000 or raw & 0xff80_b400 == 0x5f80_1000) { // FMUL; FMLA, FMLS
++        const l = bits(raw, 21, 21);
++        const i: u8 = @intCast(if (h == 1) bits(raw, 11, 11) else (bits(raw, 11, 11) << 1) | l);
++        if (h == 1 and l != 0) return null;
++        if (bits(raw, 15, 12) == 9) return .{ .kind = .farith, .d = d, .n = n, .m = m, .mi = i, .h = h, .op = 0, .raw = raw };
++        return .{ .kind = .fmadd, .d = d, .n = n, .m = m, .mi = i, .a = d, .h = h, .op = @intCast(bits(raw, 14, 14)), .raw = raw };
++    }
++    // two-register misc (scalar): FCVT*, SCVTF, UCVTF
++    if (raw & 0xdf3f_0c00 == 0x5e21_0800) {
++        const u: u8 = @intCast(bits(raw, 29, 29));
++        const hi = bits(raw, 23, 23);
++        const rnd: u8 = switch ((bits(raw, 16, 12) << 1) | hi) {
++            0b11010_0 => Rnd.n,
++            0b11010_1 => Rnd.p,
++            0b11011_0 => Rnd.m,
++            0b11011_1 => Rnd.z,
++            0b11100_0 => Rnd.a,
++            0b11101_0 => return .{ .kind = .cvtf, .d = d, .n = n, .h = h, .q = h == 1, .v = true, .op = u, .raw = raw },
++            else => return null,
++        };
++        return .{ .kind = .cvtz, .d = d, .n = n, .h = h, .q = h == 1, .v = true, .op = u, .shift = rnd, .raw = raw };
++    }
++    return null;
++}
++
+ /// Scalar FP data processing and conversions (fp.zig's encodings, single
+ /// and double only).
+ fn decodeFp(raw: u32, d: u8, n: u8, m: u8) ?Fast {
+@@ -216,7 +273,8 @@ fn decodeFp(raw: u32, d: u8, n: u8, m: u8) ?Fast {
+     if (bits(raw, 15, 10) == 0) {
+         return switch (bits(raw, 20, 16)) {
+             0b00_010, 0b00_011 => .{ .kind = .cvtf, .d = d, .n = n, .h = h, .q = sf, .op = @intCast(bits(raw, 16, 16)), .raw = raw },
+-            0b11_000, 0b11_001 => .{ .kind = .cvtz, .d = d, .n = n, .h = h, .q = sf, .op = @intCast(bits(raw, 16, 16)), .raw = raw },
++            0b00_000, 0b00_001, 0b01_000, 0b01_001, 0b10_000, 0b10_001, 0b11_000, 0b11_001 => .{ .kind = .cvtz, .d = d, .n = n, .h = h, .q = sf, .op = @intCast(bits(raw, 16, 16)), .shift = @intCast(bits(raw, 20, 19)), .raw = raw },
++            0b00_100, 0b00_101 => .{ .kind = .cvtz, .d = d, .n = n, .h = h, .q = sf, .op = @intCast(bits(raw, 16, 16)), .shift = Rnd.a, .raw = raw },
+             else => null,
+         };
+     }
+@@ -226,6 +284,7 @@ fn decodeFp(raw: u32, d: u8, n: u8, m: u8) ?Fast {
+         return switch (bits(raw, 20, 15)) {
+             0, 1, 2 => .{ .kind = .fmov1, .d = d, .n = n, .h = h, .op = @intCast(bits(raw, 20, 15)), .raw = raw },
+             3 => .{ .kind = .fsqrt, .d = d, .n = n, .h = h, .raw = raw },
++            8, 9, 10, 11, 12, 14, 15 => .{ .kind = .frint, .d = d, .n = n, .h = h, .op = @intCast(bits(raw, 20, 15) - 8), .raw = raw },
+             0b000101 => if (h == 0) .{ .kind = .fcvt, .d = d, .n = n, .h = 0, .raw = raw } else null, // FCVT Dd, Sn
+             0b000100 => if (h == 1) .{ .kind = .fcvt, .d = d, .n = n, .h = 1, .raw = raw } else null, // FCVT Sd, Dn
+             else => null,
+@@ -243,6 +302,7 @@ fn decodeFp(raw: u32, d: u8, n: u8, m: u8) ?Fast {
+         0b10 => blk: {
+             const opc: u8 = @intCast(bits(raw, 15, 12));
+             if (opc <= 3) break :blk .{ .kind = .farith, .d = d, .n = n, .m = m, .h = h, .op = opc, .raw = raw };
++            if (opc == 8) break :blk .{ .kind = .farith, .d = d, .n = n, .m = m, .h = h, .op = 4, .raw = raw }; // FNMUL
+             if (opc <= 7) break :blk .{ .kind = .fminmax, .d = d, .n = n, .m = m, .h = h, .op = opc - 4, .raw = raw };
+             break :blk null;
+         },
+@@ -270,13 +330,14 @@ pub fn usage(f: Fast) Use {
+         .mrs_fp, .mrs_k, .mrs_cpu, .mrs_counter => cm.wr(xs(f.d)),
+         .mrs_nzcv => cm.wr(xs(f.d)).with(.{ .flags_read = true }),
+         .fcmp => cm.rd(vlo(f.n)).with(if (f.zero) .{} else cm.rd(vlo(f.m))).with(.{ .flags_write = true }),
++        .fccmp => cm.rd(vlo(f.n)).with(cm.rd(vlo(f.m))).with(.{ .flags_read = true, .flags_write = true }),
+         .farith, .fminmax => cm.rd(vlo(f.n)).with(cm.rd(vlo(f.m))).with(cm.wr(vlo(f.d))),
+         .fmadd => cm.rd(vlo(f.n)).with(cm.rd(vlo(f.m))).with(cm.rd(vlo(f.a))).with(cm.wr(vlo(f.d))),
+-        .fsqrt, .fmov1, .fcvt => cm.rd(vlo(f.n)).with(cm.wr(vlo(f.d))),
++        .fsqrt, .fmov1, .fcvt, .frint => cm.rd(vlo(f.n)).with(cm.wr(vlo(f.d))),
+         .fimm => cm.wr(vlo(f.d)),
+         .fcsel => cm.rd(vlo(f.n)).with(cm.rd(vlo(f.m))).with(cm.wr(vlo(f.d))).with(.{ .flags_read = true }),
+-        .cvtf => cm.rd(xs(f.n)).with(cm.wr(vlo(f.d))),
+-        .cvtz => cm.rd(vlo(f.n)).with(cm.wr(xs(f.d))),
++        .cvtf => cm.rd(if (f.v) vlo(f.n) else xs(f.n)).with(cm.wr(vlo(f.d))),
++        .cvtz => cm.rd(vlo(f.n)).with(cm.wr(if (f.v) vlo(f.d) else xs(f.d))),
+     };
+ }
+ 
+@@ -288,12 +349,42 @@ fn andMask(e: *Emit, m: u64) void {
+ 
+ /// Push FP operand r (single: its low 32 bits as f32; double: lo as f64).
+ fn fp(e: *Emit, r: u8, double: bool) void {
++    if (e.simd) return fpLane(e, r, 0, double);
+     cm.get(e, vlo(r));
+     if (double) e.op(0xbf) else { // f64.reinterpret_i64
+         e.op(W.i32_wrap);
+         e.op(0xbe); // f32.reinterpret_i32
+     }
+ }
++/// With SIMD: push lane i of Vr as an FP value (its bits as they are).
++fn fpLane(e: *Emit, r: u8, i: u8, double: bool) void {
++    cm.getV(e, r);
++    e.vlane(if (double) cm.S.f64x2_extract_lane else cm.S.f32x4_extract_lane, i);
++}
++/// Start / end of writing an FP value to Vd's low lane, the rest zeroed:
++/// `fpPut`, push the value, `fpSet`. (With SIMD it stays in an FP register.)
++fn fpPut(e: *Emit) void {
++    if (!e.simd) return;
++    e.vop(cm.S.v128_const);
++    for (0..16) |_| e.op(0);
++}
++fn fpSet(e: *Emit, d: u8, double: bool) void {
++    if (e.simd) {
++        e.vlane(if (double) cm.S.f64x2_replace_lane else cm.S.f32x4_replace_lane, 0);
++        return cm.setV(e, d);
++    }
++    if (double) e.op(Fo.i64_reinterpret) else {
++        e.op(Fo.i32_reinterpret);
++        e.op(W.i64_ext_u);
++    }
++    cm.setScalar(e, vlo(d));
++}
++/// Vd = the raw bits in local l.
++fn setBits(e: *Emit, d: u8, l: u32, double: bool) void {
++    fpPut(e);
++    pushF(e, l, double);
++    fpSet(e, d, double);
++}
+ fn fzero(e: *Emit, double: bool) void {
+     if (double) e.kf(0.0) else {
+         e.op(0x43); // f32.const 0
+@@ -432,42 +523,31 @@ pub fn emit(e: *Emit, f: Fast, at: At) void {
+             cm.set(e, xs(f.d));
+         },
+         .fcmp => {
+-            const dbl = f.h == 1;
+-            // NaN operands (FPSR.IOC, unordered) and FPCR.FZ (denormal
+-            // operands flushed, FPSR.IDC): the interpreter.
+-            isNan(e, f.n, dbl);
+-            if (!f.zero) {
+-                isNan(e, f.m, dbl);
+-                e.op(W.i32_or);
+-            }
+-            e.get(jc.l_x);
+-            e.addr();
+-            e.mem(W.i32_load, 2, fpcr_off);
+-            e.k32(24);
+-            e.op(W.i32_shr_u);
+-            e.k32(1);
+-            e.op(W.i32_and);
+-            e.op(W.i32_or);
++            fcmp(e, f, at);
++            alu.exactNow(e);
++        },
++        .fccmp => {
++            alu.cond(e, @intCast(f.k));
+             e.open(W.@"if", W.void_t);
+-            e.handBack(at.k, at.pc);
+-            e.close();
+-            // less: N; equal: Z C; greater: C
+-            e.k64(c.N);
+-            e.k64(c.Z | c.C);
+-            e.k64(c.C);
+-            fp(e, f.n, dbl);
+-            if (f.zero) fzero(e, dbl) else fp(e, f.m, dbl);
+-            e.op(if (dbl) W.f64_eq else W.f32_eq);
+-            e.op(W.select);
+-            fp(e, f.n, dbl);
+-            if (f.zero) fzero(e, dbl) else fp(e, f.m, dbl);
+-            e.op(if (dbl) W.f64_lt else W.f32_lt);
+-            e.op(W.select);
++            fcmp(e, f, at);
++            e.op(W.@"else");
++            e.k64(@as(u64, f.shift) << 28);
+             e.set(cm.l_nzcv);
++            e.close();
+             alu.exactNow(e);
+         },
+-        .farith, .fsqrt, .cvtf, .cvtz, .fcvt, .fminmax, .fmadd => fpFast(e, f, at),
+-        .fmov1 => {
++        .farith, .fsqrt, .cvtf, .cvtz, .fcvt, .fminmax, .fmadd, .frint => fpFast(e, f, at),
++        .fmov1 => if (e.simd) {
++            const dbl = f.h == 1;
++            fpPut(e);
++            fp(e, f.n, dbl);
++            switch (f.op) {
++                1 => fop(e, dbl, Fo.f64_abs, Fo.f32_abs),
++                2 => fop(e, dbl, Fo.f64_neg, Fo.f32_neg),
++                else => {},
++            }
++            fpSet(e, f.d, dbl);
++        } else {
+             const sign: u64 = if (f.h == 1) 1 << 63 else 1 << 31;
+             cm.get(e, vlo(f.n));
+             if (f.h == 0) andMask(e, 0xffff_ffff);
+@@ -485,7 +565,14 @@ pub fn emit(e: *Emit, f: Fast, at: At) void {
+             e.k64(f.k);
+             cm.setScalar(e, vlo(f.d));
+         },
+-        .fcsel => {
++        .fcsel => if (e.simd) {
++            fpPut(e);
++            fp(e, f.n, f.h == 1);
++            fp(e, f.m, f.h == 1);
++            alu.cond(e, @intCast(f.k));
++            e.op(W.select);
++            fpSet(e, f.d, f.h == 1);
++        } else {
+             const m: u64 = if (f.h == 1) ~@as(u64, 0) else 0xffff_ffff;
+             cm.get(e, vlo(f.n));
+             andMask(e, m);
+@@ -498,6 +585,60 @@ pub fn emit(e: *Emit, f: Fast, at: At) void {
+     }
+ }
+ 
++/// l_nzcv = FCMP(E) of f's operands. A NaN operand (unordered, FPSR.IOC) or
++/// FPCR.FZ (denormal operands flushed, FPSR.IDC): the interpreter.
++fn fcmp(e: *Emit, f: Fast, at: At) void {
++    const dbl = f.h == 1;
++    isNan(e, f.n, dbl);
++    if (!f.zero) {
++        isNan(e, f.m, dbl);
++        e.op(W.i32_or);
++    }
++    e.get(jc.l_x);
++    e.addr();
++    e.mem(W.i32_load, 2, fpcr_off);
++    e.k32(24);
++    e.op(W.i32_shr_u);
++    e.k32(1);
++    e.op(W.i32_and);
++    e.op(W.i32_or);
++    e.open(W.@"if", W.void_t);
++    if (e.table) {
++        cm.storeV(e, f.n);
++        if (!f.zero) cm.storeV(e, f.m);
++        callRaw(e, f, at);
++        e.get(jc.l_x);
++        e.addr();
++        e.mem(W.i64_load32_u, 2, cm.off(ops.nzcv_slot));
++        e.set(cm.l_nzcv);
++    } else e.handBack(at.k, at.pc);
++    e.op(W.@"else");
++    // less: N; equal: Z C; greater: C
++    e.k64(c.N);
++    e.k64(c.Z | c.C);
++    e.k64(c.C);
++    fp(e, f.n, dbl);
++    if (f.zero) fzero(e, dbl) else fp(e, f.m, dbl);
++    e.op(if (dbl) W.f64_eq else W.f32_eq);
++    e.op(W.select);
++    fp(e, f.n, dbl);
++    if (f.zero) fzero(e, dbl) else fp(e, f.m, dbl);
++    e.op(if (dbl) W.f64_lt else W.f32_lt);
++    e.op(W.select);
++    e.set(cm.l_nzcv);
++    e.close();
++}
++
++/// Call the interpreter with f.raw, which retires (nothing can trap).
++fn callRaw(e: *Emit, f: Fast, at: At) void {
++    e.get(jc.l_x);
++    e.get(jc.l_cpu);
++    e.k64(f.raw);
++    e.k64(at.pc);
++    e.callTable(@intFromPtr(&opexec.jitGeneric));
++    e.op(W.drop);
++}
++
+ // ---- scalar FP arithmetic and conversions -----------------------------------------
+ //
+ // Bit-exact with the interpreter (fparith.zig) on a fast path, and the
+@@ -599,11 +740,21 @@ fn fop(e: *Emit, dbl: bool, d: u8, s_: u8) void {
+     e.op(if (dbl) d else s_);
+ }
+ 
+-/// The i64 local holding slot `slot` (a V half): its own local, or with
+-/// SIMD a copy in `scratch`.
+-fn srcLocal(e: *Emit, slot: u8, scratch: u32) u32 {
+-    if (!e.simd) return cm.local(slot);
+-    cm.get(e, slot);
++/// The i64 local holding the S or D lane `lane` of Vr as raw bits (a
++/// single's upper half is anything): its own local, or with SIMD (the bits
++/// of an FP value: pushing it as one needs no general register) or for an
++/// odd S lane a copy in `scratch`.
++fn srcLocal(e: *Emit, r: u8, lane: u8, dbl: bool, scratch: u32) u32 {
++    if (e.simd) {
++        fpLane(e, r, lane, dbl);
++        popF(e, scratch, dbl);
++        return scratch;
++    }
++    const l = cm.local(vlo(r) + (if (dbl) lane else lane >> 1));
++    if (dbl or lane & 1 == 0) return l;
++    e.get(l);
++    e.k64(32);
++    e.op(W.i64_shr_u);
+     e.set(scratch);
+     return scratch;
+ }
+@@ -770,26 +921,18 @@ fn fpSlow(e: *Emit, f: Fast, at: At) void {
+         e.handBack(at.k, at.pc);
+         return;
+     }
+-    const reads: [3]u8 = switch (f.kind) {
+-        .cvtf => .{ xs(f.n), ops.zr, ops.zr },
+-        .farith, .fminmax => .{ vlo(f.n), vlo(f.m), ops.zr },
+-        .fmadd => .{ vlo(f.n), vlo(f.m), vlo(f.a) },
+-        else => .{ vlo(f.n), ops.zr, ops.zr },
+-    };
+-    for (reads) |r| {
+-        if (r == ops.zr) continue;
+-        e.get(jc.l_x);
+-        e.addr();
+-        cm.get(e, r);
+-        e.mem(W.i64_store, 3, cm.off(r));
+-    }
+-    e.get(jc.l_x);
+-    e.get(jc.l_cpu);
+-    e.k64(f.raw);
+-    e.k64(at.pc);
+-    e.callTable(@intFromPtr(&opexec.jitGeneric));
+-    e.op(W.drop);
+-    if (f.kind != .cvtz) return cm.loadV(e, f.d);
++    if (f.kind == .cvtf and !f.v) {
++        if (xs(f.n) != ops.zr) {
++            e.get(jc.l_x);
++            e.addr();
++            cm.get(e, xs(f.n));
++            e.mem(W.i64_store, 3, cm.off(xs(f.n)));
++        }
++    } else cm.storeV(e, f.n);
++    if ((f.kind == .farith or f.kind == .fminmax or f.kind == .fmadd) and f.m != f.n) cm.storeV(e, f.m);
++    if (f.kind == .fmadd and f.a != f.n and f.a != f.m) cm.storeV(e, f.a);
++    callRaw(e, f, at);
++    if (f.kind != .cvtz or f.v) return cm.loadV(e, f.d);
+     if (xs(f.d) == ops.zr) return;
+     e.get(jc.l_x);
+     e.addr();
+@@ -797,6 +940,126 @@ fn fpSlow(e: *Emit, f: Fast, at: At) void {
+     cm.set(e, xs(f.d));
+ }
+ 
++/// Vd = the result in local l (raw bits), negated for FNMUL, its sign
++/// cleared for FABD.
++fn fpResult(e: *Emit, f: Fast, l: u32) void {
++    const dbl = (f.h == 1) != (f.kind == .fcvt); // FCVT: h is the source
++    fpPut(e);
++    pushF(e, l, dbl);
++    if (f.kind == .farith and f.op == 4) fop(e, dbl, Fo.f64_neg, Fo.f32_neg);
++    if (f.kind == .farith and f.op == 5) fop(e, dbl, Fo.f64_abs, Fo.f32_abs);
++    fpSet(e, f.d, dbl);
++}
++
++/// Push the value in local l rounded to integral (Rnd; x and i: to nearest).
++fn roundF(e: *Emit, l: u32, dbl: bool, rnd: u8) void {
++    pushF(e, l, dbl);
++    switch (rnd) {
++        Rnd.p => fop(e, dbl, 0x9b, 0x8d), // ceil
++        Rnd.m => fop(e, dbl, 0x9c, 0x8e), // floor
++        Rnd.z => fop(e, dbl, Fo.f64_trunc, Fo.f32_trunc),
++        Rnd.a => {
++            // t = trunc(x); |x - t| >= 0.5 (exact) ? t + copysign(1, x) : t
++            fop(e, dbl, Fo.f64_trunc, Fo.f32_trunc);
++            kfp(e, dbl, 1.0);
++            pushF(e, l, dbl);
++            fop(e, dbl, 0xa6, 0x98); // copysign
++            fop(e, dbl, Fo.f64_add, Fo.f32_add);
++            pushF(e, l, dbl);
++            fop(e, dbl, Fo.f64_trunc, Fo.f32_trunc);
++            pushF(e, l, dbl);
++            pushF(e, l, dbl);
++            fop(e, dbl, Fo.f64_trunc, Fo.f32_trunc);
++            fop(e, dbl, Fo.f64_sub, Fo.f32_sub);
++            fop(e, dbl, Fo.f64_abs, Fo.f32_abs);
++            kfp(e, dbl, 0.5);
++            fop(e, dbl, 0x66, 0x60); // ge
++            e.op(W.select);
++        },
++        else => fop(e, dbl, 0x9e, 0x90), // nearest
++    }
++}
++/// Push an FP constant.
++fn kfp(e: *Emit, dbl: bool, v: f64) void {
++    if (dbl) return e.kf(v);
++    const b: u32 = @bitCast(@as(f32, @floatCast(v)));
++    e.op(0x43);
++    for (0..4) |i| e.op(@truncate(b >> @intCast(8 * i)));
++}
++
++/// FRINT*: no flag but IOC (a signalling NaN) and FRINTX's IXC. Any NaN and
++/// FPCR.FZ go to the interpreter; FRINTX and FRINTI need round to nearest,
++/// FRINTX also IXC set.
++fn frint(e: *Emit, f: Fast, at: At) void {
++    const dbl = f.h == 1;
++    const ln = srcLocal(e, f.n, 0, dbl, cm.l_t + 4);
++    switch (f.op) {
++        Rnd.x => fastIxc(e, null),
++        Rnd.i => fpcrFast(e),
++        else => fzClear(e),
++    }
++    pushF(e, ln, dbl);
++    pushF(e, ln, dbl);
++    e.op(if (dbl) W.f64_eq else W.f32_eq);
++    e.op(W.i32_and);
++    e.open(W.@"if", W.void_t);
++    fpPut(e);
++    roundF(e, ln, dbl, f.op);
++    fpSet(e, f.d, dbl);
++    e.op(W.@"else");
++    fpSlow(e, f, at);
++    e.close();
++}
++
++/// FMADD, FMSUB, FNMADD, FNMSUB (and FMLA, FMLS by element) with a fused
++/// multiply-add: the result is Arm's; a result in range raises only IXC,
++/// which must be set already; a zero one is taken from 0 * x + 0 (an exact
++/// cancellation and an underflow look the same).
++fn fmaFused(e: *Emit, f: Fast, at: At) void {
++    const dbl = f.h == 1;
++    const neg_a = (f.op & 2) != 0;
++    const neg_p = ((f.op >> 1) ^ (f.op & 1)) != 0;
++    const t0 = cm.l_t;
++    cm.getV(e, f.n);
++    cm.getV(e, f.m);
++    if (f.mi != 0) {
++        cm.getV(e, f.m);
++        e.vop(cm.S.i8x16_shuffle);
++        const es: u8 = if (dbl) 8 else 4;
++        for (0..16) |i| e.op(@intCast((f.mi * es + i % es)));
++    }
++    cm.getV(e, f.a);
++    if (neg_a) e.vop(if (dbl) cm.S.f64x2_neg else cm.S.f32x4_neg);
++    e.vop(if (dbl) (if (neg_p) cm.S.f64x2_relaxed_nmadd else cm.S.f64x2_relaxed_madd) else if (neg_p) cm.S.f32x4_relaxed_nmadd else cm.S.f32x4_relaxed_madd);
++    e.vlane(if (dbl) cm.S.f64x2_extract_lane else cm.S.f32x4_extract_lane, 0);
++    popF(e, t0, dbl);
++    fastIxc(e, null);
++    inRange(e, t0, dbl);
++    // zero: a == 0 and (n == 0 or m == 0) and r == 0
++    pushF(e, t0, dbl);
++    fzero(e, dbl);
++    fop(e, dbl, W.f64_eq, W.f32_eq);
++    fpLane(e, f.a, 0, dbl);
++    fzero(e, dbl);
++    fop(e, dbl, W.f64_eq, W.f32_eq);
++    e.op(W.i32_and);
++    fpLane(e, f.n, 0, dbl);
++    fzero(e, dbl);
++    fop(e, dbl, W.f64_eq, W.f32_eq);
++    fpLane(e, f.m, f.mi, dbl);
++    fzero(e, dbl);
++    fop(e, dbl, W.f64_eq, W.f32_eq);
++    e.op(W.i32_or);
++    e.op(W.i32_and);
++    e.op(W.i32_or);
++    e.op(W.i32_and);
++    e.open(W.@"if", W.void_t);
++    setBits(e, f.d, t0, dbl);
++    e.op(W.@"else");
++    fpSlow(e, f, at);
++    e.close();
++}
++
+ /// FADD, FSUB, FMUL, FDIV, FSQRT, FMAX/FMIN(NM), FMADD/FMSUB/FNMADD/FNMSUB,
+ /// SCVTF, UCVTF, FCVTZS, FCVTZU, FCVT (see above): one test and branch on
+ /// the hot path, the zero and IXC-clear cases behind it. Locals: t0 the
+@@ -806,15 +1069,19 @@ fn fpSlow(e: *Emit, f: Fast, at: At) void {
+ /// also uses l_u + 0..7.
+ fn fpFast(e: *Emit, f: Fast, at: At) void {
+     if (f.kind == .cvtz) return cvtz(e, f, at);
++    if (f.kind == .frint) return frint(e, f, at);
++    if (f.kind == .fmadd and e.simd and jc.fma_ok) return fmaFused(e, f, at);
+     const dbl = f.h == 1;
+     const t0 = cm.l_t;
+     const t1 = cm.l_t + 1;
+     const t2 = cm.l_t + 2;
+     const t3 = cm.l_t + 3;
+     const t7 = cm.l_t + 7;
+-    const ln = if (f.kind == .cvtf) 0 else srcLocal(e, vlo(f.n), cm.l_t + 4);
+-    const lm = if (f.kind == .farith or f.kind == .fminmax or f.kind == .fmadd) srcLocal(e, vlo(f.m), cm.l_t + 5) else 0;
+-    const la = if (f.kind == .fmadd) srcLocal(e, vlo(f.a), cm.l_t + 6) else 0;
++    // FCVT to double reads a single
++    const sdbl = if (f.kind == .fcvt) f.h == 1 else dbl;
++    const ln = if (f.kind == .cvtf) 0 else srcLocal(e, f.n, 0, sdbl, cm.l_t + 4);
++    const lm = if (f.kind == .farith or f.kind == .fminmax or f.kind == .fmadd) srcLocal(e, f.m, f.mi, dbl, cm.l_t + 5) else 0;
++    const la = if (f.kind == .fmadd) srcLocal(e, f.a, 0, dbl, cm.l_t + 6) else 0;
+ 
+     if (f.kind == .fminmax) {
+         pushF(e, ln, dbl);
+@@ -827,8 +1094,7 @@ fn fpFast(e: *Emit, f: Fast, at: At) void {
+         e.op(if (dbl) W.f64_eq else W.f32_eq);
+         e.op(W.i32_and);
+         e.open(W.@"if", W.void_t);
+-        e.get(t0);
+-        cm.setScalar(e, vlo(f.d));
++        fpResult(e, f, t0);
+         e.op(W.@"else");
+         fpSlow(e, f, at);
+         e.close();
+@@ -950,8 +1216,7 @@ fn fpFast(e: *Emit, f: Fast, at: At) void {
+         e.get(t7);
+         e.op(W.i32_wrap);
+         e.open(W.@"if", W.void_t);
+-        e.get(t0);
+-        cm.setScalar(e, vlo(f.d));
++        fpResult(e, f, t0);
+         e.op(W.@"else");
+         fpSlow(e, f, at);
+         e.close();
+@@ -965,12 +1230,12 @@ fn fpFast(e: *Emit, f: Fast, at: At) void {
+             pushF(e, ln, dbl);
+             pushF(e, lm, dbl);
+             fop(e, dbl, switch (f.op) {
+-                0 => Fo.f64_mul,
++                0, 4 => Fo.f64_mul,
+                 1 => Fo.f64_div,
+                 2 => Fo.f64_add,
+                 else => Fo.f64_sub,
+             }, switch (f.op) {
+-                0 => Fo.f32_mul,
++                0, 4 => Fo.f32_mul,
+                 1 => Fo.f32_div,
+                 2 => Fo.f32_add,
+                 else => Fo.f32_sub,
+@@ -986,7 +1251,7 @@ fn fpFast(e: *Emit, f: Fast, at: At) void {
+         },
+         .cvtf => {
+             // The integer, sign- or zero-extended from W.
+-            cm.get(e, xs(f.n));
++            cm.get(e, if (f.v) vlo(f.n) else xs(f.n));
+             if (!f.q) {
+                 e.k64(32);
+                 e.op(W.i64_shl);
+@@ -1024,8 +1289,7 @@ fn fpFast(e: *Emit, f: Fast, at: At) void {
+     if (f.kind == .fcvt and !dbl) fpcrFast(e) else fastIxc(e, t7);
+     e.op(W.i32_and);
+     e.open(W.@"if", W.void_t);
+-    e.get(t0);
+-    cm.setScalar(e, vlo(f.d));
++    fpResult(e, f, t0);
+     e.op(W.@"else");
+     if (f.kind == .fcvt and !dbl) {
+         fpSlow(e, f, at);
+@@ -1039,7 +1303,7 @@ fn fpFast(e: *Emit, f: Fast, at: At) void {
+     // and lm are the registers' own locals, and Vd may be one of them).
+     // Then the exact zeros.
+     switch (f.kind) {
+-        .farith => if (f.op >= 2) { // FADD, FSUB
++        .farith => if (f.op == 2 or f.op == 3 or f.op == 5) { // FADD, FSUB, FABD
+             // TwoSum (exact without overflow, and with denormals): bb = r - a,
+             // err = (a - (r - bb)) + (b' - bb); a zero sum has err = 0.
+             pushF(e, t0, dbl);
+@@ -1052,7 +1316,7 @@ fn fpFast(e: *Emit, f: Fast, at: At) void {
+             fop(e, dbl, Fo.f64_sub, Fo.f32_sub);
+             fop(e, dbl, Fo.f64_sub, Fo.f32_sub);
+             pushF(e, lm, dbl);
+-            if (f.op == 3) fop(e, dbl, Fo.f64_neg, Fo.f32_neg);
++            if (f.op != 2) fop(e, dbl, Fo.f64_neg, Fo.f32_neg);
+             pushF(e, t2, dbl);
+             fop(e, dbl, Fo.f64_sub, Fo.f32_sub);
+             fop(e, dbl, Fo.f64_add, Fo.f32_add);
+@@ -1073,8 +1337,7 @@ fn fpFast(e: *Emit, f: Fast, at: At) void {
+             if (dbl) e.kf(0.0) else f32zero(e);
+             fop(e, dbl, Fo.f64_ne, Fo.f32_ne);
+             orIxcIf(e);
+-            e.get(t0);
+-            cm.setScalar(e, vlo(f.d));
++            fpResult(e, f, t0);
+             e.op(W.@"else");
+             fpSlow(e, f, at);
+             e.close();
+@@ -1083,8 +1346,7 @@ fn fpFast(e: *Emit, f: Fast, at: At) void {
+         .cvtf => {
+             fastFrom(e, t7);
+             e.open(W.@"if", W.void_t);
+-            e.get(t0);
+-            cm.setScalar(e, vlo(f.d));
++            fpResult(e, f, t0);
+             // |x| (2^63 stays 2^63 as a u64) has more significant bits than
+             // fit (from t3, a copy of Xn)
+             if (f.op == 1) {
+@@ -1118,8 +1380,7 @@ fn fpFast(e: *Emit, f: Fast, at: At) void {
+             pushF(e, ln, true);
+             e.op(Fo.f64_ne);
+             orIxcIf(e);
+-            e.get(t0);
+-            cm.setScalar(e, vlo(f.d));
++            fpResult(e, f, t0);
+             e.op(W.@"else");
+             fpSlow(e, f, at);
+             e.close();
+@@ -1149,7 +1410,7 @@ fn coldExactOrZero(e: *Emit, f: Fast, at: At, dbl: bool, ln: u32, lm: u32) void
+             pushSD(e, t0);
+             e.op(Fo.f64_mul);
+             pushSD(e, ln);
+-        } else if (f.op == 0) {
++        } else if (f.op == 0 or f.op == 4) {
+             pushSD(e, ln);
+             pushSD(e, lm);
+             e.op(Fo.f64_mul);
+@@ -1162,12 +1423,11 @@ fn coldExactOrZero(e: *Emit, f: Fast, at: At, dbl: bool, ln: u32, lm: u32) void
+         }
+         e.op(Fo.f64_ne);
+         orIxcIf(e);
+-        e.get(t0);
+-        cm.setScalar(e, vlo(f.d));
++        fpResult(e, f, t0);
+         e.op(W.@"else");
+     }
+     isZero(e, ln, dbl);
+-    if (f.kind == .farith and f.op == 0) {
++    if (f.kind == .farith and (f.op == 0 or f.op == 4)) {
+         isZero(e, lm, dbl);
+         e.op(W.i32_or);
+     }
+@@ -1178,8 +1438,7 @@ fn coldExactOrZero(e: *Emit, f: Fast, at: At, dbl: bool, ln: u32, lm: u32) void
+     fastFrom(e, t7);
+     e.op(W.i32_and);
+     e.open(W.@"if", W.void_t);
+-    e.get(t0);
+-    cm.setScalar(e, vlo(f.d));
++    fpResult(e, f, t0);
+     e.op(W.@"else");
+     fpSlow(e, f, at);
+     e.close();
+@@ -1222,10 +1481,19 @@ fn cvtz(e: *Emit, f: Fast, at: At) void {
+     const t0 = cm.l_t;
+     const t1 = cm.l_t + 1;
+     const t2 = cm.l_t + 2;
+-    const ln = srcLocal(e, vlo(f.n), cm.l_t + 4);
++    const t3 = cm.l_t + 3;
++    const ln = srcLocal(e, f.n, 0, f.h == 1, cm.l_t + 4);
+     if (f.h == 1) pushF(e, ln, true) else pushSD(e, ln);
+     e.op(Fo.i64_reinterpret);
+     e.set(t2);
++    // t3: rounded to integral (an f64; towards zero the truncating
++    // conversion does it, and t3 is the operand)
++    const z = f.shift == Rnd.z;
++    if (!z) {
++        roundF(e, t2, true, f.shift);
++        popF(e, t3, true);
++    }
++    const tr = if (z) t2 else t3;
+     // The open interval whose values truncate into range (-2^63 - 2048 is
+     // the double below -2^63; both bounds fail for a NaN).
+     const lo: f64, const hi: f64 = if (f.op == 1)
+@@ -1241,21 +1509,21 @@ fn cvtz(e: *Emit, f: Fast, at: At) void {
+     const smax: u64 = if (f.op == 1) umax else (@as(u64, 1) << width) - 1;
+     fzClear(e);
+     e.open(W.@"if", W.void_t);
+-    pushF(e, t2, true);
++    pushF(e, tr, true);
+     e.kf(lo);
+     e.op(Fo.f64_gt);
+-    pushF(e, t2, true);
++    pushF(e, tr, true);
+     e.kf(hi);
+     e.op(Fo.f64_lt);
+     e.op(W.i32_and);
+     e.open(W.@"if", W.void_t);
+-    pushF(e, t2, true);
++    pushF(e, tr, true);
+     e.op(if (f.op == 1) Fo.i64_trunc_f64_u else Fo.i64_trunc_f64_s);
+     if (!f.q) andMask(e, 0xffff_ffff);
+     e.set(t0);
+-    // IXC if a fraction was cut off
+-    pushF(e, t2, true);
+-    e.op(Fo.f64_trunc);
++    // IXC if the value was not integral
++    pushF(e, tr, true);
++    if (z) e.op(Fo.f64_trunc);
+     pushF(e, t2, true);
+     e.op(Fo.f64_ne);
+     e.op(W.i64_ext_u);
+@@ -1279,7 +1547,7 @@ fn cvtz(e: *Emit, f: Fast, at: At) void {
+     e.set(t1);
+     e.close();
+     e.get(t0);
+-    cm.set(e, xs(f.d));
++    if (f.v) cm.setScalar(e, vlo(f.d)) else cm.set(e, xs(f.d));
+     orFpsr(e, t1);
+     e.op(W.@"else");
+     fpSlow(e, f, at);
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index 057e18a..52fe585 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -101,6 +101,41 @@ pub const cap_simd: u32 = 32;
+ pub var table_ok: bool = false;
+ /// The host compiles SIMD (cap_simd); set like `table_ok`.
+ pub var simd_ok: bool = false;
++/// The engine's relaxed SIMD multiply-add exists and is fused (one rounding:
++/// every arm64, x86-64 with FMA3), found out by running it (`probeFma`). An
++/// engine's choice is the same for all code it compiles.
++pub var fma_ok: bool = false;
++var fma_probed: bool = false;
++
++/// f(x, cpu, irqp, jl) = the bits of fma(x, x, irqp) (f64x2.relaxed_madd), 0
++/// for cpu = 0 (as every module, see `emitModule`).
++const fma_probe = [_]u8{
++    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // header
++    0x01, 0x09, 0x01, 0x60, 0x04, 0x7e, 0x7e, 0x7e, 0x7e, 0x01, 0x7e, // type
++    0x03, 0x02, 0x01, 0x00, // function
++    0x07, 0x05, 0x01, 0x01, 'f', 0x00, 0x00, // export
++    0x0a, 0x22, 0x01, 0x20, 0x00, // code
++    0x20, 0x01, 0x50, 0x04, 0x40, 0x42, 0x00, 0x0f, 0x0b, // if (cpu == 0) return 0
++    0x20, 0x00, 0xbf, 0xfd, 0x14, 0x20, 0x00, 0xbf, 0xfd, 0x14, 0x20, 0x02, 0xbf, 0xfd, 0x14, // splats
++    0xfd, 0x87, 0x02, 0xfd, 0x1d, 0x00, 0x0b, // relaxed_madd, i64x2.extract_lane 0
++};
++
++fn probeFma() void {
++    if (fma_probed) return;
++    fma_probed = true;
++    fma_ok = false;
++    if (!simd_ok or !enabled) return;
++    if (kw_host_jit_compile(&fma_probe, fma_probe.len, tableSlot(0), compile_warm) < 0) return;
++    // (1 + 2^-30)^2 - (1 + 2^-29) = 2^-60 exactly; 0 when the product is rounded
++    const x: f64 = 1.0 + 0x1p-30;
++    const y: f64 = -(1.0 + 0x1p-29);
++    // Through the table, where the host put it (a constant index would call
++    // the stub).
++    var slot: usize = 0;
++    const at: *volatile usize = &slot;
++    fma_ok = pool[at.*](@bitCast(x), 1, @bitCast(y), 0) == @as(u64, @bitCast(@as(f64, 0x1p-60)));
++    kw_host_jit_free(tableSlot(0));
++}
+ /// Most blocks in one compiled region (see "regions" below).
+ pub const max_members = 16;
+ /// A region compiled for a page also takes the blocks of that page that have
+@@ -253,6 +288,7 @@ fn askHost(st: *State) void {
+     st.caps = kw_host_jit_caps();
+     table_ok = st.caps & cap_available != 0 and st.caps & cap_table != 0;
+     simd_ok = st.caps & cap_available != 0 and st.caps & cap_simd != 0;
++    probeFma();
+     st.threshold = if (st.caps & cap_available == 0)
+         never
+     else if (st.caps & cap_eager != 0)
+@@ -279,6 +315,7 @@ pub fn forgetHost(cpu: *Cpu) void {
+         bs[i].jx.st = never;
+         bs[i].jx.hits = 0;
+     }
++    fma_probed = false;
+     askHost(st);
+ }
+ 
+diff --git a/test/jit/insndiff.py b/test/jit/insndiff.py
+index 6d9064d..1b373e9 100644
+--- a/test/jit/insndiff.py
++++ b/test/jit/insndiff.py
+@@ -60,7 +60,7 @@ C = {
+                          lambda: elem(9, bit()), lambda: three(0, 0, 0x1b), lambda: misc(1, 1, 0x1f), lambda: misc(bit(), 1, 0x0f)),
+  'vfma': lambda: pick(lambda: three(0, bit(), 0x19), lambda: elem(R.choice([1, 5]), bit()), lambda: three(0, bit(), 0x1f)),
+  'vfminmax': lambda: pick(lambda: three(0, bit(), R.choice([0x1e, 0x18])), lambda: three(1, bit(), R.choice([0x1e, 0x18])), lambda: three(1, 0, 0x1a),
+-                          lambda: 0x7e30d800 | bit() << 22 | r3() << 5 | r3(), 
++                          lambda: 0x7e30d800 | bit() << 22 | r3() << 5 | r3(),
+                           lambda: 0x6e30c800 | bit() << 23 | r3() << 5 | r3(), lambda: 0x6e30f800 | bit() << 23 | r3() << 5 | r3(),
+                           lambda: 0x7e30c800 | bit() << 23 | bit() << 22 | r3() << 5 | r3(), lambda: 0x7e30f800 | bit() << 23 | bit() << 22 | r3() << 5 | r3()),
+  'vfcmp': lambda: pick(lambda: three(0, 0, 0x1c), lambda: three(1, bit(), 0x1c), lambda: three(1, bit(), 0x1d), lambda: misc(bit(), 1, R.choice([0x0c, 0x0d])), lambda: misc(0, 1, 0x0e),
