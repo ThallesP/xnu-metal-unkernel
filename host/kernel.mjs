@@ -249,6 +249,35 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     if (!kw) throw new Error(`kwemu not loaded (${n})`);
     return kw.exports[n](...a);
   }]));
+  // XNU_SMP_M=1 (measurement M, docs/smp-plan-2.md; nothing is wrapped without it): a [m] line every XNU_STATS_MS and at the end,
+  // totals since the start: user/other: ms in kw_run and between two kw_run (kernel, host, idle); evs: kw_run calls; flush: user TLB flush
+  // calls; run[n]: samples (at a kw_run, at most one per 10 ms) with n runnable threads (the kernel's sched_run_buckets, the running one
+  // counted); odd: samples whose buckets do not add up; moves (a kernel from tools/xnu-perf/move-counters.mjs, else 0): pmap remove, enter,
+  // kernel unmap, page moves, protect, page protect, clear refmod, then page moves with user mappings and those mappings
+  const mm = env.XNU_SMP_M ? { user: 0, other: 0, evs: 0, flush: 0, odd: 0, run: new Array(64).fill(0), out: 0, next: 0, u: null } : null;
+  if (mm) {
+    const run0 = kwImports.kw_run, flush0 = kwImports.kw_flush_tlb_range;
+    kwImports.kw_run = (...a) => {
+      const t0 = performance.now();
+      if (mm.out) mm.other += t0 - mm.out;
+      if (t0 >= mm.next) {
+        mm.next = t0 + 10;
+        if (mm.u?.buffer !== mem.buffer) mm.u = new Uint32Array(mem.buffer, Number(ex.sched_run_buckets.value), 7);
+        const w = mm.u;
+        if (w[0] + w[1] + w[2] + w[3] + w[4] + w[5] !== w[6]) mm.odd++;
+        mm.run[Math.min(63, w[6])]++;
+      }
+      const k = run0(...a);
+      mm.out = performance.now(); mm.user += mm.out - t0; mm.evs++;
+      return k;
+    };
+    kwImports.kw_flush_tlb_range = (...a) => { mm.flush++; return flush0(...a); };
+    mm.line = () => {
+      const c = [...new BigUint64Array(mem.buffer, Number(ex.xnu_wasm_emu_area.value) + (1 << 20) - 16384, 12)].map(Number);
+      log('[m] ' + JSON.stringify({ t: Math.round(performance.now()), user: Math.round(mm.user), other: Math.round(mm.other), evs: mm.evs, flush: mm.flush, switches: stats.switches,
+        moves: [...c.slice(0, 7), c[10], c[11]], odd: mm.odd, run: mm.run.slice(0, mm.run.findLastIndex((x) => x) + 1) }));
+    };
+  }
   ({ exports: ex } = (await WebAssembly.instantiate(kernel, { xnu_host: host, kwemu: kwImports, ...(smp?.imports ?? {}) })).instance);
   mem = ex.memory;
   smp?.attach(mem);
@@ -459,6 +488,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   const statEvery = Number(env.XNU_STATS_MS || 0);
   let statNext = statEvery ? performance.now() + statEvery : 0, statLast = null;
   function statLine() {
+    mm?.line();
     const t = performance.now(), P = globalThis.process, sec = (u) => (u ? (u.user + u.system) / 1e6 : 0);
     const c = { t, cpu: sec(P?.cpuUsage?.()), thr: sec(P?.threadCpuUsage?.()), n: stats.jitCompiles, ms: stats.jitMs, sw: stats.switches, kw: kwCounts() };
     const l = statLast ?? { t: idleT.t0, cpu: 0, thr: 0, n: 0, ms: 0, sw: 0, kw: null }, d = (c.t - l.t) / 1000, per = (x) => (100 * x / d).toFixed(0);
@@ -575,6 +605,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   }
   let reported = false;
   function report() {   // XNU_KW_STATS: once (run.mjs also calls it when --input ends the process)
+    mm?.line();
     if (!env.XNU_KW_STATS || reported) return;
     reported = true;
     const wall = performance.now() - idleT.t0;
