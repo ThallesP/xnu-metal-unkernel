@@ -107,6 +107,8 @@ public:
 	IOBufferMemoryDescriptor *sharedPage;
 	OSDictionary *values;
 	bool counted;
+	bool hasOrigin;              /* selector 0x2e came: */
+	int32_t imageExtents[4], imageOrigin[2];   /* the image's x, y, width, height in the surface; a cursor's hot spot */
 	LockResult info;             /* address/shared left 0: per task */
 	bool init() APPLE_KEXT_OVERRIDE { return OSObject::init(); }
 	/*
@@ -389,6 +391,28 @@ xnu_wasm_surface_pixels(uint32_t id, const void **base, uint32_t *width, uint32_
 	*pixelFormat = s->info.pixelFormat;
 	s->release();                /* the table keeps it; the display copies at once */
 	return true;
+}
+
+/*
+ * What the display asks of a plane's surface besides its pixels: the seed (one more at each lock for writing), and
+ * whether the client said where the image's origin is (a cursor's hot spot: QuartzCore IOMFBDisplay::set_cursor_surface
+ * calls IOSurfaceSetImageOriginAndExtents on a virtual machine). A buffer used as a plane is read at once, so its use
+ * count is not touched.
+ */
+extern "C" bool
+xnu_wasm_surface_origin(uint32_t id, uint32_t *seed, int32_t origin[2])
+{
+	XNUWasmSurface *s = surface_lookup(id);
+	if (s == NULL) {
+		*seed = 0;
+		return false;
+	}
+	*seed = s->shared()[XNUWasmSurface::kSeed];
+	bool has = s->hasOrigin;
+	origin[0] = s->imageOrigin[0];
+	origin[1] = s->imageOrigin[1];
+	s->release();
+	return has;
 }
 
 static uint64_t
@@ -1133,6 +1157,18 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		s->release();
 		return kIOReturnSuccess;
 	}
+	case 0x2e: {                 /* image origin and extents, 7 x 32 bits: id, the image's x, y, width, height, the origin's x, y */
+		const int32_t *p = (const int32_t *)a->structureInput;
+		XNUWasmSurface *s = a->structureInputSize >= 28 ? surface_lookup((uint32_t)p[0]) : NULL;
+		if (s == NULL) {
+			return kIOReturnBadArgument;
+		}
+		bcopy(p + 1, s->imageExtents, sizeof(s->imageExtents));
+		bcopy(p + 5, s->imageOrigin, sizeof(s->imageOrigin));
+		s->hasOrigin = true;
+		s->release();
+		return kIOReturnSuccess;
+	}
 	case 0xd: {                  /* connect: the root's limits, 0x28 bytes the framework keeps
 		                      * (_ioSurfaceConnectInternal; IOSurfaceClientAlignProperty,
 		                      * IOSurfaceClientGetPropertyMaximum read it) */
@@ -1154,10 +1190,10 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		/*
 		 * Accepted without doing anything, scalar outputs zero: connect's second half (0x2b, 0x2c), surface
 		 * notifications (0x11, 0x12: never sent), log, purgeable, ownership (and identity), tiled, compressed
-		 * tile use, image origin, shared event listener removal, CoreVideo's bridged keys. Any other call
+		 * tile use, shared event listener removal, CoreVideo's bridged keys. Any other call
 		 * answers unsupported: one answered with success and nothing written made WindowServer read NULL.
 		 */
-		static const uint8_t accepted[] = { 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x1f, 0x29, 0x2b, 0x2c, 0x2e, 0x2f, 0x39 };
+		static const uint8_t accepted[] = { 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x1f, 0x29, 0x2b, 0x2c, 0x2f, 0x39 };
 		bool ok = false;
 		for (size_t i = 0; i < sizeof(accepted); i++) {
 			ok |= accepted[i] == selector;

@@ -110,7 +110,7 @@ TMPW=$(mktemp -d "${TMPDIR:-/tmp}/build-site.XXXXXX"); trap 'rm -rf "$TMPW"' EXI
 # ---- the page, host, network stack, terminal ----
 # index.html, compat.html, assets/ (emptyOutDir is off; the runner config loader writes no temp file next to the config)
 (cd web && ./node_modules/.bin/vite build --config ui/vite.config.mjs --configLoader runner --outDir "$OUT" --logLevel warn)
-cp web/main.mjs web/worker.mjs web/keymap.mjs web/compat.mjs web/compat-worker.mjs web/lazydisk.mjs web/multiuser-prep.sh "$OUT/"
+cp web/main.mjs web/worker.mjs web/keymap.mjs web/compat.mjs web/compat-worker.mjs web/lazydisk.mjs web/planes.mjs web/multiuser-prep.sh "$OUT/"
 mkdir -p "$OUT/lib" && cp web/lib/*.mjs "$OUT/lib/"
 mkdir -p "$OUT/guest"
 # opendirectoryd's NULL-lock interposer (HFS+ root: no SecureToken context; local logins crashed it)

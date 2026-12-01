@@ -2688,3 +2688,24 @@ Owner: audit the approach, profile the slow parts, optimize aggressively, correc
   0022 safety fix; 0023 (large ranges) not gated. memory64 = memory32 in Chromium.
 - SMP: shared memory costs nothing on one CPU; user share 59 % (74-84 % to the Dock, 50-54 % settling/TextEdit); bounds 1.4-1.7x (2 CPUs), 1.8-2.3x (4).
 - Snapshot/resume of a settled desktop (Virtualization.framework's way): started today.
+
+## 2026-12-01: a cursor plane (no guest booted by me; needs a kernel build and a desktop boot)
+
+Why WindowServer draws the cursor itself (QuartzCore 25G83, read in lldb from a process of mine; shared-cache addresses):
+- `IOMFBDisplay::begin_cursor_update` (0x18a93e178 +184..+292) starts the hardware cursor only if bit 8 of +0x388 ("supports detaching") is set, or the display
+  has a dedicated plane (`IOMFBSupportsGPLite`, not read on a virtual machine), or SCL (only chip 0x8140). `AppleDisplay::update_display_limits` (0x18a6c0bb8
+  +2160..+2244) clears that bit if `IOMFBNumLayers.MaxNumLayers` <= 1. We published 1. `supports_cursor` (0x18a9361d0) is that state machine's state (+0x6520 != 0);
+  SkyLight `SLCADisplay::supports_hardware_cursor` (0x187101e9c) asks it and else keeps its cursor window. Nothing else refuses: `hw_supports_cursor` is 1 unless the
+  preference CAUseSWCursor is set; frames and interval go down whole (`set_cursor`: the wait cursor is animated by CoreAnimation's cursor thread), up to 128x128.
+- The plane's layer is the property `CursorPlane` (SInt8; AppleDisplay's constructor +3860) on a virtual machine, else 1. Old traces agree: swap 1 turns off layers 0-2 (not 3).
+- On a virtual machine `detach_layer` (0x18a946474 +128) refuses at once (0xb): only the cursor uses planes. There CoreAnimation also says the cursor's hot spot: IOSurface selector
+  0x2e (id, the image's x, y, w, h, hot x, y), which Apple's paravirtual display reads; now kept.
+- The cursor thread (0x18a8e617c) opens the display again and swaps layer 1 alone, paced by VSync: our driver had one VSync client (the second would have taken the first's).
+Done: XNUWasmDisplay.cpp: MaxNumLayers 3, CursorPlane 1, layers 1-3 -> `xnu_host.fb_layer` (geometry, surface, seed, hot spot; nothing if unchanged), 4 VSync clients, planes off when
+their client goes. Boot-arg wasm_fb_cursor=0: as before. wasm_fb_trace=1 logs plane set/moved/off at 1, 2, 4...; =2 each. host/planes.mjs: the state and the composition (Node's files:
+over a copy of the last scanout). web/planes.mjs: in the page each plane is an element over the canvas, WebGPU or 2D, moved by a style; the cursor's follows the page's
+pointer at once (the guest's place counts when it agrees, or 1 s after the last move) and the browser's own pointer is hidden meanwhile. `xnu.planes()`; XNU_FB_TRACE=1 logs each change (page and Node).
+Not as asked: host/gpu.mjs does not blend planes into its blit. A plane there would be shown only when the Worker's kernel loop yields, and the page's pointer could not move it.
+Tests: tests/gpu/planes.test.mjs 9 (position, clipping, alpha, scaling, formats against a reference), tests/browser/planes.spec.mjs (Chromium's screenshot against compose(), pointer).
+Both kernel files compile for both address-space layouts. tests/darwin/probes/planeprobe.c: single-user probe of the driver and of IsVirtualDevice.
+Not proven: that WindowServer uses it in the guest; IsVirtualDevice there; the CPU it saves. A kernel with it needs this host code (a new import).

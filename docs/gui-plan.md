@@ -115,8 +115,9 @@ IOMobileFramebuffer reads them in `kern_GetSupportedDigitalOutModes` and
   (`ioreg -c IOMobileFramebufferShim`); the family publishes these, so we must.
 - `DisplayWidth`, `DisplayHeight`, `DPTimingModeId`, set when the digital out
   mode is set.
-- Optional: `CursorPlane` (hardware cursor; leave it out and the cursor is
-  composited), `IOMFBSupportsHeadOfLineSwaps`.
+- `CursorPlane` (the layer of the hardware cursor, read on a virtual machine) with
+  `IOMFBNumLayers.MaxNumLayers` > 1 (without it CoreAnimation never tries one and the cursor is
+  drawn into layer 0): XNUWasmDisplay.cpp's header. `IOMFBSupportsHeadOfLineSwaps` false forbids it.
 
 ## 3. IOMobileFramebuffer user client (question 2)
 
