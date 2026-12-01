@@ -593,7 +593,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
         to = e.to;
       }
       stats.switches++;
-      if (snapRequest) { const cb = snapRequest; snapRequest = null; cb(gpu ? await captureGpu(to) : capture(to)); }
+      if (snapRequest) { const cb = snapRequest; snapRequest = null; await cb(gpu ? await captureGpu(to) : capture(to)); }
       next = enter(to);
     }
   }

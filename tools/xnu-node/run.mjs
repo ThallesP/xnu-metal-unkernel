@@ -96,9 +96,10 @@ if (opt('--input')) {
         // the host GPU's last frame on the display is read back for XNU_FB first (an async GPU read)
         if (!snapSave && gpu?.flushPixels?.()) { gpu.flushPixels().then(() => process.exit(0)); resetTail(); return -1; }
         if (!snapSave) process.exit(0);
-        kRef.requestSnapshot((state) => {
+        kRef.requestSnapshot(async (state) => {   // (the kernel's loop waits for it: the guest stands still)
           if (state.refused) { print(`[run.mjs] no snapshot: ${state.refused}\n`); process.exit(3); }
           if (state.gpu) print(`[run.mjs] host GPU: ${state.gpu.textures} textures, ${(state.gpu.textureBytes / 2 ** 20).toFixed(1)} MiB of them, saved in ${state.gpu.ms.toFixed(0)} ms; ${JSON.stringify(gpu.census())}\n`);
+          if (gpu?.showAgain()) { await gpu.flushPixels(); await gpu.idle(); }   // XNU_FB: the frame it is saved with
           const r = saveSnapshot(snapSave, state, { diskFile,
             diskMode: argv.includes('--snapshot-inplace') ? 'inplace' : 'clone', stamp: snapStamp, extra: { flows: flowsOf(net) } });
           print(`[run.mjs] snapshot ${snapSave}: ${(r.raw / 2 ** 20).toFixed(0)} MiB of memory in ${r.runs} runs -> ${(r.packed / 2 ** 20).toFixed(0)} MiB, ${r.ms.toFixed(0)} ms\n`);
