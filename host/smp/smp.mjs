@@ -34,6 +34,7 @@ export class Smp {
       const e = this.rpc.error;
       if (e) { this.rpc.error = null; if (e instanceof GuestHalt) throw e; this.log(`smp: host call for another CPU failed: ${e.message}`); }
     };
+    host.now_ticks = () => BigInt(Math.floor(performance.now() * 24000));
     host.cpu_stop = () => { throw new GuestHalt('another CPU ended'); };
     host.cpu_start = (cpu) => { Atomics.store(this.ctl, START + cpu, 1); Atomics.notify(this.ctl, START + cpu); };
     host.idle_timeout = (allIdle) => {
@@ -61,6 +62,18 @@ export class Smp {
     }
   }
   kwemu(kw) { this.kw = kw; }
+  timeRuns(kwImports, env) {
+    if (!env.XNU_KW_STATS) return;
+    const run = kwImports.kw_run, at = (CPU0 + this.cpu * CPU_SIZE + C.tUser) / 8;
+    kwImports.kw_run = (cpu, regs) => { const t = performance.now(), k = run(cpu, regs); this.area.i64[at] += BigInt(Math.round((performance.now() - t) * 24000)); return k; };
+  }
+  // since the last call: share of each CPU's time in user code, waiting for the kernel lock, idle, and the rest (kernel and host)
+  shares() {
+    const now = performance.now(), l = this.last, cur = { now, c: [...Array(this.ncpus).keys()].map((c) => [C.tUser, C.tLock, C.tIdle].map((f) => Number(this.area.i64[(CPU0 + c * CPU_SIZE + f) / 8]))) };
+    this.last = cur;
+    const dt = (now - (l?.now ?? 0)) * 24000;
+    return cur.c.map((v, c) => { const p = v.map((x, i) => (100 * (x - (l?.c[c][i] ?? 0))) / dt); return `cpu${c} user ${p[0].toFixed(0)} lock ${p[1].toFixed(0)} idle ${p[2].toFixed(0)} kernel ${(100 - p[0] - p[1] - p[2]).toFixed(0)}`; }).join(' | ');
+  }
   // CPU 0, before boot(): a Worker for each other CPU, instantiated and waiting. (Not from cpu_start(): CPU 0 is in the kernel then, and its
   // event loop does not turn.)
   async startOthers() {

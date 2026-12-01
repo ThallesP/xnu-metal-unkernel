@@ -8,7 +8,7 @@ export function fiberHost(module, memory) {
     v.setBigUint64(Number(f), BigInt(Number(f) + 48), true);   // cur: the save area (struct fiber)
     ex.asyncify_start_unwind(f);
   } };
-  ex = new WebAssembly.Instance(module, { env: { memory }, host, xnu_smp: { flush_range() {}, flush_all() {}, rpc_serve() {}, stopped() {}, fail() { throw new Error('xnu_smp_fail'); } } }).exports;
+  ex = new WebAssembly.Instance(module, { env: { memory }, host, xnu_smp: { flush_range() {}, flush_all() {}, rpc_serve() {}, stopped() {}, now: () => 0n, fail() { throw new Error('xnu_smp_fail'); } } }).exports;
   // one step: run or continue fiber f until it switches away or ends; returns true when it has ended
   const step = (f) => {
     const v = new DataView(memory.buffer);

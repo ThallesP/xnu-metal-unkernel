@@ -52,7 +52,9 @@ struct xnu_smp_cpu {
 	smp_u64 n_lock, n_lock_wait, n_yield, n_flush_sent, n_flush_wait, n_flush_done, n_idle;  /* 160 counters */
 	smp_u64 fuzz_state;     /* 216 */
 	smp_u64 n_flush_all;    /* 224 */
-	smp_u64 pad4[3];
+	smp_u64 t_lock;         /* 232  counter ticks waiting for the kernel lock (slow path), and idle; t_user: the host, ns in kw_run */
+	smp_u64 t_idle;         /* 240 */
+	smp_u64 t_user;         /* 248 */
 	/* 256: the ranges of the last shootdowns asked for, by request number; more than these since the last answer: everything */
 	struct { smp_u64 start, end; } ring[XNU_SMP_RING];
 } __attribute__((aligned(256)));
@@ -127,6 +129,7 @@ void xnu_smp_flush_range(smp_u64 start, smp_u64 end);   /* kw_flush_tlb_range on
 void xnu_smp_flush_all(void);                           /* kw_flush_tlb_all on this CPU */
 void xnu_smp_rpc_serve(void);                           /* host: make the call CPU k asked for (CPU 0) */
 void xnu_smp_stopped(void) __attribute__((noreturn));   /* XNU_SMP_STOP: the machine has ended on another CPU */
+smp_u64 xnu_smp_now(void);                              /* the counter (24 MHz) */
 void xnu_smp_fail(const char *what, smp_u64 a, smp_u64 b) __attribute__((noreturn));
 
 #endif

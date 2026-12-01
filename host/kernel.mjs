@@ -301,6 +301,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
         moves: [...c.slice(0, 7), c[10], c[11]], odd: mm.odd, run: mm.run.slice(0, mm.run.findLastIndex((x) => x) + 1) }));
     };
   }
+  if (smp) smp.timeRuns(kwImports, env);
   ({ exports: ex } = (await WebAssembly.instantiate(kernel, { xnu_host: host, kwemu: kwImports, ...(smp?.imports ?? {}) })).instance);
   mem = ex.memory;
   smp?.attach(mem);
@@ -517,6 +518,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   let statNext = statEvery ? performance.now() + statEvery : 0, statLast = null;
   function statLine() {
     mm?.line();
+    if (smp && !smp.cpu) log(`[smpstat] ${smp.shares()}`);
     const t = performance.now(), P = globalThis.process, sec = (u) => (u ? (u.user + u.system) / 1e6 : 0);
     const c = { t, cpu: sec(P?.cpuUsage?.()), thr: sec(P?.threadCpuUsage?.()), n: stats.jitCompiles, ms: stats.jitMs, sw: stats.switches, kw: kwCounts() };
     const l = statLast ?? { t: idleT.t0, cpu: 0, thr: 0, n: 0, ms: 0, sw: 0, kw: null }, d = (c.t - l.t) / 1000, per = (x) => (100 * x / d).toFixed(0);

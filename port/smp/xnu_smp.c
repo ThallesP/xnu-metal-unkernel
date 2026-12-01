@@ -18,6 +18,7 @@ IMPORT("flush_range") void xnu_smp_flush_range(smp_u64 start, smp_u64 end);
 IMPORT("flush_all") void xnu_smp_flush_all(void);
 IMPORT("rpc_serve") void xnu_smp_rpc_serve(void);
 IMPORT("stopped") void xnu_smp_stopped(void) __attribute__((noreturn));
+IMPORT("now") smp_u64 xnu_smp_now(void);
 IMPORT("fail") void xnu_smp_fail(const char *what, smp_u64 a, smp_u64 b);
 
 EXPORT struct xnu_smp xnu_smp_area;
@@ -213,9 +214,17 @@ xnu_smp_lock(void)
 			wait32(&S->lock_gen, gen, 20000);
 		}
 	}
+	for (smp_u32 i = 0; i < 20; i++) {
+		if (load(&S->lock) == 0 && try_lock()) {
+			locked();
+			return;
+		}
+	}
+	smp_u64 t0 = xnu_smp_now();
 	for (smp_u32 i = 0; i < LOCK_SPINS; i++) {
 		if (load(&S->lock) == 0 && try_lock()) {
 			locked();
+			ME->t_lock += xnu_smp_now() - t0;
 			return;
 		}
 	}
@@ -239,6 +248,7 @@ xnu_smp_lock(void)
 	add(&S->waiters, -1);
 	ME->n_lock_wait++;
 	locked();
+	ME->t_lock += xnu_smp_now() - t0;
 }
 
 static void
@@ -305,6 +315,7 @@ xnu_smp_idle(long long timeout_ns)
 		return seen;
 	}
 	ME->n_idle++;
+	smp_u64 t0 = xnu_smp_now();
 	store(&ME->idle, 1);
 	xnu_smp_unlock();
 	for (;;) {
@@ -328,6 +339,7 @@ xnu_smp_idle(long long timeout_ns)
 		}
 	}
 	store(&ME->idle, 0);
+	ME->t_idle += xnu_smp_now() - t0;
 	xnu_smp_lock();
 	return load(&ME->irq) & ~XNU_SMP_KICK;
 }

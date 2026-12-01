@@ -84,6 +84,16 @@ xnu_smp_rpc_serve(void)
 __attribute__((import_module("xnu_host"), import_name("cpu_stop")))
 extern void xnu_host_cpu_stop(void) __dead2;
 
+/* real time, 24 MHz ticks: for the counters (the guest's clock may jump) */
+__attribute__((import_module("xnu_host"), import_name("now_ticks")))
+extern uint64_t xnu_host_now_ticks(void);
+
+smp_u64
+xnu_smp_now(void)
+{
+	return xnu_host_now_ticks();
+}
+
 void
 xnu_smp_stopped(void)
 {
