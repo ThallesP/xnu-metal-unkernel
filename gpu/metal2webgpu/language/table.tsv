@@ -120,7 +120,7 @@ compute	simdgroup_barrier	exact=9
 compute	threadgroup_barrier	exact=9
 conversion	convert_as_type	close=46	exact=318	family:bfloat=46	not MSL=66
 conversion	convert_static_cast	bounded=3	exact=481	family:bfloat=92
-extra	extra	approximate=1	close=2	exact=5	ulp=64
+extra	extra	approximate=1	close=3	exact=9	ulp=64
 function_constant	argument	translated=1
 function_constant	function_constants	Metal refuses=88	compiler:unbounded-pointer-provenance=44	not MSL=12
 function_constant	is_defined	Metal refuses=1

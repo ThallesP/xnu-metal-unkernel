@@ -2614,3 +2614,12 @@ animates, 34-39 while typing (counter, page). Apps: Finder window after ~8 min (
 later), 7 x 6 = 42 by mouse, the Tahoe wallpaper drew, TextEdit opened by `open -a` and typed text (4 min later; lowercase is my test's missing
 Shift). Wrong: a green strip at the top-left edge (0,0)-(11,176).
 Memory: wired pages 87,903 (bi-d8) -> 45,555 (bi-d10: GPU arenas 16 MiB, fibers 64 KiB). 4 GiB DRAM panicked on bi-d9 (data ranges); patch 0110 coming.
+
+## 2026-11-30: the wallpaper's green tile, keys, run-time texel offsets
+
+Green strip: it is the first 512x512 tile of a 3840x2160 image (the strip's edges are that tile's at aspect fill), and boot 11 counted 39 refused dispatches of VideoToolbox's kernel of the
+40 tiles: the first is made another way. XnuCpuMetal reads a surface's texture back whole after each command buffer, so a texture whose copy was older overwrote it. Host: only
+what differs from the copy taken goes back (c6c6c75, tests/gpu/memory.test.mjs fails without it). The mechanism is shown by the test, that it is the wallpaper's is inferred: not seen in a boot.
+Translation keys hold only what the translator reads of the host (1ae3efa): Chromium and Node have the same keys on this machine (tests/browser/keys.spec.mjs), so a pack made under Node serves the page.
+Patch 0013: texel offsets computed at run time: scan 11917 -> 12094, none of that kind is left; five forms against Metal equal or close. The binding-location refusals of the scan are its own zero constants giving
+two arguments one index (Metal refuses that specialization too): a scan with other constants was written and not run (the perf fork measures).

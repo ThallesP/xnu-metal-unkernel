@@ -79,7 +79,7 @@ Shape of support of what is refused (a capability that is not offered is answere
 | ray-tracing, mesh-object | 20 | not expressible natively | ray tracing and mesh stages by compute; answered no |
 | pack-unpack, atomic-float, atomic-int64, rasterization-rate, others | 40 | mixed | atomic float by compare-exchange; 64-bit atomics not expressible |
 
-By weight (all functions of all 296 metallibs): 11917 of 15180 stage functions translate (10783 before this work, 11133 before argument buffers, 11234 before SIMD-groups, 11670 before function tables), `scan/baseline.tsv` has the rest by kind.
+By weight (all functions of all 296 metallibs): 12094 of 15180 stage functions translate (10783 before this work, 11133 before argument buffers, 11234 before SIMD-groups, 11670 before function tables, 11917 before run-time texel offsets), `scan/baseline.tsv` has the rest by kind.
 
 **Not expressible in WebGPU: unoffered, refused, and no object of it** (`tests/gpu/caps.test.mjs` checks all three columns against the built plugin and the translator)
 

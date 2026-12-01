@@ -1,0 +1,218 @@
+diff --git a/src/tex/lower.rs b/src/tex/lower.rs
+index a6afca5..f647051 100644
+--- a/src/tex/lower.rs
++++ b/src/tex/lower.rs
+@@ -31,17 +31,27 @@ fn call_form(construct: &str, detail: &str) -> Refusal {
+     refuse("texture-call-form", construct, format!("{} for its name", detail))
+ }
+ 
+-/// An offset operand pair (`i1 has_offset`, the offset vector): the constant offset, `None` when it is zero.
+-fn offset(cx: &dyn RuleCx, construct: &str, has: Value, off: Value, lanes: usize) -> R<Option<Vec<i32>>> {
++/// A texel offset: WGSL's are constants; (xnu-wasm) one computed at run time moves the coordinates.
++struct Off {
++    lanes: Vec<String>,
++    constant: bool,
++}
++
++/// An offset operand pair (`i1 has_offset`, the offset vector); `None` when it is zero.
++fn offset(cx: &mut dyn RuleCx, construct: &str, has: Value, off: Value, lanes: usize) -> R<Option<Off>> {
+     let m = cx.module();
+     let has = const_int(m, has).ok_or_else(|| call_form(construct, "a non-constant offset flag"))?;
+-    let v = const_ivec(m, off).ok_or_else(|| {
+-        refuse(
+-            "texture-dynamic-offset",
+-            construct,
+-            "a texel offset computed at run time: WGSL offsets are constant expressions",
+-        )
+-    })?;
++    let Some(v) = const_ivec(m, off) else {
++        if has == 0 {
++            return Ok(None);
++        }
++        let e = cx.operand(off)?;
++        let p = cx.fresh();
++        cx.line(format!("let {} = {};", p, e));
++        let each = |l: &str| format!("bitcast<i32>({}{})", p, l);
++        let out = if lanes == 1 { vec![each("")] } else { [".x", ".y", ".z"][..lanes].iter().map(|l| each(l)).collect() };
++        return Ok(Some(Off { lanes: out, constant: false }));
++    };
+     if v.len() != lanes {
+         return Err(call_form(construct, "an offset of the wrong length"));
+     }
+@@ -51,16 +61,35 @@ fn offset(cx: &dyn RuleCx, construct: &str, has: Value, off: Value, lanes: usize
+     if v.iter().any(|x| !(-8..=7).contains(x)) {
+         return Err(call_form(construct, "an offset outside -8 to 7 (MSL 4.1 section 6.13)"));
+     }
+-    Ok(Some(v))
++    Ok(Some(Off { lanes: v.iter().map(|x| x.to_string()).collect(), constant: true }))
+ }
+ 
+-fn wgsl_offset(off: &Option<Vec<i32>>) -> String {
++fn wgsl_offset(off: &Option<Off>) -> String {
+     match off {
+-        None => String::new(),
+-        Some(v) => format!(", vec{}<i32>({})", v.len(), v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")),
++        Some(o) if o.constant => format!(", vec{}<i32>({})", o.lanes.len(), o.lanes.join(", ")),
++        _ => String::new(),
+     }
+ }
+ 
++/// The coordinates moved by a run-time offset, in texels of level 0: where no other level is sampled.
++fn moved(t: &Tex, s: &Smp, n: &Name, c: &str, v: &str, coord: String, off: &Option<Off>) -> R<String> {
++    let Some(o) = off.as_ref().filter(|o| !o.constant) else { return Ok(coord) };
++    let one = t.slot.as_ref().is_none_or(|x| x.mipmap_level_count <= 1) || s.desc.as_ref().is_some_and(|d| d.mip_filter == 0);
++    if !one {
++        return Err(refuse(
++            "texture-dynamic-offset",
++            c,
++            "a texel offset computed at run time, of a texture sampled with mipmaps: WGSL offsets are constant expressions",
++        ));
++    }
++    let k = if axes(n.dim) == 3 { 3 } else { 2 };
++    let mut l: Vec<String> = o.lanes.iter().map(|x| format!("f32({})", x)).collect();
++    if l.len() < k {
++        l.push("0.0".into());
++    }
++    Ok(format!("({coord} + vec{k}<f32>({}) / vec{k}<f32>(textureDimensions({v})))", l.join(", ")))
++}
++
+ /// The access code operand: 0 sample, 1 read, 2 write, 3 read_write (measured).
+ fn access_code(cx: &dyn RuleCx, construct: &str, v: Value) -> R<i64> {
+     let a = const_int(cx.module(), v).ok_or_else(|| call_form(construct, "a non-constant access operand"))?;
+@@ -905,7 +934,7 @@ fn path(t: &Tex, n: &Name, s: &Smp, gather: bool, c: &str, host: &crate::api::Ho
+ 
+ /// One axis of a nearest fetch: the integer texel index along an axis of `n` texels for the unwrapped index `i` (an
+ /// integer-valued f32) plus a constant offset, under MTLSamplerAddressMode `mode`; -1 when clampToZero falls outside.
+-fn wrap(i: &str, off: i32, n: &str, mode: u64) -> String {
++fn wrap(i: &str, off: &str, n: &str, mode: u64) -> String {
+     // Indices beyond +-2^30 are clamped first: no f32 coordinate that large addresses a texel exactly.
+     let k = format!("(i32(clamp({}, -1073741824.0, 1073741824.0)) + {})", i, off);
+     match mode {
+@@ -932,7 +961,7 @@ fn fetch_sample(
+     d: &SamplerSlot,
+     coord: &str,
+     slice: Option<String>,
+-    off: &Option<Vec<i32>>,
++    off: &Option<Off>,
+     level: &str,
+ ) -> R<String> {
+     cx.module_item("aw_tex_mirror", MIRROR.into());
+@@ -954,8 +983,8 @@ fn fetch_sample(
+     let names = ["x", "y", "z"];
+     let mut idx = Vec::new();
+     for (a, lane) in names.iter().enumerate().take(lanes) {
+-        let o = off.as_ref().map(|v| v[a]).unwrap_or(0);
+-        let w = wrap(&format!("{}_x.{}", p, lane), o, &format!("{}_n.{}", p, lane), d.address_modes[a]);
++        let o = off.as_ref().map(|v| v.lanes[a].clone()).unwrap_or_else(|| "0".into());
++        let w = wrap(&format!("{}_x.{}", p, lane), &o, &format!("{}_n.{}", p, lane), d.address_modes[a]);
+         cx.line(format!("let {}_i{} = {};", p, a, w));
+         idx.push(format!("{}_i{}", p, a));
+     }
+@@ -1030,7 +1059,7 @@ fn fetch_filter(
+     d: &SamplerSlot,
+     coord: &str,
+     slice: Option<String>,
+-    off: &Option<Vec<i32>>,
++    off: &Option<Off>,
+     lod: &Lod,
+ ) -> R<String> {
+     cx.module_item("aw_tex_mirror", MIRROR.into());
+@@ -1073,8 +1102,8 @@ fn fetch_filter(
+         for tap in 0..taps {
+             let mut idx = Vec::new();
+             for (a, lane) in ["x", "y", "z"].iter().enumerate().take(lanes) {
+-                let o = off.as_ref().map(|v| v[a]).unwrap_or(0) + (tap >> a & 1) as i32;
+-                let w = wrap(&format!("{}_b.{}", q, lane), o, &format!("{}_n.{}", q, lane), d.address_modes[a]);
++                let o = format!("{} + {}", off.as_ref().map(|v| v.lanes[a].clone()).unwrap_or_else(|| "0".into()), tap >> a & 1);
++                let w = wrap(&format!("{}_b.{}", q, lane), &o, &format!("{}_n.{}", q, lane), d.address_modes[a]);
+                 cx.line(format!("let {q}_i{tap}{a} = {w};"));
+                 idx.push(format!("{q}_i{tap}{a}"));
+             }
+@@ -1129,7 +1158,6 @@ fn coords(cx: &mut dyn RuleCx, n: &Name, v: Value) -> R<String> {
+ fn sample(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<String> {
+     let c = call.name;
+     let compare = n.op == Op2::SampleCompare;
+-    let m = cx.module();
+     let mut o = Operands { args: call.args, k: 1, construct: c };
+     let sv = o.next()?;
+     if n.depth {
+@@ -1149,17 +1177,17 @@ fn sample(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<Stri
+         let dy = o.next()?;
+         let min_lod = o.next()?;
+         let off = if has_offset_slot { offset(cx, c, o.next()?, o.next()?, lanes)? } else { None };
+-        check_min_lod(m, c, min_lod)?;
++        check_min_lod(cx.module(), c, min_lod)?;
+         (Lod::Grad(dx, dy), off)
+     } else {
+         let off = if has_offset_slot { offset(cx, c, o.next()?, o.next()?, lanes)? } else { None };
+-        let is_level = const_int(m, o.next()?).ok_or_else(|| call_form(c, "a non-constant level flag"))?;
++        let is_level = const_int(cx.module(), o.next()?).ok_or_else(|| call_form(c, "a non-constant level flag"))?;
+         let value = o.next()?;
+         let min_lod = o.next()?;
+-        check_min_lod(m, c, min_lod)?;
++        check_min_lod(cx.module(), c, min_lod)?;
+         let lod = if is_level != 0 {
+             Lod::Level(value)
+-        } else if const_f32(m, value) == Some(0.0) {
++        } else if const_f32(cx.module(), value) == Some(0.0) {
+             Lod::Implicit
+         } else {
+             Lod::Bias(value)
+@@ -1223,6 +1251,7 @@ fn sample(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<Stri
+     }
+     let sname = bind_sampler(cx, &s, sty)?;
+     let arr = slice_e.map(|s| format!(", {}", s)).unwrap_or_default();
++    let coord_e = moved(t, &s, n, c, &v, coord_e, &off)?;
+     let offs = wgsl_offset(&off);
+     let head = format!("{}, {}, {}{}", v, sname, coord_e, arr);
+     let dref = match reference {
+@@ -1363,7 +1392,6 @@ fn unfilterable(t: &Tex, c: &str) -> Refusal {
+ fn gather(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<String> {
+     let c = call.name;
+     let compare = n.op == Op2::GatherCompare;
+-    let m = cx.module();
+     let mut o = Operands { args: call.args, k: 1, construct: c };
+     let sv = o.next()?;
+     if n.depth {
+@@ -1376,7 +1404,7 @@ fn gather(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<Stri
+     let component = if n.depth {
+         0
+     } else {
+-        let k = const_int(m, o.next()?).ok_or_else(|| call_form(c, "a non-constant component"))?;
++        let k = const_int(cx.module(), o.next()?).ok_or_else(|| call_form(c, "a non-constant component"))?;
+         if !(0..4).contains(&k) {
+             return Err(call_form(c, "a component outside 0 to 3"));
+         }
+@@ -1433,6 +1461,7 @@ fn gather(cx: &mut dyn RuleCx, call: &CallSite<'_>, n: &Name, t: &Tex) -> R<Stri
+     }
+     let sname = bind_sampler(cx, &s, sty)?;
+     let arr = slice_e.map(|s| format!(", {}", s)).unwrap_or_default();
++    let coord_e = moved(t, &s, n, c, &v, coord_e, &off)?;
+     let offs = wgsl_offset(&off);
+     if n.depth {
+         let call_e = match reference {
+@@ -1490,7 +1519,7 @@ fn gather_fetch(
+     d: &SamplerSlot,
+     coord: &str,
+     slice: Option<String>,
+-    off: &Option<Vec<i32>>,
++    off: &Option<Off>,
+     effective: u8,
+     e: Elem,
+ ) -> R<String> {
+@@ -1508,12 +1537,12 @@ fn gather_fetch(
+         Some(s) => format!(", min({}, textureNumLayers({}) - 1u)", s, v),
+         None => String::new(),
+     };
+-    let (ox, oy) = off.as_ref().map(|o| (o[0], o[1])).unwrap_or((0, 0));
++    let (ox, oy) = off.as_ref().map(|o| (o.lanes[0].clone(), o.lanes[1].clone())).unwrap_or(("0".into(), "0".into()));
+     let mut lanes = Vec::new();
+     // x: (i0, j1), y: (i1, j1), z: (i1, j0), w: (i0, j0), with j down the texture.
+     for (k, (di, dj)) in [(0, 1), (1, 1), (1, 0), (0, 0)].iter().enumerate() {
+-        let i = wrap(&format!("{}_x.x", p), ox + di, &format!("{}_n.x", p), d.address_modes[0]);
+-        let j = wrap(&format!("{}_x.y", p), oy + dj, &format!("{}_n.y", p), d.address_modes[1]);
++        let i = wrap(&format!("{}_x.x", p), &format!("{ox} + {di}"), &format!("{}_n.x", p), d.address_modes[0]);
++        let j = wrap(&format!("{}_x.y", p), &format!("{oy} + {dj}"), &format!("{}_n.y", p), d.address_modes[1]);
+         cx.line(format!("let {}_i{} = {};", p, k, i));
+         cx.line(format!("let {}_j{} = {};", p, k, j));
+         cx.line(format!("var {}_r{} = {};", p, k, border_bits(t, e, d)));
