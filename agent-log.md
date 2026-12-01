@@ -2623,3 +2623,16 @@ what differs from the copy taken goes back (c6c6c75, tests/gpu/memory.test.mjs f
 Translation keys hold only what the translator reads of the host (1ae3efa): Chromium and Node have the same keys on this machine (tests/browser/keys.spec.mjs), so a pack made under Node serves the page.
 Patch 0013: texel offsets computed at run time: scan 11917 -> 12094, none of that kind is left; five forms against Metal equal or close. The binding-location refusals of the scan are its own zero constants giving
 two arguments one index (Metal refuses that specialization too): a scan with other constants was written and not run (the perf fork measures).
+
+## 2026-11-30: CHECKPOINT, the desktop works in Chrome (tag desktop-in-chrome-2026-11-30)
+
+What works (local preview in Chrome, not the live site; kernel bi-d11 = f0e06dc + work/xnu 6023558, xnu.wasm e707157275cb71d3, kwemu 5a9687b299c8bb69, patches kwemu 0001-0010,
+hfs 0001, xnu 0001-0110; host d3b3618 with HEAD's kernel.mjs; used disk work/isa-warm12.img; KEEP these two in work/): boot of a used disk to the Dock in
+2.5-4.7 min, clean shutdown and reboot with the windows restored, pointer, keyboard (Shift too), Finder, Calculator (7 x 6 = 42 by mouse), TextEdit (typed
+text survived the reboot), System Settings, Safari's window, the wallpaper, 0 refused draws and 0 page errors, 4 GiB RAM.
+Wrong: every action takes minutes; Terminal's shell exits (audit condition, being fixed); green strip at the wallpaper's top-left; pages in Safari untested (no
+network in that boot). Measured speed: window drag 26 frames/s, busy cursor 55, Safari's window 6 min, Settings 7 min (2 GiB).
+How to run: S=scratchpad site-x (bi-d11 + host as above), deploy/preview.mjs --port 8798, ?multiuser=1&gpu=1&fps=1&w32=0&XNU_DRAM_MIB=4096&XNU_BOOTARGS=-disable_aslr,
+file isa-warm12.img, a persistent Chrome profile (a private one keeps OPFS in memory).
+Owner's direction: checkpoint, then Terminal, then speed for a while (profile first, systematic fixes, several emulated CPUs, WindowServer, first-time work moved to
+the disk maker if its correctness can be guaranteed); Postgres/Docker and stress tests after that.
