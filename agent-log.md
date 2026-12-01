@@ -2674,3 +2674,17 @@ copies failed in boot 16 (something touched the pages after them) is not known; 
 was wrong. The 39 dispatches are tiles 0 to 38.
 Not checked: the last tile (column 7 of the bottom row, 40th) is empty in the last read of WallpaperAgent's capture; no 40th dispatch is in any boot (39 in 11, 16, 17). The frame cannot show it: at 1024x768
 the image is cropped to source columns 480..3360 and that tile begins at 3584. It may be written by the CPU after the last read, or be missing; a wider display or a capture of VTDecoderXPCService would say.
+
+## 2026-12-01 morning: the speed audit's plan (lead)
+
+Owner: audit the approach, profile the slow parts, optimize aggressively, correctness first. State of the evidence, biggest first:
+- Login storm: 233 runnable threads, one core; TextEdit's process used 12 s CPU while its window took minutes (perf boot 3).
+- WindowServer at priority 79 uses 69-80 % of the core whenever the wait cursor is on screen (boots 4 and 5, 480 s in 11-12 min);
+  boots 2 and 3 were with the display asleep. TextEdit itself is at 47 (foreground) with the display awake; priority donation works.
+  Cause to fix: no cursor plane, the beachball is composited in software.
+- Guest's display slept after 10 minutes, the machine after 1 (fixed in 1613245; the Chrome desktop check froze on that).
+- bi-d15 crashed in NECP (RB tree) when Safari loaded a page (first run with many flows). No page has loaded yet.
+- Emulator: 0020 growth policy -7..-8 % ns, 0021 flush filter: 82 % of range flushes ignored on shell+tools; synthetic process-switch cost 7-25 %;
+  0022 safety fix; 0023 (large ranges) not gated. memory64 = memory32 in Chromium.
+- SMP: shared memory costs nothing on one CPU; user share 59 % (74-84 % to the Dock, 50-54 % settling/TextEdit); bounds 1.4-1.7x (2 CPUs), 1.8-2.3x (4).
+- Snapshot/resume of a settled desktop (Virtualization.framework's way): started today.
