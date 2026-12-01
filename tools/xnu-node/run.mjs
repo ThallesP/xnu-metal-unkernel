@@ -22,6 +22,7 @@
 //     right after it); without it a TTY stdin is the
 //     console's keyboard (raw).
 // Without --boot it only calls a few self-contained kernel routines.
+import { PromptTail } from './prompt.mjs';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
@@ -32,11 +33,13 @@ Error.stackTraceLimit = 64;
 const argv = process.argv;
 const path = argv[2];
 const opt = (name) => { const i = argv.indexOf(name); return i > 0 ? argv[i + 1] : null; };
-let tail = '';   // the console's output since the last --input line (searched for a prompt)
-// a large window: daemons' console logging (multi-user launchd) can push a
-// prompt far back before input is polled; tested again only after new output
-let tailDirty = true, tailHasPrompt = false;
-const print = (s) => { process.stdout.write(s); tail = (tail + s).slice(-(1 << 20)); tailDirty = true; };
+// the console's output since the last --input line, searched for a prompt (daemons' console logging, multi-user
+// launchd's, can push a prompt far back before input is polled): tools/xnu-node/prompt.mjs
+const tail = new PromptTail(process.env.XNU_PROMPT || '');
+const onTail = process.env.XNU_INPUT_ON ? new PromptTail(process.env.XNU_INPUT_ON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) : null;
+const resetTail = (text) => { tail.reset(text); onTail?.reset(text); };
+let tailHasPrompt = false;
+const print = (s) => { process.stdout.write(s); tail.push(s); onTail?.push(s); };
 
 function nodeDisk(file) {
   const ro = !!process.env.XNU_DISK_RO;
@@ -59,16 +62,15 @@ if (snapLoad) {
 let kRef = null, snapAsked = false;   // the kernel, for the snapshot request from input()
 
 // console input
-// at a line start, no escape sequence before it on that line: a readline redraw
-// of a long command (ESC[A, prompt, text) is not a new prompt
-const prompt = new RegExp(process.env.XNU_PROMPT || '(?:^|\\n)[^\\n\\x1b]*(?:I have no name!# |[#$] $)|xnu-wasm# ');
+// the default prompt: at a line start, no escape sequence before it on that line (a readline redraw of a long
+// command, ESC[A, prompt, text, is not a new prompt); prompt.mjs has the pattern
 let input = null;
 if (opt('--input')) {
   const lines = fs.readFileSync(opt('--input'), 'utf8').split('\n');
   if (lines.at(-1) === '') lines.pop();
   let pending = [];
   input = () => {
-    if (!pending.length && tailDirty) { tailHasPrompt = prompt.test(tail); tailDirty = false; }
+    if (!pending.length) tailHasPrompt = tail.has();
     if (!pending.length && tailHasPrompt) {
       tailHasPrompt = false;
       if (!lines.length && snapAsked) return -1;
@@ -76,18 +78,18 @@ if (opt('--input')) {
         snapAsked = true;
         print(`\n[run.mjs] --input done at ${(performance.now() / 1000).toFixed(1)} s\n`);
         // the host GPU's last frame on the display is read back for XNU_FB first (an async GPU read)
-        if (!snapSave && gpu?.flushPixels?.()) { gpu.flushPixels().then(() => process.exit(0)); tail = ''; return -1; }
+        if (!snapSave && gpu?.flushPixels?.()) { gpu.flushPixels().then(() => process.exit(0)); resetTail(); return -1; }
         if (!snapSave) process.exit(0);
-        const promptTail = tail.slice(-4096);
+        const promptTail = tail.full().slice(-4096);
         kRef.requestSnapshot((state) => {
           const r = saveSnapshot(snapSave, state, { diskFile, extra: { tail: promptTail, kernel: kernelHash, kwemu: kwemuHash } });
           print(`[run.mjs] snapshot ${snapSave}: ${(r.raw / 2 ** 20).toFixed(0)} MiB of memory in ${r.runs} runs -> ${(r.packed / 2 ** 20).toFixed(0)} MiB, ${r.ms.toFixed(0)} ms\n`);
           process.exit(0);
         });
-        tail = '';   // no further lines: wait for the snapshot at the next fiber switch
+        resetTail();   // no further lines: wait for the snapshot at the next fiber switch
         return -1;
       }
-      pending = [...Buffer.from(lines.shift() + '\n')]; tail = '';
+      pending = [...Buffer.from(lines.shift() + '\n')]; resetTail();
     }
     return pending.length ? pending.shift() : -1;
   };
@@ -176,7 +178,7 @@ if (process.env.XNU_INPUT_EVENTS) {
   // XNU_INPUT_ON=TEXT: hold the events until the console has printed TEXT (a probe's "ready" line)
   const on = process.env.XNU_INPUT_ON;
   events = (u8, max) => {
-    if (Date.now() < after || (on && !tail.includes(on))) return 0;
+    if (Date.now() < after || (on && !onTail.has())) return 0;
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     let n = 0;
     for (; n < max && recs.length; n++) {
@@ -252,7 +254,7 @@ if (snapHeader) {
   const t0 = performance.now();
   const jit = process.env.XNU_SNAPSHOT_JIT === '0' ? null : readSnapshotJit(snapLoad, snapHeader);   // XNU_SNAPSHOT_JIT=0: start the JIT cold
   k.restore(meta, snapshotWriter(snapLoad, snapHeader), jit);
-  tail = meta.extra.tail ?? ''; tailDirty = true;
+  resetTail(meta.extra.tail ?? '');
   print(`[run.mjs] resumed ${snapLoad} (${(meta.runs.reduce((a, r) => a + r[1], 0) / 2 ** 20).toFixed(0)} MiB, ${jit ? jit.length : 0} JIT blocks) in ${(performance.now() - t0).toFixed(0)} ms\n`);
 } else {
   k.selfTest();
