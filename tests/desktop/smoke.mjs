@@ -113,7 +113,9 @@ async function launch() {
   dead = null; pageErrors = [];
   ctx = await chromium.launchPersistentContext(PROFILE, {
     headless: !!args.headless, viewport: { width: 1280, height: 1000 },
-    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--enable-gpu', '--unlimited-storage'],
+    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--enable-gpu', '--unlimited-storage',
+      // the display may sleep or the window be covered: Chrome must go on drawing it
+      '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'],
   });
   page = ctx.pages()[0] ?? await ctx.newPage();
   page.on('pageerror', (e) => { pageErrors.push(e.message.slice(0, 300)); log(`pageerror ${e.message.slice(0, 160)}`); });
@@ -166,6 +168,18 @@ async function sh(cmd, { timeout = TIMEOUT } = {}) {
   return { out: text.slice(0, text.search(rx)).trim(), code };   // (with the echo of the command line, if the tty echoes)
 }
 const asUser = (cmd) => `launchctl asuser 501 ${cmd}`;
+// `open` fails while login is still setting up (LaunchServices is not ready): try again until it succeeds or the time is up
+async function openIt(target) {
+  const t0 = Date.now(); let r, tries = 0;
+  for (;;) {
+    tries++; r = await sh(asUser(`/usr/bin/open ${target}`));
+    if (r.code === 0 || Date.now() - t0 > TIMEOUT) break;
+    await sleep(20000);
+  }
+  if (r.code !== 0) note(`open ${target} exited ${r.code} after ${tries} tries: ${r.out.slice(0, 200)}`);
+  else if (tries > 1) note(`open ${target} succeeded at try ${tries} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+  return r;
+}
 
 // ---- steps' pieces -------------------------------------------------------------------------------------------------------
 async function bootToRunning() {
@@ -213,8 +227,7 @@ async function pointerSteps() {
 let finderWin = null;
 async function openFinder() {
   const { im: before } = await shot();
-  const r = await sh(asUser('/usr/bin/open /System/Applications'));
-  if (r.code !== 0) note(`open /System/Applications exited ${r.code}: ${r.out.slice(0, 200)}`);
+  await openIt('/System/Applications');
   const win = await waitFor('a Finder window', async () => {
     const { im } = await shot(); const w = P.findLightWindow(im);
     return w && P.diffFraction(before, im, [w.x, w.y, w.w, w.h]) > 0.1 ? w : null;
@@ -262,7 +275,7 @@ async function openCalculator() {
     catch (e) { if (!(e instanceof WaitTimeout)) throw e; note('the double click opened nothing in time; falling back to open -a'); how = null; }
   } else note('Calculator icon not found in the Finder window (not scrolled to it, or another layout); using open -a');
   if (!calcInfo) {
-    const r = await sh(asUser('/usr/bin/open -a Calculator')); if (r.code) note(`open -a Calculator exited ${r.code}: ${r.out.slice(0, 200)}`);
+    await openIt('-a Calculator');
     calcInfo = await waitFor('Calculator after open -a', seen);
     how = 'open -a Calculator' + (icon ? ' (double click failed)' : ' (icon not found)');
   }
@@ -310,7 +323,7 @@ async function guestText() {
 }
 async function textEdit() {
   const { im: before } = await shot(); const lw0 = P.findLightWindow(before);
-  const r = await sh(asUser('/usr/bin/open -a TextEdit')); if (r.code) note(`open -a TextEdit exited ${r.code}: ${r.out.slice(0, 200)}`);
+  await openIt('-a TextEdit');
   const win = await waitFor('a TextEdit window', async () => {
     const { im } = await shot(); const w = P.findLightWindow(im); if (!w) return null;
     const changed = !lw0 || Math.hypot(w.x - lw0.x, w.y - lw0.y) > 15 || Math.abs(w.h - lw0.h) > 40 || Math.abs(w.w - lw0.w) > 40;
