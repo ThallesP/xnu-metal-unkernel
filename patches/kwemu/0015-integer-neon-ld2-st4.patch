@@ -1,0 +1,863 @@
+diff --git a/src/a64/jit/vec.zig b/src/a64/jit/vec.zig
+index 8c52801..edfec6d 100644
+--- a/src/a64/jit/vec.zig
++++ b/src/a64/jit/vec.zig
+@@ -132,6 +132,40 @@ pub const Kind = enum(u8) {
+     sha512h2,
+     sha512su0,
+     sha512su1,
++    /// [SU]HADD (x 0), [SU]HSUB (1), [SU]RHADD (2): code the shift of the
++    /// difference; b, h, s lanes
++    half,
++    /// [SU]ABD, [SU]ABA (x 1: added to Vd): code max, code2 min
++    abd,
++    /// [SU]ABDL, [SU]ABAL (x 1) (2): code max, code2 min of the narrow lanes, sh extend
++    abdl,
++    /// MUL (x 0), MLA (1), MLS (2) of B lanes
++    mul8,
++    /// [SU]QADD, [SU]QSUB of B, H lanes: code saturating, code2 wrapping (QC
++    /// where they differ)
++    qarith,
++    /// SQDMULH (x 0), SQRDMULH (x 1) of H, S lanes (vector, by element)
++    qdmulh,
++    /// CLZ (x 0), CLS (x 1); RBIT (x 2) of bytes
++    clz,
++    /// [SU]ADDLP, [SU]ADALP (x 1): q; code the pairwise extending add (0: D
++    /// results); sh 1 unsigned
++    addlp,
++    /// [SU]ADDLV: sh 1 unsigned
++    addlv,
++    /// SQXTN, UQXTN, SQXTUN (2) to B, H lanes and the saturating (x & 4) or
++    /// plain narrowing shifts by sh, rounding (x & 8): x & 3: 0 signed to
++    /// signed, 1 unsigned, 2 signed to unsigned
++    qnarrow,
++    /// [SU]RSHR, [SU]RSRA (x 1: added to Vd) by sh: code the shift
++    rshr,
++    /// ADDHN, SUBHN, RADDHN, RSUBHN (2): code the operation, x 1 rounding
++    addhn,
++    /// SDOT, UDOT (vector, by element): sh 1 unsigned
++    dot,
++    /// LD2-LD4, ST2-ST4 (multiple structures): sh registers; x as for ld1
++    ldn,
++    stn,
+     /// FP binary ops (FADD, FSUB, FMUL, FDIV, FABD, FADDP, vector & by-element
+     /// FMUL): x 0 add, 1 sub, 2 mul, 3 div, 4 abd, 5 addp; size 2 S, 3 D
+     fp_bin,
+@@ -212,6 +246,8 @@ const op_min_u = [4]u16{ 0x77, 0x97, 0xb7, none };
+ const op_max_s = [4]u16{ 0x78, 0x98, 0xb8, none };
+ const op_max_u = [4]u16{ 0x79, 0x99, 0xb9, none };
+ const op_avgr_u = [4]u16{ 0x7b, 0x9b, none, none };
++/// Saturating add s, add u, sub s, sub u of B and H lanes.
++const op_sat = [4][2]u16{ .{ 0x6f, 0x8f }, .{ 0x70, 0x90 }, .{ 0x72, 0x92 }, .{ 0x73, 0x93 } };
+ const op_shl = [4]u16{ 0x6b, 0x8b, 0xab, 0xcb };
+ const op_shr_s = [4]u16{ 0x6c, 0x8c, 0xac, 0xcc };
+ const op_shr_u = [4]u16{ 0x6d, 0x8d, 0xad, 0xcd };
+@@ -299,6 +335,11 @@ fn arith(raw: u32) ?V {
+     if (raw & 0x9f3e_0c00 == 0x0e30_0800) return across(raw);
+     if (raw & 0x9f3e_0c00 == 0x0e20_0800) return misc(raw);
+     if (raw & 0x9f20_0c00 == 0x0e20_0000) return threeDiff(raw);
++    if (raw & 0x9fe0_fc00 == 0x0e80_9400) {
++        var v = regs3(raw, .dot);
++        v.sh = @intFromBool(bit(raw, 29));
++        return v;
++    }
+     if (raw & 0x9f80_0400 == 0x0f00_0400) return shiftImm(raw, false);
+     if (raw & 0x9f00_0400 == 0x0f00_0000) return byElem(raw);
+     return null;
+@@ -378,6 +419,16 @@ fn byElem(raw: u32) ?V {
+             v.k = .bin;
+             v.code = op_mul[z];
+         },
++        0b1100, 0b1101 => { // SQDMULH, SQRDMULH
++            if (u) return null;
++            v.k = .qdmulh;
++            v.x = @intFromBool(opcode == 0b1101);
++        },
++        0b1110 => { // SDOT, UDOT
++            if (z != 2) return null;
++            v.k = .dot;
++            v.sh = @intFromBool(u);
++        },
+         0b0010, 0b0110, 0b1010 => { // [SU]MLAL, [SU]MLSL, [SU]MULL
+             v.k = .long;
+             v.x = if (opcode == 0b1010) 0 else if (opcode == 0b0010) 1 else 2;
+@@ -424,20 +475,54 @@ fn threeSame(raw: u32, sc: bool) ?V {
+             if (sc or z == 3) return null;
+             v.code = if (opcode == 0b01100) (if (u) op_max_u[z] else op_max_s[z]) else (if (u) op_min_u[z] else op_min_s[z]);
+         },
+-        0b10011 => {
+-            if (sc or u or z == 0 or z == 3) return null; // MUL h, s (no i8x16.mul; PMUL)
+-            v.code = op_mul[z];
++        0b00000, 0b00100, 0b00010 => { // [SU]HADD, [SU]HSUB, [SU]RHADD
++            if (sc or z == 3) return null;
++            if (opcode == 0b00010 and u and z <= 1) { // URHADD b, h
++                v.code = op_avgr_u[z];
++                return v;
++            }
++            v.k = .half;
++            v.x = switch (opcode) {
++                0b00000 => 0,
++                0b00100 => 1,
++                else => 2,
++            };
++            v.code = if (u) op_shr_u[z] else op_shr_s[z];
+         },
+-        0b10010 => { // MLA, MLS h, s
++        0b01110, 0b01111 => { // [SU]ABD, [SU]ABA
++            if (sc or z == 3) return null;
++            v.k = .abd;
++            v.x = @intFromBool(opcode == 0b01111);
++            v.code = if (u) op_max_u[z] else op_max_s[z];
++            v.code2 = if (u) op_min_u[z] else op_min_s[z];
++        },
++        0b00001, 0b00101 => { // [SU]QADD, [SU]QSUB
++            if (sc or z > 1) return null;
++            v.k = .qarith;
++            const sub = opcode == 0b00101;
++            v.code = op_sat[@as(usize, @intFromBool(sub)) * 2 + @intFromBool(u)][z];
++            v.code2 = if (sub) op_sub[z] else op_add[z];
++        },
++        0b10110 => { // SQDMULH, SQRDMULH
+             if (sc or z == 0 or z == 3) return null;
++            v.k = .qdmulh;
++            v.x = @intFromBool(u);
++        },
++        0b10011 => {
++            if (sc or u or z == 3) return null; // MUL (PMUL)
++            if (z == 0) v.k = .mul8 else v.code = op_mul[z];
++        },
++        0b10010 => { // MLA, MLS
++            if (sc or z == 3) return null;
++            if (z == 0) {
++                v.k = .mul8;
++                v.x = if (u) 2 else 1;
++                return v;
++            }
+             v.k = .mla;
+             v.code = op_mul[z];
+             v.code2 = if (u) op_sub[z] else op_add[z];
+         },
+-        0b00010 => {
+-            if (sc or !u or z > 1) return null; // URHADD b, h
+-            v.code = op_avgr_u[z];
+-        },
+         0b10100, 0b10101, 0b10111 => { // [SU]MAXP, [SU]MINP, ADDP
+             if (sc) return null;
+             v.k = .pair;
+@@ -616,6 +701,12 @@ fn across(raw: u32) ?V {
+     const u = bit(raw, 29);
+     const z = v.size;
+     switch (bits(raw, 16, 12)) { // FMAXNMV, FMINNMV, FMAXV, FMINV (4S)
++        0b00011 => { // [SU]ADDLV
++            if (z == 3 or (z == 2 and !v.q)) return null;
++            v.k = .addlv;
++            v.sh = @intFromBool(u);
++            return v;
++        },
+         0b01100, 0b01111 => {
+             if (!u or !v.q or bit(raw, 22)) return null;
+             v.k = .fp_minmax;
+@@ -659,9 +750,37 @@ fn misc(raw: u32) ?V {
+             }
+         },
+         0b00101 => {
+-            if (z != 0) return null; // RBIT (size 01) stays a call
++            if (z == 1 and u) { // RBIT
++                v.k = .clz;
++                v.x = 2;
++                return v;
++            }
++            if (z != 0) return null;
+             v.code = if (u) 0 else i8x16_popcnt;
+         },
++        0b00100 => { // CLS, CLZ
++            if (z == 3) return null;
++            v.k = .clz;
++            v.x = @intFromBool(!u);
++        },
++        0b00010, 0b00110 => { // [SU]ADDLP, [SU]ADALP
++            if (z == 3) return null;
++            v.k = .addlp;
++            v.x = @intFromBool(opcode == 0b00110);
++            v.sh = @intFromBool(u);
++        },
++        0b10100 => { // SQXTN, UQXTN
++            if (z > 1) return null;
++            v.k = .qnarrow;
++            v.x = 4 | @as(u8, @intFromBool(u));
++        },
++        0b10011 => { // SHLL
++            if (!u or z == 3) return null;
++            v.k = .shll;
++            v.code = op_ext[z][@as(usize, @intFromBool(v.q)) + 2];
++            v.code2 = op_shl[z + 1];
++            v.sh = @as(u8, 8) << z;
++        },
+         0b01000, 0b01001, 0b01010, 0b01011 => {
+             if (z == 3 and !v.q) return null;
+             v.k = .cmz;
+@@ -675,8 +794,14 @@ fn misc(raw: u32) ?V {
+                 },
+             }
+         },
+-        0b10010 => { // XTN, XTN2
+-            if (u or z == 3) return null;
++        0b10010 => { // XTN, XTN2; SQXTUN
++            if (z == 3) return null;
++            if (u) {
++                if (z > 1) return null;
++                v.k = .qnarrow;
++                v.x = 4 | 2;
++                return v;
++            }
+             v.k = .narrow;
+             narrowIdx(&v);
+         },
+@@ -802,6 +927,17 @@ fn threeDiff(raw: u32) ?V {
+             v.code = op_extmul[z][sel];
+             v.code2 = if (opcode == 0b1010) op_sub[z + 1] else op_add[z + 1];
+         },
++        0b0101, 0b0111 => { // [SU]ABAL, [SU]ABDL
++            v.k = .abdl;
++            v.x = @intFromBool(opcode == 0b0101);
++            v.code = if (u) op_max_u[z] else op_max_s[z];
++            v.code2 = if (u) op_min_u[z] else op_min_s[z];
++        },
++        0b0100, 0b0110 => { // [R]ADDHN, [R]SUBHN
++            v.k = .addhn;
++            v.x = @intFromBool(u);
++            v.code = if (opcode == 0b0100) op_add[z + 1] else op_sub[z + 1];
++        },
+         0b0000, 0b0010, 0b0001, 0b0011 => {
+             v.x = if (opcode & 1 == 0) 3 else 4;
+             v.code = op_ext[z][sel];
+@@ -855,6 +991,23 @@ fn shiftImm(raw: u32, sc: bool) ?V {
+                 },
+             }
+         },
++        0b00100, 0b00110 => { // [SU]RSHR, [SU]RSRA
++            if (sc or (z == 3 and !v.q)) return null;
++            v.k = .rshr;
++            v.x = @intFromBool(opcode == 0b00110);
++            v.sh = @intCast(right);
++            v.code = if (u) op_shr_u[z] else op_shr_s[z];
++        },
++        0b10001, 0b10010, 0b10011 => { // RSHRN; SQRSHRUN; [SU]QSHRN; [SU]QRSHRN
++            if (sc or z > 1) return null;
++            v.k = .qnarrow;
++            v.sh = @intCast(right);
++            v.x = switch (opcode) {
++                0b10001 => if (u) 4 | 8 | 2 else 8,
++                0b10010 => 4 | @as(u8, @intFromBool(u)),
++                else => 4 | 8 | @as(u8, @intFromBool(u)),
++            };
++        },
+         0b10100 => { // SSHLL, USHLL (2)
+             if (sc or z == 3) return null;
+             v.k = .shll;
+@@ -997,9 +1150,20 @@ fn ldst(raw: u32) ?V {
+         0b1010 => 2,
+         0b0110 => 3,
+         0b0010 => 4,
+-        else => return null, // LD2-LD4, ST2-ST4: calls
++        0b1000 => 2, // LD2, ST2
++        0b0100 => 3, // LD3, ST3
++        0b0000 => 4, // LD4, ST4
++        else => return null,
+     };
+     var v = regs3(raw, if (bit(raw, 22)) .ld1 else .st1);
++    v.size = @intCast(bits(raw, 11, 10));
++    switch (bits(raw, 15, 12)) {
++        0b1000, 0b0100, 0b0000 => {
++            if (v.size == 3 and !v.q) return null;
++            v.k = if (bit(raw, 22)) .ldn else .stn;
++        },
++        else => {},
++    }
+     v.sh = nregs;
+     if (post) {
+         if (v.m == 31) {
+@@ -1141,6 +1305,13 @@ fn xs(r: u8) u8 {
+ pub fn usage(v: V) Use {
+     const nm = vr(v.n).with(vr(v.m));
+     return switch (v.k) {
++        .half, .qarith, .qdmulh => nm.with(vw(v.d)),
++        .clz, .addlv => vr(v.n).with(vw(v.d)),
++        .dot => nm.with(vr(v.d)).with(vw(v.d)),
++        .abd, .abdl, .mul8 => nm.with(if (v.x != 0) vr(v.d) else Use{}).with(vw(v.d)),
++        .addlp, .rshr => vr(v.n).with(if (v.x != 0) vr(v.d) else Use{}).with(vw(v.d)),
++        .qnarrow => vr(v.n).with(if (v.q) vr(v.d) else Use{}).with(vw(v.d)),
++        .addhn => nm.with(if (v.q) vr(v.d) else Use{}).with(vw(v.d)),
+         .fp_minmax => (if (v.x == 2) vr(v.n) else nm).with(vw(v.d)),
+         .fp_rint => vr(v.n).with(vw(v.d)),
+         .fp_lcvt => vr(v.n).with(if (v.x == 1 and v.q) vr(v.d) else Use{}).with(vw(v.d)),
+@@ -1167,11 +1338,11 @@ pub fn usage(v: V) Use {
+             if (v.x == 1 or v.x == 3) u = u.with(cm.wr(v.n));
+             break :blk u.with(if (v.k == .ldpv) vw(v.d).with(vw(v.m)) else vr(v.d).with(vr(v.m)));
+         },
+-        .ld1, .st1, .ld1s, .st1s, .ld1r => blk: {
++        .ld1, .st1, .ld1s, .st1s, .ld1r, .ldn, .stn => blk: {
+             var u = cm.rd(v.n); // Rn = 31 is SP (slot 31)
+             if (v.x != 0) u = u.with(cm.wr(v.n));
+             if (v.x == 2) u = u.with(cm.rd(v.m));
+-            for (0..v.sh) |j| u = u.with(if (v.k == .ld1 or v.k == .ld1r) vw(v.d + @as(u8, @intCast(j))) else vr(v.d + @as(u8, @intCast(j))));
++            for (0..v.sh) |j| u = u.with(if (v.k == .ld1 or v.k == .ld1r or v.k == .ldn) vw(v.d + @as(u8, @intCast(j))) else vr(v.d + @as(u8, @intCast(j))));
+             if (v.k == .ld1s) u = u.with(vr(v.d)).with(vw(v.d));
+             break :blk u;
+         },
+@@ -1634,6 +1805,8 @@ pub fn emit(e: *Emit, v: V, at: At) void {
+             vop(e, op_add[3]);
+             cm.setV(e, v.d);
+         },
++        .half, .abd, .abdl, .mul8, .qarith, .qdmulh, .clz, .addlp, .addlv, .qnarrow, .rshr, .addhn, .dot => emitInt(e, v),
++        .ldn, .stn => ldstn(e, v, at),
+         .fp_bin => emitFpBin(e, v, at),
+         .fp_minmax => emitFpMinmax(e, v, at),
+         .fp_mla => if (jc.fma_ok) emitFpFused(e, v, at) else emitFpMla(e, v, at),
+@@ -1648,6 +1821,488 @@ pub fn emit(e: *Emit, v: V, at: At) void {
+     }
+ }
+ 
++// ---- more integer AdvSIMD --------------------------------------------------------
++
++/// Pop an i32 and set FPSR.QC if it is not 0.
++fn setQc(e: *Emit) void {
++    e.open(W.@"if", W.void_t);
++    e.get(jc.l_x);
++    e.addr();
++    e.get(jc.l_x);
++    e.addr();
++    e.mem(W.i32_load, 2, fpsr_off);
++    e.k32(@bitCast(c.FPSR_QC));
++    e.op(W.i32_or);
++    e.mem(W.i32_store, 2, fpsr_off);
++    e.close();
++}
++/// Push the i32 "a lane that counts (of 1 << size bytes) differs" of locals a and b.
++fn anyDiff(e: *Emit, a: u32, b: u32, q: bool) void {
++    e.get(a);
++    e.get(b);
++    e.vop(v128_xor);
++    if (q) e.vop(cm.S.v128_any_true) else {
++        e.vlane(i64x2_extract, 0);
++        e.op(W.i64_eqz);
++        e.op(W.i32_eqz);
++    }
++}
++fn splatLanes(e: *Emit, z: u8, x: u64) void {
++    const es: u7 = @as(u7, 8) << @intCast(z);
++    const k = if (es == 64) x else c.replicate(x & ((@as(u64, 1) << @intCast(es)) - 1), es);
++    k128(e, k, k);
++}
++/// Bytes of the low (odd: high) halves of the 2 << z byte lanes of two
++/// registers side by side.
++fn halves(z: u8, odd: bool) [16]u8 {
++    const es = @as(u8, 1) << @intCast(z);
++    var r: [16]u8 = undefined;
++    for (&r, 0..) |*x, i| x.* = @intCast((i / es) * 2 * es + (if (odd) es else 0) + i % es);
++    return r;
++}
++/// Pop a v128 whose low half is the result of a narrowing op: into Vd, or
++/// (Q) Vd's upper half.
++fn setNarrow(e: *Emit, v: V) void {
++    if (!v.q) return cm.setV64(e, v.d);
++    const t = lq + 6;
++    e.set(t);
++    get(e, v.d);
++    e.get(t);
++    shuffle(e, .{ 0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23 });
++    cm.setV(e, v.d);
++}
++/// Push local l shifted right by n (1 .. the lane's bits), rounding, without
++/// losing the carry: (l >> n) + (bit n - 1 of l). Lanes of 1 << z bytes.
++fn roundShr(e: *Emit, l: u32, z: u8, shr: u16, n: u8) void {
++    const es: u8 = @as(u8, 8) << @intCast(z);
++    const signed = shr == op_shr_s[z];
++    // n = the lane's bits: 0, or the sign everywhere
++    if (n == es and !signed) k128(e, 0, 0) else {
++        e.get(l);
++        e.k32(@min(n, es - 1));
++        vop(e, shr);
++    }
++    e.get(l);
++    e.k32(n - 1);
++    vop(e, op_shr_u[z]);
++    splatLanes(e, z, 1);
++    e.vop(v128_and);
++    vop(e, op_add[z]);
++}
++
++fn emitInt(e: *Emit, v: V) void {
++    const z: u8 = v.size;
++    const a = lq;
++    const b = lq + 1;
++    const r = lq + 2;
++    switch (v.k) {
++        .half => {
++            switch (v.x) {
++                0 => { // (n & m) + ((n ^ m) >> 1)
++                    get(e, v.n);
++                    get(e, v.m);
++                    e.vop(v128_and);
++                },
++                1 => {},
++                else => { // (n | m) - ((n ^ m) >> 1)
++                    get(e, v.n);
++                    get(e, v.m);
++                    e.vop(v128_or);
++                },
++            }
++            get(e, v.n);
++            get(e, v.m);
++            e.vop(v128_xor);
++            e.k32(1);
++            vop(e, v.code);
++            if (v.x == 1) { // ((n ^ m) >> 1) - (m & ~n)
++                get(e, v.m);
++                get(e, v.n);
++                e.vop(v128_andnot);
++            }
++            vop(e, if (v.x == 0) op_add[z] else op_sub[z]);
++            cm.setVq(e, v.d, v.q);
++        },
++        .abd, .abdl => {
++            if (v.x == 1) get(e, v.d);
++            get(e, v.n);
++            get(e, v.m);
++            vop(e, v.code);
++            get(e, v.n);
++            get(e, v.m);
++            vop(e, v.code2);
++            vop(e, op_sub[z]);
++            var rz = z;
++            if (v.k == .abdl) { // the difference is unsigned
++                vop(e, op_ext[z][2 + @as(usize, @intFromBool(v.q))]);
++                rz += 1;
++            }
++            if (v.x == 1) vop(e, op_add[rz]);
++            cm.setVq(e, v.d, v.q or v.k == .abdl);
++        },
++        .mul8 => {
++            if (v.x != 0) get(e, v.d);
++            for (0..2) |hi| {
++                get(e, v.n);
++                get(e, v.m);
++                vop(e, op_extmul[0][2 + hi]);
++            }
++            shuffle(e, halves(0, false));
++            if (v.x != 0) vop(e, if (v.x == 1) op_add[0] else op_sub[0]);
++            cm.setVq(e, v.d, v.q);
++        },
++        .qarith => {
++            get(e, v.n);
++            get(e, v.m);
++            vop(e, v.code);
++            e.set(r);
++            get(e, v.n);
++            get(e, v.m);
++            vop(e, v.code2);
++            e.set(a);
++            anyDiff(e, r, a, v.q);
++            setQc(e);
++            e.get(r);
++            cm.setVq(e, v.d, v.q);
++        },
++        .qdmulh => {
++            get(e, v.n);
++            e.set(a);
++            getM(e, v);
++            e.set(b);
++            for (0..2) |hi| {
++                e.get(a);
++                e.get(b);
++                vop(e, op_extmul[z][hi]);
++                if (v.x == 1) {
++                    splatLanes(e, z + 1, @as(u64, 1) << @intCast((@as(u8, 8) << @intCast(z)) - 2));
++                    vop(e, op_add[z + 1]);
++                }
++                e.k32((@as(i32, 8) << @intCast(z)) - 1);
++                vop(e, op_shr_s[z + 1]);
++            }
++            shuffle(e, halves(z, false));
++            // min * min wrapped to min; it saturates to max
++            for ([_]u32{ a, b }) |l| {
++                e.get(l);
++                splatLanes(e, z, @as(u64, 1) << @intCast((@as(u8, 8) << @intCast(z)) - 1));
++                vop(e, op_eq[z]);
++            }
++            e.vop(v128_and);
++            e.tee(r);
++            e.vop(v128_xor);
++            cm.setVq(e, v.d, v.q);
++            e.get(r);
++            if (v.q) e.vop(cm.S.v128_any_true) else {
++                e.vlane(i64x2_extract, 0);
++                e.op(W.i64_eqz);
++                e.op(W.i32_eqz);
++            }
++            setQc(e);
++        },
++        .clz => {
++            // nibble tables: leading zeros of 4 bits, 4 bits reversed
++            const tab: [2]u64 = if (v.x == 2) .{ 0x0e060a020c040800, 0x0f070b030d050901 } else .{ 0x0101010102020304, 0 };
++            get(e, v.n);
++            if (v.x == 1) { // CLS: CLZ of n ^ (n's sign), less 1
++                get(e, v.n);
++                e.k32((@as(i32, 8) << @intCast(z)) - 1);
++                vop(e, op_shr_s[z]);
++                e.vop(v128_xor);
++            }
++            e.set(a);
++            k128(e, tab[0], tab[1]);
++            e.get(a);
++            e.k32(4);
++            vop(e, op_shr_u[0]);
++            e.tee(b); // the high nibbles
++            e.vop(i8x16_swizzle);
++            if (v.x == 2) {
++                k128(e, tab[0], tab[1]);
++                e.get(a);
++                splatLanes(e, 0, 15);
++                e.vop(v128_and);
++                e.vop(i8x16_swizzle);
++                e.k32(4);
++                vop(e, op_shl[0]);
++                e.vop(v128_or);
++            } else {
++                k128(e, tab[0], tab[1]);
++                e.get(a);
++                splatLanes(e, 0, 15);
++                e.vop(v128_and);
++                e.vop(i8x16_swizzle);
++                e.get(b);
++                k128(e, 0, 0);
++                vop(e, op_eq[0]);
++                e.vop(v128_and);
++                vop(e, op_add[0]);
++                var w: u8 = 1; // combine to lanes of 2, 4 bytes
++                while (w <= z) : (w += 1) {
++                    const half: u8 = @as(u8, 4) << @intCast(w);
++                    e.set(a);
++                    e.get(a);
++                    e.k32(half);
++                    vop(e, op_shr_u[w]);
++                    e.tee(b); // count of the high half
++                    e.get(a);
++                    splatLanes(e, w, (@as(u64, 1) << @intCast(half)) - 1);
++                    e.vop(v128_and);
++                    e.get(b);
++                    splatLanes(e, w, half);
++                    vop(e, op_eq[w]);
++                    e.vop(v128_and);
++                    vop(e, op_add[w]);
++                }
++                if (v.x == 1) {
++                    splatLanes(e, z, 1);
++                    vop(e, op_sub[z]);
++                }
++            }
++            cm.setVq(e, v.d, v.q);
++        },
++        .addlp => {
++            if (v.x == 1) get(e, v.d);
++            pairExt(e, v);
++            if (v.x == 1) vop(e, op_add[z + 1]);
++            cm.setVq(e, v.d, v.q);
++        },
++        .addlv => {
++            get(e, v.n);
++            if (!v.q) {
++                e.k64(0);
++                e.vlane(i64x2_replace, 1);
++            }
++            var w = z;
++            while (w < 2) : (w += 1) { // sums of pairs, to S lanes (they fit)
++                e.vop(if (w == 0) (if (v.sh == 1) 0x7d else 0x7c) else if (v.sh == 1) 0x7f else 0x7e);
++            }
++            e.set(a);
++            if (z == 2) { // 4S to D
++                e.get(a);
++                vop(e, op_ext[2][if (v.sh == 1) 2 else 0]);
++                e.get(a);
++                vop(e, op_ext[2][if (v.sh == 1) 3 else 1]);
++                vop(e, op_add[3]);
++                e.tee(a);
++                e.vlane(i64x2_extract, 0);
++                e.get(a);
++                e.vlane(i64x2_extract, 1);
++                e.op(W.i64_add);
++            } else {
++                e.get(a);
++                e.get(a);
++                e.get(a);
++                shuffle(e, .{ 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7 });
++                vop(e, op_add[2]);
++                e.tee(a);
++                e.vlane(i32x4_extract, 0);
++                e.get(a);
++                e.vlane(i32x4_extract, 1);
++                e.op(0x6a); // i32.add
++                if (z == 0) {
++                    e.k32(0xffff);
++                    e.op(W.i32_and);
++                }
++                e.op(W.i64_ext_u);
++            }
++            cm.setScalar(e, ops.v0_slot + 2 * v.d);
++        },
++        .qnarrow => {
++            const w = z + 1; // the source lanes
++            const sat = v.x & 4 != 0;
++            const kind = v.x & 3;
++            get(e, v.n);
++            e.set(a);
++            if (v.sh != 0) {
++                const shr = if (kind == 1) op_shr_u[w] else op_shr_s[w];
++                if (v.x & 8 != 0) roundShr(e, a, w, if (sat) shr else op_shr_u[w], v.sh) else {
++                    e.get(a);
++                    e.k32(v.sh);
++                    vop(e, shr);
++                }
++                e.set(a);
++            }
++            if (!sat) { // RSHRN: the low halves
++                e.get(a);
++                e.get(a);
++                shuffle(e, halves(z, false));
++                setNarrow(e, v);
++                return;
++            }
++            e.get(a);
++            if (kind == 1) { // unsigned: below the narrow maximum first
++                splatLanes(e, w, (@as(u64, 1) << @intCast(@as(u8, 8) << @intCast(z))) - 1);
++                vop(e, op_min_u[w]);
++            }
++            e.tee(b);
++            e.get(b);
++            // i8x16.narrow_i16x8 / i16x8.narrow_i32x4, _s and _u (signed input)
++            e.vop(if (z == 0) (if (kind == 0) @as(u32, 0x65) else 0x66) else if (kind == 0) @as(u32, 0x85) else 0x86);
++            e.set(r);
++            // saturated: widened back it is not what it was
++            e.get(r);
++            vop(e, op_ext[z][if (kind == 0) 0 else 2]);
++            e.set(b);
++            anyDiff(e, a, b, true);
++            setQc(e);
++            e.get(r);
++            setNarrow(e, v);
++        },
++        .rshr => {
++            if (v.x == 1) get(e, v.d);
++            roundShr(e, cm.vloc(v.n & 31), z, v.code, v.sh);
++            if (v.x == 1) vop(e, op_add[z]);
++            cm.setVq(e, v.d, v.q);
++        },
++        .addhn => {
++            const w = z + 1;
++            get(e, v.n);
++            get(e, v.m);
++            vop(e, v.code);
++            if (v.x == 1) {
++                splatLanes(e, w, @as(u64, 1) << @intCast((@as(u8, 8) << @intCast(z)) - 1));
++                vop(e, op_add[w]);
++            }
++            e.tee(a);
++            e.get(a);
++            shuffle(e, halves(z, true));
++            setNarrow(e, v);
++        },
++        .dot => {
++            getM(e, v);
++            e.set(b);
++            for (0..2) |hi| {
++                get(e, v.n);
++                e.get(b);
++                vop(e, op_extmul[0][hi + 2 * @as(usize, v.sh)]);
++                e.vop(if (v.sh == 1) 0x7f else 0x7e); // i32x4.extadd_pairwise_i16x8
++                e.set(lq + 2 + @as(u32, @intCast(hi)));
++            }
++            for (0..2) |odd| {
++                e.get(lq + 2);
++                e.get(lq + 3);
++                shuffle(e, pairIdx(false, true, odd == 1));
++            }
++            vop(e, op_add[2]);
++            get(e, v.d);
++            vop(e, op_add[2]);
++            cm.setVq(e, v.d, v.q);
++        },
++        else => unreachable,
++    }
++}
++
++/// Push the sums of the pairs of Vn's lanes, extended (v.sh 1: unsigned).
++fn pairExt(e: *Emit, v: V) void {
++    switch (v.size) {
++        0, 1 => {
++            get(e, v.n);
++            e.vop(if (v.size == 0) (if (v.sh == 1) 0x7d else 0x7c) else if (v.sh == 1) 0x7f else 0x7e);
++        },
++        else => {
++            get(e, v.n);
++            e.k32(32);
++            vop(e, op_shl[3]);
++            e.k32(32);
++            vop(e, if (v.sh == 1) op_shr_u[3] else op_shr_s[3]);
++            get(e, v.n);
++            e.k32(32);
++            vop(e, if (v.sh == 1) op_shr_u[3] else op_shr_s[3]);
++            vop(e, op_add[3]);
++        },
++    }
++}
++
++/// Push the v128 whose byte i is byte map[i] (16 * source + byte) of the
++/// `n` (2 to 4) sources in locals src..; scratch locals t, t + 1.
++fn gather(e: *Emit, src: []const u32, map: [16]u8, t: u32) void {
++    var lo: [16]u8 = undefined;
++    var hi: [16]u8 = undefined;
++    var fin: [16]u8 = undefined;
++    for (map, 0..) |m, i| {
++        const ib: u8 = @intCast(i);
++        lo[i] = if (m < 32) m else 0;
++        hi[i] = if (m >= 32) m - 32 else 0;
++        fin[i] = if (m < 32) ib else if (src.len == 3) 16 + (m - 32) else 16 + ib;
++    }
++    e.get(src[0]);
++    e.get(src[1]);
++    shuffle(e, lo);
++    if (src.len == 2) return;
++    if (src.len == 4) {
++        e.set(t);
++        e.get(t);
++        e.get(src[2]);
++        e.get(src[3]);
++        shuffle(e, hi);
++    } else e.get(src[2]);
++    shuffle(e, fin);
++}
++
++/// LD2-LD4, ST2-ST4 (multiple structures): one TLB check over the whole
++/// access, as ldst1; the (de)interleaving is byte shuffles.
++fn ldstn(e: *Emit, v: V, at: At) void {
++    const n: u8 = v.sh;
++    const per: u8 = if (v.q) 16 else 8;
++    const total: u8 = per * n;
++    const chunks: u8 = (total + 15) / 16;
++    const es = @as(u8, 1) << v.size;
++    const load = v.k == .ldn;
++    cm.get(e, v.n);
++    e.set(cm.l_va);
++    e.tlbCheck(at.k, at.pc, if (load) jc.tlb_r_off else jc.tlb_w_off, total);
++    if (e.mem32) e.op(W.i64_ext_u);
++    e.set(lu);
++    const t = lq + 4;
++    if (load) {
++        for (0..chunks) |j| {
++            e.get(lu);
++            e.addr();
++            e.vop(if (16 * j + 16 <= total) cm.S.v128_load else cm.S.v128_load64_zero);
++            e.uleb(0);
++            e.uleb(16 * j);
++            e.set(lq + @as(u32, @intCast(j)));
++        }
++        const src = [4]u32{ lq, lq + 1, lq + 2, lq + 3 };
++        for (0..n) |r| {
++            var map: [16]u8 = @splat(0);
++            for (0..per) |i| map[i] = @intCast(((i / es) * n + r) * es + i % es);
++            if (chunks == 1) {
++                e.get(src[0]);
++                e.get(src[0]);
++                shuffle(e, map);
++            } else gather(e, src[0..chunks], map, t);
++            cm.setVq(e, @intCast((v.d + r) & 31), v.q);
++        }
++    } else {
++        var src: [4]u32 = undefined;
++        for (0..n) |r| src[r] = cm.vloc(@intCast((v.d + r) & 31));
++        for (0..chunks) |j| {
++            e.get(lu);
++            e.addr();
++            var map: [16]u8 = @splat(0);
++            const len: u8 = if (16 * j + 16 <= total) 16 else 8;
++            for (0..len) |i| {
++                const p = 16 * j + i;
++                const el = p / es;
++                map[i] = @intCast(16 * (el % n) + (el / n) * es + p % es);
++            }
++            gather(e, src[0..n], map, t);
++            e.vop(if (len == 16) cm.S.v128_store else cm.S.v128_store64_lane);
++            e.uleb(0);
++            e.uleb(16 * j);
++            if (len == 8) e.op(0);
++        }
++    }
++    if (v.x != 0) {
++        cm.get(e, v.n);
++        if (v.x == 1) e.k64(v.imm) else cm.get(e, v.m);
++        e.op(W.i64_add);
++        cm.set(e, v.n);
++    }
++}
++
+ // ---- AdvSIMD FP fast paths --------------------------------------------------------
+ 
+ const fpcr_off = cm.off(ops.nzcv_slot) + 4;
+@@ -2843,18 +3498,18 @@ fn genArith(r: std.Random, out: []u32, pc: u64) usize {
+     out[0] = switch (r.uintLessThan(u32, 13)) {
+         0, 1 => 0x0e20_0400 | q | u | size | (pick(r, u32, &.{ 0b10000, 0b10001, 0b00110, 0b00111, 0b01100, 0b01101, 0b10011, 0b00010, 0b10100, 0b10101, 0b10111, 0b01000, r.uintLessThan(u32, 24) }) << 11) | rr, // three same
+         2 => 0x5e20_0400 | u | (if (r.uintLessThan(u32, 4) == 0) size else 3 << 22) | (pick(r, u32, &.{ 0b10000, 0b10001, 0b00110, 0b00111, 0b01100, 0b01000 }) << 11) | rr, // scalar three same
+-        3, 4 => 0x0e20_0800 | q | u | size | (pick(r, u32, &.{ 0, 1, 5, 8, 9, 10, 11, 18, 4 }) << 12) | (vn << 5) | vd, // two-reg misc
++        3, 4 => 0x0e20_0800 | q | u | size | (pick(r, u32, &.{ 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 18, 19, 20 }) << 12) | (vn << 5) | vd, // two-reg misc
+         5 => 0x0e30_0800 | q | u | size | (pick(r, u32, &.{ 0x1b, 0x0a, 0x1a, 0x03 }) << 12) | (vn << 5) | vd, // across lanes
+-        6 => 0x0e20_0000 | q | u | (r.uintLessThan(u32, 3) << 22) | (pick(r, u32, &.{ 0xc, 0x8, 0xa, 0, 1, 2, 3, 4, 0xe }) << 12) | rr, // three different
++        6 => 0x0e20_0000 | q | u | (r.uintLessThan(u32, 3) << 22) | (pick(r, u32, &.{ 0xc, 0x8, 0xa, 0, 1, 2, 3, 4, 5, 6, 7, 0xe }) << 12) | rr, // three different
+         7, 8 => blk: { // shift by immediate, vector and scalar
+             const sc = r.uintLessThan(u32, 4) == 0;
+             const immhb = (@as(u32, 1) << @intCast(if (sc) 6 else 3 + r.uintLessThan(u32, 4))) | r.uintLessThan(u32, 64);
+-            const opc = pick(r, u32, &.{ 0, 2, 8, 0xa, 0x14, 0x10, 0x4 });
++            const opc = pick(r, u32, &.{ 0, 2, 8, 0xa, 0x14, 0x10, 0x11, 0x12, 0x13, 0x4, 0x6 });
+             break :blk (if (sc) @as(u32, 0x5f00_0400) else 0x0f00_0400 | q) | u | ((immhb & 0x7f) << 16) | (opc << 11) | (vn << 5) | vd;
+         },
+         9 => if (r.boolean()) 0x5ef1_b800 | (vn << 5) | vd // addp d
+-        else 0x0f00_0000 | q | u | (r.uintLessThan(u32, 4) << 22) | (r.uintLessThan(u32, 8) << 20) | (pick(r, u32, &.{ 0, 4, 8, 2, 6, 10, 1 }) << 12) | (r.uintLessThan(u32, 2) << 11) | (vm << 16) | (vn << 5) | vd, // by element
+-        10 => edgeV(r),
++        else 0x0f00_0000 | q | u | (r.uintLessThan(u32, 4) << 22) | (r.uintLessThan(u32, 8) << 20) | (pick(r, u32, &.{ 0, 4, 8, 2, 6, 10, 1, 12, 13, 14 }) << 12) | (r.uintLessThan(u32, 2) << 11) | (vm << 16) | (vn << 5) | vd, // by element
++        10 => if (r.uintLessThan(u32, 4) == 0) 0x0e80_9400 | q | u | rr else edgeV(r), // SDOT, UDOT
+         11 => 0x0e20_1c00 | q | (1 << 29) | (r.uintLessThan(u32, 4) << 22) | rr, // EOR, BSL, BIT, BIF
+         else => 0x0f00_0400 | q | (r.uintLessThan(u32, 2) << 29) | (r.uintLessThan(u32, 8) << 16) | ((r.uintLessThan(u32, 6) * 2 + 1) << 12) | (r.uintLessThan(u32, 32) << 5) | vd, // ORR, BIC (immediate)
+     };
+@@ -2933,7 +3588,7 @@ fn genLd1(r: std.Random, out: []u32, pc: u64) usize {
+     const t = vreg(r);
+     const q = r.uintLessThan(u32, 2) << 30;
+     const l = r.uintLessThan(u32, 2) << 22;
+-    const opc = pick(r, u32, &.{ 0b0111, 0b1010, 0b0110, 0b0010, 0b1000 });
++    const opc = pick(r, u32, &.{ 0b0111, 0b1010, 0b0110, 0b0010, 0b1000, 0b0100, 0b0000 });
+     const base = pick(r, u32, &.{ 20, 21, 22, 31, 19 });
+     const post: u32 = switch (r.uintLessThan(u32, 3)) {
+         0 => 0,
+diff --git a/test/jit/insndiff.py b/test/jit/insndiff.py
+index 4e59de6..9811c14 100644
+--- a/test/jit/insndiff.py
++++ b/test/jit/insndiff.py
+@@ -77,6 +77,7 @@ C = {
+                         lambda: shimm(bit(), 14, right=False), lambda: shimm(1, 12, right=False)),
+  'vlong': lambda: pick(lambda: tdiff(bit(), R.choice([5, 7]), (0, 1, 2)), lambda: tdiff(bit(), R.choice([4, 6]), (0, 1, 2)), lambda: tdiff(0, R.choice([9, 11, 13]), (1, 2)), lambda: tdiff(bit(), R.choice([0, 1, 2, 3, 8, 10, 12]), (0, 1, 2))),
+  'vdot': lambda: pick(lambda: bit() << 30 | bit() << 29 | 0x0e809400 | r3() << 16 | r3() << 5 | r3(), lambda: bit() << 30 | bit() << 29 | 0x0f80e000 | bit() << 21 | r3() << 16 | bit() << 11 | r3() << 5 | r3()),
++ 'velem': lambda: (lambda z: bit() << 30 | bit() << 29 | 0x0f000000 | z << 22 | bit() << 21 | (r3() | (bit() << 4 if z == 1 else 0)) << 16 | R.choice([0, 2, 4, 6, 8, 10, 12, 13]) << 12 | bit() << 11 | r3() << 5 | r3())(R.choice([1, 2])),
+  'vstruct': lambda: (lambda sel, rm, q, z, l, opc, ld: (q << 30 | ld << 22 | opc << 12 | (z if not (opc in (0, 4, 8) and z == 3 and q == 0) else 2) << 10 | X8 << 5 | R.randrange(5)) | 0x0c000000)(0, 0, bit(), bit(2), 0, R.choice([0, 4, 8, 2, 6, 7, 10]), bit()),
+  'vsstruct': lambda: bit() << 30 | 0x0d000000 | 1 << 22 | bit() << 21 | R.choice([0, 1, 6, 7]) << 13 | bit(2) << 10 | X8 << 5 | R.randrange(5),
+  'crc': lambda: pick(lambda: (lambda z: (0x80000000 if z == 3 else 0) | 0x1ac04000 | r3() << 16 | bit() << 12 | z << 10 | r3() << 5 | r3())(bit(2))),
+@@ -85,7 +86,11 @@ names = list(C) if cls == 'all' else cls.split(',')
+ words = []
+ for n in names:
+     for _ in range(count):
+-        words.append((n, C[n]() & 0xffffffff))
++        while True:
++            w = C[n]() & 0xffffffff
++            if n == 'velem' and ((w >> 12 & 15) in (0, 4) and not w >> 29 & 1 or (w >> 12 & 15) in (8, 12, 13) and w >> 29 & 1): continue   # reserved
++            break
++        words.append((n, w))
+ os.makedirs(W, exist_ok=True)
+ with open(f'{W}/words.S', 'w') as f:
+     f.write('.text\n.p2align 4\n')
