@@ -161,16 +161,17 @@ try {
   if (kills) {
     const kd = at('k.img'), args = ['--boot', '--snapshot-load', at('k'), '--snapshot-save', at('k'), '--snapshot-inplace'];
     clone(base, kd);
-    let resumed = 0, booted = 0;
+    let resumed = 0, booted = 0, done = 0;
     await run('kill0', ['mount -uw /', 'mkdir -p /tmp; echo 0 > /tmp/kill; sync; sleep 1'], kd, args);
     for (let n = 1; n <= kills; n++) {
-      await run(`killed${n}`, [`mount -uw /; echo ${n} >> /tmp/kill; cp -R /usr/share/zoneinfo/America /tmp/k${n}; sync`, 'echo worked'], kd, args, {}, 500 + Math.random() * 11000);
+      const x = await run(`killed${n}`, [`mount -uw /; echo ${n} >> /tmp/kill; cp -R /usr/share/zoneinfo/America /tmp/k${n}; sync`, 'echo worked'], kd, args, {}, 300 + Math.random() * 5500);   // (a whole one takes 6 s)
+      if (x.code !== null) { done++; n--; if (done > 5 * kills) throw new Error('the runs end before the kills'); continue; }   // ended before the kill: not one
       const r = await run(`after${n}`, ['mount -uw / 2>/dev/null; head -1 /tmp/kill; echo alive; sync'], kd, args);
       const ok = /\nalive\n/.test(r.out) && /\n0\n/.test(r.out);
       if (/resumed/.test(r.out)) resumed++; else booted++;
       if (!ok) { check(false, `kill ${n}: ${r.out.slice(-600)}`); break; }
     }
-    check(resumed + booted === kills, `${kills} SIGKILLs: ${resumed} resumed afterwards, ${booted} booted normally`);
+    check(resumed + booted === kills, `${kills} SIGKILLs (${done} runs ended before theirs and are not counted): ${resumed} resumed afterwards, ${booted} booted normally`);
     const e = await run('killend', ['sync; halt'], kd, args.slice(0, 3));
     const kf = fsckOf(kd);
     check(/appears to be OK/.test(kf), `halted after the kills: fsck_hfs: ${kf.trim().split('\n').at(-1)}`);
