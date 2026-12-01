@@ -30,7 +30,7 @@ import { Planes } from '../../host/planes.mjs';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { createKernel, hfsVolume } from '../../host/kernel.mjs';
-import { saveSnapshot, openSnapshot, takeSnapshot, readSnapshotJit, snapshotWriter, hostHash, fileHash } from './snapshot.mjs';
+import { saveSnapshot, openSnapshot, takeSnapshot, readSnapshotJit, snapshotWriter, hostHash, fileHash, memoryHash } from './snapshot.mjs';
 import { flowsOf, resetFlows, resumeWaitMs } from '../../host/snapshot.mjs';
 Error.stackTraceLimit = 64;
 
@@ -42,7 +42,7 @@ const opt = (name) => { const i = argv.indexOf(name); return i > 0 ? argv[i + 1]
 const tail = new PromptTail(process.env.XNU_PROMPT || '');
 const onTail = process.env.XNU_INPUT_ON ? new PromptTail(process.env.XNU_INPUT_ON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) : null;
 const resetTail = (text) => { tail.reset(text); onTail?.reset(text); };
-let tailHasPrompt = false;
+let tailHasPrompt = false, atPrompt = false;   // atPrompt: a machine resumed at its prompt (kernel messages may follow it)
 const print = (s) => { process.stdout.write(s); tail.push(s); onTail?.push(s); };
 
 function nodeDisk(file) {
@@ -86,13 +86,12 @@ if (opt('--input')) {
   if (lines.at(-1) === '') lines.pop();
   let pending = [];
   input = () => {
-    if (!pending.length) tailHasPrompt = tail.has();
+    if (!pending.length) tailHasPrompt = atPrompt || tail.has();
     if (!pending.length && tailHasPrompt) {
-      tailHasPrompt = false;
+      tailHasPrompt = atPrompt = false;
       if (!lines.length && snapAsked) return -1;
       if (!lines.length) {
         snapAsked = true;
-        const promptTail = tail.full().slice(-4096);   // before what run.mjs itself prints next
         print(`\n[run.mjs] --input done at ${(performance.now() / 1000).toFixed(1)} s\n`);
         // the host GPU's last frame on the display is read back for XNU_FB first (an async GPU read)
         if (!snapSave && gpu?.flushPixels?.()) { gpu.flushPixels().then(() => process.exit(0)); resetTail(); return -1; }
@@ -100,7 +99,7 @@ if (opt('--input')) {
         kRef.requestSnapshot((state) => {
           if (state.refused) { print(`[run.mjs] no snapshot: ${state.refused}\n`); process.exit(3); }
           const r = saveSnapshot(snapSave, state, { diskFile,
-            diskMode: argv.includes('--snapshot-inplace') ? 'inplace' : 'clone', stamp: snapStamp, extra: { tail: promptTail, flows: flowsOf(net) } });
+            diskMode: argv.includes('--snapshot-inplace') ? 'inplace' : 'clone', stamp: snapStamp, extra: { flows: flowsOf(net) } });
           print(`[run.mjs] snapshot ${snapSave}: ${(r.raw / 2 ** 20).toFixed(0)} MiB of memory in ${r.runs} runs -> ${(r.packed / 2 ** 20).toFixed(0)} MiB, ${r.ms.toFixed(0)} ms\n`);
           process.exit(0);
         });
@@ -270,6 +269,14 @@ if (snap) {
   const jit = process.env.XNU_SNAPSHOT_JIT === '0' ? null : readSnapshotJit(snap);   // XNU_SNAPSHOT_JIT=0: start the JIT cold
   try {
     k.restore(snap.meta, snapshotWriter(snap), jit);
+    // XNU_SNAPSHOT_CHECK=1 (tests): frozen again before it runs, all of it: memory (every page, also the zero ones), registers, JIT modules
+    if (process.env.XNU_SNAPSHOT_CHECK) {
+      const a = k.capture(BigInt(snap.meta.to)), was = snap.meta.sysregs, is = a.meta.sysregs;
+      const diff = [memoryHash(a.memory) !== snap.meta.memSha && 'memory', a.meta.memBytes !== snap.meta.memBytes && 'size', a.meta.to !== snap.meta.to && 'fiber',
+        JSON.stringify([was.regs, was.deadline, was.irq]) !== JSON.stringify([is.regs, is.deadline, is.irq]) && 'registers', BigInt(is.counter) < BigInt(was.counter) && 'counter',
+        jit && JSON.stringify(a.jit.map(([s, b]) => [s, fileHash(b)])) !== JSON.stringify(jit.map(([s, b]) => [s, fileHash(b)])) && 'JIT modules'].filter(Boolean);
+      print(`[run.mjs] frozen again: ${diff.length ? `DIFFERS: ${diff.join(', ')}` : `identical (${snap.meta.memSha.slice(0, 16)})`}\n`);
+    }
     snap.took = performance.now() - t0; snap.blocks = jit?.length ?? 0;
   } catch (e) {
     print(`[run.mjs] snapshot ${snapLoad} refused: ${e.message}\n`);
@@ -293,7 +300,7 @@ if (snap) {
   const flows = net ? resetFlows(net, meta.extra.flows ?? []) : 0;
   print(`[run.mjs] resumed ${snapLoad} (${(meta.runs.reduce((a, r) => a + r[1], 0) / 2 ** 20).toFixed(0)} MiB, ${snap.blocks} JIT blocks) in ${snap.took.toFixed(0)} ms` +
     `${wait ? `, waited ${wait} ms` : ''}${flows ? `, ${flows} connections reset` : ''}\n`);
-  resetTail(meta.extra.tail ?? '');   // the prompt it was saved at
+  atPrompt = true;   // it was saved at one
 } else {
   k.selfTest();
 }

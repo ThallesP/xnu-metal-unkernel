@@ -500,7 +500,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     sysregs.load(meta.sysregs);
     if (rng && meta.rng) rng.state.set(meta.rng);
     interactive = env.XNU_INTERACTIVE === '0' ? false : meta.interactive;   // XNU_INTERACTIVE=0: virtual time while idle
-    resumeTo = BigInt(meta.to); resumeWork = !!ex.xnu_wasm_resumed;
+    resumeTo = BigInt(meta.to); resumeWork = !!ex.xnu_wasm_resumed && !env.XNU_SNAPSHOT_NOCLOCK;
     if (jit && kwTable) {
       for (const [slot, bytes] of jit) { jitInstall(slot, bytes); jitModules.set(slot, bytes); }
     } else if (kw && ex.xnu_wasm_kw_cpu_for_host) {
@@ -658,7 +658,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     return r;
   }
 
-  return { smp, exports: ex, memory: mem, stats, calls, report, selfTest, boot, requestSnapshot, restore, kvaTopMiB, dramMiB, mem32 };
+  return { smp, exports: ex, memory: mem, stats, calls, report, selfTest, boot, requestSnapshot, capture, restore, kvaTopMiB, dramMiB, mem32 };
 }
 
 // sfc32 (Doty-Humphrey), 128 bits of state, seeded by splitmix32; fill(u8) writes its 32-bit outputs little-endian
