@@ -94,12 +94,20 @@ GPU (host GPU counters, `[ts].gpu`, **measured**): in the TextEdit phase 33.5k b
 1.41 GB down, 21.5 s, pipelines waited 3.6 s, readback waits 5.5 s. WindowServer submits up to 4,900 batches/min at times; its CPU does not
 follow the batch count (602 s of CPU in the 12 minutes with 1-5 k batches/min, then almost none with 0). What it runs is **not known yet** (stacks next).
 
+## Boot 2 (d2, plain kwemu and bi-d11's own, no profile, 22:22 end): the WindowServer result did not reproduce
+Same image and kernel, same TextEdit step (no CPU profile, no stats kwemu, no trap wrapper). Over 32 minutes (21:50:39 to 22:22:33)
+WindowServer gained about 19 s of CPU (1:27 -> 1:46), not 602 s; its submitted batches stood at 9270. 476 samples of its 26 threads
+(kern.wasm_ustack, 27 times, 1 per ~6 s of guest time) are all waits (mach_msg2 in CFRunLoop, SkyLight server loop, QuartzCore
+and CoreDisplay listeners, idle worker threads). The guest thread was 97-98 % busy throughout, so another process was computing:
+**which one is unknown** (this boot recorded no ps). d1's 602 s is one boot only; it is not known what made the two differ
+(candidates: the instrumentation of d1, or different on-screen activity, 43 batches/s in d1 against about 6/s in d2).
+
 ## C. Not done
 Chrome vs Node, memory64 vs 32-bit in the page: not run. Per-process user instructions, runnable threads and page moves (SMP rules): not
 measured; the kernel-fork profiler (X12) is suspect and not used. First-login list: not measured (this was a warm disk).
 
 ## D. Ranking (see the report; this run)
-1. WindowServer 35 % of the guest's CPU (680 s of 1920), 602 s of it while TextEdit opens. Function unknown: stacks next.
+1. WindowServer 35 % of the guest's CPU in d1 (680 s of 1920 s, 602 s while TextEdit opens). NOT reproduced in d2 (about 19 s in 32 min): **unproven**; which process is busy in d2 is unknown.
 2. The emulator is the cost (81 % of the guest thread in the TextEdit phase): 5.7 ns of host time per guest instruction averaged over
    that phase (**derived**: 81 % of 780 s over 110 G instructions, ~20 cycles). Interpreted instructions are NOT much dearer than compiled ones here: per
    instruction 1.25x by the profile's shares (interpreter 25 % of the time for 33 % of the instructions; compiled code 41 % for 67 %). So compiling more
