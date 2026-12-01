@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # The host-GPU XnuCpuMetal.bundle, built locally (docs/gpu-install.md section 1):
-# xnulinux's plugin + our patch 0002, linked against our libxnu_m2v.dylib alone
+# xnulinux's plugin + our patches 0002 and 0003, linked against our libxnu_m2v.dylib alone
 # (no lavapipe, Mesa, Vulkan loader or metal2vulkan), relabeled arm64e as
 # stage-host-backend.sh does, ad-hoc signed.
 #   gpu/metal2webgpu/tools/build-bundle.sh OUT          build into the new directory OUT
@@ -52,7 +52,7 @@ export COPYFILE_DISABLE=1 LC_ALL=C TZ=UTC
 
 # ---------------------------------------------------------------- the source tree (S)
 # Layout, the same in the repo build and in the served archive:
-#   build-bundle.sh relabel-arm64e.py NOTICE  patches/0002-*.patch  plugin/{XnuCpuMetalPlugin.mm,XnuCpuMetalShim.h,Info.plist,xnu_m2v.h}
+#   build-bundle.sh relabel-arm64e.py NOTICE  patches/{0002,0003}-*.patch  plugin/{XnuCpuMetalPlugin.mm,XnuCpuMetalShim.h,Info.plist,xnu_m2v.h}
 #   guest/{m2w_guest.c,m2w_proto.h,m2w_args.h}  LICENSES/{GPL-2.0-or-later.txt,BSD-2-Clause-Patent.txt,MIT.txt}
 S=$T/xnu-cpu-metal-src
 if [ -f "$HERE/plugin/XnuCpuMetalPlugin.mm" ]; then
@@ -70,7 +70,7 @@ else
 	g $P/xnu-cpu-metal-bundle/Info.plist "$S/plugin/Info.plist"
 	g $P/xnu-m2v-bridge/include/xnu_m2v.h "$S/plugin/xnu_m2v.h"
 	for l in GPL-2.0-or-later BSD-2-Clause-Patent MIT; do g LICENSES/$l.txt "$S/LICENSES/$l.txt"; done
-	cp "$REPO"/patches/xnulinux/0002-*.patch "$S/patches/"
+	cp "$REPO"/patches/xnulinux/000[23]-*.patch "$S/patches/"
 	cp "$REPO/gpu/metal2webgpu/guest/m2w_guest.c" "$REPO/gpu/metal2webgpu/guest/m2w_proto.h" "$REPO/gpu/metal2webgpu/guest/m2w_args.h" "$S/guest/"
 	cp "$REPO/tools/xnu-gpu/relabel-arm64e.py" "$S/"
 	cp "$HERE/build-bundle.sh" "$S/"

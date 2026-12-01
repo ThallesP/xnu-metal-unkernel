@@ -38,6 +38,9 @@ enum {
 	kM2WInfo = 0,       /* out: arena haddr, arena size, info version */
 	kM2WSubmit = 1,     /* in: haddr, len, seq */
 	kM2WTranslate = 2,  /* in: user address, length; out: haddr if the range lies in a live IOSurface (info version 2), else 0 */
+	kM2WGrow = 3,       /* (info version 3) in: bytes; out: memory type to map, haddr, size: a segment more of the arena, contiguous; may
+	                       fail. The host is told (a submit with arena 0: kind 3 | arena haddr << 8) */
+	kM2WRelease = 4,    /* (info version 3) in: memory type of a segment no batch that is not done uses */
 };
 
 enum m2w_op {
