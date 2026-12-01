@@ -1,5 +1,5 @@
 import fs from 'node:fs'; import { createRequire } from 'node:module';
-const req = createRequire('/Users/lucasgelfond/Projects/wasm-build-all/node_modules/');
+const req = createRequire(process.env.PW_MODULES ?? new URL('../browser/node_modules/', import.meta.url));
 const { chromium } = req('playwright-core');
 const D = new URL('.', import.meta.url).pathname;
 const exe = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1255/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';

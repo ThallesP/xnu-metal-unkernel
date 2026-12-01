@@ -1,5 +1,5 @@
 import fs from 'node:fs'; import { createRequire } from 'node:module';
-const req = createRequire('/Users/lucasgelfond/Projects/wasm-build-all/node_modules/');
+const req = createRequire(process.env.PW_MODULES ?? new URL('../browser/node_modules/', import.meta.url));
 const pw = req('playwright-core');
 const bytes = [...fs.readFileSync('fib.wasm')], fx = [...fs.readFileSync('fx.wasm')];
 const H = process.env.HOME + '/Library/Caches/ms-playwright/';
