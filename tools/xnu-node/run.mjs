@@ -11,10 +11,12 @@
 //     this machine's sockets: unkernel's NetStack (tools/xnu-node/vendor-net.mjs
 //     generates it into work/vendor).
 //   --snapshot-save FILE: when --input runs out (at the prompt after its last
-//     line), save the machine to FILE (+ FILE.disk, a clone of --disk) and exit.
-//   --snapshot-load FILE: resume a saved machine instead of booting (FILE.disk
-//     is cloned onto --disk first; same xnu.wasm/kwemu.wasm; the first --input
-//     line goes out at once). tools/xnu-node/snapshot.mjs says what is kept.
+//     line), save the machine to FILE (+ FILE.<id>.disk, a clone of --disk) and exit.
+//   --snapshot-load FILE: resume a saved machine instead of booting (its disk is cloned onto --disk
+//     first; the first --input line goes out at once). Another kernel, kwemu, host code, machine or a changed
+//     disk is refused: then with --boot this is a normal boot (--disk as it is), else exit 2.
+//   --snapshot-inplace: with save: the disk is --disk itself; a load resumes on it once (it must be untouched).
+//     tools/xnu-node/snapshot.mjs says what is kept.
 //   --input FILE: console input, one line at a time, each sent once a new
 //     prompt appeared in the output since the last line (XNU_PROMPT, a regex,
 //     default single-user bash's "root# " / "I have no name!# " or a line ending in "$ "
@@ -28,7 +30,8 @@ import { Planes } from '../../host/planes.mjs';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { createKernel, hfsVolume } from '../../host/kernel.mjs';
-import { saveSnapshot, readSnapshotHeader, readSnapshotJit, snapshotWriter, restoreDisk, fileHash } from './snapshot.mjs';
+import { saveSnapshot, openSnapshot, takeSnapshot, readSnapshotJit, snapshotWriter, hostHash, fileHash } from './snapshot.mjs';
+import { flowsOf, resetFlows, resumeWaitMs } from '../../host/snapshot.mjs';
 Error.stackTraceLimit = 64;
 
 const argv = process.argv;
@@ -54,11 +57,23 @@ function nodeDisk(file) {
 
 const diskFile = opt('--disk'), rdFile = opt('--ramdisk');
 const snapSave = opt('--snapshot-save'), snapLoad = opt('--snapshot-load');
-let snapHeader = null, kernelHash = null, kwemuHash = null;
+const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
+const kernelBytes = fs.readFileSync(path), kwemuBytes = fs.existsSync(kwPath) ? fs.readFileSync(kwPath) : null;
+// what a saved machine belongs to
+const snapStamp = {
+  kernel: fileHash(kernelBytes), kwemu: kwemuBytes ? fileHash(kwemuBytes) : null, host: hostHash(), dramMiB: Number(process.env.XNU_DRAM_MIB || 1024),
+  jit: process.env.XNU_JIT !== '0', net: argv.includes('--net') || !!opt('--wisp'), fb: !!process.env.XNU_FB, gpu: !!process.env.XNU_GPU, cpus: Number(process.env.XNU_CPUS ?? 0),
+  ro: !!process.env.XNU_DISK_RO, seed: process.env.XNU_SEED ?? null,
+};
+let snap = null;   // a snapshot to resume (openSnapshot)
 if (snapLoad) {
-  if (!diskFile) { console.error('run.mjs: --snapshot-load needs --disk (the saved disk is cloned onto it)'); process.exit(2); }
-  snapHeader = readSnapshotHeader(snapLoad);
-  restoreDisk(snapLoad, diskFile);
+  const s = openSnapshot(snapLoad, { stamp: snapStamp, diskFile });
+  const why = s.refused ?? (BigInt(s.meta.utcNs) > BigInt(Date.now()) * 1000000n ? 'this machine\'s clock is before its save' : null);
+  if (why) {
+    print(`[run.mjs] snapshot ${snapLoad} refused: ${why}\n`);
+    if (!argv.includes('--boot')) process.exit(2);
+  } else snap = s;
+  if (snap?.meta.disk?.mode === 'clone') takeSnapshot(snap, diskFile);
 }
 let kRef = null, snapAsked = false;   // the kernel, for the snapshot request from input()
 
@@ -77,13 +92,15 @@ if (opt('--input')) {
       if (!lines.length && snapAsked) return -1;
       if (!lines.length) {
         snapAsked = true;
+        const promptTail = tail.full().slice(-4096);   // before what run.mjs itself prints next
         print(`\n[run.mjs] --input done at ${(performance.now() / 1000).toFixed(1)} s\n`);
         // the host GPU's last frame on the display is read back for XNU_FB first (an async GPU read)
         if (!snapSave && gpu?.flushPixels?.()) { gpu.flushPixels().then(() => process.exit(0)); resetTail(); return -1; }
         if (!snapSave) process.exit(0);
-        const promptTail = tail.full().slice(-4096);
         kRef.requestSnapshot((state) => {
-          const r = saveSnapshot(snapSave, state, { diskFile, extra: { tail: promptTail, kernel: kernelHash, kwemu: kwemuHash } });
+          if (state.refused) { print(`[run.mjs] no snapshot: ${state.refused}\n`); process.exit(3); }
+          const r = saveSnapshot(snapSave, state, { diskFile,
+            diskMode: argv.includes('--snapshot-inplace') ? 'inplace' : 'clone', stamp: snapStamp, extra: { tail: promptTail, flows: flowsOf(net) } });
           print(`[run.mjs] snapshot ${snapSave}: ${(r.raw / 2 ** 20).toFixed(0)} MiB of memory in ${r.runs} runs -> ${(r.packed / 2 ** 20).toFixed(0)} MiB, ${r.ms.toFixed(0)} ms\n`);
           process.exit(0);
         });
@@ -174,9 +191,6 @@ if (process.env.XNU_FB) {
   };
   process.on('exit', () => { if (pending) write(shown()); process.stdout.write(`[run.mjs] display: ${frames} frames -> ${file}; planes ${JSON.stringify(planes.stats)}\n`); });
 }
-const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
-const kernelBytes = fs.readFileSync(path), kwemuBytes = fs.existsSync(kwPath) ? fs.readFileSync(kwPath) : null;
-kernelHash = fileHash(kernelBytes); kwemuHash = kwemuBytes ? fileHash(kwemuBytes) : null;
 // XNU_INPUT_EVENTS=FILE: GUI input events for the guest (port/hid-wasm/XNUWasmHIDDevice.cpp),
 // one per line "type flags code x y" (web/main.mjs's record; keys are HID usages),
 // handed out after XNU_INPUT_AFTER_MS (default 0) of run time; a line "wait MS"
@@ -235,7 +249,7 @@ if (process.env.XNU_GPU) {
 // XNU_CPUS=N: several CPUs (docs/smp-plan-2.md): a kernel built with XNU_SMP=1 on a shared memory, xnu-cpu.wasm and kwemu-cpu.wasm next to it
 const cpus = Number(process.env.XNU_CPUS ?? 0);
 const smp = cpus ? { cpu: 0, ncpus: cpus, fuzz: process.env.XNU_SMP_FUZZ, others: cpus < 2 ? null : { kernel: fs.readFileSync(path.replace(/xnu\.wasm$/, 'xnu-cpu.wasm')), kwemu: fs.readFileSync(path.replace(/xnu\.wasm$/, 'kwemu-cpu.wasm')), env: { ...process.env } } } : null;
-const k = await createKernel({
+const makeKernel = () => createKernel({
   smp,
   kernel: kernelBytes,
   kwemu: kwemuBytes,
@@ -250,6 +264,19 @@ const k = await createKernel({
   events,
   gpu,
 });
+let k = await makeKernel();
+if (snap) {
+  const t0 = performance.now();
+  const jit = process.env.XNU_SNAPSHOT_JIT === '0' ? null : readSnapshotJit(snap);   // XNU_SNAPSHOT_JIT=0: start the JIT cold
+  try {
+    k.restore(snap.meta, snapshotWriter(snap), jit);
+    snap.took = performance.now() - t0; snap.blocks = jit?.length ?? 0;
+  } catch (e) {
+    print(`[run.mjs] snapshot ${snapLoad} refused: ${e.message}\n`);
+    if (!argv.includes('--boot')) process.exit(2);
+    snap = null; k = await makeKernel();   // a normal boot, on a memory of its own
+  }
+}
 kRef = k;
 kMem = k.memory;
 process.on('exit', () => {   // --input exits before the kernel returns: the JIT's counts here too
@@ -257,17 +284,17 @@ process.on('exit', () => {   // --input exits before the kernel returns: the JIT
   k.report?.();   // XNU_KW_STATS
   if (st.jitCompiles || st.jitFailures) process.stdout.write(`[run.mjs] jit: ${st.jitCompiles} blocks compiled (${(st.jitMs).toFixed(0)} ms), ${st.jitFailures} failed\n`);
 });
-if (snapHeader) {
-  const { meta } = snapHeader;
-  if (meta.extra.kernel !== kernelHash || meta.extra.kwemu !== kwemuHash) {
-    console.error(`run.mjs: ${snapLoad} was saved with another xnu.wasm/kwemu.wasm`); process.exit(2);
-  }
-  const t0 = performance.now();
-  const jit = process.env.XNU_SNAPSHOT_JIT === '0' ? null : readSnapshotJit(snapLoad, snapHeader);   // XNU_SNAPSHOT_JIT=0: start the JIT cold
-  k.restore(meta, snapshotWriter(snapLoad, snapHeader), jit);
-  resetTail(meta.extra.tail ?? '');
-  print(`[run.mjs] resumed ${snapLoad} (${(meta.runs.reduce((a, r) => a + r[1], 0) / 2 ** 20).toFixed(0)} MiB, ${jit ? jit.length : 0} JIT blocks) in ${(performance.now() - t0).toFixed(0)} ms\n`);
+if (snap) {
+  const { meta } = snap;
+  // the guest's random generators reseed when enough of its clock has passed (host/snapshot.mjs RESEED_MS)
+  const wait = resumeWaitMs(BigInt(meta.utcNs), BigInt(Date.now()) * 1000000n);
+  if (wait && !process.env.XNU_SEED) await new Promise((r) => setTimeout(r, wait));
+  if (meta.disk?.mode !== 'clone' && meta.disk) takeSnapshot(snap, diskFile);   // from here on this machine runs: the snapshot is used up
+  const flows = net ? resetFlows(net, meta.extra.flows ?? []) : 0;
+  print(`[run.mjs] resumed ${snapLoad} (${(meta.runs.reduce((a, r) => a + r[1], 0) / 2 ** 20).toFixed(0)} MiB, ${snap.blocks} JIT blocks) in ${snap.took.toFixed(0)} ms` +
+    `${wait ? `, waited ${wait} ms` : ''}${flows ? `, ${flows} connections reset` : ''}\n`);
+  resetTail(meta.extra.tail ?? '');   // the prompt it was saved at
 } else {
   k.selfTest();
 }
-if (argv.includes('--boot') || snapHeader) await k.boot();
+if (argv.includes('--boot') || snap) await k.boot();

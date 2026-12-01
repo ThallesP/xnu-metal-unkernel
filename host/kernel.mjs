@@ -92,6 +92,17 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   let fiberPending = null;
   let snapRequest = null;   // requestSnapshot(): taken at the next fiber switch
   let resumeTo = null;      // restore(): the fiber the saved kernel was about to run
+  let resumeWork = false;   // restore(): the guest is to be told that time has passed (runResumeWork)
+  // After a restore, once, at the kernel's first interrupt point (an unmask point or WFI), with interrupts masked, as an interrupt
+  // handler would run: the kernel's xnu_wasm_resumed() queues what a wake from sleep does to the clocks (the calendar and
+  // mach_continuous_time move on, mach_absolute_time goes on from where it was). Without it the guest would live in the past and its
+  // processes' random generators would not reseed (host/snapshot.mjs RESEED_MS): restore() refuses such a kernel.
+  function runResumeWork() {
+    const daif = sysregs.read('DAIF');
+    resumeWork = false;
+    sysregs.write('DAIFSet', 0xfn);
+    try { ex.xnu_wasm_resumed(); } finally { sysregs.write('DAIF', daif); }
+  }
   const blockedAt = new Map();
   let tsLineStart = true;
   let sigs = null;
@@ -133,7 +144,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     // returns 1 when the write leaves an unmasked interrupt pending: the
     // caller (port/raw/wasm_sysreg.c) then takes it (wasm_intr.c)
     wsr64(regPtr, v) { sysregs.write(regName(regPtr), v); return sysregs.pending() ? 1 : 0; },
-    intr_pending() { return sysregs.pending(); },
+    intr_pending() { if (resumeWork) runResumeWork(); return sysregs.pending(); },
     ramdisk_size() { return BigInt(ramdisk ? ramdisk.length : 0); },
     ramdisk_read(dst, off, len) {
       view(dst, len).set(ramdisk.subarray(Number(off), Number(off) + Number(len)));
@@ -244,6 +255,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     },
     // WFE/WFI: wait for an interrupt (skip the clock to the timer: virtual time)
     wfe() {
+      if (resumeWork) runResumeWork();
       if (!sysregs.idle()) stats.idleSpins++;
       if (env.XNU_DEBUG_WFE && ++stats.wfes % 5e6 === 0) {
         log(`[wfe] ${stats.wfes} calls, pending ${sysregs.pending()}, ${sysregs.debug()}`);
@@ -458,9 +470,13 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   // and the clock, the entropy seed) are the whole machine. Not kept: the
   // network stack's connections (a restore starts a new one). kwemu's JIT
   // modules are kept as bytes and instantiated again into the same slots.
+  // Refused (nothing is captured): with the host GPU (its objects are not kept yet) and with several CPUs.
   function capture(to) {
+    if (gpu) return { refused: 'the host GPU\'s state is not kept' };
+    if (smp) return { refused: 'several CPUs' };
+    if (ex.asyncify_get_state() !== 0) return { refused: 'a fiber switch is not finished' };
     return {
-      meta: { version: 1, to: to.toString(), memBytes: mem.buffer.byteLength, sysregs: sysregs.save(), rng: rng && [...rng.state], interactive,
+      meta: { version: 2, utcNs: String(host.utc_ns()), to: to.toString(), memBytes: mem.buffer.byteLength, sysregs: sysregs.save(), rng: rng && [...rng.state], interactive,
         switches: stats.switches },
       memory: new Uint8Array(mem.buffer),
       jit: [...jitModules],
@@ -471,7 +487,8 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   // in their slots (kwemu's block cache in memory still names them), else
   // kw_host_reset drops every compiled block
   function restore(meta, writeMemory, jit = null) {
-    if (meta.version !== 1) throw new Error(`snapshot version ${meta.version}`);
+    if (meta.version !== 2) throw new Error(`snapshot version ${meta.version}`);
+    if (!ex.xnu_wasm_resumed && !env.XNU_SNAPSHOT_NOCLOCK) throw new Error('this kernel has no xnu_wasm_resumed (XNU_SNAPSHOT_NOCLOCK=1, tests: its clock and random numbers repeat)');
     const have = mem.buffer.byteLength;
     if (meta.memBytes > have) {
       const pages = (meta.memBytes - have) / 65536;
@@ -483,7 +500,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     sysregs.load(meta.sysregs);
     if (rng && meta.rng) rng.state.set(meta.rng);
     interactive = env.XNU_INTERACTIVE === '0' ? false : meta.interactive;   // XNU_INTERACTIVE=0: virtual time while idle
-    resumeTo = BigInt(meta.to);
+    resumeTo = BigInt(meta.to); resumeWork = !!ex.xnu_wasm_resumed;
     if (jit && kwTable) {
       for (const [slot, bytes] of jit) { jitInstall(slot, bytes); jitModules.set(slot, bytes); }
     } else if (kw && ex.xnu_wasm_kw_cpu_for_host) {
