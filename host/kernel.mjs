@@ -65,13 +65,14 @@ export function hfsVolume(raw, name, print) {
 // key); once the console has had input the session is interactive and idle
 // sleeps in real time instead of skipping the virtual clock (no busy loop).
 // fb(pixels, width, height, stride): the display's scanout changed
+// planes: host/planes.mjs Planes, what the display shows above the scanout (the cursor)
 // (port/iokit-wasm/XNUWasmDisplay.cpp): B, G, R, A bytes, rows stride bytes
 // apart; a view of the kernel's memory, valid only during the call.
 // events(u8, max): GUI input for the guest (keyboard, pointer): fill u8 with up
 // to max 16-byte records (web/main.mjs documents them), return how many
 // gpu: the host GPU for the guest's Metal (host/gpu.mjs createGpu): { submit(haddr, len, arena, seq) } (BigInts);
 // it replays asynchronously, so the boot loop yields to the event loop as with net
-export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, events = null, gpu = null, memoryLimitMiB = 0, smp: smpOpt = null }) {
+export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, planes = null, events = null, gpu = null, memoryLimitMiB = 0, smp: smpOpt = null }) {
   const log = (s) => print(s + '\n');
   let mem, ex;
   const dec0 = new TextDecoder();
@@ -173,6 +174,8 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     // a swap's surface (host address, size, bytes per row, pixel format): 1 when the host GPU shows it from its own
     // texture (the guest's Metal rendered it: host/gpu.mjs present), 0 for the scanout copy and fb_present above
     fb_present_surface(p, w, h, bpr, fmt) { return gpu?.present?.(Number(p), w, h, bpr, fmt) ? 1 : 0; },
+    // a plane above the scanout (layers 1-3 of a swap: the cursor) is another, elsewhere or off: host/planes.mjs
+    fb_layer(d, p) { planes?.set((n) => view(d, n), (n) => view(p, n)); },
     // CPU access to an IOSurface (lock: op 0 start making memory current -> 1 while a read-back runs, op 2 still
     // running?; write unlock: op 1 memory is newer than the GPU's copy): host/gpu.mjs surfaceCpu
     surface_cpu(p, len, op) { return gpu?.surfaceCpu?.(Number(p), Number(len), op) ? 1 : 0; },

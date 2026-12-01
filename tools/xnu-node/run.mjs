@@ -24,6 +24,7 @@
 // Without --boot it only calls a few self-contained kernel routines.
 import { PromptTail } from './prompt.mjs';
 import fs from 'node:fs';
+import { Planes } from '../../host/planes.mjs';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { createKernel, hfsVolume } from '../../host/kernel.mjs';
@@ -122,7 +123,7 @@ if (opt('--wisp')) {   // --wisp ws://...: the browser's path (a Wisp proxy, e.g
 // those the host GPU shows itself, read back from its texture) at most every XNU_FB_MS (default 1000) ms,
 // and the last one at exit. XNU_FB_KEEP=DIR keeps every distinct frame seen, named by order and time of day
 // (GPU frames are read back at most every XNU_FB_MS)
-let fb = null, fbGpuPixels = null;
+let fb = null, fbGpuPixels = null, planes = null;
 if (process.env.XNU_FB) {
   const file = process.env.XNU_FB, every = Number(process.env.XNU_FB_MS ?? 1000);
   let last = -1e9, frames = 0, pending = null, kept = 0, lastHash = '';
@@ -154,14 +155,24 @@ if (process.env.XNU_FB) {
     const d = new Date(), t = `${[d.getHours(), d.getMinutes(), d.getSeconds()].map((v) => String(v).padStart(2, '0')).join('')}.${String(d.getMilliseconds()).padStart(3, '0')}`;
     write(f, `${keep}/${String(++kept).padStart(4, '0')}-${t}-${from}.png`);
   };
-  fbGpuPixels = (bgra, w, h) => { frames++; keepFrame({ px: bgra, w, h, stride: w * 4 }, 'gpu'); write({ px: bgra, w, h, stride: w * 4 }); last = performance.now(); pending = null; };
+  // the planes above the scanout (the cursor) go into the files: over a copy of the last scanout, again when one changes (at most
+  // every XNU_FB_MS). XNU_FB_TRACE=1 logs each change of a plane
+  let scan = null, planeLast = -1e9;
+  const shown = () => ({ ...scan, px: planes.visible().length ? planes.compose(scan.px.slice(), scan.w, scan.h, scan.stride) : scan.px });
+  planes = new Planes({ log: (t) => console.log(t), trace: !!process.env.XNU_FB_TRACE, onChange: () => {
+    if (!scan) return;
+    if (performance.now() - planeLast < every) { pending = scan; return; }
+    planeLast = last = performance.now(); pending = null;
+    const f = shown(); keepFrame(f, 'plane'); write(f);
+  } });
+  fbGpuPixels = (bgra, w, h) => { frames++; scan = { px: bgra, w, h, stride: w * 4 }; const f = shown(); keepFrame(f, 'gpu'); write(f); last = performance.now(); pending = null; };
   fb = (px, w, h, stride) => {
     frames++;
-    pending = { px: px.slice(), w, h, stride };
-    keepFrame(pending, 'cpu');
-    if (performance.now() - last >= every) { write(pending); pending = null; last = performance.now(); }
+    pending = scan = { px: px.slice(), w, h, stride };
+    if (keep) keepFrame(shown(), 'cpu');
+    if (performance.now() - last >= every) { write(shown()); pending = null; last = performance.now(); }
   };
-  process.on('exit', () => { if (pending) write(pending); process.stdout.write(`[run.mjs] display: ${frames} frames -> ${file}\n`); });
+  process.on('exit', () => { if (pending) write(shown()); process.stdout.write(`[run.mjs] display: ${frames} frames -> ${file}; planes ${JSON.stringify(planes.stats)}\n`); });
 }
 const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
 const kernelBytes = fs.readFileSync(path), kwemuBytes = fs.existsSync(kwPath) ? fs.readFileSync(kwPath) : null;
@@ -235,7 +246,7 @@ const k = await createKernel({
   input,
   net,
   sleep: ((w) => (ms) => Atomics.wait(w, 0, 0, ms))(new Int32Array(new SharedArrayBuffer(4))),   // idle in real time
-  fb,
+  fb, planes,
   events,
   gpu,
 });
