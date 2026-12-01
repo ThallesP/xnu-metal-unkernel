@@ -20,6 +20,7 @@ typedef unsigned long long smp_u64;
 
 #define XNU_SMP_MAX_CPUS  16
 #define XNU_SMP_CTX_WORDS 8
+#define XNU_SMP_RING      16
 
 /* bits of a CPU's pending word; kwemu leaves user code when it is not 0 (struct kw_cpu.irq_pending points at it) */
 #define XNU_SMP_IPI       0x01u   /* XNU's IPI (sendIPI): taken by the kernel, under the lock */
@@ -46,14 +47,14 @@ struct xnu_smp_cpu {
 	smp_u64 root;           /*  40  the page table it has loaded (written under the lock) */
 	smp_u64 *jit_busy;      /*  48  kwemu's {u32 jit_busy, u32 flush_all} pair, or 0 */
 	smp_u64 pad1;
-	/* the shootdown asked for, if it is the only one since the last answer */
-	smp_u64 flush_start;    /*  64 */
-	smp_u64 flush_end;      /*  72 */
-	smp_u64 pad2[2];
+	smp_u64 pad2[4];
 	smp_u64 ctx[XNU_SMP_CTX_WORDS];     /*  96  its values of the context words while another CPU holds the lock */
 	smp_u64 n_lock, n_lock_wait, n_yield, n_flush_sent, n_flush_wait, n_flush_done, n_idle;  /* 160 counters */
 	smp_u64 fuzz_state;     /* 216 */
-	smp_u64 pad4[4];
+	smp_u64 n_flush_all;    /* 224 */
+	smp_u64 pad4[3];
+	/* 256: the ranges of the last shootdowns asked for, by request number; more than these since the last answer: everything */
+	struct { smp_u64 start, end; } ring[XNU_SMP_RING];
 } __attribute__((aligned(256)));
 
 struct xnu_smp {
@@ -117,7 +118,7 @@ smp_u32 xnu_smp_user_reenter(void);             /* after exit returned 0: open t
  * shared region's tables are in everyone's). The caller flushes its own TLB.
  */
 void xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end);
-void xnu_smp_set_root(smp_u64 root);            /* under the lock: this CPU's page table (kw_set_pgd drops its TLB) */
+void xnu_smp_set_root(smp_u64 root);            /* under the lock: this CPU's page table; kw_set_pgd, which drops its TLB, follows */
 
 smp_u32 xnu_smp_fuzz_budget(smp_u32 normal);    /* instructions until the next timer look: few, with fuzz */
 

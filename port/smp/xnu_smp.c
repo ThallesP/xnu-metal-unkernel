@@ -390,23 +390,45 @@ xnu_smp_clock_jump(smp_u64 ticks)
  * flush_req, then reads in_user; a CPU that opens its window writes in_user, then reads flush_req (all seq_cst): so
  * either the shootdown sees the window and waits, or the window's opener sees the request and flushes first.
  */
+/*
+ * The shootdowns asked of this CPU since it last answered: their ranges, or everything when there were more than the ring
+ * holds. A requester writes its range before it counts its request; a slot is written again only XNU_SMP_RING requests
+ * later, so if the count has not gone that far after the ranges were read, they were whole.
+ */
+static void
+answer_flush(void)
+{
+	smp_u32 req = load(&ME->flush_req), ack = ME->flush_ack;
+
+	and_(&ME->irq, ~XNU_SMP_FLUSH);
+	if (req == ack) {
+		return;
+	}
+	if (req - ack <= XNU_SMP_RING) {
+		for (smp_u32 r = ack + 1; r != req + 1; r++) {
+			xnu_smp_flush_range(ME->ring[r % XNU_SMP_RING].start, ME->ring[r % XNU_SMP_RING].end);
+		}
+	}
+	if (load(&ME->flush_req) - ack > XNU_SMP_RING) {
+		xnu_smp_flush_all();
+		ME->n_flush_all++;
+	}
+	ME->n_flush_done++;
+	store(&ME->flush_ack, req);
+}
+
 static smp_u32
 open_window(void)
 {
-	smp_u32 req, seen;
+	smp_u32 seen;
 
 	if (load(&ME->irq) & XNU_SMP_STOP) {
 		xnu_smp_stopped();
 	}
 	store(&ME->in_user, 1);
 	fuzz_point();
-	req = load(&ME->flush_req);
-	if (req != ME->flush_ack && S->fault != 3) {
-		/* asked while it was not in user code: which ranges is not kept */
-		xnu_smp_flush_all();
-		ME->n_flush_done++;
-		and_(&ME->irq, ~XNU_SMP_FLUSH);
-		store(&ME->flush_ack, req);
+	if (load(&ME->flush_req) != ME->flush_ack && S->fault != 3) {
+		answer_flush();
 	}
 	seen = load(&ME->irq);
 	if (seen & XNU_SMP_FOR_KERNEL) {
@@ -430,25 +452,6 @@ xnu_smp_user_enter(void)
 		xnu_smp_lock();
 	}
 	return k;
-}
-
-/* a shootdown that waits for this CPU (in_user 1): its range if it is the only one */
-static void
-answer_flush(void)
-{
-	smp_u32 req = load(&ME->flush_req);
-
-	and_(&ME->irq, ~XNU_SMP_FLUSH);
-	if (req == ME->flush_ack) {
-		return;
-	}
-	if (req == ME->flush_ack + 1) {
-		xnu_smp_flush_range(ME->flush_start, ME->flush_end);
-	} else {
-		xnu_smp_flush_all();
-	}
-	ME->n_flush_done++;
-	store(&ME->flush_ack, req);
 }
 
 EXPORT smp_u32
@@ -476,6 +479,8 @@ EXPORT void
 xnu_smp_set_root(smp_u64 root)
 {
 	store(&ME->root, root);
+	/* the kw_set_pgd that follows (no user code before it) drops every translation: what was asked so far is done */
+	store(&ME->flush_ack, load(&ME->flush_req));
 }
 
 EXPORT void
@@ -496,10 +501,11 @@ xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end)
 		if (c == self || !load(&p->online) || (root != 0 && load(&p->root) != root)) {
 			continue;
 		}
-		/* the only requester is this CPU (the lock), so req moves only here; a range is used if all before were answered */
-		p->flush_start = start;
-		p->flush_end = end;
-		mine[c] = add(&p->flush_req, 1) + 1;
+		/* the only requester is this CPU (the lock), so req moves only here */
+		mine[c] = p->flush_req + 1;
+		p->ring[mine[c] % XNU_SMP_RING].start = start;
+		p->ring[mine[c] % XNU_SMP_RING].end = end;
+		store(&p->flush_req, mine[c]);
 		asked |= 1u << c;
 		if (load(&p->in_user)) {
 			or_(&p->irq, XNU_SMP_FLUSH);    /* kwemu polls the word; nobody blocks on it in user code */
