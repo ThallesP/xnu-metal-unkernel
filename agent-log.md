@@ -2738,3 +2738,20 @@ libcorecrypto's process generator reseed (5 s of CLOCK_MONOTONIC, disassembled).
 Measured: save 132 MiB (480 MiB of 8 GiB memory not zero) in 3-4 s, reads all of linear memory: 7-8 GiB footprint while saving; resume 0.3-0.9 s.
 Not done: multi-user resume (the reference boot hung in a by-name curl without an alarm: not snapshot related, the boot was ended), first-draw control, kills that hit (4 of 10 did).
 S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB) and buffers are guest memory; what a replay lacks is the contents of textures without backing and library bytes.
+
+## 2026-12-01, 09:05 to 10:20: several CPUs first (owner's decision); state of the agents (all experiments, nothing live)
+
+- Owner: multi-core before everything else. SMP agent (branch smp, smp-tree, bi-d19 port sources): the SMP kernel boots single-user on 1, 2 and 4
+  CPUs (IPIs, cross-calls, per-CPU timers, shootdowns); smprace 9 cases pass on 1/2/4 CPUs also with fuzz seeds; 5 macos cases and net-multi-user
+  pass on 2 CPUs (same crash kinds as bi-d19). Three put-in shootdown faults are all found by tests/smp.
+  Numbers, noisy (load 4-9): two CPU-bound awks 4.95-5.4 s on 1 CPU, 3.1-3.3 s on 2 (1.6x); four shells of short programs 19.4 s on 1, 16.7 s on 2 in
+  one pair, 12.5 to 26 s in an earlier one under others' load. "2 CPUs slower on exec-heavy work" (reported to the owner at 10:08) is NOT established.
+  These runs used kwemu 0022, which tears LDP/STP pairs between CPUs: no Objective-C result counts before 0023.
+- kwemu 0023 (pairs single-copy atomic): 0022 tears X, W and Q pairs in all nine two-Worker tests, 0023 in none (2 and 4 CPUs, M5, Node). Not committed;
+  the checker run was cut off. Open: 16-byte CASP/STXP against plain 16-byte readers; IC IVAU epochs (count first); Chromium Workers; sharing fuzz.
+- Snapshots: Node text boots save (132 MiB, 3-4 s) and resume (0.3-0.9 s) on bi-d18, single-user only; host GPU state saved and rebuilt on a new device
+  in Node/Dawn on synthetic scenes. Never done: multi-user, any GPU guest, Chrome. The save reads all linear memory (being changed). Waits for a gap.
+- Stack switching instead of Asyncify: studied, dropped (docs/stack-switching.md): 0.5-3 % of a desktop run, and it breaks snapshots and fiber migration.
+- Ahead-of-time compile (tools/kwemu-aot, private tree): over the block JIT in Chromium 159 on synthetic programs 1.3x (25 functions), 2.8x (400),
+  4.2-4.7x (1500), jitbench geomean 0.85 (direction to be confirmed). One session's functions cover 77 % of another's instructions: a recording may
+  only order the work. Deciding measurement: a replay of recorded macOS code.
