@@ -18,6 +18,7 @@
 // driver, pexpert/arm/pe_serial.c wasm_serial_*).
 import { makeSysregs } from './sysregs.mjs';
 import { funcSigs, SIG_CODES } from './wasmsig.mjs';
+import { Smp } from './smp/smp.mjs';
 
 class Unimplemented extends Error {}
 // the guest halted (xnu_host.halt): ends the run cleanly, not an error
@@ -71,7 +72,7 @@ export function hfsVolume(raw, name, print) {
 // to max 16-byte records (web/main.mjs documents them), return how many
 // gpu: the host GPU for the guest's Metal (host/gpu.mjs createGpu): { submit(haddr, len, arena, seq) } (BigInts);
 // it replays asynchronously, so the boot loop yields to the event loop as with net
-export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, events = null, gpu = null, memoryLimitMiB = 0 }) {
+export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, events = null, gpu = null, memoryLimitMiB = 0, smp: smpOpt = null }) {
   const log = (s) => print(s + '\n');
   let mem, ex;
   const dec0 = new TextDecoder();
@@ -95,7 +96,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   let tsLineStart = true;
   let sigs = null;
   let seed = Number(env.XNU_SEED ?? 1);
-  const now24MHz = () => performance.now() * 24000;
+  // several CPUs (host/smp/smp.mjs; a kernel built with XNU_SMP=1): null with one
+  const smp = smpOpt ? new Smp(smpOpt, () => ex, log) : null;
+  const now24MHz = smp ? smp.now24MHz : () => performance.now() * 24000;
   let lastNet = -1e9;
   const netRx = [];
   if (net) net.attach?.({ receiveFrame: (f) => {
@@ -107,7 +110,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   // idle accounting (printed at exit with XNU_KW_STATS): real-time sleeps (interactive or network) and their total
   const idleT = { sleeps: 0, sleptMs: 0, t0: performance.now() };
   const sleepAcct = sleep && ((ms) => { const t = performance.now(); const r = sleep(ms); idleT.sleeps++; idleT.sleptMs += performance.now() - t; return r; });
-  const sysregs = makeSysregs({ now24MHz, trace: !!env.XNU_TRACE_SYSREG, log, realtime, sleep: sleepAcct });
+  const sysregs = makeSysregs({ now24MHz, trace: !!env.XNU_TRACE_SYSREG, log, realtime, sleep: sleepAcct, ...(smp?.sysregOptions ?? {}) });
   const calls = [];
   const stats = { idleSpins: 0, switches: 0, wfes: 0 };
   const view = (p, n) => new Uint8Array(mem.buffer, Number(p), Number(n));
@@ -239,6 +242,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       return sysregs.pending() ? 1 : 0;
     },
   };
+  if (smp) smp.hook(host, { sysregs, realtime, GuestHalt });
   let kw = null;
   const KW_FNS = ['kw_cpu_init', 'kw_run', 'kw_set_pgd', 'kw_flush_tlb_all', 'kw_flush_tlb_range',
     'kw_clear_reservation', 'kw_abi_version', 'kw_set_pac_keys', 'kw_set_tpidrro', 'kw_set_counter', 'kw_set_isa', 'kw_isa_supported'];
@@ -246,8 +250,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     if (!kw) throw new Error(`kwemu not loaded (${n})`);
     return kw.exports[n](...a);
   }]));
-  ({ exports: ex } = (await WebAssembly.instantiate(kernel, { xnu_host: host, kwemu: kwImports })).instance);
+  ({ exports: ex } = (await WebAssembly.instantiate(kernel, { xnu_host: host, kwemu: kwImports, ...(smp?.imports ?? {}) })).instance);
   mem = ex.memory;
+  smp?.attach(mem);
   // a 32-bit memory (the memory64-lowered kernel) takes page counts as Numbers: grow(0n) throws
   let mem32 = false;
   try { mem.grow(0n); } catch { mem32 = true; }
@@ -303,6 +308,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   if (kwemu) {
     kw = (await WebAssembly.instantiate(kwemu, { env: { memory: mem }, unkernel: jitImports })).instance;
     kwTable = kw.exports.__indirect_function_table ?? null;
+    smp?.kwemu(kw);
     log(`kwemu: ABI ${kw.exports.kw_abi_version()}${kwTable && env.XNU_JIT !== '0' ? ', JIT tier on' : ''}`);
   }
   // XNU_BOOTARGS: appended to the kernel's built-in boot-args
@@ -473,10 +479,11 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   async function fiberLoopAsync() { return fiberLoop(true); }
   function fiberLoop(yielding = false) {
     if (yielding) return fiberLoopYielding();
-    let next = resumeTo !== null ? enter(resumeTo) : () => ex.xnu_wasm_start();
+    let next = resumeTo !== null ? enter(resumeTo) : () => (smp?.cpu ? smp.secondaryStart() : ex.xnu_wasm_start());
     resumeTo = null;
     const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();   // XNU_TIMEOUT=0: no limit
     for (;;) {
+      smp?.check();
       if (statEvery && performance.now() >= statNext) statLine();
       if (limit && performance.now() - t0 > limit) return `stopped after ${limit / 1000} s (XNU_TIMEOUT), ${stats.switches} switches`;
       let to = null;
@@ -503,7 +510,10 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     let lastYield = performance.now();
     for (;;) {
       // every ~8 ms; at once while the host GPU waits on a readback (mapAsync completes in the event loop)
-      if (performance.now() - lastYield > 8 || gpu?.busy?.()) { await macrotask(); lastYield = performance.now(); }
+      if (performance.now() - lastYield > 8 || gpu?.busy?.()) {
+        smp?.yieldBegin(); await macrotask(); smp?.yieldEnd(); lastYield = performance.now();
+      }
+      smp?.check();
       if (statEvery && performance.now() >= statNext) statLine();
       if (limit && performance.now() - t0 > limit) return `stopped after ${limit / 1000} s (XNU_TIMEOUT), ${stats.switches} switches`;
       let to = null;
@@ -525,6 +535,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
 
 
   function boot() {
+    if (smp && !smp.cpu) {   // the other CPUs' Workers come up first (they wait for xnu_host.cpu_start)
+      if (!smp.started) return smp.startOthers().then(() => boot());
+    }
     if ((net || gpu) && ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) {
       return fiberLoopAsync().then((r) => { log(`xnu_wasm_start() [fibers] -> ${r}`); return done(r); },
         (e) => { log(`xnu_wasm_start() [fibers] -> ${e.message}`); log(String(e.stack).split('\n').slice(1, 14).join('\n')); return done(null); });
@@ -587,5 +600,5 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     return r;
   }
 
-  return { exports: ex, memory: mem, stats, calls, report, selfTest, boot, requestSnapshot, restore, kvaTopMiB, dramMiB, mem32 };
+  return { smp, exports: ex, memory: mem, stats, calls, report, selfTest, boot, requestSnapshot, restore, kvaTopMiB, dramMiB, mem32 };
 }

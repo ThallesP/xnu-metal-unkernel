@@ -27,7 +27,12 @@ extern void xnu_wasm_wsr64_raw(const char *reg, unsigned long long value);
 extern void sleh_irq(arm_saved_state_t *state);
 extern void sleh_fiq(arm_saved_state_t *state);
 
+#if XNU_WASM_SMP
+uint64_t xnu_wasm_in_interrupt;         /* per CPU through the kernel lock (wasm_smp.c) */
+#define wasm_in_interrupt xnu_wasm_in_interrupt
+#else
 static int wasm_in_interrupt;
+#endif
 
 void
 xnu_wasm_interrupt_check(void)

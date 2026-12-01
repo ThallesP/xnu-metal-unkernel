@@ -118,7 +118,7 @@ smp_u32 xnu_smp_user_reenter(void);             /* after exit returned 0: open t
 void xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end);
 void xnu_smp_set_root(smp_u64 root);            /* under the lock: this CPU's page table (kw_set_pgd drops its TLB) */
 
-/* provided by the port (wasm_user.c), or by the tests */
+/* provided by the port (wasm_smp.c), or by the tests */
 void xnu_smp_flush_range(smp_u64 start, smp_u64 end);   /* kw_flush_tlb_range on this CPU */
 void xnu_smp_flush_all(void);                           /* kw_flush_tlb_all on this CPU */
 void xnu_smp_rpc_serve(void);                           /* host: make the call CPU k asked for (CPU 0) */

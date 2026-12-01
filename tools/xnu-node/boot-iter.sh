@@ -16,15 +16,21 @@ cp -r "$OBJ/../stubs" "$OUT/port/" 2>/dev/null || true
 # IOHIDFamily built in (tools/xnu-hid): headers, iig output, personalities
 # (again whenever the generators, not the tests next to them, or the IOHIDFamily patches change; prepare.sh publishes by renames: a stale personality table made IOKit ask user space for the kext)
 if [ ! -f "$W/hidgen/stamp" ] || [ -n "$(find "$ROOT"/tools/xnu-hid/{prepare.sh,personalities.py,defs-macos26.py,sources.txt} "$ROOT/patches/IOHIDFamily" "$W/IOHIDFamily-defs" -newer "$W/hidgen/stamp" 2>/dev/null | head -1)" ]; then bash "$ROOT/tools/xnu-hid/prepare.sh" > /dev/null; fi
-{ ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; ls "$ROOT"/port/iokit-wasm/*.cpp | sed 's/^/iokit:/'; ls "$ROOT"/port/bsd-wasm/*.c | sed 's/^/bsd:/'; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" ${XNU_EXTRA_REBUILD:+"$XNU_EXTRA_REBUILD"} | grep -v '^#' | grep .; ls "$HFS_SRC"/core/*.c "$HFS_SRC"/core/*.cpp "$HFS_SRC"/hfs_encodings/hfs_encodinghint.c | sed 's/^/kext:/'; ls "$PTHREAD_SRC"/kern/*.c | sed 's/^/pthread:/'; ls "$XNU_GEN"/src/ioconf.c | sed 's/^/bsd:/'; ls "$XNU_GEN"/mig/src/mach/mach_vm_server.c | sed 's/^/osfmk:/'; ls "$W"/libdispatch/src/firehose/firehose_buffer.c | sed 's/^/bsd:/'; bash "$ROOT/tools/xnu-hid/list.sh"; } > "$OUT/port.txt"
+{ ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; ls "$ROOT"/port/iokit-wasm/*.cpp | sed 's/^/iokit:/'; ls "$ROOT"/port/bsd-wasm/*.c | sed 's/^/bsd:/'; [ -z "${XNU_SMP:-}" ] || echo "osfmk:$ROOT/port/smp/wasm_smp.c"; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" ${XNU_EXTRA_REBUILD:+"$XNU_EXTRA_REBUILD"} | grep -v '^#' | grep .; ls "$HFS_SRC"/core/*.c "$HFS_SRC"/core/*.cpp "$HFS_SRC"/hfs_encodings/hfs_encodinghint.c | sed 's/^/kext:/'; ls "$PTHREAD_SRC"/kern/*.c | sed 's/^/pthread:/'; ls "$XNU_GEN"/src/ioconf.c | sed 's/^/bsd:/'; ls "$XNU_GEN"/mig/src/mach/mach_vm_server.c | sed 's/^/osfmk:/'; ls "$W"/libdispatch/src/firehose/firehose_buffer.c | sed 's/^/bsd:/'; bash "$ROOT/tools/xnu-hid/list.sh"; } > "$OUT/port.txt"
 # Incremental (.d files); drop objects whose source left the list (stale duplicates).
 python3 "$ROOT/tools/xnu-node/prune_objs.py" "$OUT/port.txt" "$OUT/port/obj"
 t0=$(date +%s); python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs "${XNU_JOBS:-$(getconf _NPROCESSORS_ONLN)}" --incremental --only-wasm --obj --extra-flags="-O1 -DMOCKFS=1 ${XNU_EXTRA_CFLAGS:-}" "$OUT/port" $(cat "$OUT/port.txt") | tail -1
 # port/raw: no XNU headers (the sysreg/WFE hooks the XNU objects call)
-for f in "$ROOT"/port/raw/*.c; do
-  "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc $(python3 "$ROOT/tools/prefix_map.py") -c "$f" \
+# XNU_SMP=1: several CPUs (port/smp; docs/smp-plan-2.md). Then also XNU_EXTRA_CFLAGS=-DXNU_WASM_SMP=1 and XNU_SHARED_MIB.
+RAWS=$(ls "$ROOT"/port/raw/*.c); RAWF=""
+if [ -n "${XNU_SMP:-}" ]; then RAWF="-DXNU_WASM_SMP=1"; fi
+for f in $RAWS; do
+  "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc $RAWF $(python3 "$ROOT/tools/prefix_map.py") -c "$f" \
     -o "$OUT/port/obj/raw__port__$(basename "$f").o"
 done
+if [ -n "${XNU_SMP:-}" ]; then
+  "$XNU_CC" --target=wasm64-unknown-unknown -O1 -matomics -mbulk-memory -ffreestanding -nostdinc -DXNU_SMP_KERNEL=1 -c "$ROOT/port/smp/xnu_smp.c" -o "$OUT/port/obj/raw__smp__xnu_smp.c.o"
+else rm -f "$OUT/port/obj/raw__smp__xnu_smp.c.o"; fi
 python3 - "$OUT/port/results.json" <<'EOF'
 import json, sys
 for f, a, w, rc in json.load(open(sys.argv[1])):

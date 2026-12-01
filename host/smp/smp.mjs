@@ -1,0 +1,93 @@
+// Several CPUs in host/kernel.mjs: what differs from one (docs/smp-plan-2.md). createKernel({ smp }) with
+//   CPU 0:  { cpu: 0, ncpus, others: { kernel, kwemu, env } }   the bytes of xnu-cpu.wasm and kwemu-cpu.wasm (boot-iter.sh)
+//   others: { cpu, ncpus, memory, shared }                      made by startOthers(), in host/smp/kernel-cpu.mjs
+// and nothing of this is made without `smp`.
+import { SmpArea, IRQ, CPU0, CPU_SIZE, C } from './layout.mjs';
+import { makeClock, clockBase } from './clock.mjs';
+import { Rpc, rpcBuffer, CPU0_CALLS } from './rpc.mjs';
+import { CpuPool } from './cpus.mjs';
+
+const NONE = -1n;                                   // a deadline of all ones: no timer
+const START = 0, READY = 16, DEAD = 32;             // words of shared.ctl, one per CPU each
+
+export class Smp {
+  constructor(o, exports, log) {
+    this.cpu = o.cpu; this.ncpus = o.ncpus; this.ex = exports; this.log = log; this.others = o.others ?? null;
+    this.shared = o.shared ?? { rpc: rpcBuffer(), clock: new SharedArrayBuffer(8), ctl: new SharedArrayBuffer(256), base: clockBase() };
+    this.ctl = new Int32Array(this.shared.ctl);
+    this.rpc = new Rpc(this.shared.rpc, CPU0_CALLS);
+    this.imports = o.memory ? { env: { memory: o.memory } } : {};
+    this.area = null; this.started = false; this.pool = null;
+    const clock = makeClock({ shared: new BigInt64Array(this.shared.clock), base: this.shared.base, skew: () => this.area?.skew ?? 0n });
+    this.now24MHz = () => Number(clock());
+    this.sysregOptions = {
+      cpu: this.cpu,
+      irqLine: () => this.area !== null && (this.area.pending(this.cpu) & (IRQ.IPI | IRQ.IPI_DEFER | IRQ.DEVICE)) !== 0,
+      onDeadline: (d) => { if (this.area) Atomics.store(this.area.i64, (CPU0 + this.cpu * CPU_SIZE + C.deadline) / 8, d ?? NONE); },
+    };
+  }
+  // the kernel's imports: calls for CPU 0 from the others; the few that only a kernel for several CPUs has
+  hook(host, { sysregs, realtime, GuestHalt }) {
+    const own = host;
+    host.rpc_serve = () => {
+      this.rpc.serve(own);
+      const e = this.rpc.error;
+      if (e) { this.rpc.error = null; if (e instanceof GuestHalt) throw e; this.log(`smp: host call for another CPU failed: ${e.message}`); }
+    };
+    host.cpu_start = (cpu) => { Atomics.store(this.ctl, START + cpu, 1); Atomics.notify(this.ctl, START + cpu); };
+    host.idle_timeout = (allIdle) => {
+      if (allIdle && !realtime()) {
+        const ex = this.ex(), min = BigInt.asUintN(64, ex.xnu_smp_min_deadline()), now = BigInt(Math.floor(this.now24MHz()));
+        if (min !== 0xffffffffffffffffn && min > now) ex.xnu_smp_clock_jump(min - now);
+      }
+      const t = sysregs.untilTimer();
+      if (t === 0n) return 0n;
+      // CPU 0 also answers its event loop (the fiber loop yields between switches): not for longer than 20 ms
+      const ns = t === null ? null : t * 125n / 3n;
+      if (this.cpu === 0) return ns === null || ns > 20000000n ? 20000000n : ns;
+      return ns === null ? -1n : ns;
+    };
+    if (this.cpu !== 0) this.rpc.names.forEach((n, id) => { host[n] = (...a) => this.rpc.call(this.area, id, a); });
+  }
+  attach(memory) {
+    const ex = this.ex();
+    if (!ex.xnu_smp_area || !ex.xnu_wasm_ncpus) throw new Error('smp: this kernel is not built for several CPUs (XNU_SMP=1)');
+    this.memory = memory;
+    this.area = new SmpArea(memory, ex.xnu_smp_area.value);
+    if (this.cpu === 0) new Uint32Array(memory.buffer, Number(ex.xnu_wasm_ncpus.value), 1)[0] = this.ncpus;
+  }
+  kwemu(kw) { this.kw = kw; }
+  // CPU 0, before boot(): a Worker for each other CPU, instantiated and waiting. (Not from cpu_start(): CPU 0 is in the kernel then, and its
+  // event loop does not turn.)
+  async startOthers() {
+    this.started = true;
+    if (this.ncpus < 2) return;
+    this.pool = new CpuPool({
+      entry: new URL('./kernel-cpu.mjs', import.meta.url),
+      payload: { ...this.others, ncpus: this.ncpus, memory: this.memory, shared: this.shared },
+      onError: (cpu, e) => { this.log(`smp: cpu ${cpu}: ${e.stack ?? e.message}`); Atomics.store(this.ctl, DEAD + cpu, 1); },
+    });
+    for (let c = 1; c < this.ncpus; c++) await this.pool.start(c);
+    while (![...Array(this.ncpus).keys()].slice(1).every((c) => Atomics.load(this.ctl, READY + c) || Atomics.load(this.ctl, DEAD + c))) await new Promise((r) => setTimeout(r, 5));
+    this.check();
+    this.log(`smp: ${this.ncpus} CPUs (${this.ncpus - 1} Workers ready)`);
+  }
+  // others: instantiated; wait for cpu_start()
+  waitForStart() {
+    Atomics.store(this.ctl, READY + this.cpu, 1);
+    while (!Atomics.load(this.ctl, START + this.cpu)) Atomics.wait(this.ctl, START + this.cpu, 0);
+  }
+  secondaryStart() {
+    const ex = this.ex();
+    this.kw.exports.__stack_pointer.value = ex.xnu_wasm_kwemu_stack_top(this.cpu);
+    ex.__stack_pointer.value = ex.xnu_wasm_boot_stack_top(this.cpu);
+    return ex.xnu_wasm_secondary_start(this.cpu);
+  }
+  died(e) { Atomics.store(this.ctl, DEAD + this.cpu, 1); Atomics.notify(this.ctl, START + this.cpu); if (this.area) for (let c = 0; c < this.ncpus; c++) this.area.raise(c, IRQ.STOP); return e; }
+  // a CPU that ended takes the machine with it
+  check() { for (let c = 0; c < this.ncpus; c++) if (c !== this.cpu && Atomics.load(this.ctl, DEAD + c)) throw new Error(`smp: cpu ${c} ended`); }
+  // CPU 0's event loop turns without the kernel lock (between two fiber switches: no kernel stack is live)
+  // (before xnu_wasm_start() has taken it, there is nothing to drop)
+  yieldBegin() { this.dropped = this.cpu === 0 && Atomics.load(this.area.i32, 0) === 1; if (this.dropped) this.ex().xnu_smp_unlock(); }
+  yieldEnd() { if (this.dropped) this.ex().xnu_smp_lock(); }
+}

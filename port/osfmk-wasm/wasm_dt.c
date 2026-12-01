@@ -293,6 +293,25 @@ xnu_wasm_dt_build(uint64_t dram_base, uint64_t dram_size, uint64_t rd_base, uint
 	dt_u32("bus-frequency", 24000000);
 	dt_u32("clock-frequency", 1000000000);
 	dt_end();
+#if XNU_WASM_SMP
+	{
+		extern uint32_t xnu_wasm_ncpus;
+		extern int snprintf(char *, size_t, const char *, ...) __printflike(3, 4);
+		for (uint32_t i = 1; i < xnu_wasm_ncpus; i++) {
+			char node[8];
+			snprintf(node, sizeof(node), "cpu%u", i);
+			dt_begin(node);
+			dt_str("device_type", "cpu");
+			dt_u32("reg", i);               /* MPIDR_EL1 affinity */
+			dt_u32("cpu-id", i);
+			dt_str("state", "waiting");
+			dt_u32("timebase-frequency", 24000000);
+			dt_u32("bus-frequency", 24000000);
+			dt_u32("clock-frequency", 1000000000);
+			dt_end();
+		}
+	}
+#endif
 	dt_end();
 
 	/*

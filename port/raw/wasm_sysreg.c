@@ -29,7 +29,12 @@ extern void xnu_wasm_interrupt_check(void);
 /* PSTATE.DAIF (D, A, I, F masked at reset), read by the host from memory */
 unsigned long long xnu_wasm_daif = 0x3c0;
 /* PSTATE.PAN (set: XNU panics on a context switch without it) */
+#if XNU_WASM_SMP
+unsigned long long xnu_wasm_pan = 1ULL << 22;   /* the kernel lock saves and restores it per CPU (wasm_smp.c) */
+#define wasm_pan xnu_wasm_pan
+#else
 static unsigned long long wasm_pan = 1ULL << 22;
+#endif
 
 enum { R_OTHER, R_DAIF, R_DAIFSET, R_DAIFCLR, R_PAN };
 
@@ -101,6 +106,25 @@ __xnu_wasm_wsr64(const char *reg, unsigned long long value)
 	}
 }
 
+#if XNU_WASM_SMP
+extern void xnu_smp_spin_yield(void);
+extern int xnu_smp_idle_once(void);     /* wasm_smp.c */
+
+/* a wait for another CPU (XNU's spin loops): never an idle, so the clock does not jump; the kernel lock is handed on */
+void
+__xnu_wasm_wfe(void)
+{
+	xnu_smp_spin_yield();
+	unmasked();
+}
+
+void
+__xnu_wasm_wfi(void)
+{
+	(void)xnu_smp_idle_once();
+	unmasked();
+}
+#else
 void
 __xnu_wasm_wfe(void)
 {
@@ -108,6 +132,7 @@ __xnu_wasm_wfe(void)
 		xnu_wasm_interrupt_check();
 	}
 }
+#endif
 
 /* wasm_intr.c: DAIF without taking what the write unmasks */
 void

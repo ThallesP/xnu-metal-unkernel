@@ -1,0 +1,5 @@
+# Tree files that XNU_WASM_SMP changes (patches/xnu-smp: cpu_pause()), for XNU_EXTRA_REBUILD with XNU_SMP=1
+osfmk/kern/locks.c
+osfmk/prng/prng_random.c
+osfmk/console/serial_console.c
+osfmk/kern/debug.c

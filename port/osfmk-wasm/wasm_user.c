@@ -41,6 +41,10 @@ extern void sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t f
 extern void sleh_irq(arm_saved_state_t *state);
 extern void sleh_fiq(arm_saved_state_t *state);
 extern void *xnu_wasm_user_ptr(pmap_t pmap, vm_map_offset_t va, bool write);
+#if XNU_WASM_SMP
+#include <vm/vm_kern_xnu.h>
+extern bool xnu_wasm_user_exec_ok(pmap_t pmap, vm_map_offset_t va);
+#endif
 __attribute__((import_module("xnu_host"), import_name("intr_pending")))
 extern int xnu_host_intr_pending(void);
 
@@ -111,10 +115,25 @@ __attribute__((used, visibility("default"), aligned(65536)))
 uint8_t xnu_wasm_emu_area[1 << 20];
 
 static uint8_t wasm_kw_cpu_store[KW_CPU_SIZE] __attribute__((aligned(64)));
+#if XNU_WASM_SMP
+/* each CPU's own; only its instance touches them, also without the kernel lock (around kw_run) */
+#include "../smp/xnu_smp.h"
+static struct wasm_kw {
+	struct kw_cpu *cpu;
+	uint64_t pgd;
+	bool ready;
+	struct kw_regs regs;
+} wasm_kw[XNU_SMP_MAX_CPUS];
+#define wasm_kw_cpu   (wasm_kw[xnu_smp_self()].cpu)
+#define wasm_kw_regs  (wasm_kw[xnu_smp_self()].regs)
+#define wasm_kw_ready (wasm_kw[xnu_smp_self()].ready)
+#define wasm_kw_pgd   (wasm_kw[xnu_smp_self()].pgd)
+#else
 static struct kw_cpu *const wasm_kw_cpu = (struct kw_cpu *)(void *)wasm_kw_cpu_store;
 static struct kw_regs wasm_kw_regs;
 static bool wasm_kw_ready;
 static uint64_t wasm_kw_pgd;
+#endif
 
 /* boot-arg wasm_user_trace=1: log every user-mode event (2: every return to user, 3: events with lr/fp/sp) */
 static int wasm_user_trace;
@@ -173,6 +192,18 @@ wasm_user_traced(void)
 	return true;
 }
 
+#if XNU_WASM_SMP
+/* wasm_smp.c, before CPU `cpu` starts (it may not block where it needs this) */
+extern void xnu_wasm_user_prepare_cpu(uint32_t cpu);
+void
+xnu_wasm_user_prepare_cpu(uint32_t cpu)
+{
+	vm_offset_t at = 0;
+	kmem_alloc(kernel_map, &at, KW_CPU_SIZE, KMA_NOFAIL | KMA_PERMANENT | KMA_ZERO | KMA_KOBJECT, VM_KERN_MEMORY_OSFMK);
+	wasm_kw[cpu].cpu = (struct kw_cpu *)at;
+}
+#endif
+
 /* instructions between timer checks while user code runs */
 #define USER_BUDGET 200000
 
@@ -185,9 +216,19 @@ kw_setup(void)
 	if (kw_abi_version() != KW_ABI_VERSION) {
 		panic("xnu-wasm: kwemu ABI %u, the port speaks %u", kw_abi_version(), KW_ABI_VERSION);
 	}
+#if XNU_WASM_SMP
+	if (xnu_smp_self() == 0) {      /* the others': xnu_wasm_user_prepare_cpu() */
+		wasm_kw_cpu = (struct kw_cpu *)(void *)wasm_kw_cpu_store;
+	}
+#endif
 	kw_cpu_init(wasm_kw_cpu);
 	wasm_kw_cpu->phys_base = 0;     /* physical address == linear address */
+#if XNU_WASM_SMP
+	wasm_kw_cpu->irq_pending = &xnu_smp_area.cpu[xnu_smp_self()].irq;
+	xnu_smp_area.cpu[xnu_smp_self()].jit_busy = (smp_u64 *)(void *)&wasm_kw_cpu->jit_busy;
+#else
 	wasm_kw_cpu->irq_pending = NULL;
+#endif
 	static const uint64_t zero_keys[10];    /* one key set for everyone, for now */
 	kw_set_pac_keys(wasm_kw_cpu, zero_keys);
 	if (!(kw_isa_supported() & KW_ISA_PAUTH_NOP)) {
@@ -202,9 +243,33 @@ kw_setup(void)
 }
 
 /* wasm_pmap.c: TLB maintenance and address-space switches */
+#if XNU_WASM_SMP
+/* a shootdown's answer (wasm_smp.c), on the CPU itself, perhaps without the kernel lock */
+extern void xnu_wasm_kw_flush_range_self(uint64_t start, uint64_t end);
+extern void xnu_wasm_kw_flush_all_self(void);
+void
+xnu_wasm_kw_flush_range_self(uint64_t start, uint64_t end)
+{
+	if (wasm_kw_ready) {
+		kw_flush_tlb_range(wasm_kw_cpu, start, end);
+	}
+}
+
+void
+xnu_wasm_kw_flush_all_self(void)
+{
+	if (wasm_kw_ready) {
+		kw_flush_tlb_all(wasm_kw_cpu);
+	}
+}
+#endif
+
 void
 xnu_wasm_user_tlb_flush(uint64_t root, uint64_t start, uint64_t end)
 {
+#if XNU_WASM_SMP
+	xnu_smp_shootdown(root, start, end);    /* root 0: every CPU */
+#endif
 	if (wasm_kw_ready && root == wasm_kw_pgd) {
 		kw_flush_tlb_range(wasm_kw_cpu, start, end);
 	}
@@ -214,6 +279,9 @@ xnu_wasm_user_tlb_flush(uint64_t root, uint64_t start, uint64_t end)
 void
 xnu_wasm_user_tlb_flush_current(uint64_t start, uint64_t end)
 {
+#if XNU_WASM_SMP
+	xnu_smp_shootdown(0, start, end);
+#endif
 	if (wasm_kw_ready) {
 		kw_flush_tlb_range(wasm_kw_cpu, start, end);
 	}
@@ -223,6 +291,9 @@ void
 xnu_wasm_user_set_root(uint64_t root)
 {
 	if (wasm_kw_ready && root != wasm_kw_pgd) {
+#if XNU_WASM_SMP
+		xnu_smp_set_root(root);
+#endif
 		kw_set_pgd(wasm_kw_cpu, root);
 		wasm_kw_pgd = root;
 	}
@@ -352,7 +423,9 @@ user_interrupts(thread_t th)
 __dead2 void
 xnu_wasm_user_loop(void)
 {
+#if !XNU_WASM_SMP
 	kw_setup();
+#endif
 	for (;;) {
 		thread_t th = current_thread();
 
@@ -385,6 +458,9 @@ xnu_wasm_user_loop(void)
 			wasm_trace_syscall_thread = NULL;
 		}
 
+#if XNU_WASM_SMP
+		kw_setup();     /* this CPU's: interrupts are masked, so the thread stays on it */
+#endif
 		xnu_wasm_user_set_root((uint64_t)th->map->pmap->ttep);
 		kw_set_tpidrro(wasm_kw_cpu, th->machine.cthread_self);
 		/* MRS CNTVCT_EL0 in user mode (mach_absolute_time): the host's counter
@@ -395,7 +471,24 @@ xnu_wasm_user_loop(void)
 		state_to_kw(th, &wasm_kw_regs);
 		wasm_kw_cpu->budget = USER_BUDGET;
 
+#if XNU_WASM_SMP
+		/* user code runs without the kernel lock; a shootdown, a kick or a host call for CPU 0 that interrupts it
+		 * is answered without the lock too, and it goes on */
+		if (xnu_smp_user_enter() != 0) {
+			user_interrupts(th);
+			continue;
+		}
+		uint32_t kind;
+		for (;;) {
+			kind = kw_run(wasm_kw_cpu, &wasm_kw_regs);
+			if (xnu_smp_user_exit() != 0 || kind != KW_EV_INTERRUPT || xnu_smp_user_reenter() != 0) {
+				break;
+			}
+		}
+		xnu_smp_lock();
+#else
 		uint32_t kind = kw_run(wasm_kw_cpu, &wasm_kw_regs);
+#endif
 
 		kw_to_state(&wasm_kw_regs, th);
 		const struct kw_event *ev = &wasm_kw_cpu->ev;
@@ -468,6 +561,13 @@ xnu_wasm_user_loop(void)
 			break;
 		case KW_EV_FAULT:
 			far = ev->addr;
+#if XNU_WASM_SMP
+			/* a page was moving, or another CPU has handled it: the access is allowed now */
+			if (ev->access == KW_ACCESS_EXEC ? xnu_wasm_user_exec_ok(th->map->pmap, far) :
+			    xnu_wasm_user_ptr(th->map->pmap, far, ev->access == KW_ACCESS_WRITE) != NULL) {
+				continue;
+			}
+#endif
 			if (ev->access == KW_ACCESS_EXEC) {
 				esr = abort_esr(ESR_EC_IABORT_EL0, th, far, false);
 			} else {

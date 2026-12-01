@@ -506,6 +506,30 @@ user_write_ptes(pmap_t pmap, vm_map_offset_t va, vm_offset_t home, uint64_t bits
 	}
 }
 
+#if XNU_WASM_SMP
+#define SV_MOVING 0x100ULL      /* (a software bit) invalid while its page moves */
+
+/*
+ * Break before make: before a page's bytes move, no CPU may have a translation to the old place. The entries go invalid
+ * and every CPU that could use them has flushed when this returns (a CPU that faults meanwhile waits for the kernel lock).
+ * pv_retarget() makes them valid again.
+ */
+static void
+pv_break(ppnum_t pn)
+{
+	struct wasm_pgmeta *m = pgmeta(pn);
+	for (struct wasm_pv *pv = m->pv; pv; pv = pv->next) {
+		for (unsigned i = 0; i < SV_SUBPAGES; i++) {
+			uint64_t *pte = sv_walk(pv->pmap, pv->va + (i << 12), false);
+			if (pte && (*pte & SV_V)) {
+				*pte = (*pte & ~SV_V) | SV_MOVING;
+			}
+		}
+		user_flush(pv->pmap, pv->va, pv->va + PAGE_SIZE);
+	}
+}
+#endif
+
 /* Point every user mapping of pn at its current home. */
 static void
 pv_retarget(ppnum_t pn)
@@ -515,11 +539,19 @@ pv_retarget(ppnum_t pn)
 	for (struct wasm_pv *pv = m->pv; pv; pv = pv->next) {
 		for (unsigned i = 0; i < SV_SUBPAGES; i++) {
 			uint64_t *pte = sv_walk(pv->pmap, pv->va + (i << 12), false);
+#if XNU_WASM_SMP
+			if (pte && (*pte & (SV_V | SV_MOVING))) {
+				*pte = sv_make(home + (i << 12), (*pte & 0x3ff & ~SV_MOVING) | SV_V);
+			}
+#else
 			if (pte && (*pte & SV_V)) {
 				*pte = sv_make(home + (i << 12), *pte & 0x3ff);
 			}
+#endif
 		}
+#if !XNU_WASM_SMP       /* pv_break() has flushed, and an invalid entry is not cached */
 		user_flush(pv->pmap, pv->va, pv->va + PAGE_SIZE);
+#endif
 	}
 }
 
@@ -603,6 +635,9 @@ kernel_unmap_page(vm_offset_t va)
 			wasm_n_domap--;
 		}
 		/* the page goes home: its bytes back to its own address */
+#if XNU_WASM_SMP
+		pv_break(pn);
+#endif
 		memmove((void *)ptoa(pn), (void *)va, PAGE_SIZE);
 		m->home = 0;
 		m->kva = 0;
@@ -670,6 +705,9 @@ kernel_enter(vm_offset_t va, ppnum_t pn)
 		panic("xnu-wasm: pn 0x%x mapped at two kernel addresses (0x%lx, 0x%lx): no MMU to alias them",
 		    pn, m->kva, va);
 	}
+#if XNU_WASM_SMP
+	pv_break(pn);
+#endif
 	memmove((void *)va, (void *)page_home(pn), PAGE_SIZE);
 	m->home = va;
 	m->kva = va;
@@ -998,6 +1036,16 @@ xnu_wasm_user_ptr(pmap_t pmap, vm_map_offset_t va, bool write)
 	}
 	return (void *)(uintptr_t)(((e >> SV_PPN_SHIFT) << 12) | (va & 0xfff));
 }
+
+#if XNU_WASM_SMP
+bool xnu_wasm_user_exec_ok(pmap_t pmap, vm_map_offset_t va);
+bool
+xnu_wasm_user_exec_ok(pmap_t pmap, vm_map_offset_t va)
+{
+	uint64_t *pte = sv_walk(pmap, va, false);
+	return pte != NULL && (*pte & (SV_V | SV_U | SV_X)) == (SV_V | SV_U | SV_X);
+}
+#endif
 
 ppnum_t
 pmap_find_phys_nofault(pmap_t pmap, addr64_t va)

@@ -14,12 +14,14 @@ const ALIAS = {
 const DAIF_I = 1n << 7n, DAIF_F = 1n << 6n;
 const CTL_ENABLE = 1n, CTL_IMASK = 2n, CTL_ISTATUS = 4n;
 
-export function makeSysregs({ now24MHz, trace = false, log = console.log, realtime = () => false, sleep = null } = {}) {
+// Several CPUs (host/smp): each has its own register file; irqLine(): its pending word says an interrupt is raised;
+// cpu: its number; onDeadline(ticks or null): its timer, as the others see it.
+export function makeSysregs({ now24MHz, trace = false, log = console.log, realtime = () => false, sleep = null, irqLine = null, cpu = 0, onDeadline = null } = {}) {
   const regs = new Map(Object.entries({
     // Apple implementer (0x61), an M1-class part; XNU reads it to pick CPU
     // family quirks (osfmk/arm/cpuid.c)
     MIDR_EL1: 0x611f0220n,
-    MPIDR_EL1: 0x80000000n,     // uniprocessor, aff0 = 0
+    MPIDR_EL1: 0x80000000n | BigInt(cpu),     // aff0 = the CPU (0: uniprocessor)
     CNTFRQ_EL0: 24000000n,
     DAIF: 0x3c0n,               // D, A, I, F masked at reset
     CurrentEL: 1n << 2n,        // EL1
@@ -50,6 +52,8 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
   const counter = () => BigInt(Math.floor(now24MHz())) + BigInt(skew);
   let deadline = null;          // CNTV compare value (absolute ticks)
   let irq = false;
+  const irqNow = irqLine ?? (() => irq);
+  const publish = () => { if (onDeadline) { const c = regs.get('CNTV_CTL_EL0'); onDeadline((c & CTL_ENABLE) && !(c & CTL_IMASK) ? deadline : null); } };
   const timerFiring = () => {
     const ctl = regs.get('CNTV_CTL_EL0');
     return (ctl & CTL_ENABLE) !== 0n && deadline !== null && counter() >= deadline;
@@ -68,7 +72,7 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
           return (regs.get(name) & ~CTL_ISTATUS) | (timerFiring() ? CTL_ISTATUS : 0n);
         case 'ISR_EL1': {   // what is asserted, masked or not (WFI with interrupts masked waits on it)
           const ctl = regs.get('CNTV_CTL_EL0');
-          return (irq ? DAIF_I : 0n) | (!(ctl & CTL_IMASK) && timerFiring() ? DAIF_F : 0n);
+          return (irqNow() ? DAIF_I : 0n) | (!(ctl & CTL_IMASK) && timerFiring() ? DAIF_F : 0n);
         }
         case 'DAIF': return daifGet();
       }
@@ -86,11 +90,12 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
         case 'DAIFSet': daifSet(daifGet() | ((v & 0xfn) << 6n)); return;
         case 'DAIFClr': daifSet(daifGet() & ~((v & 0xfn) << 6n)); return;
         case 'DAIF': daifSet(v); return;
-        case 'CNTV_TVAL_EL0': deadline = counter() + BigInt.asIntN(32, v & 0xffffffffn); return;
-        case 'CNTV_CVAL_EL0': deadline = v; return;
+        case 'CNTV_TVAL_EL0': deadline = counter() + BigInt.asIntN(32, v & 0xffffffffn); publish(); return;
+        case 'CNTV_CVAL_EL0': deadline = v; publish(); return;
       }
       if (trace && !regs.has(name) && !seen.has(name)) { seen.add(name); log(`[sysreg] write of unmodelled ${name} = 0x${v.toString(16)}`); }
       regs.set(name, v);
+      if (name === 'CNTV_CTL_EL0') publish();
     },
     setIrq(level) { irq = !!level; },
     // snapshots (host/kernel.mjs): the registers, the timer, the IRQ line and
@@ -114,8 +119,15 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
       const daif = daifGet();
       const ctl = regs.get('CNTV_CTL_EL0');
       if (!(daif & DAIF_F) && !(ctl & CTL_IMASK) && timerFiring()) return 2;
-      if (!(daif & DAIF_I) && irq) return 1;
+      if (!(daif & DAIF_I) && irqNow()) return 1;
       return 0;
+    },
+    // several CPUs: ticks until this CPU's timer (0: it fires), null: none armed
+    untilTimer() {
+      const ctl = regs.get('CNTV_CTL_EL0');
+      if (deadline === null || !(ctl & CTL_ENABLE) || (ctl & CTL_IMASK)) return null;
+      const d = deadline - counter();
+      return d > 0n ? d : 0n;
     },
     // WFI with nothing to do: jump the clock to the timer (Node: virtual time).
     // Returns false when no wake-up source is armed at all.

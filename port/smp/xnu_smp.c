@@ -8,7 +8,11 @@
 #include "xnu_smp.h"
 
 #define EXPORT __attribute__((used, visibility("default")))
+#if XNU_SMP_KERNEL
+#define IMPORT(n)       /* the kernel's own functions (port/osfmk-wasm/wasm_smp.c) */
+#else
 #define IMPORT(n) __attribute__((import_module("xnu_smp"), import_name(n)))
+#endif
 
 IMPORT("flush_range") void xnu_smp_flush_range(smp_u64 start, smp_u64 end);
 IMPORT("flush_all") void xnu_smp_flush_all(void);
@@ -230,7 +234,7 @@ xnu_smp_spin_yield(void)
 	smp_u32 gen = S->lock_gen;
 
 	ME->n_yield++;
-	if (S->ncpus == 1) {
+	if (S->ncpus <= 1) {
 		return;
 	}
 	xnu_smp_unlock();
