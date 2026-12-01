@@ -49,7 +49,8 @@ for (const [what, f] of [['--site', SITE], ['--image', IMAGE]]) if (!fs.existsSy
 fs.mkdirSync(OUT, { recursive: true }); fs.mkdirSync(PROFILE, { recursive: true });
 const QUERY = `multiuser=1&gpu=1&fps=1&w32=0&XNU_DRAM_MIB=${DRAM}&XNU_BOOTARGS=-disable_aslr${args.query ? '&' + args.query : ''}`;
 const URL0 = `http://localhost:${PORT}/?${QUERY}`;
-const SHELL_PROMPT = /xnu-wasm# $/;
+// the console prompt anywhere in the output: the guest's log keeps printing after it, so it is rarely the last line
+const SHELL_PROMPT = /xnu-wasm# /;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const REF = JSON.parse(fs.readFileSync(path.join(HERE, 'ref/calc-42.json'), 'utf8'));
 
@@ -154,7 +155,7 @@ let shellN = 0;
 // Runs one command in the guest's console shell (root); returns { out, code }. The marker has the exit code after a colon: the
 // echo of what we typed has "$?" there, not digits, so only the real output matches.
 async function sh(cmd, { timeout = TIMEOUT } = {}) {
-  await waitFor('console shell prompt', async () => SHELL_PROMPT.test(await outputTail(1)), { timeout, every: 2000 });
+  await waitFor('console shell prompt', async () => SHELL_PROMPT.test(await page.evaluate(() => window.xnu?.output ?? '')), { timeout, every: 2000 });
   const id = `${Date.now().toString(36)}${shellN++}`;
   const start = await page.evaluate(() => window.xnu.output.length);
   const line = `{ ${cmd}; } 2>&1; echo XT${id}:$?\n`;   // one line
@@ -368,7 +369,7 @@ async function counterStep(label) {
 
 async function shutdown() {
   // type it without waiting for the marker (the shell goes away)
-  await waitFor('console shell prompt', async () => SHELL_PROMPT.test(await outputTail(1)), { every: 2000 });
+  await waitFor('console shell prompt', async () => SHELL_PROMPT.test(await page.evaluate(() => window.xnu?.output ?? '')), { every: 2000 });
   await page.evaluate(() => window.xnu.type('shutdown -h now\n'));
   await waitFor('the guest to shut down', async () => { const s = await xnuState(); if (s.state === 'error') fail(`error during shutdown: ${s.error}`); return s.state === 'done'; }, { every: 3000 });
   const { halted, res } = await page.evaluate(() => ({ halted: /CPU halted|PowerOff/.test(window.xnu.output), res: String(window.xnu.result) }));
