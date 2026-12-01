@@ -1,5 +1,5 @@
 From 57f98bc54d66e91d2e243c422c4ffcb87ac7904a Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 19:44:34 -0500
 Subject: [PATCH] wasm: XNU_WASM_KVA_GIB, a 4 GiB kernel VA layout that fits a
  32-bit memory

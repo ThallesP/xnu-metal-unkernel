@@ -1,5 +1,5 @@
 From 9820b0042c4a33275d853561f814ba3526b92f4b Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 13:26:12 -0500
 Subject: [PATCH] wasm: a crash names its signal, exception, pc, lr, cache
  slide and user backtrace

@@ -1,5 +1,5 @@
 From 7461d85563c424707a6987f5ee57e6fa174b4c78 Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 19:03:49 -0500
 Subject: [PATCH] wasm: requests this kernel does not serve say so
  (xnu_wasm_unimpl)

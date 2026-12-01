@@ -1,5 +1,5 @@
 From c6a77f57289afe6a3cbaed3035a67884a23b8d7e Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 03:53:46 -0500
 Subject: [PATCH] wasm: connection-port send rights are movable
 

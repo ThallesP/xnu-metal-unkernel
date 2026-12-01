@@ -372,6 +372,20 @@ $leaks"
   printf 'build-site: warning: home paths in served modules:\n%s\n' "$leaks" >&2
 fi
 
+# ---- nor the builder's email (git's user.email; patch headers had it once), in files or inside the source archives ----
+email=$(git config user.email 2>/dev/null || true)
+if [ -n "$email" ]; then
+  hits=$(for f in $(find "$OUT" -type f); do
+    case "$f" in
+      *.tar.gz|*.tgz) c=$(tar -xzOf "$f" 2>/dev/null | LC_ALL=C grep -acF "$email") || true ;;
+      *) c=$(LC_ALL=C grep -acF "$email" "$f") || true ;;
+    esac
+    [ "${c:-0}" = 0 ] || echo "  ${f#"$OUT"}: $c"
+  done)
+  [ -z "$hits" ] || die "the builder's email is in what would be served:
+$hits"
+fi
+
 # ---- check what Pages will take ----
 big=$(find "$OUT" -type f -size +25600k)
 [ -z "$big" ] || die "over Pages' 25 MiB per file: $big"

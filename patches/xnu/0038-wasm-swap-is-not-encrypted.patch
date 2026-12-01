@@ -1,5 +1,5 @@
 From 1ab509dee03d7b4669ddd95e372055f6136d1e0e Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 18:13:25 -0500
 Subject: [PATCH] wasm: swap is not encrypted
 

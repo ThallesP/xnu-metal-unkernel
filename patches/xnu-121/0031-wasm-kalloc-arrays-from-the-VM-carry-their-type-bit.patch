@@ -1,5 +1,5 @@
 From 90779736d2c4e25aabacf189e2cea1df7209d0ac Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 14:19:36 -0500
 Subject: [PATCH] wasm: kalloc arrays from the VM carry their type bit
 

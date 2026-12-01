@@ -1,5 +1,5 @@
 From 683b1362fe65e784fb97d6d64bb7fc26ed554d4c Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 15:35:36 -0500
 Subject: [PATCH] wasm: the VM compressor uses LZ4 in C (WKdm's stand-in stores
  pages as is)

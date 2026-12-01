@@ -1,5 +1,5 @@
 From b42a22029bfc4569700ea6967c80fe2f3ce29f99 Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 09:26:41 -0500
 Subject: [PATCH] wasm: the registry is not held busy for the IOKit daemon
 

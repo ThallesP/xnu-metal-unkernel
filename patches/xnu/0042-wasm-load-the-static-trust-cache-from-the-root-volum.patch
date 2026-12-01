@@ -1,5 +1,5 @@
 From 8266a6fc32113b242c19e546e7766d45b60fb96c Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 18:51:07 -0500
 Subject: [PATCH] wasm: load the static trust cache from the root volume after
  mountroot

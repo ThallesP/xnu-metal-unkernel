@@ -1,5 +1,5 @@
 From 0309ce4516f4343e7f7e0eaf39f42f2f09f6c728 Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 18:13:25 -0500
 Subject: [PATCH] wasm: EL0 timebase again (CNTVCT_EL0 is the kernel's clock)
 

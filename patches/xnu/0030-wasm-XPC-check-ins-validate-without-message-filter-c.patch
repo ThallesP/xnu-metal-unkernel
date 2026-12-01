@@ -1,5 +1,5 @@
 From 6328b54150b60a245ef56750d0cb44e7685cd615 Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 14:19:36 -0500
 Subject: [PATCH] wasm: XPC check-ins validate without message filter callbacks
 

@@ -1,5 +1,5 @@
 From 0110f66d899e0ddf9948864a89bc9057e10f5e1e Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 14:19:36 -0500
 Subject: [PATCH] wasm: the VM compressor uses WKdm only (no LZ4 here)
 

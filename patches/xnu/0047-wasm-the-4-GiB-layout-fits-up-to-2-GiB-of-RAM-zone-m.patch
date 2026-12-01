@@ -1,5 +1,5 @@
 From 16a685d97817d515ac66700452c4dd50971a1f19 Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 20:02:53 -0500
 Subject: [PATCH] wasm: the 4 GiB layout fits up to 2 GiB of RAM: zone map VA
  sized at boot, IOKit pageable map 192 MiB

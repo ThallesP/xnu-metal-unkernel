@@ -1,5 +1,5 @@
 From 8ace9229e1f61df29a0ef48c48144851c2f495d0 Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 03:53:46 -0500
 Subject: [PATCH] wasm: a force-exit log line names the exception (type, code,
  subcode)

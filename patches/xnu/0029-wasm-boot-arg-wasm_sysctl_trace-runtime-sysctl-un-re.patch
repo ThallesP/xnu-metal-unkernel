@@ -1,5 +1,5 @@
 From 536c64bcad019e6d9e64b930f157cc1c16b41248 Mon Sep 17 00:00:00 2001
-From: lucas gelfond <lucasgelfond@gmail.com>
+From: xnu-wasm <xnu-wasm@localhost>
 Date: Sun, 29 Nov 2026 13:26:12 -0500
 Subject: [PATCH] wasm: boot-arg wasm_sysctl_trace: runtime sysctl
  (un)registrations; =2 checks the tree before each call and logs writes
