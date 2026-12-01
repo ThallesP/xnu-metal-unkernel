@@ -260,13 +260,26 @@ account_homes() {   # "uid gid mode /folder" of every account's home on this Mac
 }
 OWNERS="$MNT/System/Library/xnu-wasm/xnu-wasm-owners"
 mkdir -p "${OWNERS%/*}"
-echo "# uid gid mode|- R|- folder: not root's (make-disk; host/hfs-rootown.mjs)" > "$OWNERS"
+echo "# uid gid mode|- R|- path: not plain root's (make-disk; host/hfs-rootown.mjs)" > "$OWNERS"
 homes=0
 while read -r u g m h; do
 	if [ ! -e "$MNT$h" ]; then mkdir -p "$MNT$h" && chmod "$m" "$MNT$h" && homes=$((homes + 1)); fi
 	if [ -d "$MNT$h" ] && [ ! -L "$MNT$h" ]; then echo "$u $g $m - $h" >> "$OWNERS"; fi
 done < <(account_homes)
 echo "make-disk: $homes system accounts' home folders"
+# cp drops the set-uid and set-gid bits (and nothing here can chown): a Mac's
+# set-id programs go into the same list, with this Mac's owner, group and mode.
+# Without them login, su, at, ps... run as the user: Terminal's shell ended with
+# "login: could not determine audit condition" (auditon: root only). sudo and
+# security_authtrampoline are not here: only root may read them.
+set_ids() {
+	find -x /bin /sbin /usr /System/Library /System/Applications \( -path /usr/local -o -path '*/PrivateHeaders' \) -prune -o -type f \( -perm -4000 -o -perm -2000 \) -exec stat -f "%u %g %Mp%Lp %N" {} + 2>/dev/null || true
+}
+setids=0
+while read -r u g m f; do
+	if [ -f "$MNT$f" ] && [ ! -L "$MNT$f" ]; then echo "$u $g $m - $f" >> "$OWNERS"; setids=$((setids + 1)); fi
+done < <(set_ids)
+echo "make-disk: $setids set-uid and set-gid programs"
 # Multi-user boot on this kernel (see web/multiuser-prep.sh, which does the
 # same to older images from single-user): stand-ins for daemons that need
 # hardware a browser tab does not have, a root shell on the console, and

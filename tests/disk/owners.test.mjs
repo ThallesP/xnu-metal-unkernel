@@ -35,12 +35,14 @@ test('owners of the image\'s list survive, everything else is root:wheel', { ski
   fs.renameSync(path.join(dir, 'v.cdr'), img);
   let v = attach();
   const at = (...p) => path.join(v.mnt, ...p);
-  for (const d of ['System/Library/xnu-wasm', 'private/var/db/analyticsd', 'private/var/db/other', 'Users/xnu/Library/Preferences']) fs.mkdirSync(at(d), { recursive: true });
+  for (const d of ['System/Library/xnu-wasm', 'private/var/db/analyticsd', 'private/var/db/other', 'Users/xnu/Library/Preferences', 'usr/bin', 'usr/lib']) fs.mkdirSync(at(d), { recursive: true });
   for (const f of ['Users/xnu/Library/Preferences/a.plist', 'private/var/db/analyticsd/inside', 'private/var/db/other/f']) fs.writeFileSync(at(f), 'x');
+  for (const f of ['usr/bin/login', 'usr/bin/write', 'usr/bin/cat', 'usr/lib/login']) fs.writeFileSync(at(f), 'x', { mode: 0o555 });
   for (let i = 0; i < 300; i++) fs.writeFileSync(at('Users/xnu', `f${i}`), '');   // several catalog nodes
   fs.symlinkSync('Library', at('Users/xnu/link'));
   fs.writeFileSync(at('System/Library/xnu-wasm/xnu-wasm-owners'),
-    '# comment\n263 263 0750 - /private/var/db/analyticsd\n24 26 0755 - /private/var/db/other\n501 20 - R /Users/xnu\n24 24 0755 - /private/var/networkd\n');
+    '# comment\n263 263 0750 - /private/var/db/analyticsd\n24 26 0755 - /private/var/db/other\n501 20 - R /Users/xnu\n24 24 0755 - /private/var/networkd\n' +
+    '0 0 4555 - /usr/bin/login\n0 4 2555 - /usr/bin/write\n0 0 4555 - /usr/bin/absent\n0 0 4555 - /usr/absent/login\n');
   run('hdiutil', ['detach', '-quiet', v.dev]); mounted = null;
 
   const check = () => {
@@ -56,6 +58,9 @@ test('owners of the image\'s list survive, everything else is root:wheel', { ski
     for (const p of ['Users/xnu', 'Users/xnu/Library', 'Users/xnu/Library/Preferences', 'Users/xnu/Library/Preferences/a.plist', 'Users/xnu/f0', 'Users/xnu/f299', 'Users/xnu/link'])
       assert.equal(own(at(p)).split(' ')[0], '501:20', p);
     assert.equal(own(at('Users')).split(' ')[0], '0:0');
+    assert.equal(own(at('usr/bin/login')), '0:0 4555');   // set-id files, by path
+    assert.equal(own(at('usr/bin/write')), '0:4 2555');
+    for (const f of ['usr/bin/cat', 'usr/lib/login']) assert.equal(own(at(f)), '0:0 555');
     run('hdiutil', ['detach', '-quiet', v.dev]); mounted = null;
   };
   const r = rootOwn();

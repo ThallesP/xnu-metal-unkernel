@@ -17,11 +17,12 @@ const be = (u8) => new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
 // an image whose root is already root's).
 //
 // Then the owners the image names itself: make-disk.sh (no sudo, so it cannot
-// chown) lists the folders that are not root's in a file called OWNERS_FILE
-// (/System/Library/xnu-wasm): system accounts' homes, the desktop user's home.
-// A line: uid gid mode|- R|- /absolute/folder   (mode octal, - = as it is;
-// R = everything below it too). Applied on every full walk, so a later --from
-// run does not give them back to root.
+// chown, and cp drops the set-uid and set-gid bits) lists what is not plain
+// root:wheel in a file called OWNERS_FILE (/System/Library/xnu-wasm): system
+// accounts' homes, the desktop user's home, the set-id programs.
+// A line: uid gid mode|- R|- /absolute/path   (mode octal, - = as it is;
+// R = everything below the folder too). Applied on every full walk, so a later
+// --from run does not give them back to root.
 const OWNERS_FILE = 'xnu-wasm-owners';
 export function hfsRootOwn(vol, find = null, from = null) {
   const vh = new Uint8Array(512);
@@ -87,7 +88,7 @@ export function hfsRootOwn(vol, find = null, from = null) {
         ownersFork = { size: d.getUint32(rec + 92), extents: [] };
         for (let i = 0; i < 8; i++) ownersFork.extents.push({ start: d.getUint32(rec + 104 + 8 * i), count: d.getUint32(rec + 108 + 8 * i) });
       }
-      if (type === 1 || type === 2) records.push({ n, type, at: rec + 32, parent: d.getUint32(off + 2), id: d.getUint32(rec + 8) });
+      if (type === 1 || type === 2) records.push({ n, type, at: rec + 32, parent: d.getUint32(off + 2), id: d.getUint32(rec + 8), key: off });
       if (type === 1) {
         let name = '';
         for (let i = 0, len = d.getUint16(off + 6); i < len; i++) name += String.fromCharCode(d.getUint16(off + 8 + 2 * i));
@@ -135,13 +136,24 @@ export function hfsRootOwn(vol, find = null, from = null) {
     const children = new Map();
     for (const x of records) (children.get(x.parent) ?? children.set(x.parent, []).get(x.parent)).push(x);
     const set = new Map();     // record -> { uid, gid, mode }
+    const nameOf = (x) => {
+      const d = be(readNode(x.n, nodeSize));
+      let name = '';
+      for (let i = 0, len = d.getUint16(x.key + 6); i < len; i++) name += String.fromCharCode(d.getUint16(x.key + 8 + 2 * i));
+      return name;
+    };
     for (const line of text.split('\n')) {
       const m = /^(\d+) (\d+) ([0-7]{3,4}|-) (R|-) (\/.+)$/.exec(line);
       if (!m) { if (line.trim() && !line.startsWith('#')) throw new Error(`${OWNERS_FILE}: cannot read "${line}"`); continue; }
-      let id = 2;
-      for (const name of m[5].split('/').filter(Boolean)) { id = byKey.get(`${id}/${name}`); if (id === undefined) break; }
-      if (id === undefined || id === 2) continue;   // not on this image
       const who = { uid: Number(m[1]), gid: Number(m[2]) };
+      let id = 2, parent = 2;
+      const names = m[5].split('/').filter(Boolean);
+      for (const name of names) { parent = id; id = byKey.get(`${id}/${name}`); if (id === undefined) { if (name !== names.at(-1)) parent = undefined; break; } }
+      if (id === undefined && parent !== undefined) {   // the last name is no folder: a file?
+        const file = (children.get(parent) ?? []).find((x) => x.type === 2 && nameOf(x) === names.at(-1));
+        if (file) set.set(file, { ...who, mode: m[3] === '-' ? null : parseInt(m[3], 8) });
+      }
+      if (id === undefined || id === 2) continue;   // not on this image
       const self = records.find((x) => x.type === 1 && x.id === id);
       set.set(self, { ...who, mode: m[3] === '-' ? null : parseInt(m[3], 8) });
       if (m[4] === 'R') for (const todo = [id]; todo.length;) for (const x of children.get(todo.pop()) ?? []) { set.set(x, { ...who, mode: null }); if (x.type === 1) todo.push(x.id); }
@@ -153,7 +165,7 @@ export function hfsRootOwn(vol, find = null, from = null) {
       for (const [x, o] of xs) {
         d.setUint32(x.at, o.uid); d.setUint32(x.at + 4, o.gid);
         // BSDInfo: owner, group, admin flags, owner flags, fileMode (type bits kept)
-        if (o.mode !== null) d.setUint16(x.at + 10, ((d.getUint16(x.at + 10) & 0xf000) || 0x4000) | o.mode);
+        if (o.mode !== null) d.setUint16(x.at + 10, ((d.getUint16(x.at + 10) & 0xf000) || (x.type === 1 ? 0x4000 : 0x8000)) | o.mode);
       }
       writeNode(n, nodeSize, node);
     }
