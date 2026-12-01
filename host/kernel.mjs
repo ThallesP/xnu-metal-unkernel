@@ -638,12 +638,14 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     reported = true;
     const wall = performance.now() - idleT.t0;
     const cpu = globalThis.process?.cpuUsage?.();   // the host process's CPU time: steadier than wall time on a busy machine
+    if (smp && !smp.cpu) smp.report();
     if (cpu) log(`[host] CPU user ${(cpu.user / 1e6).toFixed(1)} s, system ${(cpu.system / 1e6).toFixed(1)} s`);
     log(`[idle] ${(wall / 1000).toFixed(1)} s: slept in real time ${(idleT.sleptMs / 1000).toFixed(1)} s (${(100 * idleT.sleptMs / wall).toFixed(1)} %, ${idleT.sleeps} sleeps), ` +
       `virtual-time skips ${(sysregs.skipped() / 24e6).toFixed(1)} s, idle spins ${stats.idleSpins}`);
     kwStats();
   }
   function done(r) {
+    if (smp && !smp.cpu) smp.stop();
     if (env.XNU_DEBUG_BLOCKS) {
       const re = new RegExp(env.XNU_DEBUG_BLOCKS);
       for (const [f, st] of blockedAt) {

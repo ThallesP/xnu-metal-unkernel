@@ -81,6 +81,15 @@ xnu_smp_rpc_serve(void)
 	xnu_host_rpc_serve();
 }
 
+__attribute__((import_module("xnu_host"), import_name("cpu_stop")))
+extern void xnu_host_cpu_stop(void) __dead2;
+
+void
+xnu_smp_stopped(void)
+{
+	xnu_host_cpu_stop();
+}
+
 void
 xnu_smp_fail(const char *what, smp_u64 a, smp_u64 b)
 {
@@ -150,7 +159,7 @@ xnu_wasm_secondary_start(uint32_t cpu)
 	os_atomic_andnot(&cdp->cpu_flags, SleepState, relaxed);
 	machine_set_current_thread(cdp->cpu_active_thread);
 
-	wfe_timeout_init();
+	/* (no wfe_timeout_init(): the event stream is for WFE without an event; ours returns) */
 	cpu_machine_idle_init(FALSE);
 	cpu_init();
 	cpu_timebase_init(FALSE);

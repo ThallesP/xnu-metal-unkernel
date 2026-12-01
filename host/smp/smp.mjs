@@ -34,6 +34,7 @@ export class Smp {
       const e = this.rpc.error;
       if (e) { this.rpc.error = null; if (e instanceof GuestHalt) throw e; this.log(`smp: host call for another CPU failed: ${e.message}`); }
     };
+    host.cpu_stop = () => { throw new GuestHalt('another CPU ended'); };
     host.cpu_start = (cpu) => { Atomics.store(this.ctl, START + cpu, 1); Atomics.notify(this.ctl, START + cpu); };
     host.idle_timeout = (allIdle) => {
       if (allIdle && !realtime()) {
@@ -86,6 +87,10 @@ export class Smp {
     ex.__stack_pointer.value = ex.xnu_wasm_boot_stack_top(this.cpu);
     return ex.xnu_wasm_secondary_start(this.cpu);
   }
+  // the machine has ended (CPU 0): the other Workers with it
+  stop() { for (let c = 1; c < this.ncpus; c++) this.area?.raise(c, IRQ.STOP); return this.pool?.stop(); }
+  // XNU_KW_STATS: what the CPUs did (port/smp/xnu_smp.h counters)
+  report() { for (let c = 0; c < this.ncpus; c++) this.log(`[smp] cpu ${c}: ${JSON.stringify(this.area.counters(c))}`); }
   died(e) { Atomics.store(this.ctl, DEAD + this.cpu, 1); Atomics.notify(this.ctl, START + this.cpu); if (this.area) for (let c = 0; c < this.ncpus; c++) this.area.raise(c, IRQ.STOP); return e; }
   // a CPU that ended takes the machine with it
   check() { for (let c = 0; c < this.ncpus; c++) if (c !== this.cpu && Atomics.load(this.ctl, DEAD + c)) throw new Error(`smp: cpu ${c} ended`); }

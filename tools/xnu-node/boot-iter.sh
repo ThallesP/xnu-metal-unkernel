@@ -52,7 +52,7 @@ node "$ROOT/tools/xnu-link/arm64_div.mjs" "$OUT/xnu-noasync.wasm" "$OUT/xnu-noas
 # host CPU -19..-29 % on single-user command mixes (agent-log, perf fork, 2026-11-30); off until a desktop
 # boot is measured with it. For a finished build: tools/xnu-link/opt-kernel.sh.
 t2=$(date +%s); "$WASM_OPT" --enable-memory64 --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
-  --enable-nontrapping-float-to-int --fpcast-emu --pass-arg=max-func-params@16 \
+  --enable-nontrapping-float-to-int ${XNU_SMP:+--enable-threads} --fpcast-emu --pass-arg=max-func-params@16 \
   --asyncify --pass-arg=asyncify-imports@xnu_host.fiber_switch \
   ${ASYNCIFY_OPT:-} -g "$OUT/xnu-noasync.wasm" -o "$OUT/xnu.wasm"
 # kwemu (pithings/unkernel, GPL): its own module over the kernel's memory, its

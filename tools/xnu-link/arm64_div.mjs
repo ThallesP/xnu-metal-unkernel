@@ -8,7 +8,7 @@
 // div_s/div_u/rem_s/rem_u in the code section into a call to a helper with
 // the arm64 result, appended as new functions (no existing index moves).
 // Handles what LLVM's wasm64 output uses: MVP, sign-ext, bulk memory,
-// non-trapping float-to-int, memory64, reference types; not SIMD/atomics/EH.
+// non-trapping float-to-int, memory64, reference types, atomics; not SIMD/EH.
 import fs from 'node:fs';
 
 const [inp, out] = process.argv.slice(2);
@@ -84,7 +84,8 @@ for (let f = 0; f < nBodies; f++) {
       case 0xd2: u(); break;
       case 0xfc: { const sub = u();
         if (sub === 8 || sub === 10 || sub === 12 || sub === 14) { u(); u(); } else if (sub === 9 || sub === 11 || sub === 13 || sub >= 15) u(); break; }
-      case 0xfd: case 0xfe: case 0x06: case 0x07: case 0x08: case 0x09: case 0x18: case 0x19:
+      case 0xfe: { const sub = u(); if (sub === 3) p++; else memarg(); break; }   // atomics (a kernel for several CPUs): the fence, else a memarg
+      case 0xfd: case 0x06: case 0x07: case 0x08: case 0x09: case 0x18: case 0x19:
         throw new Error(`function ${f}: unsupported opcode 0x${op.toString(16)} at ${at}`);
       default:
         if (op >= 0x28 && op <= 0x3e) memarg();

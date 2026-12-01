@@ -124,6 +124,7 @@ smp_u32 xnu_smp_fuzz_budget(smp_u32 normal);    /* instructions until the next t
 void xnu_smp_flush_range(smp_u64 start, smp_u64 end);   /* kw_flush_tlb_range on this CPU */
 void xnu_smp_flush_all(void);                           /* kw_flush_tlb_all on this CPU */
 void xnu_smp_rpc_serve(void);                           /* host: make the call CPU k asked for (CPU 0) */
+void xnu_smp_stopped(void) __attribute__((noreturn));   /* XNU_SMP_STOP: the machine has ended on another CPU */
 void xnu_smp_fail(const char *what, smp_u64 a, smp_u64 b) __attribute__((noreturn));
 
 #endif

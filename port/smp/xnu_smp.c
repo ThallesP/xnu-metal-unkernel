@@ -17,6 +17,7 @@
 IMPORT("flush_range") void xnu_smp_flush_range(smp_u64 start, smp_u64 end);
 IMPORT("flush_all") void xnu_smp_flush_all(void);
 IMPORT("rpc_serve") void xnu_smp_rpc_serve(void);
+IMPORT("stopped") void xnu_smp_stopped(void) __attribute__((noreturn));
 IMPORT("fail") void xnu_smp_fail(const char *what, smp_u64 a, smp_u64 b);
 
 EXPORT struct xnu_smp xnu_smp_area;
@@ -226,6 +227,9 @@ xnu_smp_lock(void)
 			answer_unlocked(seen);
 			continue;
 		}
+		if (seen & XNU_SMP_STOP) {
+			xnu_smp_stopped();
+		}
 		if (try_lock()) {
 			break;
 		}
@@ -309,6 +313,9 @@ xnu_smp_idle(long long timeout_ns)
 			answer_unlocked(seen);
 			continue;
 		}
+		if (seen & XNU_SMP_STOP) {
+			xnu_smp_stopped();
+		}
 		if (seen & XNU_SMP_FOR_KERNEL) {
 			break;
 		}
@@ -388,6 +395,9 @@ open_window(void)
 {
 	smp_u32 req, seen;
 
+	if (load(&ME->irq) & XNU_SMP_STOP) {
+		xnu_smp_stopped();
+	}
 	store(&ME->in_user, 1);
 	fuzz_point();
 	req = load(&ME->flush_req);
@@ -510,6 +520,9 @@ xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end)
 				if (load(&busy[0])) {
 					break;
 				}
+			}
+			if (load(&ME->irq) & XNU_SMP_STOP) {
+				xnu_smp_stopped();
 			}
 			if (n > 2000) {
 				wait32(&p->flush_ack, mine[c] - 1, 50000);
