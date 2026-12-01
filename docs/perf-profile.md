@@ -102,6 +102,25 @@ and CoreDisplay listeners, idle worker threads). The guest thread was 97-98 % bu
 **which one is unknown** (this boot recorded no ps). d1's 602 s is one boot only; it is not known what made the two differ
 (candidates: the instrumentation of d1, or different on-screen activity, 43 batches/s in d1 against about 6/s in d2).
 
+## Boot 3 (d3, 04:42-05:05 on 2026-12-01, bi-d15, host fc47739, isa-warm17 clone, DRAM 4096, load 2.5-3.8, kwemu bi-d15)
+CPU profile and wasm_prof=1 on; stats kwemu and the trap wrapper off. One boot. **My own dump of the profiler (`sysctl | gzip | base64 | sed`,
+about 1 MB of console each) polluted three phases** (settled, opened, idle: sed 73 s of CPU at the end); the clean phases are boot, dockup, openret.
+Guest thread by phase (CPU profile): emulation (kwemu + JIT code) / kernel wasm / host JS / idle+gc:
+- boot 180 s: 80 / 8.6 / 10.2 %; dockup 440 s: 82 / 6.5 / 9.9; openret 280 s (TextEdit opening): 89 / 5.4 / 5.0.
+So outside user code is 11-19 % here, not 41-50 %. The SMP agent's counting boot (59 % user) used other instrumentation; the difference is unexplained.
+In the polluted phases host JS is 37-51 % of the thread, and most of it is **run.mjs `print`** (76.8 s and 85.4 s of 191 s / 310 s) plus the prompt
+regex (13-16 s): `tail = (tail + s).slice(-1 MiB)` costs about 59 us per console write once the tail is 1 MiB (measured offline) and the
+regex on the tail 2.9 ms per check (offline). Node runner only; the page does not print that way. **measured here; the share in other boots is not known.**
+Kernel wasm by function (clean phases): flat, the highest are ccsha256 1.3-2.6 s (code signing), xnu_wasm_user_loop, vm_fault_internal,
+sleh_synchronous, pmap_zero_page; nothing above 0.5 % of the phase. JS read (disk) 6.7-8.7 s per phase.
+
+TextEdit: `open` returned in 9 s; the process was there by the first ps 20 s later and used 12.3 s of CPU in all, i.e. its launch is cheap. My `opened` mark
+(4:49 after the open) is my loop's own 9 x 20 s minimum, **not** a measurement of when its window appears. What ran in the five minutes: WeatherWidget
+9.7 %, iconservicesagent 9.3 %, secinitd 8.8 %, openAndSavePanel 5 %, chronod 4.5 %, TextEdit 4.0 % (2.39 G user instructions), extensionkitservice,
+linkd, siriactionsd, NotificationCenter ... (59.7 G user instructions; wasm_prof, whose sample table lost 439,555 samples, but instruction totals stand):
+the login storm (widgets, services) not the app. The 602 s / 349 s WindowServer numbers of other boots did not show: WindowServer 2.2 s of CPU
+user time (0.31 G instructions) in this boot's TextEdit phase; top functions shape_difference (CoreGraphics), server_loop memset, CGXReloadCursor.
+
 ## C. Not done
 Chrome vs Node, memory64 vs 32-bit in the page: not run. Per-process user instructions, runnable threads and page moves (SMP rules): not
 measured; the kernel-fork profiler (X12) is suspect and not used. First-login list: not measured (this was a warm disk).
