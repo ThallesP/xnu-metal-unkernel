@@ -10,7 +10,8 @@
 //            before the guest runs (once only: the first write makes it stale). A crash after that is a normal boot.
 //
 // One file, written beside and renamed, so a kill at any point leaves the old snapshot, the new one, or none:
-//   "XNUWSNP1", u32 header length, header JSON, the memory runs (zstd), the JIT blob (zstd), sha256 of all that (32 bytes)
+//   "XNUWSNP1", u32 header length, header JSON, the memory runs (zstd), the JIT blob (zstd), the host GPU's state (gpustate.mjs: JSON and
+//   blobs, each zstd), sha256 of all that (32 bytes)
 // openSnapshot() checks everything (hash, stamp, disk) before anything is changed; a problem is { refused: why }.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,7 +43,7 @@ const diskName = (file, id) => `${file}.${id}.disk`;
 // the host code a fiber's saved state and the meta depend on
 export function hostHash() {
   const h = crypto.createHash('sha256');
-  for (const f of ['../../host/kernel.mjs', '../../host/sysregs.mjs', '../../host/wasmsig.mjs', '../../host/snapshot.mjs', './snapshot.mjs']) h.update(fs.readFileSync(new URL(f, import.meta.url)));
+  for (const f of ['../../host/kernel.mjs', '../../host/sysregs.mjs', '../../host/wasmsig.mjs', '../../host/gpu.mjs', '../../host/gpustate.mjs', '../../host/formats.mjs', '../../host/planes.mjs', '../../host/snapshot.mjs', './snapshot.mjs']) h.update(fs.readFileSync(new URL(f, import.meta.url)));
   return h.digest('hex').slice(0, 16);
 }
 
@@ -106,6 +107,13 @@ export function saveSnapshot(file, state, { diskFile = null, diskMode = 'clone',
     jit = { count: state.jit.length, zLen: z.length };
     parts.push(z); packed += z.length;
   }
+  let gpu = null;
+  if (state.gpu) {
+    const t1 = performance.now();
+    gpu = { sizes: [] };
+    for (const b of [Buffer.from(state.gpu.json), ...state.gpu.blobs]) { const z = zlib.zstdCompressSync(b, zopts); gpu.sizes.push([b.length, z.length]); parts.push(z); packed += z.length; }
+    gpu.ms = Math.round(performance.now() - t1);
+  }
   const memSha = memoryHash(state.memory, nz);
   let disk = null;
   if (diskFile && diskMode === 'inplace') { syncPath(diskFile); disk = { mode: 'inplace', ...diskStamp(diskFile) }; }
@@ -116,7 +124,7 @@ export function saveSnapshot(file, state, { diskFile = null, diskMode = 'clone',
     syncPath(d);
     disk = { mode: 'clone', ...diskStamp(d) };
   }
-  const header = Buffer.from(JSON.stringify({ ...state.meta, id, memSha, runs, jit, disk, stamp, extra }));
+  const header = Buffer.from(JSON.stringify({ ...state.meta, id, memSha, runs, jit, gpu, planes: packPlanes(state.planes), disk, stamp, extra }));
   const len = Buffer.alloc(4); len.writeUInt32LE(header.length);
   const sum = crypto.createHash('sha256'), all = [Buffer.from(MAGIC), len, header, ...parts];
   const tmp = `${file}.${id}.part`, fd = fs.openSync(tmp, 'w');
@@ -183,6 +191,24 @@ export function takeSnapshot({ meta, file }, diskFile) {
     fs.rmSync(file);
     syncPath(dirOf(file));
   }
+}
+
+// the display's planes (host/planes.mjs) in the header: their images are a cursor's, some KiB
+const packPlanes = (p) => p && JSON.parse(JSON.stringify(p, (k, v) => (v instanceof Uint8Array || v instanceof Uint8ClampedArray ? { b64: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64'), type: v.constructor.name } : typeof v === 'bigint' ? { big: String(v) } : v)));
+export const readSnapshotPlanes = ({ meta }) => meta.planes && JSON.parse(JSON.stringify(meta.planes), (k, v) => (v === null || typeof v !== 'object' ? v : v.b64 !== undefined ? new globalThis[v.type](new Uint8Array(Buffer.from(v.b64, 'base64')).buffer) : v.big !== undefined ? BigInt(v.big) : v));
+// the host GPU's state, for gpu.load(), or null
+export function readSnapshotGpu({ meta, dataAt, file }) {
+  if (!meta.gpu) return null;
+  const fd = fs.openSync(file, 'r'), out = [];
+  let at = dataAt + meta.runs.reduce((a, r) => a + r[2], 0) + (meta.jit?.zLen ?? 0);
+  try {
+    for (const [n, z] of meta.gpu.sizes) {
+      const d = zlib.zstdDecompressSync(readAt(fd, z, at)); at += z;
+      if (d.length !== n) throw new Error('the GPU state is damaged');
+      out.push(new Uint8Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.length)));   // (a buffer of its own: typed arrays are made over it)
+    }
+  } finally { fs.closeSync(fd); }
+  return { json: Buffer.from(out[0]).toString(), blobs: out.slice(1) };
 }
 
 // the saved JIT modules ([slot, bytes] pairs), or null

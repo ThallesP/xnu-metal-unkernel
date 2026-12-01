@@ -19,6 +19,7 @@
 // the guest a batch is complete. Batches run in order, one at a time.
 
 import { FrameRate } from './framerate.mjs';
+import { saveGpu, loadGpu, gpuCensus } from './gpustate.mjs';
 import { resolveFormat, FORMAT_FEATURES } from './formats.mjs';
 
 // work that cannot be done as asked: kind names the class (format, lifetime, hazard, binding, shader, pipeline, command, webgpu)
@@ -131,7 +132,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const wgslFeatures = [...(gpu.wgslLanguageFeatures ?? [])].sort(), deviceLimits = requiredLimits;
   const facts = hostFacts({ features: [...device.features], wgsl_language_features: wgslFeatures, limits: deviceLimits });
   const queue = device.queue, features = new Set(device.features);
-  const formatOf = (() => { const m = new Map(); return (v) => { let f = m.get(v); if (!f) m.set(v, f = resolveFormat(v, features)); return f; }; })();
+  const formatMap = new Map(), formatOf = (v) => { let f = formatMap.get(v); if (!f) formatMap.set(v, f = resolveFormat(v, features)); return f; };
   const trace = !!env.XNU_GPU_TRACE;
   device.addEventListener?.('uncapturederror', (e) => log(`[gpu] WebGPU error: ${e.error?.message}`));
   const info = adapter.info ?? {};
@@ -1889,7 +1890,15 @@ fn q(x: f32) -> f32 {
   }
 
   const warmed = warm();
+  // a saved machine's host GPU (gpustate.mjs): everything the guest can name, in bytes; nothing may be under way (idle())
+  const stateContext = { arenas, ranges, libraries, ended, device, facts, formatOf, formats: () => new Map([...formatMap].map(([v, f]) => [f, v])), busy: () => inflight > 0 || asides.size > 0,
+    get mirrorSeq() { return mirrorSeq; }, set mirrorSeq(v) { mirrorSeq = v; }, get latest() { return latest; }, set latest(v) { latest = v; } };
   return {
+    census: () => gpuCensus(stateContext),
+    save: () => saveGpu(stateContext),
+    load: (saved) => loadGpu(stateContext, saved),
+    // the frame on the display once more (a resumed machine's, before it draws another)
+    showAgain() { const t = latest, m = t?.mirror ?? t?.backing; return !!m && present(m.h, t.w, t.h, m.bpr, t.format === 'rgba16float' ? 0x52476841 : 0x42475241); },
     present,
     warmed,
     math,

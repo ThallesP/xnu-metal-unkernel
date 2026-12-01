@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { saveSnapshot, openSnapshot, takeSnapshot, readSnapshotJit, snapshotWriter, memoryHash } from '../../tools/xnu-node/snapshot.mjs';
+import { saveSnapshot, openSnapshot, takeSnapshot, readSnapshotJit, readSnapshotGpu, readSnapshotPlanes, snapshotWriter, memoryHash } from '../../tools/xnu-node/snapshot.mjs';
 import { flowsOf, resetFlows, resumeWaitMs } from '../../host/snapshot.mjs';
 
 const self = fileURLToPath(import.meta.url);
@@ -19,7 +19,8 @@ function machine(n) {   // memory and disk that name the save they belong to
   const memory = new Uint8Array(MEM);
   for (let i = 0; i < 40; i++) crypto.createHash('sha512').update(`${n}/${i}`).digest().copy(memory, ((i * 7919) % (MEM >> 16)) * 65536 + 100);
   new DataView(memory.buffer).setUint32(0, n); memory.fill(n & 255, 5 << 20, 9 << 20);
-  return { meta: { version: 2, to: '1', memBytes: MEM }, memory, jit: [[7, new Uint8Array([1, 2, 3])], [9, new Uint8Array([n & 255])]] };
+  return { meta: { version: 2, to: '1', memBytes: MEM }, memory, jit: [[7, new Uint8Array([1, 2, 3])], [9, new Uint8Array([n & 255])]],
+    gpu: { json: JSON.stringify({ n }), blobs: [new Uint8Array(1000).fill(n & 255), new Uint8Array(0), new Uint8Array(70000).fill(3)] }, planes: [null, { layer: 1, image: { rgba: new Uint8Array([n & 255, 2, 3, 4]) }, seq: 5n }] };
 }
 function writeDisk(file, n) {
   const fd = fs.openSync(file, fs.existsSync(file) ? 'r+' : 'w+'), b = Buffer.alloc(1 << 20, n & 255);
@@ -53,6 +54,7 @@ if (process.argv[2] === 'saver') {   // saves machines 1, 2, 3... until killed
     assert.equal(s.refused, undefined);
     assert.equal(memoryHash(load(s)), memoryHash(m.memory));
     assert.deepEqual(readSnapshotJit(s).map(([k, b]) => [k, [...b]]), [[7, [1, 2, 3]], [9, [5]]]);
+    const g = readSnapshotGpu(s); assert.equal(g.json, '{"n":5}'); assert.deepEqual(g.blobs.map((b) => [b.length, b[0]]), [[1000, 5], [0, undefined], [70000, 3]]); assert.deepEqual(readSnapshotPlanes(s), m.planes);
     if (diskMode === 'clone') writeDisk(c.d, 6);
     takeSnapshot(s, diskFile);
     if (diskFile) assert.equal(diskId(c.d), 5);

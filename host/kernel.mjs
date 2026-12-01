@@ -470,9 +470,16 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   // and the clock, the entropy seed) are the whole machine. Not kept: the
   // network stack's connections (a restore starts a new one). kwemu's JIT
   // modules are kept as bytes and instantiated again into the same slots.
-  // Refused (nothing is captured): with the host GPU (its objects are not kept yet) and with several CPUs.
-  function capture(to) {
-    if (gpu) return { refused: 'the host GPU\'s state is not kept' };
+  // Refused (nothing is captured): with several CPUs, and whatever the host GPU cannot read back (host/gpustate.mjs).
+  // With the host GPU the guest stands still while its work is drained (read-backs and done_seq reach guest memory) and its objects are
+  // saved, then memory is captured (captureGpu).
+  async function captureGpu(to) {
+    await gpu.idle();
+    const saved = await gpu.save();
+    return saved.refused ? saved : { ...capture(to, true), gpu: saved };
+  }
+  function capture(to, drained = false) {
+    if (gpu && !drained) return { refused: 'the host GPU is not drained' };
     if (smp) return { refused: 'several CPUs' };
     if (ex.asyncify_get_state() !== 0) return { refused: 'a fiber switch is not finished' };
     return {
@@ -480,6 +487,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
         switches: stats.switches },
       memory: new Uint8Array(mem.buffer),
       jit: [...jitModules],
+      planes: planes?.save() ?? null,
     };
   }
   // before boot(): writeMemory(u8) fills the fresh instance's memory (grown to
@@ -585,7 +593,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
         to = e.to;
       }
       stats.switches++;
-      if (snapRequest) { const cb = snapRequest; snapRequest = null; cb(capture(to)); }
+      if (snapRequest) { const cb = snapRequest; snapRequest = null; cb(gpu ? await captureGpu(to) : capture(to)); }
       next = enter(to);
     }
   }

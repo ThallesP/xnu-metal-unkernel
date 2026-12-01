@@ -73,6 +73,9 @@ export class Planes {
     this.stats = { calls: 0, images: 0, sameImages: 0, moves: 0, offs: 0 };
     this.unknown = 0;
   }
+  // a saved machine's planes, and a resumed one's
+  save() { return structuredClone(this.planes); }
+  load(saved) { this.planes = saved; for (const p of saved) if (p) this.onChange?.(p, true); }
   // the kernel's call: desc(n) its n bytes, pixels(n) the surface's
   set(desc, pixels) {
     const b = desc(PLANE_BYTES), v = new DataView(b.buffer, b.byteOffset, PLANE_BYTES), u = (i) => v.getUint32(4 * i, true), s = (i, n) => Array.from({ length: n }, (_, k) => v.getInt32(4 * (i + k), true));

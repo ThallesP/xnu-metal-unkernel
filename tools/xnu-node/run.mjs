@@ -30,7 +30,7 @@ import { Planes } from '../../host/planes.mjs';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { createKernel, hfsVolume } from '../../host/kernel.mjs';
-import { saveSnapshot, openSnapshot, takeSnapshot, readSnapshotJit, snapshotWriter, hostHash, fileHash, memoryHash } from './snapshot.mjs';
+import { saveSnapshot, openSnapshot, takeSnapshot, readSnapshotJit, readSnapshotGpu, readSnapshotPlanes, snapshotWriter, hostHash, fileHash, memoryHash } from './snapshot.mjs';
 import { flowsOf, resetFlows, resumeWaitMs } from '../../host/snapshot.mjs';
 Error.stackTraceLimit = 64;
 
@@ -98,6 +98,7 @@ if (opt('--input')) {
         if (!snapSave) process.exit(0);
         kRef.requestSnapshot((state) => {
           if (state.refused) { print(`[run.mjs] no snapshot: ${state.refused}\n`); process.exit(3); }
+          if (state.gpu) print(`[run.mjs] host GPU: ${state.gpu.textures} textures, ${(state.gpu.textureBytes / 2 ** 20).toFixed(1)} MiB of them, saved in ${state.gpu.ms.toFixed(0)} ms; ${JSON.stringify(gpu.census())}\n`);
           const r = saveSnapshot(snapSave, state, { diskFile,
             diskMode: argv.includes('--snapshot-inplace') ? 'inplace' : 'clone', stamp: snapStamp, extra: { flows: flowsOf(net) } });
           print(`[run.mjs] snapshot ${snapSave}: ${(r.raw / 2 ** 20).toFixed(0)} MiB of memory in ${r.runs} runs -> ${(r.packed / 2 ** 20).toFixed(0)} MiB, ${r.ms.toFixed(0)} ms\n`);
@@ -234,7 +235,7 @@ if (process.env.XNU_GPU) {
   gpu = await createGpu({ gpu: create([]), memory: () => kMem.buffer, airwgsl: fs.existsSync(awPath) ? fs.readFileSync(awPath) : null,
     log: (m) => print(m + '\n'), env: process.env, onPixels: fbGpuPixels, pixelsMs: Number(process.env.XNU_FB_MS ?? 1000),
     cache: cacheDir !== '0' ? nodeShaderCache(fs, cacheDir) : null });
-  process.on('exit', () => process.stdout.write(`${gpu.report()}\n[run.mjs] frames: ${JSON.stringify(gpu.frameRate())}\n[run.mjs] drops: ${JSON.stringify(gpu.drops())}\n[run.mjs] gpu: ${JSON.stringify(gpu.stats)}\n`));
+  process.on('exit', () => process.stdout.write(`${gpu.report()}\n[run.mjs] gpu census: ${JSON.stringify(gpu.census())}\n[run.mjs] frames: ${JSON.stringify(gpu.frameRate())}\n[run.mjs] drops: ${JSON.stringify(gpu.drops())}\n[run.mjs] gpu: ${JSON.stringify(gpu.stats)}\n`));
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));   // the report when a script ends the run
   // XNU_FPS=SECONDS: the display's frames per second that often, while frames come (host/framerate.mjs)
   if (process.env.XNU_FPS) {
@@ -277,10 +278,15 @@ if (snap) {
         jit && JSON.stringify(a.jit.map(([s, b]) => [s, fileHash(b)])) !== JSON.stringify(jit.map(([s, b]) => [s, fileHash(b)])) && 'JIT modules'].filter(Boolean);
       print(`[run.mjs] frozen again: ${diff.length ? `DIFFERS: ${diff.join(', ')}` : `identical (${snap.meta.memSha.slice(0, 16)})`}\n`);
     }
+    const g = readSnapshotGpu(snap);
+    if (g) { const t1 = performance.now(); await gpu.load(g); snap.gpuMs = performance.now() - t1; }
+    const pl = readSnapshotPlanes(snap);
+    if (pl) planes?.load(pl);
     snap.took = performance.now() - t0; snap.blocks = jit?.length ?? 0;
   } catch (e) {
     print(`[run.mjs] snapshot ${snapLoad} refused: ${e.message}\n`);
     if (!argv.includes('--boot')) process.exit(2);
+    if (gpu) { print('[run.mjs] with the host GPU: start again for a normal boot\n'); process.exit(4); }   // (its state may be half there)
     snap = null; k = await makeKernel();   // a normal boot, on a memory of its own
   }
 }
@@ -301,6 +307,8 @@ if (snap) {
   print(`[run.mjs] resumed ${snapLoad} (${(meta.runs.reduce((a, r) => a + r[1], 0) / 2 ** 20).toFixed(0)} MiB, ${snap.blocks} JIT blocks) in ${snap.took.toFixed(0)} ms` +
     `${wait ? `, waited ${wait} ms` : ''}${flows ? `, ${flows} connections reset` : ''}\n`);
   atPrompt = true;   // it was saved at one
+  kMem = k.memory;
+  if (gpu?.showAgain()) print(`[run.mjs] the display shows the frame it was saved with (GPU state in ${snap.gpuMs.toFixed(0)} ms)\n`);
 } else {
   k.selfTest();
 }
