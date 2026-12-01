@@ -1,0 +1,564 @@
+diff --git a/src/a64/jit/emit.zig b/src/a64/jit/emit.zig
+index a2ec6e9..0797d77 100644
+--- a/src/a64/jit/emit.zig
++++ b/src/a64/jit/emit.zig
+@@ -244,6 +244,11 @@ fn xzrLoad(o: Op) ?Op {
+     return if (mem.supported(l)) l else null;
+ }
+ 
++/// -Dkwemu-jit-check (jitcore.zig, `oracleBlock`).
++pub fn validate(cpu: *Cpu, b: *const Block) bool {
++    return @import("../tier.zig").Blocks.validate(cpu, b);
++}
++
+ /// A `generic` op: the reference interpreter runs it (`opexec.jitGeneric`,
+ /// called through env.table). It may read and write any register, so the
+ /// module's registers are written back before the call (the ones it
+diff --git a/src/a64/machine.zig b/src/a64/machine.zig
+index 585ef0a..40d5e61 100644
+--- a/src/a64/machine.zig
++++ b/src/a64/machine.zig
+@@ -96,6 +96,10 @@ pub const Machine = struct {
+         m.slot(va).* = ((pa >> 12) << 10) | prot | U | A | D | V;
+         m.cpu.flushAll();
+     }
++    /// Change the page table only: the flush is the caller's.
++    pub fn setPte(m: *Machine, va: u64, pa: u64, prot: u64) void {
++        m.slot(va).* = if (prot == 0) 0 else ((pa >> 12) << 10) | prot | U | A | D | V;
++    }
+     pub fn unmap(m: *Machine, va: u64) void {
+         m.slot(va).* = 0;
+         m.cpu.flushAll();
+diff --git a/src/a64/tier_tests.zig b/src/a64/tier_tests.zig
+index b122992..f2ba315 100644
+--- a/src/a64/tier_tests.zig
++++ b/src/a64/tier_tests.zig
+@@ -232,6 +232,350 @@ test "a64 tier: kernel rewrite + flush, COW copy, set_pgd, and a rewrite made vi
+     try t.expectEqual(@as(u64, 5), try go(&m));
+ }
+ 
++// ---- TLB flushes and what compiled code trusts (kwemu.zig, flushRange) ---------------
++//
++// Page P (0x10000) counts x2 down and goes to Q (0x20000), which adds imm to x0 and goes
++// back or stops: compiled, the two chain, or are one region (grow_threshold 1).
++
++const fp_p: u64 = 0x10000;
++const fp_q: u64 = 0x20000;
++const fp_modes = [_]u32{ 1, std.math.maxInt(u32), 16384 };
++
++const Fp = struct {
++    m: Machine,
++
++    fn init(mode: u32) !Fp {
++        var f: Fp = .{ .m = try Machine.init(t.allocator) };
++        if (jc.enabled) f.m.cpu.priv.jit.grow_threshold = mode;
++        f.m.code(fp_p, &.{ A.addi(0, 0, 1), A.subsi(2, 2, 1), A.b(@intCast((fp_q - fp_p - 8) / 4)) });
++        f.m.map(fp_q, f.m.frame(), R | X);
++        // x3 stored at [x2], IC IVAU there, ISB
++        f.m.code(0x50000, &.{ A.strw(3, 2, 0), A.icivau(2), A.isb, A.svc });
++        f.m.code(0x51000, &.{ A.strw(3, 2, 0), A.svc });
++        // what displaces Q's exec-TLB entries
++        for (1..4) |k| f.m.code(fp_q + k * kwemu.tlb_n * 4096, &.{A.svc});
++        put(&f.m, f.m.paOf(fp_q), 1);
++        return f;
++    }
++    fn put(m: *Machine, pa: u64, imm: u32) void {
++        const w = [_]u32{ A.addi(0, 0, imm), A.cbnz(2, -@as(i32, @intCast((fp_q - fp_p + 4) / 4))), A.svc };
++        @memcpy(m.bytes(pa)[0..12], std.mem.sliceAsBytes(&w));
++    }
++    /// A fresh page that adds imm.
++    fn page(f: *Fp, imm: u32) u64 {
++        const pa = f.m.frame();
++        put(&f.m, pa, imm);
++        return pa;
++    }
++    fn flush(f: *Fp, va: u64) void {
++        f.m.cpu.flushRange(va, va + 4096);
++    }
++    /// 40 passes; each must add imm.
++    fn expect(f: *Fp, imm: u64) !void {
++        f.m.regs.x[0] = 0;
++        f.m.regs.x[2] = 40;
++        f.m.regs.pc = fp_p;
++        try expectEv(&f.m, mach.EV_SYSCALL, f.m.run(100_000));
++        try t.expectEqual(40 * (1 + imm), f.m.regs.x[0]);
++    }
++    fn expectFault(f: *Fp) !void {
++        f.m.regs.x[2] = 40;
++        f.m.regs.pc = fp_p;
++        try expectEv(&f.m, mach.EV_FAULT, f.m.run(100_000));
++        try t.expectEqual(fp_q, f.m.cpu.ev.addr);
++    }
++    fn displace(f: *Fp) !void {
++        for (1..4) |k| {
++            f.m.regs.pc = fp_q + k * kwemu.tlb_n * 4096;
++            try expectEv(&f.m, mach.EV_SYSCALL, f.m.run(10));
++        }
++        try t.expectEqual(@as(u64, 0), f.m.cpu.execGenOf(fp_q));
++    }
++    /// With IC IVAU, or without (this CPU's own stores into code are tracked).
++    fn store(f: *Fp, va: u64, v: u32, iv: bool) !void {
++        f.m.regs.x[2] = va;
++        f.m.regs.x[3] = v;
++        f.m.regs.pc = if (iv) 0x50000 else 0x51000;
++        try expectEv(&f.m, mach.EV_SYSCALL, f.m.run(10));
++    }
++};
++
++test "a64 tier flush: a page whose exec-TLB entry was displaced, remapped and flushed" {
++    for (fp_modes) |mode| {
++        var f = try Fp.init(mode);
++        defer f.m.deinit();
++        for (0..4) |k| {
++            const imm: u32 = @intCast(2 + k);
++            try f.expect(if (k == 0) 1 else imm - 1);
++            try f.displace();
++            f.m.setPte(fp_q, f.page(imm), R | X);
++            f.flush(fp_q);
++            try f.expect(imm);
++        }
++        // Displaced, unmapped, flushed: it faults; then mapped (no flush owed).
++        try f.displace();
++        f.m.setPte(fp_q, 0, 0);
++        f.flush(fp_q);
++        try f.expectFault();
++        f.m.setPte(fp_q, f.page(9), R | X);
++        try f.expect(9);
++        // Displaced, rewritten in place by the kernel, flushed.
++        try f.displace();
++        Fp.put(&f.m, f.m.paOf(fp_q), 11);
++        f.flush(fp_q);
++        try f.expect(11);
++    }
++}
++
++test "a64 tier flush: data pages leave chaining alone, code pages do not, also through aliases" {
++    for (fp_modes) |mode| {
++        var f = try Fp.init(mode);
++        defer f.m.deinit();
++        f.m.map(0x60000, f.m.paOf(fp_q), R | W); // a writable alias of Q
++        f.m.mapData(0x61000, 2);
++        try f.expect(1);
++        const gen0 = f.m.cpu.priv.chain_gen;
++        f.flush(0x61000);
++        f.m.cpu.flushRange(0x61000, 0x63000);
++        f.flush(0x60000);
++        try t.expectEqual(gen0, f.m.cpu.priv.chain_gen); // what this is for
++        try f.expect(1);
++        // The alias goes: Q's own mapping stands.
++        f.m.setPte(0x60000, 0, 0);
++        f.flush(0x60000);
++        try f.expect(1);
++        // Stores through an alias, right after a flush of it.
++        f.m.setPte(0x60000, f.m.paOf(fp_q), R | W);
++        for (0..5) |k| {
++            f.flush(0x60000);
++            const imm: u32 = @intCast(20 + k);
++            try f.store(0x60000, A.addi(0, 0, imm), k % 2 == 1);
++            f.flush(0x61000);
++            try f.expect(imm);
++        }
++        // Q moves; the alias still names the old page.
++        f.m.setPte(fp_q, f.page(7), R | X);
++        f.flush(fp_q);
++        try t.expect(f.m.cpu.priv.chain_gen != gen0);
++        try f.expect(7);
++        try f.store(0x60000, A.addi(0, 0, 99), true);
++        try f.expect(7);
++        // An exec alias of Q: both run, one goes.
++        const pa = f.m.paOf(fp_q);
++        f.m.setPte(0x70000, pa, R | X);
++        f.m.regs.x[2] = 0;
++        f.m.regs.pc = 0x70000;
++        try expectEv(&f.m, mach.EV_SYSCALL, f.m.run(10));
++        f.m.setPte(0x70000, 0, 0);
++        f.flush(0x70000);
++        try f.expect(7);
++        f.m.regs.pc = 0x70000;
++        try expectEv(&f.m, mach.EV_FAULT, f.m.run(10));
++        // A range that has Q in its middle, and one of more pages than the TLB has.
++        f.m.setPte(fp_q, f.page(8), R | X);
++        f.m.cpu.flushRange(fp_q - 8 * 4096, fp_q + 8 * 4096);
++        try f.expect(8);
++        f.m.setPte(fp_q, f.page(3), R | X);
++        f.m.cpu.flushRange(0, (kwemu.tlb_n + 1) * 4096);
++        try f.expect(3);
++    }
++}
++
++test "a64 tier flush: the flush before the new mapping, protection toggles, W^X code of the guest" {
++    for (fp_modes) |mode| {
++        var f = try Fp.init(mode);
++        defer f.m.deinit();
++        try f.expect(1);
++        for (0..6) |k| {
++            const imm: u32 = @intCast(2 + k);
++            // unmap, flush, then map without another flush
++            f.m.setPte(fp_q, 0, 0);
++            f.flush(fp_q);
++            if (k & 1 != 0) try f.expectFault();
++            f.m.setPte(fp_q, f.page(imm), R | X);
++            try f.expect(imm);
++            // not executable while the kernel writes it
++            const pa = f.m.paOf(fp_q);
++            f.m.setPte(fp_q, pa, R | W);
++            f.flush(fp_q);
++            try f.expectFault();
++            Fp.put(&f.m, pa, imm + 50);
++            f.m.setPte(fp_q, pa, R | X);
++            f.flush(fp_q);
++            try f.expect(imm + 50);
++            // not executable while the guest writes it (W^X)
++            f.m.setPte(fp_q, pa, R | W);
++            f.flush(fp_q);
++            try f.store(fp_q, A.addi(0, 0, imm + 100), k % 2 == 0);
++            f.m.setPte(fp_q, pa, R | X);
++            f.flush(fp_q);
++            try f.expect(imm + 100);
++            // a toggle without a change of its words
++            f.m.setPte(fp_q, pa, R);
++            f.flush(fp_q);
++            try f.expectFault();
++            f.m.setPte(fp_q, pa, R | X);
++            f.flush(fp_q);
++            try f.expect(imm + 100);
++        }
++    }
++}
++
++test "a64 tier flush: address spaces (fork, exec): the other one changes without a flush" {
++    for (fp_modes) |mode| {
++        var f = try Fp.init(mode);
++        defer f.m.deinit();
++        // A second address space with the same P and store page, another Q.
++        const root_a = f.m.root;
++        const pa_p = f.m.paOf(fp_p);
++        const root_b = f.m.frame();
++        f.m.root = root_b;
++        f.m.setPte(fp_p, pa_p, R | X);
++        f.m.setPte(fp_q, f.page(5), R | X);
++        f.m.root = root_a;
++        var ia: u32 = 1;
++        var ib: u32 = 5;
++        for (0..8) |k| {
++            try f.expect(ia);
++            if (k % 3 == 1) { // COW in the running one, with its flush
++                ia = @intCast(30 + k);
++                f.m.setPte(fp_q, f.page(ia), R | X);
++                f.flush(fp_q);
++                try f.expect(ia);
++            }
++            f.m.root = root_b;
++            if (k % 2 == 1) { // the other one's table changes: no flush, it is not loaded
++                ib = @intCast(60 + k);
++                f.m.setPte(fp_q, f.page(ib), R | X);
++            }
++            kwemu.setPgd(f.m.cpu, root_b);
++            f.flush(0x61000);
++            try f.expect(ib);
++            f.m.root = root_a;
++            kwemu.setPgd(f.m.cpu, root_a);
++        }
++    }
++}
++
++test "a64 tier flush fuzz: random kernel work between runs, tier (wasm64 unit tests: the JIT) vs reference in lockstep" {
++    const pages = 6;
++    const seeds: u64 = if (options.a64_fuzz != 0) options.a64_fuzz else 120;
++    for (0..seeds) |seed| {
++        var rng = Rng.init(seed ^ 0x5bd1_e995);
++        const r = rng.random();
++        var ms: [2]Machine = .{ try Machine.initSize(t.allocator, 8 << 20), try Machine.initSize(t.allocator, 8 << 20) };
++        defer for (&ms) |*m| m.deinit();
++        if (jc.enabled) {
++            const st = &ms[0].cpu.priv.jit;
++            st.grow_threshold = switch (r.uintLessThan(u32, 3)) {
++                0 => 1,
++                1 => 64,
++                else => std.math.maxInt(u32),
++            };
++            st.threshold = if (r.boolean()) 1 else 1 + r.uintLessThan(u32, 60);
++        }
++        const va = struct {
++            fn f(k: u64) u64 {
++                return 0x10000 + k * 0x5ab000; // anywhere in the filter (exec_seen)
++            }
++        }.f;
++        // Page k: x0 += imm; x2 -= 1; at 0 SVC, else to the page in x(10 + k).
++        const words = struct {
++            fn f(k: u32, imm: u32) [5]u32 {
++                return .{ A.addi(0, 0, imm), A.subsi(2, 2, 1), A.bcond(0, 2), A.br(10 + k), A.svc };
++            }
++        }.f;
++        for (&ms) |*m| {
++            for (0..pages) |k| {
++                const w = words(@intCast(k), @intCast(k + 1));
++                m.code(va(k), &w);
++                m.setPte(0x100000 + k * 4096, m.paOf(va(k)), R | W); // an alias
++            }
++            for (0..pages) |k| for (1..4) |j| m.code(va(k) + j * kwemu.tlb_n * 4096, &.{A.svc});
++            m.mapData(0x200000, 4);
++            m.code(0x300000, &.{ A.strw(3, 2, 0), A.icivau(2), A.isb, A.svc });
++            m.code(0x301000, &.{ A.strw(3, 2, 0), A.svc });
++            m.cpu.flushAll();
++        }
++        for (0..80) |round| {
++            var next: [pages]u64 = undefined;
++            for (&next) |*n| n.* = va(r.uintLessThan(u64, pages));
++            const count = 1 + r.uintLessThan(u64, 200);
++            const budget = if (r.uintLessThan(u32, 4) == 0) 1 + r.uintLessThan(u64, 300) else 100_000;
++            const start = va(r.uintLessThan(u64, pages));
++            var kind: [2]u32 = undefined;
++            for (&ms, 0..) |*m, j| {
++                for (next, 0..) |n, k| m.regs.x[10 + k] = n;
++                m.regs.x[2] = count;
++                m.regs.pc = start;
++                kind[j] = if (j == 0) m.run(budget) else m.runRef(budget);
++            }
++            if (kind[0] != kind[1] or ms[0].cpu.icount != ms[1].cpu.icount or !std.mem.eql(u8, std.mem.asBytes(&ms[0].regs), std.mem.asBytes(&ms[1].regs)) or
++                (kind[0] == mach.EV_FAULT and !std.mem.eql(u8, std.mem.asBytes(&ms[0].cpu.ev), std.mem.asBytes(&ms[1].cpu.ev))))
++            {
++                std.debug.print("a64 flush fuzz seed {d} round {d}: tier {d} icount {d} pc 0x{x} x0 {d}, reference {d} icount {d} pc 0x{x} x0 {d}\n", .{
++                    seed, round, kind[0], ms[0].cpu.icount, ms[0].regs.pc, ms[0].regs.x[0], kind[1], ms[1].cpu.icount, ms[1].regs.pc, ms[1].regs.x[0],
++                });
++                return error.TestUnexpectedResult;
++            }
++            // The kernel's work, the same on both.
++            for (0..r.uintLessThan(u32, 4)) |_| {
++                const k = r.uintLessThan(u32, pages);
++                const imm = r.uintLessThan(u32, 4000);
++                const what = r.uintLessThan(u32, 12);
++                const extra = r.uintLessThan(u64, 4);
++                for (&ms, 0..) |*m, j| {
++                    const w = words(k, imm);
++                    const p = va(k);
++                    const old = m.paOf(p);
++                    switch (what) {
++                        0 => { // moved (COW), flush after
++                            const pa = m.frame();
++                            @memcpy(m.bytes(pa)[0..20], std.mem.sliceAsBytes(&w));
++                            m.setPte(p, pa, R | X);
++                            m.cpu.flushRange(p, p + 4096);
++                        },
++                        1 => { // moved, flush before
++                            const pa = m.frame();
++                            @memcpy(m.bytes(pa)[0..20], std.mem.sliceAsBytes(&w));
++                            m.setPte(p, 0, 0);
++                            m.cpu.flushRange(p, p + 4096);
++                            m.setPte(p, pa, R | X);
++                        },
++                        2 => if (old != 0) { // rewritten in place
++                            @memcpy(m.bytes(old)[0..20], std.mem.sliceAsBytes(&w));
++                            m.cpu.flushRange(p, p + 4096);
++                        },
++                        3 => if (old != 0) { // no longer executable
++                            m.setPte(p, old, R | W);
++                            m.cpu.flushRange(p, p + 4096);
++                        },
++                        4 => if (old != 0) { // executable (again)
++                            m.setPte(p, old, R | X);
++                            m.cpu.flushRange(p, p + 4096);
++                        },
++                        5, 6, 7 => m.cpu.flushRange(0x200000 + extra * 4096, 0x200000 + (extra + 1) * 4096), // data
++                        8 => m.cpu.flushRange(0x100000 + extra * 4096, 0x100000 + (extra + 1) * 4096), // the aliases
++                        9 => kwemu.setPgd(m.cpu, m.root),
++                        10 => { // the exec-TLB entries of page k are displaced
++                            for (1..4) |q| {
++                                m.regs.pc = p + q * kwemu.tlb_n * 4096;
++                                _ = if (j == 0) m.run(10) else m.runRef(10);
++                            }
++                        },
++                        else => { // the guest stores the first word through the alias, IC IVAU there
++                            m.regs.x[2] = 0x100000 + @as(u64, k) * 4096;
++                            m.regs.x[3] = w[0];
++                            m.regs.pc = if (extra & 1 != 0) 0x300000 else 0x301000;
++                            _ = if (j == 0) m.run(10) else m.runRef(10);
++                        },
++                    }
++                }
++            }
++        }
++    }
++}
++
+ test "a64 tier: IC IVAU on another CPU makes this CPU's decoded code stale (code epoch)" {
+     var m = try Machine.init(t.allocator);
+     defer m.deinit();
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index 985a1cd..5864529 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -508,6 +508,20 @@ pub fn check(cpu: *Cpu) void {
+     }
+ }
+ 
++/// -Dkwemu-jit-check: compiled code is about to enter block b without `run`
++/// having looked it up. A look-up now must find the same: the page table maps
++/// it, executable, to the same host address, and its words are what was
++/// decoded. (Other CPUs and the kernel may change words they have not made
++/// visible yet: tests that do turn this off.)
++pub var oracle_on: bool = true;
++pub var oracle_n: u64 = 0;
++fn oracleBlock(comptime I: type, cpu: *Cpu, b: *const Block) void {
++    oracle_n += 1;
++    const host = cpu.execHostFresh(b.pc) orelse @panic("jit oracle: entered a page that is not executable");
++    if (host != b.host) @panic("jit oracle: entered a page that is mapped elsewhere now");
++    if (!I.validate(cpu, b)) @panic("jit oracle: entered code that is not what is there now");
++}
++
+ /// A block is about to be overwritten: drop its code. A region with other
+ /// live members stays: its code checks a member's `st` before entering it,
+ /// and the overwrite resets that.
+@@ -2179,6 +2193,16 @@ pub fn Jit(comptime I: type) type {
+             e.op(W.i32_and);
+             e.open(W.@"if", W.void_t);
+             e.statInc(Jx.chained);
++            if (options.jit_check) {
++                e.get(l_cpu);
++                e.get(I.l_npc);
++                e.get(I.l_va);
++                e.get(I.l_e);
++                e.addr();
++                e.mem(W.i64_load32_u, 2, at + @offsetOf(Chain, "slot"));
++                e.callTable(@intFromPtr(&oracleChain));
++                e.op(0x1a); // drop
++            }
+             e.get(I.l_e);
+             e.addr();
+             e.get(I.l_va);
+@@ -2470,10 +2494,38 @@ pub fn Jit(comptime I: type) type {
+             setCur(e, rg.idx[m]);
+             stopAt(e, b);
+             e.close();
++            if (options.jit_check and e.table) {
++                e.get(l_cpu);
++                e.k64(rg.idx[m]);
++                e.k64(b.op);
++                e.k64(b.pc);
++                e.callTable(@intFromPtr(&oracleMember));
++                e.op(0x1a); // drop
++            }
+             charge(e, b);
+             e.statInc(Jx.region_hops);
+         }
+ 
++        fn oracleMember(cpu_: u64, idx: u64, op: u64, pc: u64) callconv(.c) u64 {
++            const cpu: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu_)));
++            const b = &cpu.priv.blocks[@intCast(idx)];
++            if (!oracle_on) return 0;
++            if (b.pc != pc or b.op != op) @panic("jit oracle: entered a member that was decoded again");
++            oracleBlock(I, cpu, b);
++            return 0;
++        }
++        fn oracleChain(cpu_: u64, pc: u64, member: u64, slot: u64) callconv(.c) u64 {
++            const cpu: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu_)));
++            if (!oracle_on) return 0;
++            for (cpu.priv.blocks[kwemu.blockSet(pc)..][0..2]) |*b| {
++                if (b.pc != pc or b.jx.st < compiled) continue;
++                if (tableSlot(b.jx.st & slot_mask) != slot or memberOf(b) != member & 0xff) @panic("jit oracle: chained to another module or member");
++                oracleBlock(I, cpu, b);
++                return 0;
++            }
++            @panic("jit oracle: chained to a block that is gone");
++        }
++
+         /// Epilogue part: name the member the code leaves from and the module.
+         fn regionExit(e: *Emit, first: u32) void {
+             e.get(l_cpu);
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index db17c61..59253fb 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -47,7 +47,7 @@ const page_size: u64 = 1 << page_shift;
+ const page_mask: u64 = page_size - 1;
+ /// Exec TLB sets.
+ const tlb_bits = 8;
+-const tlb_n = 1 << tlb_bits;
++pub const tlb_n = 1 << tlb_bits;
+ /// Data TLB entries (read and write each). The JIT derives its index mask
+ /// from the array length.
+ const dtlb_bits = 10;
+@@ -259,6 +259,10 @@ const Priv = extern struct {
+     /// What the entries of the JIT's chain table must have been made under
+     /// (jitcore.zig, "chaining"; `chainStale`).
+     chain_gen: u64,
++    /// Pages (vpn & 4095) with an exec-TLB fill since the last flushAll: the
++    /// only ones that code trusted since may be on, whether or not their
++    /// entry is still in tlb_x (`flushRange`).
++    exec_seen: [64]u64,
+     /// Next free op of the nursery / end of the nursery (= start of the
+     /// tenured ring) / the ring's next free and oldest used op (numbers, see
+     /// `ten_renumber`) / its size - 1 (a power of two; tests shrink both
+@@ -331,19 +335,29 @@ pub const Cpu = extern struct {
+             x[i].tag = invalid_tag;
+             x[i].gen = 0;
+         }
++        const seen: [*]volatile u64 = &self.priv.exec_seen;
++        for (0..64) |i| seen[i] = 0;
+         if (jc.enabled) jc.check(self);
+     }
+ 
+     pub fn flushRange(self: *Cpu, start: u64, end: u64) void {
+         if (end <= start) return;
+-        self.chainStale();
+         const first = start >> page_shift;
+         const last = (end - 1) >> page_shift;
+         if (last - first >= tlb_n) return self.flushAll();
++        // What compiled code may enter without a look-up (chain entries, block
++        // keys) was found valid by a look-up since the last flushAll, on a
++        // page that had an exec-TLB fill since then. If none of these pages
++        // had, no exec-TLB entry is dropped below and every look-up answers
++        // as before; a page whose entry was displaced since is still seen.
++        // Most flushes are of data.
++        var code = false;
+         var vpn = first;
+         while (true) : (vpn += 1) {
+             const i: usize = @intCast(vpn & (tlb_n - 1));
+             const d: usize = @intCast(vpn & (dtlb_n - 1));
++            const bit = @as(u64, 1) << @intCast(vpn & 63);
++            code = code or self.priv.exec_seen[@intCast(vpn >> 6 & 63)] & bit != 0;
+             if (self.priv.tlb_r[d].tag == vpn) self.priv.tlb_r[d].tag = invalid_tag;
+             if (self.priv.tlb_w[d].tag & ~code_flag == vpn) self.priv.tlb_w[d].tag = invalid_tag;
+             for (self.priv.tlb_x[2 * i ..][0..2]) |*x| {
+@@ -354,6 +368,7 @@ pub const Cpu = extern struct {
+             }
+             if (vpn == last) break;
+         }
++        if (code) self.chainStale();
+     }
+ 
+     /// Retire every exec-TLB generation: each block is revalidated (same
+@@ -505,6 +520,7 @@ pub const Cpu = extern struct {
+                 const x = self.priv.tlb_x[2 * i ..][0..2];
+                 if (x[0].tag != invalid_tag) x[1] = x[0];
+                 x[0] = .{ .tag = vpn, .add = add, .gen = self.newGen() };
++                self.priv.exec_seen[@intCast(vpn >> 6 & 63)] |= @as(u64, 1) << @intCast(vpn & 63);
+             },
+         }
+         return host;
+@@ -528,6 +544,25 @@ pub const Cpu = extern struct {
+         return (try self.translate(va, .exec)) + (va & page_mask);
+     }
+ 
++    /// -Dkwemu-jit-check: where the page table, read now, maps `va` for
++    /// execution; null if it does not.
++    pub fn execHostFresh(self: *Cpu, va: u64) ?u64 {
++        if (va >> 48 != 0) return null;
++        var table = self.pgd;
++        var level: u6 = 3;
++        while (true) : (level -= 1) {
++            const e = hostLoad(u64, self.phys_base +% table +% ((va >> (page_shift + 9 * @as(u6, level))) & 511) * 8);
++            if (e & pte_v == 0) return null;
++            if (e & (pte_r | pte_w | pte_x) != 0) {
++                const need = pte_x | pte_u | pte_a;
++                if (level != 0 or e & need != need) return null;
++                return self.phys_base +% (((e >> 10) & ppn_mask) << page_shift) +% (va & page_mask);
++            }
++            if (level == 0) return null;
++            table = ((e >> 10) & ppn_mask) << page_shift;
++        }
++    }
++
+     /// Generation of pc's exec-TLB entry (0 if it has none).
+     inline fn execGen(self: *Cpu, pc: u64) u64 {
+         const vpn = pc >> page_shift;
