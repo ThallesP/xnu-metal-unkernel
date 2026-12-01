@@ -94,7 +94,10 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   const blockedAt = new Map();
   let tsLineStart = true;
   let sigs = null;
-  let seed = Number(env.XNU_SEED ?? 1);
+  // XNU_SEED=n: the kernel's entropy comes from a seeded generator, so that a boot can be repeated; else from crypto (the default:
+  // the guest's keys, ids and stack layouts are made of it). sfc32, seeded by splitmix32; its state is kept with a snapshot.
+  if (env.XNU_SEED && !Number.isFinite(Number(env.XNU_SEED))) throw new Error(`XNU_SEED=${env.XNU_SEED}: not a number`);
+  const rng = env.XNU_SEED === undefined || env.XNU_SEED === '' ? null : seededRng(Number(env.XNU_SEED));
   // several CPUs (host/smp/smp.mjs; a kernel built with XNU_SMP=1): null with one
   const smp = smpOpt ? new (await import('./smp/smp.mjs')).Smp(smpOpt, () => ex, log) : null;
   const now24MHz = smp ? smp.now24MHz : () => performance.now() * 24000;
@@ -216,11 +219,16 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       if (!f) return 0;
       return SIG_CODES[sigs[Number(f.name)]] ?? 0;
     },
-    // entropy: deterministic (seeded) unless XNU_RANDOM=1, so boots reproduce
+    // entropy: crypto's (65,536 bytes a call at most), or with XNU_SEED a seeded generator. It was a 32-bit generator
+    // multiplied in doubles until 2026-12-01: a loop of 419 bytes after 15,177, so equal uuids (NECP's trees), flow ids and keys
     random_bytes(buf, len) {
       const out = view(buf, len);
-      if (env.XNU_RANDOM) { const r = own(out); crypto.getRandomValues(r); if (r !== out) out.set(r); return; }
-      for (let i = 0; i < out.length; i++) { seed = (seed * 1103515245 + 12345) >>> 0; out[i] = seed >>> 24; }
+      if (rng) { rng.fill(out); return; }
+      for (let at = 0; at < out.length; at += 65536) {
+        const part = out.subarray(at, Math.min(out.length, at + 65536)), r = own(part);
+        crypto.getRandomValues(r);
+        if (r !== part) part.set(r);
+      }
     },
     user_set_root(root) { if (env.XNU_TRACE_MMU) log(`[mmu] root 0x${root.toString(16)}`); },
     user_tlb_flush(root, s, e) { if (env.XNU_TRACE_MMU) log(`[mmu] flush 0x${root.toString(16)} [0x${s.toString(16)}, 0x${e.toString(16)})`); },
@@ -449,7 +457,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   // modules are kept as bytes and instantiated again into the same slots.
   function capture(to) {
     return {
-      meta: { version: 1, to: to.toString(), memBytes: mem.buffer.byteLength, sysregs: sysregs.save(), seed, interactive,
+      meta: { version: 1, to: to.toString(), memBytes: mem.buffer.byteLength, sysregs: sysregs.save(), rng: rng && [...rng.state], interactive,
         switches: stats.switches },
       memory: new Uint8Array(mem.buffer),
       jit: [...jitModules],
@@ -470,7 +478,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     u8.fill(0, 0, have);
     writeMemory(u8);
     sysregs.load(meta.sysregs);
-    seed = meta.seed;
+    if (rng && meta.rng) rng.state.set(meta.rng);
     interactive = env.XNU_INTERACTIVE === '0' ? false : meta.interactive;   // XNU_INTERACTIVE=0: virtual time while idle
     resumeTo = BigInt(meta.to);
     if (jit && kwTable) {
@@ -631,4 +639,24 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   }
 
   return { smp, exports: ex, memory: mem, stats, calls, report, selfTest, boot, requestSnapshot, restore, kvaTopMiB, dramMiB, mem32 };
+}
+
+// sfc32 (Doty-Humphrey), 128 bits of state, seeded by splitmix32; fill(u8) writes its 32-bit outputs little-endian
+export function seededRng(seed) {
+  const state = new Uint32Array(4);
+  let z = seed >>> 0;
+  for (let i = 0; i < 4; i++) {
+    z = (z + 0x9e3779b9) | 0;
+    let t = z ^ (z >>> 16); t = Math.imul(t, 0x21f0aaad); t = t ^ (t >>> 15); t = Math.imul(t, 0x735a2d97);
+    state[i] = (t ^ (t >>> 15)) >>> 0;
+  }
+  const next = () => {
+    let [a, b, c, d] = state;
+    const t = (a + b | 0) + d | 0;
+    d = d + 1 | 0; a = b ^ b >>> 9; b = c + (c << 3) | 0; c = (c << 21 | c >>> 11) + t | 0;
+    state[0] = a; state[1] = b; state[2] = c; state[3] = d;
+    return t >>> 0;
+  };
+  for (let i = 0; i < 12; i++) next();
+  return { state, next, fill(u8) { let w = 0; for (let i = 0; i < u8.length; i++) { if (i % 4 === 0) w = next(); u8[i] = w >>> (8 * (i % 4)); } } };
 }
