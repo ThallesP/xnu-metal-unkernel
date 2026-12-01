@@ -1,0 +1,88 @@
+diff --git a/src/a64/excl.zig b/src/a64/excl.zig
+index a717da2..78b2ab0 100644
+--- a/src/a64/excl.zig
++++ b/src/a64/excl.zig
+@@ -164,14 +164,18 @@ pub fn loadAcquire(s: c.St, size: u2, n: u32, t: u32) c.Error!c.Exit {
+ pub fn storeRelease(s: c.St, size: u2, n: u32, t: u32) c.Error!c.Exit {
+     const va = c.xsp(s, n);
+     if (!c.checkAlign(s, va, @as(u64, 1) << size)) return .trap;
+-    const v = c.xr(s, t);
++    try storeOrdered(s, size, va, c.xr(s, t));
++    return .next;
++}
++
++/// The store of STLR (and an aligned STLUR).
++pub fn storeOrdered(s: c.St, size: u2, va: u64, v: u64) c.Error!void {
+     switch (size) {
+         0 => try storeAtomic(s, u8, va, @truncate(v)),
+         1 => try storeAtomic(s, u16, va, @truncate(v)),
+         2 => try storeAtomic(s, u32, va, @truncate(v)),
+         3 => try storeAtomic(s, u64, va, v),
+     }
+-    return .next;
+ }
+ 
+ // ---- the monitor ----------------------------------------------------------------
+@@ -203,7 +207,7 @@ inline fn host(comptime T: type, p: anytype) *T {
+     return @ptrFromInt(@intFromPtr(p));
+ }
+ 
+-fn loadAtomic(s: c.St, size: u2, va: u64) c.Error!u64 {
++pub fn loadAtomic(s: c.St, size: u2, va: u64) c.Error!u64 {
+     return switch (size) {
+         0 => try loadT(s, u8, va),
+         1 => try loadT(s, u16, va),
+diff --git a/src/a64/ldst.zig b/src/a64/ldst.zig
+index 2f6df34..f4168b9 100644
+--- a/src/a64/ldst.zig
++++ b/src/a64/ldst.zig
+@@ -41,29 +41,40 @@ fn rcpcUnscaled(s: c.St, inst: u32) c.Error!c.Exit {
+     const opc = c.bits(inst, 23, 22);
+     const t = c.rd(inst);
+     const va = c.xsp(s, c.rn(inst)) +% c.sextN(c.bits(inst, 20, 12), 9);
+-    // The accesses are plain ones: where CPUs share the memory, a barrier
+-    // gives the order (a store may not move before what precedes it, nothing
+-    // after a load may move before it).
+-    if (opc == 0) c.barrier(s);
+-    defer if (opc != 0) c.barrier(s);
+     switch (opc) {
+-        0 => try storeN(s, size, va, c.xr(s, t)),
+-        1 => c.setX(s, t, try loadN(s, size, va)),
++        0 => try storeOrd(s, size, va, c.xr(s, t)),
++        1 => c.setX(s, t, try loadOrd(s, size, va)),
+         2 => {
+             if (size == 3) return c.ill(s, inst);
+             const bitsz: u7 = @as(u7, 8) << size;
+-            c.setX(s, t, c.sextN(try loadN(s, size, va), bitsz));
++            c.setX(s, t, c.sextN(try loadOrd(s, size, va), bitsz));
+         },
+         3 => {
+             if (size >= 2) return c.ill(s, inst);
+             const bitsz: u7 = @as(u7, 8) << size;
+-            c.setX(s, t, c.sextN(try loadN(s, size, va), bitsz) & 0xffff_ffff);
++            c.setX(s, t, c.sextN(try loadOrd(s, size, va), bitsz) & 0xffff_ffff);
+         },
+         else => unreachable,
+     }
+     return .next;
+ }
+ 
++/// Where CPUs share the memory: an aligned access is the atomic one of
++/// LDAPR/STLR; an unaligned one (FEAT_LSE2: no fault, no single-copy
++/// atomicity across 16 bytes) is plain with a barrier on its ordered side
++/// (an atomic wasm access would trap).
++fn loadOrd(s: c.St, size: u2, va: u64) c.Error!u64 {
++    if (c.smp and va & ((@as(u64, 1) << size) - 1) == 0) return excl.loadAtomic(s, size, va);
++    const v = try loadN(s, size, va);
++    c.barrier(s);
++    return v;
++}
++fn storeOrd(s: c.St, size: u2, va: u64, v: u64) c.Error!void {
++    if (c.smp and va & ((@as(u64, 1) << size) - 1) == 0) return excl.storeOrdered(s, size, va, v);
++    c.barrier(s);
++    try storeN(s, size, va, v);
++}
++
+ /// Load/store exclusive, load-acquire/store-release (size 001000 o2 L o1 Rs o0 Rt2 Rn Rt).
+ fn exclusive(s: c.St, inst: u32) c.Error!c.Exit {
+     return excl.exec(s, inst);
