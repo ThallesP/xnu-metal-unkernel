@@ -2647,3 +2647,6 @@ binding's offset to the buffer's end (a shader may index), index buffers and bli
 Textures uploaded whole again and again: changed rows and columns, up to 128 MiB of copies. setBytes and uniforms: pieces of shared buffers, one write each.
 Proof: tests/gpu/upload.test.mjs, random programs (CPU writes, also of what was there before, blits, dispatches, draws, texture uploads, aliased buffers, two processes) equal real Metal bit for bit; six
 mistakes made on purpose are each caught. Model frames, Chromium: RenderBox 65 -> 18 KiB, 0.56 -> 0.43 ms; WindowServer 3907 -> 60 KiB, 3.2 -> 1.4 ms. XNU_GPU_UPLOAD=whole: as before.
+
+Pipelines: a batch that waits for one steps aside with its process's later batches (in order); other processes' batches run meanwhile (stats.asides). Not only pipelines could: a wait for a read-back still
+holds all. tests/gpu/order.test.mjs: order within a process, two waiting, a process that ends while it waits, whose error is whose. pipelineWaitMs is now what each process waited, not what all did.

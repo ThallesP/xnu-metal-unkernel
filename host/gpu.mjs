@@ -215,7 +215,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   let inflight = 0;   // batches queued or waiting on a readback
   let mirrorSeq = 0;  // order of whole-texture copies back into surfaces (scanoutTexture)
   const keepScanout = !!env.XNU_GPU_SCANOUT_READBACK;
-  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.partialWriteBacks = 0; stats.compared = 0; stats.upBuffer = 0; stats.upRuns = 0; stats.upTransient = 0; stats.upTexture = 0; stats.upLibrary = 0; stats.upSkipped = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0; stats.memoryRefused = 0; stats.castCopies = 0; stats.unbound = 0;
+  stats.presents = 0; stats.presentMs = 0; stats.scanoutSkips = 0; stats.partialWriteBacks = 0; stats.compared = 0; stats.upBuffer = 0; stats.upRuns = 0; stats.upTransient = 0; stats.upTexture = 0; stats.upLibrary = 0; stats.upSkipped = 0; stats.asides = 0; stats.cpuUploads = 0; stats.cpuReadbacks = 0; stats.cpuMerges = 0; stats.syncs = 0; stats.hazardSplits = 0; stats.mipmaps = 0; stats.filterCopies = 0; stats.memoryRefused = 0; stats.castCopies = 0; stats.unbound = 0;
   let ctx = null;
   if (canvas) {
     ctx = canvas.getContext('webgpu');
@@ -345,7 +345,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     m.set(msg, n);
     if (n === 1) log(`[gpu] ${st.who}: ${msg}`);
   }
-  const newArena = (a) => ({ at: a, dead: false, objects: new Map(), retired: new Map(), gone: new Map(), drops: new Map(), batch: 0, who: `arena 0x${a.toString(16)}`, problems: new Map(), notes: new Map(), unbound: new Map(),
+  const newArena = (a) => ({ at: a, dead: false, aside: false, later: [], objects: new Map(), retired: new Map(), gone: new Map(), drops: new Map(), batch: 0, who: `arena 0x${a.toString(16)}`, problems: new Map(), notes: new Map(), unbound: new Map(),
     n: { batches: 0, commands: 0, draws: 0, dispatches: 0, droppedDraws: 0, droppedDispatches: 0, droppedBatches: 0 } });
   // every piece of work that was not done, or not as asked: by process and kind; the first of each with its whole batch
   function dropped(st, kind, message, what = null) {
@@ -494,12 +494,33 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   // one batch: decode, encode on WebGPU, submit, read back, mark done
   // returns a Promise only when the batch reads back from the GPU (mapAsync needs the event loop); else it is
   // complete on return, in the doorbell call itself, so the guest sees done_seq without waiting for a yield
-  // (a pipeline the host still compiles is waited for the same way: the batch, and those after it, go on when it is there;
-  // the guest's other threads run meanwhile)
-  function runBatch(st, h, len, arena, seq) {
-    const steps = batchSteps(st, h, len, arena, seq);
-    const go = () => { const r = steps.next(); return r.done ? r.value : r.value.then(go); };
+  // a pipeline the host still compiles is waited for aside: the batch, and its process's after it, go on when it is there; other processes' go
+  // by (nothing orders the GPU work of two processes but what the guest waits for, which is not done yet)
+  function runBatch(st, h, len, arena, seq) { return drive(st, batchSteps(st, h, len, arena, seq)); }
+  function drive(st, steps) {
+    const go = () => {
+      const r = steps.next();
+      if (r.done) return r.value;
+      if (r.value.park) { aside(st, steps, r.value.park); return null; }
+      return r.value.then(go);
+    };
     return go();
+  }
+  const asides = new Set();   // promises of batches aside
+  const failed = (e) => { cur = null; log(`[gpu] batch failed: ${e.stack ?? e}`); };
+  function aside(st, steps, until) {
+    st.aside = true; stats.asides++;
+    const later = until.then(() => {
+      inflight++;
+      return (chain = chain.then(() => {
+        st.aside = false;
+        if (st.dead) { steps.return(); return null; }
+        return drive(st, steps);
+      }).catch(failed).then(async () => {   // then what the process sent meanwhile, in order
+        while (!st.aside && st.later.length) { try { const r = st.later.shift()(); if (r) await r; } catch (e) { failed(e); } }
+      }).finally(() => inflight--));
+    });
+    asides.add(later); later.finally(() => asides.delete(later));
   }
   function* batchSteps(st, h, len, arena, seq) {
     const t0 = performance.now();
@@ -602,6 +623,13 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     const destroyLater = [];
     cur = { useBuffer, useTexture, markWritten, wrote, destroyLater, st };
     device.pushErrorScope('validation');
+    // (scopes are a stack of the device's: none of this batch's is open while others run)
+    const mine = cur;
+    const reportErrors = () => {
+      const touched = [...seen.keys()];
+      device.popErrorScope().then((e) => { if (e) { for (const b of touched) b.suspect = true; for (const t of [...shadows]) dropShadow(t); st.n.droppedBatches++; dropped(st, 'webgpu', e.message, () => ({ seq: Number(seq), work: 'batch', batch: base64(cmds.subarray(0, 1 << 18)) })); tell(st, 'problems', `WebGPU error: ${e.message.split('\n')[0].slice(0, 220)}`); } }, () => {});
+    };
+    function* wait(p) { reportErrors(); cur = null; yield { park: waitFor(p) }; device.pushErrorScope('validation'); cur = mine; }
 
     // ---- memory: what the GPU wrote in this batch goes back to guest memory, at the batch's end or earlier, when something
     // that shares the memory is used next (a linear texture and its buffer, two buffers over the same bytes, a blit's
@@ -1008,7 +1036,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             if (st.hello) {   // a new process in a dead one's arena: none of its objects
               ended.push({ who: st.who, n: st.n, problems: st.problems, notes: st.notes, drops: st.drops });
               for (const o of [...O.values(), ...st.retired.values()]) if (o.kind === 'texture' || o.kind === 'buffer') { o.gpu?.destroy(); dropShadow(o); o.filt?.tex.destroy(); }
-              O.clear(); st.pieces?.clear(); Object.assign(st, { ...newArena(arena), objects: O });
+              O.clear(); st.pieces?.clear(); Object.assign(st, { ...newArena(arena), later: st.later, objects: O });
             }
             st.hello = true; st.who = text; log(`[gpu] process ${text}: the host GPU`);
           } else tell(st, 'notes', text);
@@ -1205,11 +1233,11 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           if (!rs?.pipeline) throw new Drop('pipeline', 'a draw without a pipeline (refused earlier)');
           const bind = yield* withArguments(rs.pipeline, rs.bind);
           const format = ib ? (itype === 0 ? 'uint16' : 'uint32') : null, v = renderVariant(rs, prim, format, bind);
-          if (v.state.pending) yield waitFor(v.state);
+          if (v.state.pending) yield* wait(v.state);
           if (dirty() && stale([...memoryOf(v, bind), ...(ib ? [ib] : [])])) yield* sync();
           if (v.fetched.length) {
             const odd = prim === 4 ? renderVariant({ ...rs, front: rs.front === 'cw' ? 'ccw' : 'cw' }, prim, format, bind) : v;   // a strip's odd triangle alone has the other winding
-            if (odd.state.pending) yield waitFor(odd.state);
+            if (odd.state.pending) yield* wait(odd.state);
             drawFetching(v, odd, bind, prim, vstart, count, inst || 1, binst, ib, itype, ioff, bvertex); stats.draws++; st.n.draws++; break;
           }
           st.drawing = rs.pipeline.what;
@@ -1239,7 +1267,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           const bind = yield* withArguments(cs.pipeline, cs.bind);
           if (!pass) { pass = E().beginComputePass(); passKind = 'compute'; }
           const v = computeVariant(cs, [tx, ty, tz], !!nonUniform, bind);
-          if (v.state.pending) yield waitFor(v.state);
+          if (v.state.pending) yield* wait(v.state);
           if (dirty() && stale(memoryOf(v, bind))) { yield* sync(); pass = E().beginComputePass(); passKind = 'compute'; }
           const sub = hazards(v, bind, true);
           pass.setPipeline(pipelineOf(v));
@@ -1337,8 +1365,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     sendTransient();
     if (enc) queue.submit([enc.finish()]);
     // a validation error drops the whole command buffer: whose it was (the answer comes later, the batch does not wait)
-    const touched = [...seen.keys()];
-    device.popErrorScope().then((e) => { if (e) { for (const b of touched) b.suspect = true; for (const t of [...shadows]) dropShadow(t); st.n.droppedBatches++; dropped(st, 'webgpu', e.message, () => ({ seq: Number(seq), work: 'batch', batch: base64(cmds.subarray(0, 1 << 18)) })); tell(st, 'problems', `WebGPU error: ${e.message.split('\n')[0].slice(0, 220)}`); } }, () => {});
+    reportErrors();
     st.n.batches++; st.n.commands += n;
     const finish = () => {
       for (const b of destroyLater) b.destroy();
@@ -1863,7 +1890,7 @@ fn q(x: f32) -> f32 {
       if (!arenas.has(a)) arenas.set(a, newArena(a));
       const st = arenas.get(a);
       const run = () => runBatch(st, Number(h), Number(len), a, BigInt(seq));
-      const failed = (e) => { cur = null; log(`[gpu] batch failed: ${e.stack ?? e}`); };
+      if (st.aside || st.later.length) { st.later.push(run); return; }
       if (!inflight) {   // in order: run it now unless an earlier batch still waits on its readback
         let r = null;
         try { r = run(); } catch (e) { failed(e); }
@@ -1875,9 +1902,9 @@ fn q(x: f32) -> f32 {
       inflight++;
       chain = chain.then(run).catch(failed).finally(() => inflight--);
     },
-    idle: () => chain,
+    idle: async () => { for (;;) { await chain; if (!asides.size) return; await Promise.all(asides); } },
     // work that needs the event loop (a readback's mapAsync): the kernel's loop should yield soon
-    busy: () => inflight > 0,
+    busy: () => inflight > 0 || asides.size > 0,
     stats,
     device,
     // the WebGPU instance must outlive its devices (Dawn's Node binding: its event processing uses it; a collected
