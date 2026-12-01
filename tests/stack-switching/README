@@ -1,0 +1,9 @@
+Measurements behind docs/stack-switching.md (2026-12-01). Nothing here boots a guest or builds a kernel.
+Build the wasm test modules (binaryen 133):
+  F="--enable-stack-switching --enable-gc --enable-reference-types --enable-exception-handling --enable-multivalue --enable-bulk-memory --enable-memory64"
+  for m in fib trap fx fxrs fxsw fxmany fxexp; do wasm-as $F $m.wat -o $m.wasm; done
+  wasm-opt --enable-memory64 --asyncify --pass-arg=asyncify-imports@env.yield fib.wasm -o fib_async.wasm -O1
+JSPI vs Asyncify: node node.mjs (Node 24/26); node chrome.mjs (Playwright-core + Chromium 159 path inside).
+Core stack switching: node --experimental-wasm-wasmfx fxrs.mjs (Node 26); chromefx.mjs fx.wasm --js-flags=--wasm-wasmfx.
+Kernel functions without a boot: kernel-bench.mjs <xnu.wasm> [reps] (wasm-objdump needed for the import signatures).
+Call graph: wasm-objdump -d xnu-noasync.wasm | awk (see docs/stack-switching.md, "Method") > edges2.txt; python3 callgraph.py <dir with edges2.txt, obj_noasync.txt, sz_noasync.txt>.

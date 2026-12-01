@@ -1,0 +1,17 @@
+(module
+ (import "env" "yield" (func $yield (param i64) (result i64)))
+ (memory $m i64 16)
+ (export "memory" (memory $m))
+ (func $rec (param $d i32) (param $id i64) (result i64)
+  (if (result i64) (i32.eqz (local.get $d))
+   (then (call $yield (local.get $id)))
+   (else (i64.add (i64.const 1) (call $rec (i32.sub (local.get $d) (i32.const 1)) (local.get $id))))))
+ (func (export "run") (param $id i64) (param $n i32) (param $depth i32) (result i64)
+  (local $acc i64)
+  (block $done (loop $l
+   (br_if $done (i32.eqz (local.get $n)))
+   (local.set $acc (i64.add (local.get $acc) (call $rec (local.get $depth) (local.get $id))))
+   (local.set $n (i32.sub (local.get $n) (i32.const 1)))
+   (br $l)))
+  (local.get $acc))
+)
