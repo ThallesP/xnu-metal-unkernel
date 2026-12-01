@@ -102,6 +102,53 @@ and CoreDisplay listeners, idle worker threads). The guest thread was 97-98 % bu
 **which one is unknown** (this boot recorded no ps). d1's 602 s is one boot only; it is not known what made the two differ
 (candidates: the instrumentation of d1, or different on-screen activity, 43 batches/s in d1 against about 6/s in d2).
 
+## Boot 3 (d3, 04:42-05:05 on 2026-12-01, bi-d15, host fc47739, isa-warm17 clone, DRAM 4096, load 2.5-3.8, kwemu bi-d15)
+CPU profile and wasm_prof=1 on; stats kwemu and the trap wrapper off. One boot. **My own dump of the profiler (`sysctl | gzip | base64 | sed`,
+about 1 MB of console each) polluted three phases** (settled, opened, idle: sed 73 s of CPU at the end); the clean phases are boot, dockup, openret.
+Guest thread by phase (CPU profile): emulation (kwemu + JIT code) / kernel wasm / host JS / idle+gc:
+- boot 180 s: 80 / 8.6 / 10.2 %; dockup 440 s: 82 / 6.5 / 9.9; openret 280 s (TextEdit opening): 89 / 5.4 / 5.0.
+So outside user code is 11-19 % here, not 41-50 %. The SMP agent's counting boot (59 % user) used other instrumentation; the difference is unexplained.
+In the polluted phases host JS is 37-51 % of the thread, and most of it is **run.mjs `print`** (76.8 s and 85.4 s of 191 s / 310 s) plus the prompt
+regex (13-16 s): `tail = (tail + s).slice(-1 MiB)` costs about 59 us per console write once the tail is 1 MiB (measured offline) and the
+regex on the tail 2.9 ms per check (offline). Node runner only; the page does not print that way. **measured here; the share in other boots is not known.**
+Kernel wasm by function (clean phases): flat, the highest are ccsha256 1.3-2.6 s (code signing), xnu_wasm_user_loop, vm_fault_internal,
+sleh_synchronous, pmap_zero_page; nothing above 0.5 % of the phase. JS read (disk) 6.7-8.7 s per phase.
+
+TextEdit: `open` returned in 9 s; the process was there by the first ps 20 s later and used 12.3 s of CPU in all, i.e. its launch is cheap. My `opened` mark
+(4:49 after the open) is my loop's own 9 x 20 s minimum, **not** a measurement of when its window appears. What ran in the five minutes: WeatherWidget
+9.7 %, iconservicesagent 9.3 %, secinitd 8.8 %, openAndSavePanel 5 %, chronod 4.5 %, TextEdit 4.0 % (2.39 G user instructions), extensionkitservice,
+linkd, siriactionsd, NotificationCenter ... (59.7 G user instructions; wasm_prof, whose sample table lost 439,555 samples, but instruction totals stand):
+the login storm (widgets, services) not the app. The 602 s / 349 s WindowServer numbers of other boots did not show: WindowServer 2.2 s of CPU
+user time (0.31 G instructions) in this boot's TextEdit phase; top functions shape_difference (CoreGraphics), server_loop memset, CGXReloadCursor.
+
+### d4 and d5 (2026-12-01): is the app in front? (bi-d15, host HEAD 89842dd, warm17 clone, 4 GiB, frames kept)
+
+d4: no profiler, display allowed to sleep. d5: `caffeinate -dimsu`, CPU profile, no input. **Disturbed**: another process ran storms of 200 threads on this
+Mac from about 06:46 to 06:53 (d4's `open` phase and the start of its double-click launch); a second desktop ran from about 07:15 (all of d5 from then on). Host
+times of those phases are not results. What the guest says of itself (roles, priorities, its own CPU times, frame order) is used.
+
+- **The front app gets its role.** Display awake: TextEdit 47, `UI_FOCAL` requested and effective, no QoS clamp, darwin BG NO, `live-donor ui-is-urgent`
+  (d5, `open`); 47 also in d4 after a Finder double-click, and 4 from the first sample after the display went to sleep (07:04:11; last frame 07:03:04, 10 min after the
+  last mouse event; the disk's Display Sleep Timer was 10 min). 4 with role `FOREGROUND_APPLICATION` while the display sleeps: App Nap is a guess. One reading of 47 with the display
+  asleep (06:49:48) is not explained. Single-user, `qosapp` matches the Mac (7824ec6).
+- **The console shell is clamped**: `req/eff qos clamp THREAD_QOS_UTILITY`, `DAEMON_STANDARD`, so 20. `qosapp` run from it reads max 20 for every type: not evidence about apps.
+  It is also why a sample of mine took up to 10 minutes. Use `launchctl asuser 501` with a user shell, or a higher priority, for probes.
+- **WindowServer at 79 is the largest CPU user named.** d5: 107 s at 07:24:30, 583 s at 07:36:22, 797 s in the report started 07:43:31. d4: 52 s at 06:52:49, 478 s at 07:03:05; with the
+  display asleep at most 0.17 s per 30 s (07:03:40-07:06:05). Only 2 s from 07:22:44 to 07:24:30 in d5 (display awake, no new frames to speak of). d1 saw 602 s; d2/d3 saw next to none
+  (d3's last frame is 10 min after its start, so its display probably slept). The spinning wait cursor was on screen for most of 07:27-07:37 (d5), two minutes of d4, so it goes with the load but cannot be all of it: in d5
+  WindowServer used about 110 s more between two reports (started 07:37:46 and 07:43:31) while the pointer was an arrow in the frames looked at (07:37:54, 07:39). Not proven: the cursor being drawn in software (d3 names `CGXReloadCursor`, `shape_difference`).
+- **The login storm is real.** 233 of 1323 threads in state R at dock-up in d4 (load 322), RUN 350 on average at the peak; of those counted, nearly all at 4 or 20, among them cfprefsd, launchservicesd, tccd, lsd, trustd.
+- **Time to window**: not measured undisturbed. d4's double-click showed the window 134 s after the click (disturbed at the start). d5's window was drawn in the frames at 07:37:46-07:37:58,
+  open at 07:26:39 (disturbed throughout, and the shell was starved).
+- **User and system time**: the guest counts everything as system. `recount_enter_user`/`recount_leave_user` are called in locore.s only; the port's `xnu_wasm_user_loop` calls neither
+  (code reading). A fix there is not built or tested.
+- **Outside user code**: d5's profile (shares of 4 ms samples): kernel wasm 4-10 %, host JS 6-15 %, idle 1-2 %, so 18-22 % outside kwemu and its compiled code (idle and (program) included); by `XNU_SMP_M` 22-30 % outside `kw_run` from 1200 to 1690 s, 11-16 % after (minute samples). Of the host JS
+  in `openret` (15.2 % of 946 s), 61 s (6.5 % of the phase) was PNG compression of my own captured frames. `print` and the prompt regex are gone from the top of the list (prompt.mjs). In d4 without
+  a profiler, per-minute samples were mostly 5-18 %. The SMP agent's plateau of 70 % (m1.log, 250-580 s, RUN above 63 by its clamp) did not appear in d4 or d5; one 10 s sample of d4 at 71 %, in the disturbed
+  window, is the only thing like it. What filled it is not known.
+
+Not done: a WindowServer profile in the window where it burns; cursor drawing turned off as a test; a boot without frame capture.
+
 ## C. Not done
 Chrome vs Node, memory64 vs 32-bit in the page: not run. Per-process user instructions, runnable threads and page moves (SMP rules): not
 measured; the kernel-fork profiler (X12) is suspect and not used. First-login list: not measured (this was a warm disk).

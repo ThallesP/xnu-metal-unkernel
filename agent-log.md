@@ -2661,3 +2661,69 @@ and a failed copy is tried at the next use. These are faults of the code in any 
 XNU_GPU_CAPTURE=NAME (process name or pid): says for each copy of a texture 1024 wide or more which 512x512 tiles of the memory hold anything, each dispatch with its textures, and keeps the batches with
 their buffers (up to 1 MiB each, 256 MiB in all, guest data: local only) in cache/drops/capture-*.json. One run settles whether memory's tile 0 is empty before the copy (a writer is missing) or after.
 Arena segments: a full arena asks the kernel for a contiguous segment (selectors 3 grow, 4 release; info version 3). The kernel part is 96b9676 (bi-d15); with an older kernel nothing changes. The two halves have not run together yet.
+
+Boot 17 (bi-d15, guest bundle with e6111f8, host e730deb): no strip, 0 "arena full". What its 117 capture lines say: 39 dispatches of VTMTSComputeFunction1x1, each preceded by a whole write of the
+R8 (bpr 4096) and R16 (bpr 8192) planes of a 3840x2160 surface and followed by a read back of what changed. All 156 copies are "surface" (in place), none through the arena, so the fix that acted is
+the one that touches pages and asks again (inferred: the first copy is the one that would have been refused); neither bands nor segments served these copies. The first tile is in memory after
+dispatch 1 in both planes, and every later write carries it.
+Cause: the failed copy of the 17.7 MB plane, as good as established. 17694720 is that R16 plane (8192 x 2160) and nothing else's size here; the R8 plane (8847360) fits a 16 MiB arena; the failures were
+exactly two (a write and a read would be two), boot 16 has 389 batches and boots 11 and 17 have 391; the strip was one tile, the first. The strip's red and blue are 0 throughout and its green lies
+near what luma of the good frame with zero chroma gives (Y+135; mean difference -2.8, worst 31): luma there, chroma lost, not all zeros as in boot 11. Weak points: that fit is crude (950 of 1650 pixels
+saturate; on the rest the slope is wrong, the display's colour matching is not modelled); boot 16's command count is also 2247, where two lost one-command batches would make 2245; why only the first
+copies failed in boot 16 (something touched the pages after them) is not known; and boot 17 changed kernel, guest and host together, so it does not separate the fixes. Correction: "tile 0 takes another path"
+was wrong. The 39 dispatches are tiles 0 to 38.
+Not checked: the last tile (column 7 of the bottom row, 40th) is empty in the last read of WallpaperAgent's capture; no 40th dispatch is in any boot (39 in 11, 16, 17). The frame cannot show it: at 1024x768
+the image is cropped to source columns 480..3360 and that tile begins at 3584. It may be written by the CPU after the last read, or be missing; a wider display or a capture of VTDecoderXPCService would say.
+
+## 2026-12-01 morning: the speed audit's plan (lead)
+
+Owner: audit the approach, profile the slow parts, optimize aggressively, correctness first. State of the evidence, biggest first:
+- Login storm: 233 runnable threads, one core; TextEdit's process used 12 s CPU while its window took minutes (perf boot 3).
+- WindowServer at priority 79 uses 69-80 % of the core whenever the wait cursor is on screen (boots 4 and 5, 480 s in 11-12 min);
+  boots 2 and 3 were with the display asleep. TextEdit itself is at 47 (foreground) with the display awake; priority donation works.
+  Cause to fix: no cursor plane, the beachball is composited in software.
+- Guest's display slept after 10 minutes, the machine after 1 (fixed in 1613245; the Chrome desktop check froze on that).
+- bi-d15 crashed in NECP (RB tree) when Safari loaded a page (first run with many flows). No page has loaded yet.
+- Emulator: 0020 growth policy -7..-8 % ns, 0021 flush filter: 82 % of range flushes ignored on shell+tools; synthetic process-switch cost 7-25 %;
+  0022 safety fix; 0023 (large ranges) not gated. memory64 = memory32 in Chromium.
+- SMP: shared memory costs nothing on one CPU; user share 59 % (74-84 % to the Dock, 50-54 % settling/TextEdit); bounds 1.4-1.7x (2 CPUs), 1.8-2.3x (4).
+- Snapshot/resume of a settled desktop (Virtualization.framework's way): started today.
+
+## 2026-12-01: a cursor plane (no guest booted by me; needs a kernel build and a desktop boot)
+
+Why WindowServer draws the cursor itself (QuartzCore 25G83, read in lldb from a process of mine; shared-cache addresses):
+- `IOMFBDisplay::begin_cursor_update` (0x18a93e178 +184..+292) starts the hardware cursor only if bit 8 of +0x388 ("supports detaching") is set, or the display
+  has a dedicated plane (`IOMFBSupportsGPLite`, not read on a virtual machine), or SCL (only chip 0x8140). `AppleDisplay::update_display_limits` (0x18a6c0bb8
+  +2160..+2244) clears that bit if `IOMFBNumLayers.MaxNumLayers` <= 1. We published 1. `supports_cursor` (0x18a9361d0) is that state machine's state (+0x6520 != 0);
+  SkyLight `SLCADisplay::supports_hardware_cursor` (0x187101e9c) asks it and else keeps its cursor window. Nothing else refuses: `hw_supports_cursor` is 1 unless the
+  preference CAUseSWCursor is set; frames and interval go down whole (`set_cursor`: the wait cursor is animated by CoreAnimation's cursor thread), up to 128x128.
+- The plane's layer is the property `CursorPlane` (SInt8; AppleDisplay's constructor +3860) on a virtual machine, else 1. Old traces agree: swap 1 turns off layers 0-2 (not 3).
+- On a virtual machine `detach_layer` (0x18a946474 +128) refuses at once (0xb): only the cursor uses planes. There CoreAnimation also says the cursor's hot spot: IOSurface selector
+  0x2e (id, the image's x, y, w, h, hot x, y), which Apple's paravirtual display reads; now kept.
+- The cursor thread (0x18a8e617c) opens the display again and swaps layer 1 alone, paced by VSync: our driver had one VSync client (the second would have taken the first's).
+Done: XNUWasmDisplay.cpp: MaxNumLayers 3, CursorPlane 1, layers 1-3 -> `xnu_host.fb_layer` (geometry, surface, seed, hot spot; nothing if unchanged), 4 VSync clients, planes off when
+their client goes. Boot-arg wasm_fb_cursor=0: as before. wasm_fb_trace=1 logs plane set/moved/off at 1, 2, 4...; =2 each. host/planes.mjs: the state and the composition (Node's files:
+over a copy of the last scanout). web/planes.mjs: in the page each plane is an element over the canvas, WebGPU or 2D, moved by a style; the cursor's follows the page's
+pointer at once (the guest's place counts when it agrees, or 1 s after the last move) and the browser's own pointer is hidden meanwhile. `xnu.planes()`; XNU_FB_TRACE=1 logs each change (page and Node).
+Not as asked: host/gpu.mjs does not blend planes into its blit. A plane there would be shown only when the Worker's kernel loop yields, and the page's pointer could not move it.
+Tests: tests/gpu/planes.test.mjs 9 (position, clipping, alpha, scaling, formats against a reference), tests/browser/planes.spec.mjs (Chromium's screenshot against compose(), pointer).
+Both kernel files compile for both address-space layouts. tests/darwin/probes/planeprobe.c: single-user probe of the driver and of IsVirtualDevice.
+Not proven: that WindowServer uses it in the guest; IsVirtualDevice there; the CPU it saves. A kernel with it needs this host code (a new import).
+
+## 2026-12-01, 07:13 to 09:05: Safari, Terminal and the hardware cursor in Chrome (lead; local preview, not the live site)
+
+- First try of Safari (bi-d15, net=1): window 310 s after the click (two other desktops running), typing works, Enter crashed the kernel at 07:36
+  ("memory access out of bounds" in necp_client_global_tree_RB_REMOVE_COLOR). Cause (kernel fork): host/kernel.mjs random_bytes, the kernel's only
+  entropy, was a 32-bit LCG in doubles with a 419-byte loop after 15,177 bytes: equal uuids and ids. Fixed 19bd57f (crypto by default; XNU_SEED=n for a proper
+  seeded generator). The live site served the old one until today: redeployed 07:57 with only that function and the matching source archive, and verified
+  (the most frequent 16-byte block in 64,000 random bytes: 10 times before, 1 after, both kernels, with the control against the live site before the deploy).
+  Anything made in guests before holds predictable values (keys, TLS identities).
+- Second try (bi-d17: cursor plane 57532cc + kwemu 0022; HEAD host c47112e; warm18 with no sleep timers; 4 GiB; net=1): Dock ~2 min after start,
+  menu bar and clock at 4 min; "layer 1 set" and 6354 cursor images on the plane against 4653 GPU frames; WindowServer 13 s CPU in the first 3.5 min
+  and 7:10 in 37 min (boots 4 and 5: 478-583 s in 11-12 min). Safari's window 182 s after the click; example.com loaded 12 minutes after Enter (07 to
+  08:43), over the network through the preview's wisp proxy; no crash. Terminal: login with the set-user-ID bit, zsh prompt, commands answer in seconds.
+  Load average 104/182/234 at 37 min uptime: the login storm lasts that long. Shutdown clean in about 1 min.
+- Wrong or open: the guest ran with a display-sleep timer of 10 min and a machine-sleep timer of 1 min until today (1613245; warm18 has them at 0);
+  "WindowServer is the top cost" was the software wait cursor and is fixed as above; no measurement of what the 12 minutes of the page load were.
+- Checks built: tests/desktop (smoke test; its last steps never ran to the end), bi-d17/d18 full lists pass, bi-d16 is out (kwemu 0021 bug).
+- Try-out for the owner: work/try17 (site-d17) on port 8803, isa-warm18.img.

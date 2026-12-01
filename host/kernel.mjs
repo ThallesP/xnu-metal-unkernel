@@ -65,13 +65,14 @@ export function hfsVolume(raw, name, print) {
 // key); once the console has had input the session is interactive and idle
 // sleeps in real time instead of skipping the virtual clock (no busy loop).
 // fb(pixels, width, height, stride): the display's scanout changed
+// planes: host/planes.mjs Planes, what the display shows above the scanout (the cursor)
 // (port/iokit-wasm/XNUWasmDisplay.cpp): B, G, R, A bytes, rows stride bytes
 // apart; a view of the kernel's memory, valid only during the call.
 // events(u8, max): GUI input for the guest (keyboard, pointer): fill u8 with up
 // to max 16-byte records (web/main.mjs documents them), return how many
 // gpu: the host GPU for the guest's Metal (host/gpu.mjs createGpu): { submit(haddr, len, arena, seq) } (BigInts);
 // it replays asynchronously, so the boot loop yields to the event loop as with net
-export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, events = null, gpu = null, memoryLimitMiB = 0, smp: smpOpt = null }) {
+export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, planes = null, events = null, gpu = null, memoryLimitMiB = 0, smp: smpOpt = null }) {
   const log = (s) => print(s + '\n');
   let mem, ex;
   const dec0 = new TextDecoder();
@@ -91,10 +92,24 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   let fiberPending = null;
   let snapRequest = null;   // requestSnapshot(): taken at the next fiber switch
   let resumeTo = null;      // restore(): the fiber the saved kernel was about to run
+  let resumeWork = false;   // restore(): the guest is to be told that time has passed (runResumeWork)
+  // After a restore, once, at the kernel's first interrupt point (an unmask point or WFI), with interrupts masked, as an interrupt
+  // handler would run: the kernel's xnu_wasm_resumed() queues what a wake from sleep does to the clocks (the calendar and
+  // mach_continuous_time move on, mach_absolute_time goes on from where it was). Without it the guest would live in the past and its
+  // processes' random generators would not reseed (host/snapshot.mjs RESEED_MS): restore() refuses such a kernel.
+  function runResumeWork() {
+    const daif = sysregs.read('DAIF');
+    resumeWork = false;
+    sysregs.write('DAIFSet', 0xfn);
+    try { ex.xnu_wasm_resumed(); } finally { sysregs.write('DAIF', daif); }
+  }
   const blockedAt = new Map();
   let tsLineStart = true;
   let sigs = null;
-  let seed = Number(env.XNU_SEED ?? 1);
+  // XNU_SEED=n: the kernel's entropy comes from a seeded generator, so that a boot can be repeated; else from crypto (the default:
+  // the guest's keys, ids and stack layouts are made of it). sfc32, seeded by splitmix32; its state is kept with a snapshot.
+  if (env.XNU_SEED && !Number.isFinite(Number(env.XNU_SEED))) throw new Error(`XNU_SEED=${env.XNU_SEED}: not a number`);
+  const rng = env.XNU_SEED === undefined || env.XNU_SEED === '' ? null : seededRng(Number(env.XNU_SEED));
   // several CPUs (host/smp/smp.mjs; a kernel built with XNU_SMP=1): null with one
   const smp = smpOpt ? new (await import('./smp/smp.mjs')).Smp(smpOpt, () => ex, log) : null;
   const now24MHz = smp ? smp.now24MHz : () => performance.now() * 24000;
@@ -129,7 +144,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     // returns 1 when the write leaves an unmasked interrupt pending: the
     // caller (port/raw/wasm_sysreg.c) then takes it (wasm_intr.c)
     wsr64(regPtr, v) { sysregs.write(regName(regPtr), v); return sysregs.pending() ? 1 : 0; },
-    intr_pending() { return sysregs.pending(); },
+    intr_pending() { if (resumeWork) runResumeWork(); return sysregs.pending(); },
     ramdisk_size() { return BigInt(ramdisk ? ramdisk.length : 0); },
     ramdisk_read(dst, off, len) {
       view(dst, len).set(ramdisk.subarray(Number(off), Number(off) + Number(len)));
@@ -170,6 +185,8 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     // a swap's surface (host address, size, bytes per row, pixel format): 1 when the host GPU shows it from its own
     // texture (the guest's Metal rendered it: host/gpu.mjs present), 0 for the scanout copy and fb_present above
     fb_present_surface(p, w, h, bpr, fmt) { return gpu?.present?.(Number(p), w, h, bpr, fmt) ? 1 : 0; },
+    // a plane above the scanout (layers 1-3 of a swap: the cursor) is another, elsewhere or off: host/planes.mjs
+    fb_layer(d, p) { planes?.set((n) => view(d, n), (n) => view(p, n)); },
     // CPU access to an IOSurface (lock: op 0 start making memory current -> 1 while a read-back runs, op 2 still
     // running?; write unlock: op 1 memory is newer than the GPU's copy): host/gpu.mjs surfaceCpu
     surface_cpu(p, len, op) { return gpu?.surfaceCpu?.(Number(p), Number(len), op) ? 1 : 0; },
@@ -216,11 +233,16 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       if (!f) return 0;
       return SIG_CODES[sigs[Number(f.name)]] ?? 0;
     },
-    // entropy: deterministic (seeded) unless XNU_RANDOM=1, so boots reproduce
+    // entropy: crypto's (65,536 bytes a call at most), or with XNU_SEED a seeded generator. It was a 32-bit generator
+    // multiplied in doubles until 2026-12-01: a loop of 419 bytes after 15,177, so equal uuids (NECP's trees), flow ids and keys
     random_bytes(buf, len) {
       const out = view(buf, len);
-      if (env.XNU_RANDOM) { const r = own(out); crypto.getRandomValues(r); if (r !== out) out.set(r); return; }
-      for (let i = 0; i < out.length; i++) { seed = (seed * 1103515245 + 12345) >>> 0; out[i] = seed >>> 24; }
+      if (rng) { rng.fill(out); return; }
+      for (let at = 0; at < out.length; at += 65536) {
+        const part = out.subarray(at, Math.min(out.length, at + 65536)), r = own(part);
+        crypto.getRandomValues(r);
+        if (r !== part) part.set(r);
+      }
     },
     user_set_root(root) { if (env.XNU_TRACE_MMU) log(`[mmu] root 0x${root.toString(16)}`); },
     user_tlb_flush(root, s, e) { if (env.XNU_TRACE_MMU) log(`[mmu] flush 0x${root.toString(16)} [0x${s.toString(16)}, 0x${e.toString(16)})`); },
@@ -233,6 +255,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     },
     // WFE/WFI: wait for an interrupt (skip the clock to the timer: virtual time)
     wfe() {
+      if (resumeWork) runResumeWork();
       if (!sysregs.idle()) stats.idleSpins++;
       if (env.XNU_DEBUG_WFE && ++stats.wfes % 5e6 === 0) {
         log(`[wfe] ${stats.wfes} calls, pending ${sysregs.pending()}, ${sysregs.debug()}`);
@@ -447,9 +470,13 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   // and the clock, the entropy seed) are the whole machine. Not kept: the
   // network stack's connections (a restore starts a new one). kwemu's JIT
   // modules are kept as bytes and instantiated again into the same slots.
+  // Refused (nothing is captured): with the host GPU (its objects are not kept yet) and with several CPUs.
   function capture(to) {
+    if (gpu) return { refused: 'the host GPU\'s state is not kept' };
+    if (smp) return { refused: 'several CPUs' };
+    if (ex.asyncify_get_state() !== 0) return { refused: 'a fiber switch is not finished' };
     return {
-      meta: { version: 1, to: to.toString(), memBytes: mem.buffer.byteLength, sysregs: sysregs.save(), seed, interactive,
+      meta: { version: 2, utcNs: String(host.utc_ns()), to: to.toString(), memBytes: mem.buffer.byteLength, sysregs: sysregs.save(), rng: rng && [...rng.state], interactive,
         switches: stats.switches },
       memory: new Uint8Array(mem.buffer),
       jit: [...jitModules],
@@ -460,7 +487,8 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   // in their slots (kwemu's block cache in memory still names them), else
   // kw_host_reset drops every compiled block
   function restore(meta, writeMemory, jit = null) {
-    if (meta.version !== 1) throw new Error(`snapshot version ${meta.version}`);
+    if (meta.version !== 2) throw new Error(`snapshot version ${meta.version}`);
+    if (!ex.xnu_wasm_resumed && !env.XNU_SNAPSHOT_NOCLOCK) throw new Error('this kernel has no xnu_wasm_resumed (XNU_SNAPSHOT_NOCLOCK=1, tests: its clock and random numbers repeat)');
     const have = mem.buffer.byteLength;
     if (meta.memBytes > have) {
       const pages = (meta.memBytes - have) / 65536;
@@ -470,9 +498,9 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     u8.fill(0, 0, have);
     writeMemory(u8);
     sysregs.load(meta.sysregs);
-    seed = meta.seed;
+    if (rng && meta.rng) rng.state.set(meta.rng);
     interactive = env.XNU_INTERACTIVE === '0' ? false : meta.interactive;   // XNU_INTERACTIVE=0: virtual time while idle
-    resumeTo = BigInt(meta.to);
+    resumeTo = BigInt(meta.to); resumeWork = !!ex.xnu_wasm_resumed && !env.XNU_SNAPSHOT_NOCLOCK;
     if (jit && kwTable) {
       for (const [slot, bytes] of jit) { jitInstall(slot, bytes); jitModules.set(slot, bytes); }
     } else if (kw && ex.xnu_wasm_kw_cpu_for_host) {
@@ -630,5 +658,25 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     return r;
   }
 
-  return { smp, exports: ex, memory: mem, stats, calls, report, selfTest, boot, requestSnapshot, restore, kvaTopMiB, dramMiB, mem32 };
+  return { smp, exports: ex, memory: mem, stats, calls, report, selfTest, boot, requestSnapshot, capture, restore, kvaTopMiB, dramMiB, mem32 };
+}
+
+// sfc32 (Doty-Humphrey), 128 bits of state, seeded by splitmix32; fill(u8) writes its 32-bit outputs little-endian
+export function seededRng(seed) {
+  const state = new Uint32Array(4);
+  let z = seed >>> 0;
+  for (let i = 0; i < 4; i++) {
+    z = (z + 0x9e3779b9) | 0;
+    let t = z ^ (z >>> 16); t = Math.imul(t, 0x21f0aaad); t = t ^ (t >>> 15); t = Math.imul(t, 0x735a2d97);
+    state[i] = (t ^ (t >>> 15)) >>> 0;
+  }
+  const next = () => {
+    let [a, b, c, d] = state;
+    const t = (a + b | 0) + d | 0;
+    d = d + 1 | 0; a = b ^ b >>> 9; b = c + (c << 3) | 0; c = (c << 21 | c >>> 11) + t | 0;
+    state[0] = a; state[1] = b; state[2] = c; state[3] = d;
+    return t >>> 0;
+  };
+  for (let i = 0; i < 12; i++) next();
+  return { state, next, fill(u8) { let w = 0; for (let i = 0; i < u8.length; i++) { if (i % 4 === 0) w = next(); u8[i] = w >>> (8 * (i % 4)); } } };
 }

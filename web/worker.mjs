@@ -14,11 +14,13 @@
 //                   navigator.gpu; frames it renders for the display are presented on canvas) }
 // Messages out: { type: 'out', text } (console), { type: 'status', text },
 //               { type: 'fb', width, height, rgba: ArrayBuffer } (the display),
+//               { type: 'plane', layer, visible, src, dst, hot, display, image? } (a plane above it: web/planes.mjs),
 //               { type: 'gpuFrame', width, height, n } (the display shows a GPU frame on the gpu canvas),
 //               { type: 'done', result, stats } or { type: 'error', message },
 //               { type: 'gpuStats', stats } (the answer to a { type: 'gpuStats' } message; the boot loop yields every ~8 ms)
 import { createKernel, hfsVolume } from '../host/kernel.mjs';
 import { udifExpand } from '../host/udif.mjs';
+import { Planes, straight } from '../host/planes.mjs';
 import { hfsRootOwn, hfsQuick } from '../host/hfs-rootown.mjs';
 
 const post = (m) => self.postMessage(m);
@@ -220,6 +222,12 @@ function fbPresent(px, w, h, stride) {
   else fbPending = [px.byteOffset, w, h, stride];
 }
 const fbFlush = () => { if (fbPending) fbSend(...fbPending); };
+// The planes above it (the cursor: host/planes.mjs): the page shows each with an element of its own (web/planes.mjs). A
+// message each time one changes; the picture only when that did
+const planes = new Planes({ log: (t) => print(t + '\n'), onChange: (p, changed) => {
+  const image = changed && p.image ? { width: p.image.width, height: p.image.height, rgba: straight(p.image.rgba).buffer } : null;
+  self.postMessage({ type: 'plane', layer: p.layer, visible: p.visible, src: p.src, dst: p.dst, hot: p.hot, display: p.display, surface: p.surface, seed: p.seed, image }, image ? [image.rgba] : []);
+} });
 
 // Keyboard ring (web/main.mjs): Int32 [0] write index, [1] read index, bytes
 // from offset 8; the page writes, the kernel (blocked here) polls.
@@ -360,7 +368,7 @@ self.onmessage = async ({ data: m }) => {
       env: m.env, print, input: ringInput(m.input), net,
       // idle: wait for a key (main.mjs notifies on index 0) or the timer
       sleep: m.input ? ((idx) => (ms) => { fbFlush(); diskStatsSave(); Atomics.wait(idx, 0, Atomics.load(idx, 0), ms); })(new Int32Array(m.input, 0, 2)) : null,
-      fb: fbPresent, events: ringEvents(m.events), gpu, memoryLimitMiB: caps.memoryMiB || 0,
+      fb: fbPresent, planes, events: ringEvents(m.events), gpu, memoryLimitMiB: caps.memoryMiB || 0,
     });
     fbMemory = k.memory; kStats = k.stats;
     gpuMem = k.memory;

@@ -107,6 +107,17 @@ for f in "$MNT/Library/Managed Preferences/com.apple.screensaver.plist" "$MNT/Li
 	plutil -create xml1 "$f"
 	for k in idleTime loginWindowIdleTime askForPassword askForPasswordDelay; do plutil -replace "$k" -integer 0 "$f"; done
 done
+# nor does its display or the machine sleep (out of the box on mains: the display after 10 minutes without input, the
+# machine after 1): nobody is there to wake it, the picture stops being drawn and hidden apps are napped.
+# powerd reads this file; "AC Power" is what our power source is, the other two for a source it might report.
+PM="$MNT/Library/Preferences/com.apple.PowerManagement.plist"
+[ -f "$PM" ] || plutil -create xml1 "$PM"
+for src in "AC Power" "Battery Power" "UPS Power"; do
+	plutil -extract "$src" json -o /dev/null "$PM" 2>/dev/null || plutil -insert "$src" -json '{}' "$PM"
+	for k in "Display Sleep Timer" "System Sleep Timer" "Disk Sleep Timer"; do
+		plutil -replace "$src.$k" -integer 0 "$PM" 2>/dev/null || plutil -insert "$src.$k" -integer 0 "$PM"
+	done
+done
 # the home is the user's from the import on (host/hfs-rootown.mjs reads this
 # list; tools/xnu-node/hfs-rootown.mjs for an image attached on the host). A
 # first-boot "chown" job did it before: 180-240 s into a GUI boot, after the

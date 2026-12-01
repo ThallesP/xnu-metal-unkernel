@@ -20,6 +20,7 @@
 // gpuStats(), pendingEvents(), compat, term } for tests (tests/browser). Keyboard: the terminal's input goes to a
 // SharedArrayBuffer ring to the Worker (needs cross-origin isolation, web/serve.mjs).
 import { HID, modifiers } from './keymap.mjs';
+import { domPlanes } from './planes.mjs';
 import { probePage, plan, probeInWorker, desktopBoot, gpuBlocker } from './compat.mjs';
 
 const q = new URLSearchParams(location.search);
@@ -82,6 +83,9 @@ export function startXnu(ui) {
   };
   let worker = null;
   let gpuScreen = null;   // ?gpu=1: #gpuscreen (boot())
+  // the planes above the scanout (the cursor); xnu.planes(): where they are and how often they changed
+  const planes = domPlanes(screen);
+  xnu.planes = () => ({ ...planes.stats, planes: planes.state() });
 
   // keyboard ring: Int32 [0] write index, [1] read index, then the bytes
   const RING = 1 << 16;
@@ -170,12 +174,12 @@ export function startXnu(ui) {
     e.preventDefault();
     sendEvent(2, modifiers(e), usage);
   });
-  screen.addEventListener('pointermove', (e) => { const [x, y] = screenPoint(e); sendEvent(3, modifiers(e), 0, x, y); });
+  screen.addEventListener('pointermove', (e) => { const [x, y] = screenPoint(e); planes.pointer(x, y); sendEvent(3, modifiers(e), 0, x, y); });
   // JS buttons 0 left, 1 middle, 2 right -> 0 left, 1 right, 2 middle (HID buttons 1, 2, 3)
   const BTN = [0, 2, 1, 3, 4];
   screen.addEventListener('pointerdown', (e) => {
     screen.focus({ preventScroll: true }); screen.setPointerCapture?.(e.pointerId);
-    const [x, y] = screenPoint(e); sendEvent(3, modifiers(e), 0, x, y); sendEvent(4, modifiers(e), BTN[e.button] ?? e.button);
+    const [x, y] = screenPoint(e); planes.pointer(x, y); sendEvent(3, modifiers(e), 0, x, y); sendEvent(4, modifiers(e), BTN[e.button] ?? e.button);
     e.preventDefault();
   });
   screen.addEventListener('pointerup', (e) => { sendEvent(5, modifiers(e), BTN[e.button] ?? e.button); e.preventDefault(); });
@@ -237,6 +241,7 @@ export function startXnu(ui) {
       screen.after(gpuScreen);
       gpuCanvas = gpuScreen.transferControlToOffscreen();
     }
+    planes.reset(); planes.attach(gpuScreen ?? screen);
     worker.onmessage = ({ data: m }) => {
       if (m.type === 'out') {
         xnu.output += m.text;
@@ -256,6 +261,9 @@ export function startXnu(ui) {
         }
       } else if (m.type === 'fb') {
         drawFrame(m);
+      } else if (m.type === 'plane') {
+        planes.message(m);
+        if (env.XNU_FB_TRACE) console.log(`[plane] ${JSON.stringify({ ...m, image: m.image && `${m.image.width}x${m.image.height}` })}`);
       } else if (m.type === 'mode') {   // the worker's choice (web/worker.mjs)
         prepPending = m.prep;
         xnu.mode = m.mode;

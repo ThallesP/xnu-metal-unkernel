@@ -23,10 +23,26 @@
  * The scanout is a framebuffer in kernel memory: a swap copies its layer 0
  * IOSurface (XNUWasmIOSurface.cpp) into it, then the host shows it
  * (xnu_host.fb_present: a PPM file in Node, a canvas in the browser).
+ *
+ * Layers 1-3 are planes above it, which the host composes (xnu_host.fb_layer,
+ * host/planes.mjs): a swap that sets one says where it is and what it shows, and
+ * costs no composition here. CoreAnimation uses one, for the cursor. What makes
+ * it do so (QuartzCore 25G83, the addresses are the shared cache's):
+ *   IOMFBNumLayers.MaxNumLayers > 1: AppleDisplay::update_display_limits (0x18a6c0bb8 + 2160..2244)
+ *     keeps bit 11 of +0x74b0, reset_supports_detaching (0x18a6c3640) makes it bit 8 of +0x388, and
+ *     begin_cursor_update (0x18a93e178 + 184..264) never tries the hardware cursor without it;
+ *   CursorPlane, the plane's number: AppleDisplay's constructor (0x18a6c4944 + 3860) reads it on a
+ *     virtual machine (elsewhere it takes plane 1);
+ *   IOMFBSupportsHeadOfLineSwaps absent or true (update_cursor_capabilities, 0x18a92a77c).
+ * The rest of CoreAnimation's layer detaching stays off on a virtual machine (detach_layer answers 0xb at
+ * once, 0x18a946474 + 128). Its cursor thread opens the display a second time (cursor_thread_body,
+ * 0x18a8e617c) and swaps the plane alone, so there are two clients that swap and want VSyncs.
+ * Boot-arg wasm_fb_cursor=0: one layer, no CursorPlane, as before (the cursor is drawn into layer 0).
  */
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/IOKitKeys.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOTimerEventSource.h>
@@ -55,7 +71,24 @@ __attribute__((import_module("xnu_host"), import_name("fb_present_surface")))
 extern "C" uint32_t xnu_host_fb_present_surface(const void *pixels, uint32_t width, uint32_t height, uint32_t bytesPerRow,
     uint32_t pixelFormat);
 
-static int gFBTrace;    /* boot-arg wasm_fb_trace=1: log the user client's calls */
+extern "C" bool xnu_wasm_surface_origin(uint32_t id, uint32_t *seed, int32_t origin[2]);
+/*
+ * a plane above the scanout changed (host/planes.mjs reads this layout). The host copies the pixels if the surface or
+ * its seed is another than the last time; a plane that only moved costs the geometry. `pixels` is NULL when not visible.
+ */
+#define PLANE_VISIBLE 1u
+#define PLANE_ORIGIN  2u          /* hot[] is the image's origin: a cursor's hot spot, in the surface's pixels */
+struct Plane {
+	uint32_t layer, flags, surface, seed, width, height, bytesPerRow, pixelFormat;
+	int32_t src[4], dst[4], hot[2];   /* x, y, width, height: in the surface; on the display (clipped to it) */
+	uint32_t displayWidth, displayHeight;
+};
+static_assert(sizeof(struct Plane) == 80, "host/planes.mjs PLANE_BYTES");
+__attribute__((import_module("xnu_host"), import_name("fb_layer")))
+extern "C" void xnu_host_fb_layer(const void *plane, const void *pixels);
+
+static int gFBTrace;    /* boot-arg wasm_fb_trace=1: log the user client's calls; 2: and every change of a plane */
+static int gFBCursor = 1;   /* boot-arg wasm_fb_cursor=0: no cursor plane */
 #define FTRACE(...) do { if (gFBTrace) xnu_wasm_log(__VA_ARGS__); } while (0)
 
 static uint32_t gWidth = 1024, gHeight = 768;
@@ -85,14 +118,18 @@ class AppleParavirtDisplay : public IOMobileFramebuffer
 public:
 	IOWorkLoop *workLoop;
 	IOTimerEventSource *vblTimer;
-	IOMobileFramebufferUserClient *vsyncClient;   /* the client with VSync notifications on (not retained) */
-	uint32_t lastSwap, swaps, presents, overlaySwaps, lastFormat, lastUnknownFormat;
+	IOLock *lock;                /* vsyncClients, planes */
+	IOMobileFramebufferUserClient *vsyncClients[4];   /* the clients with VSync notifications on (not retained) */
+	Plane planes[4];             /* what the host was last told of each */
+	uint32_t lastSwap, swaps, presents, planeSets, planeMoves, planeOffs, lastFormat, lastUnknownFormat;
 	uint64_t lastPresentNs;
 
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
 	IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type, IOUserClient **handler) APPLE_KEXT_OVERRIDE;
 	bool publishAttributes(void);
 	void present(uint32_t surfaceID);
+	void setPlane(uint32_t swap, uint32_t layer, uint32_t surfaceID, const int32_t *src, const int32_t *dst);
+	void setVSync(IOMobileFramebufferUserClient *client, bool on);
 	static void vbl(OSObject *owner, IOTimerEventSource *sender);
 };
 OSDefineMetaClassAndStructors(AppleParavirtDisplay, IOMobileFramebuffer);
@@ -285,10 +322,13 @@ AppleParavirtDisplay::publishAttributes(void)
 	setProperty("IOMFBScalingLimits", scaling);
 	scaling->release();
 	OSDictionary *layers = OSDictionary::withCapacity(2);
-	put_num(layers, "MaxNumLayers", 1);
+	put_num(layers, "MaxNumLayers", gFBCursor ? 3 : 1);
 	put_num(layers, "FullFrameRequired", 0);
 	setProperty("IOMFBNumLayers", layers);
 	layers->release();
+	if (gFBCursor) {
+		setProperty("CursorPlane", 1ULL, 32);
+	}
 	OSDictionary *stride = OSDictionary::withCapacity(2);
 	put_num(stride, "StrideLinearHorizontal", 64);
 	put_num(stride, "StrideLinearVertical", 1);
@@ -337,6 +377,7 @@ public:
 	uint32_t frameInfoMask;
 	uint64_t lastFrameNs;
 	uint32_t swapID;
+	bool planes;                 /* it set one: off when it closes */
 	uint32_t logged[4];          /* selectors 0..127 logged once */
 
 	bool initWithTask(task_t owningTask, void *securityID, UInt32 type) APPLE_KEXT_OVERRIDE;
@@ -358,9 +399,10 @@ AppleParavirtDisplay::start(IOService *provider)
 	if (!IOMobileFramebuffer::start(provider)) {
 		return false;
 	}
+	lock = IOLockAlloc();
 	workLoop = IOWorkLoop::workLoop();
 	vblTimer = IOTimerEventSource::timerEventSource(this, &AppleParavirtDisplay::vbl);
-	if (workLoop == NULL || vblTimer == NULL || workLoop->addEventSource(vblTimer) != kIOReturnSuccess) {
+	if (lock == NULL || workLoop == NULL || vblTimer == NULL || workLoop->addEventSource(vblTimer) != kIOReturnSuccess) {
 		return false;
 	}
 	publishAttributes();
@@ -428,18 +470,109 @@ AppleParavirtDisplay::present(uint32_t surfaceID)
 	xnu_host_fb_present(gFB, gWidth, gHeight, gWidth * 4);
 }
 
+/*
+ * A plane above the scanout (layers 1-3): where it is and what it shows (NULL rectangles or surface 0: off). kern_SwapSetLayer
+ * has clipped dst to the display and src with it; a rectangle without area is a layer outside of it.
+ */
+void
+AppleParavirtDisplay::setPlane(uint32_t swap, uint32_t layer, uint32_t surfaceID, const int32_t *src, const int32_t *dst)
+{
+	Plane p;
+	const void *pixels = NULL;
+	bzero(&p, sizeof(p));
+	p.layer = layer;
+	p.displayWidth = gWidth;
+	p.displayHeight = gHeight;
+	if (surfaceID && src[2] > 0 && src[3] > 0 && dst[2] > 0 && dst[3] > 0 &&
+	    xnu_wasm_surface_pixels(surfaceID, &pixels, &p.width, &p.height, &p.bytesPerRow, &p.pixelFormat) &&
+	    src[0] >= 0 && src[1] >= 0 && (uint32_t)src[0] < p.width && (uint32_t)src[1] < p.height &&
+	    (uint32_t)src[2] <= p.width - (uint32_t)src[0] && (uint32_t)src[3] <= p.height - (uint32_t)src[1] &&
+	    p.width <= p.bytesPerRow / scanout_bytes_per_pixel(p.pixelFormat)) {
+		p.flags = PLANE_VISIBLE;
+		p.surface = surfaceID;
+		bcopy(src, p.src, sizeof(p.src));
+		bcopy(dst, p.dst, sizeof(p.dst));
+		if (xnu_wasm_surface_origin(surfaceID, &p.seed, p.hot)) {
+			p.flags |= PLANE_ORIGIN;
+		}
+	} else if (surfaceID && gFBTrace) {
+		xnu_wasm_log("xnu-wasm: IOMFB: swap %u: layer %u surface %u (%ux%u) rects %d,%d %dx%d / %d,%d %dx%d: not shown\n", swap, layer, surfaceID,
+		    p.width, p.height, src[0], src[1], src[2], src[3], dst[0], dst[1], dst[2], dst[3]);
+	}
+	if (!p.flags) {              /* off is one state, whatever was asked */
+		bzero(&p, sizeof(p));
+		p.layer = layer;
+		p.displayWidth = gWidth;
+		p.displayHeight = gHeight;
+		pixels = NULL;
+	}
+	IOLockLock(lock);
+	Plane *was = &planes[layer];
+	bool wasOn = was->flags & PLANE_VISIBLE, on = p.flags & PLANE_VISIBLE;
+	if ((wasOn || on) && bcmp(was, &p, sizeof(p)) != 0) {
+		bool content = on && (!wasOn || was->surface != p.surface || was->seed != p.seed);
+		uint32_t n = !on ? ++planeOffs : content ? ++planeSets : ++planeMoves;
+		if (gFBTrace > 1 || (gFBTrace && (n & (n - 1)) == 0)) {
+			xnu_wasm_log("xnu-wasm: IOMFB: swap %u: layer %u %s surface %u seed %u %ux%u format %08x rects %d,%d %dx%d / %d,%d %dx%d hot %d,%d%s (%u)\n",
+			    swap, layer, !on ? "off" : content ? "set" : "moved", p.surface, p.seed, p.width, p.height, p.pixelFormat,
+			    p.src[0], p.src[1], p.src[2], p.src[3], p.dst[0], p.dst[1], p.dst[2], p.dst[3], p.hot[0], p.hot[1],
+			    (p.flags & PLANE_ORIGIN) ? "" : " (none)", n);
+		}
+		*was = p;
+		xnu_host_fb_layer(&p, pixels);
+	}
+	IOLockUnlock(lock);
+}
+
+/* a client's VSync notifications; the timer runs while any client wants them */
+void
+AppleParavirtDisplay::setVSync(IOMobileFramebufferUserClient *client, bool on)
+{
+	IOLockLock(lock);
+	int slot = -1, n = 0;
+	for (int i = 0; i < 4; i++) {
+		if (vsyncClients[i] == client) {
+			slot = i;
+		}
+		n += vsyncClients[i] != NULL;
+	}
+	if (on && slot < 0) {
+		for (int i = 0; i < 4; i++) {
+			if (vsyncClients[i] == NULL) {
+				vsyncClients[i] = client;
+				if (n == 0) {
+					vblTimer->setTimeoutMS(1000 / kRefreshHz);
+				}
+				break;
+			}
+		}
+	} else if (!on && slot >= 0) {
+		vsyncClients[slot] = NULL;
+		if (n == 1) {
+			vblTimer->cancelTimeout();
+		}
+	}
+	IOLockUnlock(lock);
+}
+
 void
 AppleParavirtDisplay::vbl(OSObject *owner, IOTimerEventSource *sender)
 {
 	AppleParavirtDisplay *self = (AppleParavirtDisplay *)owner;
-	IOMobileFramebufferUserClient *uc = self->vsyncClient;
-	if (uc == NULL) {
-		return;
-	}
 	uint64_t t = mach_absolute_time();
 	uint64_t args[6] = { (uint32_t)t, t >> 32, (uint32_t)t, t >> 32, 0, 0 };
-	uc->notify(5, args, 6);
-	sender->setTimeoutMS(1000 / kRefreshHz);
+	bool any = false;
+	IOLockLock(self->lock);
+	for (int i = 0; i < 4; i++) {
+		if (self->vsyncClients[i]) {
+			self->vsyncClients[i]->notify(5, args, 6);
+			any = true;
+		}
+	}
+	if (any) {
+		sender->setTimeoutMS(1000 / kRefreshHz);
+	}
+	IOLockUnlock(self->lock);
 }
 
 bool
@@ -457,6 +590,7 @@ IOMobileFramebufferUserClient::initWithTask(task_t owningTask, void *securityID,
 	bzero(logged, sizeof(logged));
 	frameInfoMask = 0;
 	swapID = 0;
+	planes = false;
 	lastFrameNs = 0;
 	setProperty(kIOUserClientEntitlementsKey, kOSBooleanFalse);
 	return true;
@@ -465,9 +599,12 @@ IOMobileFramebufferUserClient::initWithTask(task_t owningTask, void *securityID,
 IOReturn
 IOMobileFramebufferUserClient::clientClose(void)
 {
-	if (fb && fb->vsyncClient == this) {
-		fb->vsyncClient = NULL;
-		fb->vblTimer->cancelTimeout();
+	if (fb) {
+		fb->setVSync(this, false);
+		for (uint32_t i = 1; planes && i < 4; i++) {
+			fb->setPlane(0, i, 0, NULL, NULL);
+		}
+		planes = false;
 	}
 	for (int i = 0; i < 8; i++) {
 		if (ports[i] != MACH_PORT_NULL) {
@@ -570,7 +707,7 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 	}
 	switch (selector) {
 	case 0x04:                   /* SwapBegin -> swap id */
-		swapID = ++fb->lastSwap;
+		swapID = (uint32_t)OSIncrementAtomic((volatile SInt32 *)&fb->lastSwap) + 1;   /* two clients swap: the cursor's thread has its own */
 		out1(a, swapID);
 		return kIOReturnSuccess;
 	case 0x05: {                 /* SwapEnd: IOMFBSwapRec (0x588 bytes) */
@@ -589,25 +726,6 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		 * (+0x2b8, +0x70) and signal events (4: +0x2bc, +0x78) once the frame is shown (the scanout is done
 		 * with the previous surfaces at once here)
 		 */
-		/*
-		 * Four layers (kern_SwapSetLayer, 25G83): surfaces at +0x9c, two rectangles of four int32 each at
-		 * +0xac and +0x10c, the mask of layers this swap sets at +0x14c, of layers it turns off at +0x150.
-		 * Layer 0 is presented; CoreAnimation's hardware cursor is a swap of another layer, which is not
-		 * drawn. So count the swaps that set one, to see whether a guest asks for it (wasm_fb_trace=1).
-		 */
-		if (a->structureInputSize >= 0x154) {
-			uint32_t set = *(const uint32_t *)(rec + 0x14c), off = *(const uint32_t *)(rec + 0x150);
-			if (((set | off) & 0xe) && (++fb->overlaySwaps & (fb->overlaySwaps - 1)) == 0) {
-				for (int i = 1; i < 4; i++) {
-					if ((set | off) & (1u << i)) {
-						const int32_t *r1 = (const int32_t *)(rec + 0xac + 16 * i), *r2 = (const int32_t *)(rec + 0x10c + 16 * i);
-						FTRACE("IOMFB: swap %u (%u with an overlay layer): layer %d %s surface %u rects %d,%d %dx%d / %d,%d %dx%d\n",
-						    id, fb->overlaySwaps, i, (off & (1u << i)) ? "off" : "set", *(const uint32_t *)(rec + 0x9c + 4 * i),
-						    r1[0], r1[1], r1[2], r1[3], r2[0], r2[1], r2[2], r2[3]);
-					}
-				}
-			}
-		}
 		bool fences = a->structureInputSize >= 0x2d0;
 		for (int i = 0; fences && i < 4; i++) {
 			uint32_t port = *(const uint32_t *)(rec + 0x2a8 + 4 * i);
@@ -618,6 +736,23 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		}
 		if (surface) {
 			fb->present(surface);
+		}
+		/*
+		 * Four layers (kern_SwapSetLayer, 25G83): surfaces at +0x9c, source and destination rectangles of four
+		 * int32 each at +0xac and +0x10c, the mask of layers this swap sets at +0x14c, of those it turns off (in
+		 * both masks then) at +0x150. Layers a swap does not set stay as they are.
+		 */
+		if (a->structureInputSize >= 0x154) {
+			uint32_t set = *(const uint32_t *)(rec + 0x14c), off = *(const uint32_t *)(rec + 0x150);
+			for (uint32_t i = 1; i < 4; i++) {
+				if (off & (1u << i)) {
+					fb->setPlane(id, i, 0, NULL, NULL);
+				} else if (set & (1u << i)) {
+					planes = true;
+					fb->setPlane(id, i, *(const uint32_t *)(rec + 0x9c + 4 * i), (const int32_t *)(rec + 0xac + 16 * i),
+					    (const int32_t *)(rec + 0x10c + 16 * i));
+				}
+			}
 		}
 		if (fences) {
 			uint32_t port = *(const uint32_t *)(rec + 0x2b8);
@@ -691,13 +826,7 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 			notify(0, args, 1);
 		}
 		if (t == 5) {
-			if (in[0]) {
-				fb->vsyncClient = this;
-				fb->vblTimer->setTimeoutMS(1000 / kRefreshHz);
-			} else if (fb->vsyncClient == this) {
-				fb->vsyncClient = NULL;
-				fb->vblTimer->cancelTimeout();
-			}
+			fb->setVSync(this, in[0] != 0);
 		}
 		return kIOReturnSuccess;
 	}
@@ -750,6 +879,9 @@ xnu_wasm_display_publish(IOService *parent)
 	uint32_t v = 0;
 	if (PE_parse_boot_argn("wasm_fb_trace", &v, sizeof(v))) {
 		gFBTrace = (int)v;
+	}
+	if (PE_parse_boot_argn("wasm_fb_cursor", &v, sizeof(v))) {
+		gFBCursor = v != 0;
 	}
 	char size[32];
 	if (PE_parse_boot_argn("wasm_fb", size, sizeof(size))) {   /* wasm_fb=WIDTHxHEIGHT */

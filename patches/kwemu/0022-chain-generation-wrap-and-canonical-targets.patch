@@ -1,0 +1,277 @@
+diff --git a/src/a64/tier_tests.zig b/src/a64/tier_tests.zig
+index f2ba315..fcbf02f 100644
+--- a/src/a64/tier_tests.zig
++++ b/src/a64/tier_tests.zig
+@@ -457,6 +457,82 @@ test "a64 tier flush: address spaces (fork, exec): the other one changes without
+     }
+ }
+ 
++test "a64 tier flush: the generation of the chain table wraps" {
++    if (!jc.enabled) return error.SkipZigTest;
++    for (fp_modes) |mode| {
++        var f = try Fp.init(mode);
++        defer f.m.deinit();
++        try f.expect(1);
++        // The wrap clears the table ...
++        f.m.cpu.priv.chain_gen = 0xffff;
++        f.m.cpu.flushAll();
++        try t.expectEqual(@as(u64, 0x10000), f.m.cpu.priv.chain_gen);
++        try f.expect(1);
++        // ... and what it leaves is no entry under any later generation, the
++        // last one before the next wrap among them.
++        f.m.cpu.priv.chain_gen = 0x1fffe;
++        f.m.cpu.flushAll();
++        try t.expectEqual(@as(u64, 0x1ffff), f.m.cpu.priv.chain_gen);
++        const none = f.m.cpu.priv.jit.chain[0];
++        try t.expect(none.key ^ (f.m.cpu.priv.chain_gen << 48) != 0xffff_ffff_ffff);
++        try t.expectEqual(@as(u32, 0), none.member >> 8); // not entered
++        try f.expect(1);
++        // Across the wrap, with entries filled on both sides.
++        for (0..4) |_| f.m.cpu.flushAll();
++        try f.expect(1);
++        f.m.setPte(fp_q, f.page(2), R | X);
++        f.flush(fp_q);
++        try f.expect(2);
++    }
++}
++
++test "a64 tier flush: jumps to addresses that only look like an entry of the chain table" {
++    if (!jc.enabled) return error.SkipZigTest;
++    for (fp_modes) |mode| {
++        var f = try Fp.init(mode);
++        defer f.m.deinit();
++        f.m.code(0x53000, &.{A.br(9)});
++        // A jump to pc (a fault: not canonical, or not aligned) runs nothing.
++        const jump = struct {
++            fn go(x: *Fp, pc: u64) !void {
++                x.m.regs.x[0] = 0;
++                x.m.regs.x[2] = 40;
++                x.m.regs.x[9] = pc;
++                x.m.regs.pc = 0x53000;
++                const ev = x.m.run(1000);
++                try t.expect(ev == mach.EV_FAULT or ev == mach.EV_MISALIGNED);
++                try t.expectEqual(pc, x.m.regs.pc);
++                try t.expectEqual(@as(u64, 0), x.m.regs.x[0]);
++            }
++        }.go;
++        try f.expect(1);
++        // Q's entry of an earlier generation, named by the difference.
++        const old = f.m.cpu.priv.chain_gen;
++        f.m.setPte(fp_q, f.page(2), R | X);
++        f.flush(fp_q);
++        const now = f.m.cpu.priv.chain_gen;
++        try t.expect(old != now);
++        for (1..16) |d| try jump(&f, fp_q | @as(u64, d) << 48);
++        try jump(&f, fp_q | (old ^ now) << 48);
++        try f.expect(2);
++        for (1..200) |d| try jump(&f, fp_q | @as(u64, d) << 48);
++        // What a wrap leaves in an entry that was in use.
++        var q: ?usize = null;
++        for (&f.m.cpu.priv.jit.chain, 0..) |*c_, i| {
++            if (c_.member >> 8 != 0) q = i;
++        }
++        if (q) |i| f.m.cpu.priv.jit.chain[0] = f.m.cpu.priv.jit.chain[i];
++        f.m.cpu.priv.chain_gen = 0xffff;
++        f.m.cpu.flushAll();
++        try t.expectEqual(@as(u64, 0x10000), f.m.cpu.priv.chain_gen);
++        try jump(&f, 0);
++        f.m.cpu.priv.chain_gen = 0x1fffe;
++        f.m.cpu.flushAll();
++        try jump(&f, 0xffff_ffff_ffff);
++        try f.expect(2);
++    }
++}
++
+ test "a64 tier flush fuzz: random kernel work between runs, tier (wasm64 unit tests: the JIT) vs reference in lockstep" {
+     const pages = 6;
+     const seeds: u64 = if (options.a64_fuzz != 0) options.a64_fuzz else 120;
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index 5864529..7621fae 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -203,8 +203,10 @@ pub const chain_n = if (kwemu.mib >= 32) 16384 else if (kwemu.mib == 16) 4096 el
+ /// pc -> the module that holds the compiled block at pc, which `run` found
+ /// valid while `Priv.chain_gen` was `gen`.
+ pub const Chain = extern struct {
+-    /// pc ^ (chain_gen << 48) (user addresses have 47 bits; on a wrap of the
+-    /// 16 bits the table is cleared: `Cpu.chainStale`).
++    /// pc ^ (chain_gen << 48): the pcs of entries have 48 bits (`lookup`
++    /// translates no others), and an exit towards another pc does not look
++    /// here (`chainExit`). On a wrap of the 16 bits the table is cleared
++    /// (`Cpu.chainStale`).
+     key: u64 = 0,
+     /// Member index in its module | uses left << 8: at 0 the exit returns to
+     /// `run`, which counts them towards region growth (`noteHot`). Its table
+@@ -481,33 +483,95 @@ pub fn check(cpu: *Cpu) void {
+     for (&cpu.priv.blocks, 0..) |*b, x| {
+         if (b.jx.st < compiled) continue;
+         const i = b.jx.st & slot_mask;
+-        if (i >= npool) @panic("jit check: pool entry out of range");
+-        if (st.owner[i] == 0) @panic("jit check: block in a free pool entry");
+         const m = memberOf(b);
+-        if (m >= max_members or st.members[i][m] != x + 1) @panic("jit check: block is not the member it names");
+-        if (b.op == kwemu.op_gone) @panic("jit check: compiled block without ops");
++        if (i >= npool) Bad.poolEntryOutOfRange(.{ x, b.pc, b.jx.st, 0, 0 });
++        if (st.owner[i] == 0) Bad.blockInFreePoolEntry(.{ x, b.pc, b.jx.st, 0, 0 });
++        if (m >= max_members or st.members[i][m] != x + 1) Bad.blockIsNotThatMember(.{ x, b.pc, b.jx.st, if (m < max_members) st.members[i][m] else 0, st.owner[i] });
++        if (b.op == kwemu.op_gone) Bad.compiledBlockWithoutOps(.{ x, b.pc, b.jx.st, 0, 0 });
+     }
+     for (0..npool) |i| {
+         if (st.owner[i] == 0) continue;
+         for (st.members[i]) |m| {
+             if (m != 0 and slotOf(&cpu.priv.blocks[m - 1]) == i + 1) break;
+-        } else @panic("jit check: module without a home member");
++        } else Bad.moduleWithoutHomeMember(.{ i, st.owner[i], st.members[i][0], st.page[i], 0 });
+     }
+     const gen = cpu.priv.chain_gen;
+     for (&st.chain, 0..) |*c, x| {
+         const pc = c.key ^ (gen << 48);
+-        if (pc >> 48 != 0 or c.key == 0 or chainIndex(pc) != x) continue; // not valid now
++        if (pc >> 48 != 0 or (c.slot == 0 and c.member == 0) or chainIndex(pc) != x) continue; // not valid now
+         const set = kwemu.blockSet(pc);
+         for (cpu.priv.blocks[set..][0..2]) |*b| {
+             if (b.pc != pc) continue;
+-            if (b.jx.st < compiled) @panic("jit check: chain to a block that is not compiled");
+-            if (tableSlot(b.jx.st & slot_mask) != c.slot or memberOf(b) != c.member & 0xff) @panic("jit check: chain to another module or member");
+-            if (b.jx.key != (gen << 32) | b.op) @panic("jit check: chain to a block without a current key");
++            if (b.jx.st < compiled) Bad.chainToNotCompiled(.{ x, pc, c.member, c.slot, b.jx.st });
++            if (tableSlot(b.jx.st & slot_mask) != c.slot or memberOf(b) != c.member & 0xff) Bad.chainToAnotherModule(.{ x, pc, c.member, c.slot, b.jx.st });
++            if (b.jx.key != (gen << 32) | b.op) Bad.chainToStaleKey(.{ x, pc, b.jx.key, gen, b.op });
+             break;
+-        } else @panic("jit check: chain to a pc without a block");
++        } else Bad.chainToNoBlock(.{ x, pc, c.key, gen, c.member });
+     }
+ }
+ 
++/// What a check found wrong: a function each, so that a stack trace names it,
++/// and the values, where a host can read them (kw_debug_check: 5 u64).
++var bad_values: [5]u64 = @splat(0);
++const Bad = struct {
++    fn fail(v: [5]u64, comptime what: []const u8) noreturn {
++        const p: *volatile [5]u64 = &bad_values;
++        p.* = v;
++        @panic(what);
++    }
++    noinline fn poolEntryOutOfRange(v: [5]u64) noreturn { // block, pc, st
++        fail(v, "jit check: pool entry out of range");
++    }
++    noinline fn blockInFreePoolEntry(v: [5]u64) noreturn { // block, pc, st
++        fail(v, "jit check: block in a free pool entry");
++    }
++    noinline fn blockIsNotThatMember(v: [5]u64) noreturn { // block, pc, st, member, owner
++        fail(v, "jit check: block is not the member it names");
++    }
++    noinline fn compiledBlockWithoutOps(v: [5]u64) noreturn { // block, pc, st
++        fail(v, "jit check: compiled block without ops");
++    }
++    noinline fn moduleWithoutHomeMember(v: [5]u64) noreturn { // entry, owner, member 0, page
++        fail(v, "jit check: module without a home member");
++    }
++    noinline fn chainToNotCompiled(v: [5]u64) noreturn { // index, pc, member, slot, st
++        fail(v, "jit check: chain to a block that is not compiled");
++    }
++    noinline fn chainToAnotherModule(v: [5]u64) noreturn { // index, pc, member, slot, st
++        fail(v, "jit check: chain to another module or member");
++    }
++    noinline fn chainToStaleKey(v: [5]u64) noreturn { // index, pc, key, generation, op
++        fail(v, "jit check: chain to a block without a current key");
++    }
++    noinline fn chainToNoBlock(v: [5]u64) noreturn { // index, pc, key, generation, member
++        fail(v, "jit check: chain to a pc without a block");
++    }
++    noinline fn oraclePageNotExecutable(v: [5]u64) noreturn { // pc, host, block's host, op
++        fail(v, "jit oracle: entered a page that is not executable");
++    }
++    noinline fn oracleMappedElsewhere(v: [5]u64) noreturn { // pc, host, block's host, op
++        fail(v, "jit oracle: entered a page that is mapped elsewhere now");
++    }
++    noinline fn oracleOtherWords(v: [5]u64) noreturn { // pc, host, block's host, op
++        fail(v, "jit oracle: entered code that is not what is there now");
++    }
++    noinline fn oracleDecodedAgain(v: [5]u64) noreturn { // pc, block's pc, op, block's op
++        fail(v, "jit oracle: entered a member that was decoded again");
++    }
++    noinline fn oracleChainedElsewhere(v: [5]u64) noreturn { // pc, st, member, slot
++        fail(v, "jit oracle: chained to another module or member");
++    }
++    noinline fn oracleChainedToNoBlock(v: [5]u64) noreturn { // pc, member, slot
++        fail(v, "jit oracle: chained to a block that is gone");
++    }
++};
++fn debugCheck() callconv(.c) *[5]u64 {
++    return &bad_values;
++}
++comptime {
++    if (enabled and options.jit_check) @export(&debugCheck, .{ .name = "kw_debug_check" });
++}
++
+ /// -Dkwemu-jit-check: compiled code is about to enter block b without `run`
+ /// having looked it up. A look-up now must find the same: the page table maps
+ /// it, executable, to the same host address, and its words are what was
+@@ -517,9 +581,9 @@ pub var oracle_on: bool = true;
+ pub var oracle_n: u64 = 0;
+ fn oracleBlock(comptime I: type, cpu: *Cpu, b: *const Block) void {
+     oracle_n += 1;
+-    const host = cpu.execHostFresh(b.pc) orelse @panic("jit oracle: entered a page that is not executable");
+-    if (host != b.host) @panic("jit oracle: entered a page that is mapped elsewhere now");
+-    if (!I.validate(cpu, b)) @panic("jit oracle: entered code that is not what is there now");
++    const host = cpu.execHostFresh(b.pc) orelse Bad.oraclePageNotExecutable(.{ b.pc, 0, b.host, b.op, 0 });
++    if (host != b.host) Bad.oracleMappedElsewhere(.{ b.pc, host, b.host, b.op, 0 });
++    if (!I.validate(cpu, b)) Bad.oracleOtherWords(.{ b.pc, host, b.host, b.op, 0 });
+ }
+ 
+ /// A block is about to be overwritten: drop its code. A region with other
+@@ -685,10 +749,15 @@ pub inline fn lastSlot(cpu: *Cpu) u32 {
+     return i;
+ }
+ 
+-/// chain_gen wrapped in the 16 bits a chain key has.
++/// chain_gen wrapped in the 16 bits a chain key has. Every key is some pc's
++/// under some generation; what makes an entry none is that it has no uses.
+ pub fn chainClear(cpu: *Cpu) void {
+     const c: [*]volatile Chain = &cpu.priv.jit.chain;
+-    for (0..chain_n) |i| c[i].key = std.math.maxInt(u64);
++    for (0..chain_n) |i| {
++        c[i].key = 0;
++        c[i].member = 0;
++        c[i].slot = 0;
++    }
+ }
+ 
+ /// `enter` returned "handed back" (the interpreter finishes the pass).
+@@ -2181,6 +2250,12 @@ pub fn Jit(comptime I: type) type {
+             e.get(I.l_npc);
+             e.op(W.i64_xor);
+             e.op(W.i64_eq);
++            // a pc of 48 bits: the key has its generation in the rest
++            e.get(I.l_npc);
++            e.k64(48);
++            e.op(W.i64_shr_u);
++            e.op(W.i64_eqz);
++            e.op(W.i32_and);
+             e.get(I.l_e);
+             e.addr();
+             e.mem(W.i64_load32_u, 2, at + @offsetOf(Chain, "member"));
+@@ -2510,7 +2585,7 @@ pub fn Jit(comptime I: type) type {
+             const cpu: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu_)));
+             const b = &cpu.priv.blocks[@intCast(idx)];
+             if (!oracle_on) return 0;
+-            if (b.pc != pc or b.op != op) @panic("jit oracle: entered a member that was decoded again");
++            if (b.pc != pc or b.op != op) Bad.oracleDecodedAgain(.{ pc, b.pc, op, b.op, 0 });
+             oracleBlock(I, cpu, b);
+             return 0;
+         }
+@@ -2519,11 +2594,11 @@ pub fn Jit(comptime I: type) type {
+             if (!oracle_on) return 0;
+             for (cpu.priv.blocks[kwemu.blockSet(pc)..][0..2]) |*b| {
+                 if (b.pc != pc or b.jx.st < compiled) continue;
+-                if (tableSlot(b.jx.st & slot_mask) != slot or memberOf(b) != member & 0xff) @panic("jit oracle: chained to another module or member");
++                if (tableSlot(b.jx.st & slot_mask) != slot or memberOf(b) != member & 0xff) Bad.oracleChainedElsewhere(.{ pc, b.jx.st, member, slot, 0 });
+                 oracleBlock(I, cpu, b);
+                 return 0;
+             }
+-            @panic("jit oracle: chained to a block that is gone");
++            Bad.oracleChainedToNoBlock(.{ pc, member, slot, 0, 0 });
+         }
+ 
+         /// Epilogue part: name the member the code leaves from and the module.

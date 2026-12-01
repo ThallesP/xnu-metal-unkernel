@@ -64,4 +64,4 @@ export class Rpc {
 
 // which of host/kernel.mjs's imports go to CPU 0; the rest is per CPU (registers, time, fibers) or pure
 export const CPU0_CALLS = ['halt', 'ramdisk_size', 'ramdisk_read', 'disk_size', 'disk_readonly', 'disk_read', 'disk_write', 'console_write', 'console_read',
-  'fb_present', 'fb_present_surface', 'surface_cpu', 'input_events', 'gpu_present', 'gpu_submit', 'net_mac', 'net_send', 'net_recv', 'random_bytes'];
+  'fb_present', 'fb_present_surface', 'fb_layer', 'surface_cpu', 'input_events', 'gpu_present', 'gpu_submit', 'net_mac', 'net_send', 'net_recv', 'random_bytes'];

@@ -11,10 +11,12 @@
 //     this machine's sockets: unkernel's NetStack (tools/xnu-node/vendor-net.mjs
 //     generates it into work/vendor).
 //   --snapshot-save FILE: when --input runs out (at the prompt after its last
-//     line), save the machine to FILE (+ FILE.disk, a clone of --disk) and exit.
-//   --snapshot-load FILE: resume a saved machine instead of booting (FILE.disk
-//     is cloned onto --disk first; same xnu.wasm/kwemu.wasm; the first --input
-//     line goes out at once). tools/xnu-node/snapshot.mjs says what is kept.
+//     line), save the machine to FILE (+ FILE.<id>.disk, a clone of --disk) and exit.
+//   --snapshot-load FILE: resume a saved machine instead of booting (its disk is cloned onto --disk
+//     first; the first --input line goes out at once). Another kernel, kwemu, host code, machine or a changed
+//     disk is refused: then with --boot this is a normal boot (--disk as it is), else exit 2.
+//   --snapshot-inplace: with save: the disk is --disk itself; a load resumes on it once (it must be untouched).
+//     tools/xnu-node/snapshot.mjs says what is kept.
 //   --input FILE: console input, one line at a time, each sent once a new
 //     prompt appeared in the output since the last line (XNU_PROMPT, a regex,
 //     default single-user bash's "root# " / "I have no name!# " or a line ending in "$ "
@@ -22,21 +24,26 @@
 //     right after it); without it a TTY stdin is the
 //     console's keyboard (raw).
 // Without --boot it only calls a few self-contained kernel routines.
+import { PromptTail } from './prompt.mjs';
 import fs from 'node:fs';
+import { Planes } from '../../host/planes.mjs';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { createKernel, hfsVolume } from '../../host/kernel.mjs';
-import { saveSnapshot, readSnapshotHeader, readSnapshotJit, snapshotWriter, restoreDisk, fileHash } from './snapshot.mjs';
+import { saveSnapshot, openSnapshot, takeSnapshot, readSnapshotJit, snapshotWriter, hostHash, fileHash, memoryHash } from './snapshot.mjs';
+import { flowsOf, resetFlows, resumeWaitMs } from '../../host/snapshot.mjs';
 Error.stackTraceLimit = 64;
 
 const argv = process.argv;
 const path = argv[2];
 const opt = (name) => { const i = argv.indexOf(name); return i > 0 ? argv[i + 1] : null; };
-let tail = '';   // the console's output since the last --input line (searched for a prompt)
-// a large window: daemons' console logging (multi-user launchd) can push a
-// prompt far back before input is polled; tested again only after new output
-let tailDirty = true, tailHasPrompt = false;
-const print = (s) => { process.stdout.write(s); tail = (tail + s).slice(-(1 << 20)); tailDirty = true; };
+// the console's output since the last --input line, searched for a prompt (daemons' console logging, multi-user
+// launchd's, can push a prompt far back before input is polled): tools/xnu-node/prompt.mjs
+const tail = new PromptTail(process.env.XNU_PROMPT || '');
+const onTail = process.env.XNU_INPUT_ON ? new PromptTail(process.env.XNU_INPUT_ON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) : null;
+const resetTail = (text) => { tail.reset(text); onTail?.reset(text); };
+let tailHasPrompt = false, atPrompt = false;   // atPrompt: a machine resumed at its prompt (kernel messages may follow it)
+const print = (s) => { process.stdout.write(s); tail.push(s); onTail?.push(s); };
 
 function nodeDisk(file) {
   const ro = !!process.env.XNU_DISK_RO;
@@ -50,44 +57,56 @@ function nodeDisk(file) {
 
 const diskFile = opt('--disk'), rdFile = opt('--ramdisk');
 const snapSave = opt('--snapshot-save'), snapLoad = opt('--snapshot-load');
-let snapHeader = null, kernelHash = null, kwemuHash = null;
+const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
+const kernelBytes = fs.readFileSync(path), kwemuBytes = fs.existsSync(kwPath) ? fs.readFileSync(kwPath) : null;
+// what a saved machine belongs to
+const snapStamp = {
+  kernel: fileHash(kernelBytes), kwemu: kwemuBytes ? fileHash(kwemuBytes) : null, host: hostHash(), dramMiB: Number(process.env.XNU_DRAM_MIB || 1024),
+  jit: process.env.XNU_JIT !== '0', net: argv.includes('--net') || !!opt('--wisp'), fb: !!process.env.XNU_FB, gpu: !!process.env.XNU_GPU, cpus: Number(process.env.XNU_CPUS ?? 0),
+  ro: !!process.env.XNU_DISK_RO, seed: process.env.XNU_SEED ?? null,
+};
+let snap = null;   // a snapshot to resume (openSnapshot)
 if (snapLoad) {
-  if (!diskFile) { console.error('run.mjs: --snapshot-load needs --disk (the saved disk is cloned onto it)'); process.exit(2); }
-  snapHeader = readSnapshotHeader(snapLoad);
-  restoreDisk(snapLoad, diskFile);
+  const s = openSnapshot(snapLoad, { stamp: snapStamp, diskFile });
+  const why = s.refused ?? (BigInt(s.meta.utcNs) > BigInt(Date.now()) * 1000000n ? 'this machine\'s clock is before its save' : null);
+  if (why) {
+    print(`[run.mjs] snapshot ${snapLoad} refused: ${why}\n`);
+    if (!argv.includes('--boot')) process.exit(2);
+  } else snap = s;
+  if (snap?.meta.disk?.mode === 'clone') takeSnapshot(snap, diskFile);
 }
 let kRef = null, snapAsked = false;   // the kernel, for the snapshot request from input()
 
 // console input
-// at a line start, no escape sequence before it on that line: a readline redraw
-// of a long command (ESC[A, prompt, text) is not a new prompt
-const prompt = new RegExp(process.env.XNU_PROMPT || '(?:^|\\n)[^\\n\\x1b]*(?:I have no name!# |[#$] $)|xnu-wasm# ');
+// the default prompt: at a line start, no escape sequence before it on that line (a readline redraw of a long
+// command, ESC[A, prompt, text, is not a new prompt); prompt.mjs has the pattern
 let input = null;
 if (opt('--input')) {
   const lines = fs.readFileSync(opt('--input'), 'utf8').split('\n');
   if (lines.at(-1) === '') lines.pop();
   let pending = [];
   input = () => {
-    if (!pending.length && tailDirty) { tailHasPrompt = prompt.test(tail); tailDirty = false; }
+    if (!pending.length) tailHasPrompt = atPrompt || tail.has();
     if (!pending.length && tailHasPrompt) {
-      tailHasPrompt = false;
+      tailHasPrompt = atPrompt = false;
       if (!lines.length && snapAsked) return -1;
       if (!lines.length) {
         snapAsked = true;
         print(`\n[run.mjs] --input done at ${(performance.now() / 1000).toFixed(1)} s\n`);
         // the host GPU's last frame on the display is read back for XNU_FB first (an async GPU read)
-        if (!snapSave && gpu?.flushPixels?.()) { gpu.flushPixels().then(() => process.exit(0)); tail = ''; return -1; }
+        if (!snapSave && gpu?.flushPixels?.()) { gpu.flushPixels().then(() => process.exit(0)); resetTail(); return -1; }
         if (!snapSave) process.exit(0);
-        const promptTail = tail.slice(-4096);
         kRef.requestSnapshot((state) => {
-          const r = saveSnapshot(snapSave, state, { diskFile, extra: { tail: promptTail, kernel: kernelHash, kwemu: kwemuHash } });
+          if (state.refused) { print(`[run.mjs] no snapshot: ${state.refused}\n`); process.exit(3); }
+          const r = saveSnapshot(snapSave, state, { diskFile,
+            diskMode: argv.includes('--snapshot-inplace') ? 'inplace' : 'clone', stamp: snapStamp, extra: { flows: flowsOf(net) } });
           print(`[run.mjs] snapshot ${snapSave}: ${(r.raw / 2 ** 20).toFixed(0)} MiB of memory in ${r.runs} runs -> ${(r.packed / 2 ** 20).toFixed(0)} MiB, ${r.ms.toFixed(0)} ms\n`);
           process.exit(0);
         });
-        tail = '';   // no further lines: wait for the snapshot at the next fiber switch
+        resetTail();   // no further lines: wait for the snapshot at the next fiber switch
         return -1;
       }
-      pending = [...Buffer.from(lines.shift() + '\n')]; tail = '';
+      pending = [...Buffer.from(lines.shift() + '\n')]; resetTail();
     }
     return pending.length ? pending.shift() : -1;
   };
@@ -120,7 +139,7 @@ if (opt('--wisp')) {   // --wisp ws://...: the browser's path (a Wisp proxy, e.g
 // those the host GPU shows itself, read back from its texture) at most every XNU_FB_MS (default 1000) ms,
 // and the last one at exit. XNU_FB_KEEP=DIR keeps every distinct frame seen, named by order and time of day
 // (GPU frames are read back at most every XNU_FB_MS)
-let fb = null, fbGpuPixels = null;
+let fb = null, fbGpuPixels = null, planes = null;
 if (process.env.XNU_FB) {
   const file = process.env.XNU_FB, every = Number(process.env.XNU_FB_MS ?? 1000);
   let last = -1e9, frames = 0, pending = null, kept = 0, lastHash = '';
@@ -152,18 +171,25 @@ if (process.env.XNU_FB) {
     const d = new Date(), t = `${[d.getHours(), d.getMinutes(), d.getSeconds()].map((v) => String(v).padStart(2, '0')).join('')}.${String(d.getMilliseconds()).padStart(3, '0')}`;
     write(f, `${keep}/${String(++kept).padStart(4, '0')}-${t}-${from}.png`);
   };
-  fbGpuPixels = (bgra, w, h) => { frames++; keepFrame({ px: bgra, w, h, stride: w * 4 }, 'gpu'); write({ px: bgra, w, h, stride: w * 4 }); last = performance.now(); pending = null; };
+  // the planes above the scanout (the cursor) go into the files: over a copy of the last scanout, again when one changes (at most
+  // every XNU_FB_MS). XNU_FB_TRACE=1 logs each change of a plane
+  let scan = null, planeLast = -1e9;
+  const shown = () => ({ ...scan, px: planes.visible().length ? planes.compose(scan.px.slice(), scan.w, scan.h, scan.stride) : scan.px });
+  planes = new Planes({ log: (t) => console.log(t), trace: !!process.env.XNU_FB_TRACE, onChange: () => {
+    if (!scan) return;
+    if (performance.now() - planeLast < every) { pending = scan; return; }
+    planeLast = last = performance.now(); pending = null;
+    const f = shown(); keepFrame(f, 'plane'); write(f);
+  } });
+  fbGpuPixels = (bgra, w, h) => { frames++; scan = { px: bgra, w, h, stride: w * 4 }; const f = shown(); keepFrame(f, 'gpu'); write(f); last = performance.now(); pending = null; };
   fb = (px, w, h, stride) => {
     frames++;
-    pending = { px: px.slice(), w, h, stride };
-    keepFrame(pending, 'cpu');
-    if (performance.now() - last >= every) { write(pending); pending = null; last = performance.now(); }
+    pending = scan = { px: px.slice(), w, h, stride };
+    if (keep) keepFrame(shown(), 'cpu');
+    if (performance.now() - last >= every) { write(shown()); pending = null; last = performance.now(); }
   };
-  process.on('exit', () => { if (pending) write(pending); process.stdout.write(`[run.mjs] display: ${frames} frames -> ${file}\n`); });
+  process.on('exit', () => { if (pending) write(shown()); process.stdout.write(`[run.mjs] display: ${frames} frames -> ${file}; planes ${JSON.stringify(planes.stats)}\n`); });
 }
-const kwPath = process.env.KWEMU_WASM ?? path.replace(/[^/]*$/, 'kwemu.wasm');
-const kernelBytes = fs.readFileSync(path), kwemuBytes = fs.existsSync(kwPath) ? fs.readFileSync(kwPath) : null;
-kernelHash = fileHash(kernelBytes); kwemuHash = kwemuBytes ? fileHash(kwemuBytes) : null;
 // XNU_INPUT_EVENTS=FILE: GUI input events for the guest (port/hid-wasm/XNUWasmHIDDevice.cpp),
 // one per line "type flags code x y" (web/main.mjs's record; keys are HID usages),
 // handed out after XNU_INPUT_AFTER_MS (default 0) of run time; a line "wait MS"
@@ -176,7 +202,7 @@ if (process.env.XNU_INPUT_EVENTS) {
   // XNU_INPUT_ON=TEXT: hold the events until the console has printed TEXT (a probe's "ready" line)
   const on = process.env.XNU_INPUT_ON;
   events = (u8, max) => {
-    if (Date.now() < after || (on && !tail.includes(on))) return 0;
+    if (Date.now() < after || (on && !onTail.has())) return 0;
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     let n = 0;
     for (; n < max && recs.length; n++) {
@@ -222,7 +248,7 @@ if (process.env.XNU_GPU) {
 // XNU_CPUS=N: several CPUs (docs/smp-plan-2.md): a kernel built with XNU_SMP=1 on a shared memory, xnu-cpu.wasm and kwemu-cpu.wasm next to it
 const cpus = Number(process.env.XNU_CPUS ?? 0);
 const smp = cpus ? { cpu: 0, ncpus: cpus, fuzz: process.env.XNU_SMP_FUZZ, others: cpus < 2 ? null : { kernel: fs.readFileSync(path.replace(/xnu\.wasm$/, 'xnu-cpu.wasm')), kwemu: fs.readFileSync(path.replace(/xnu\.wasm$/, 'kwemu-cpu.wasm')), env: { ...process.env } } } : null;
-const k = await createKernel({
+const makeKernel = () => createKernel({
   smp,
   kernel: kernelBytes,
   kwemu: kwemuBytes,
@@ -233,10 +259,31 @@ const k = await createKernel({
   input,
   net,
   sleep: ((w) => (ms) => Atomics.wait(w, 0, 0, ms))(new Int32Array(new SharedArrayBuffer(4))),   // idle in real time
-  fb,
+  fb, planes,
   events,
   gpu,
 });
+let k = await makeKernel();
+if (snap) {
+  const t0 = performance.now();
+  const jit = process.env.XNU_SNAPSHOT_JIT === '0' ? null : readSnapshotJit(snap);   // XNU_SNAPSHOT_JIT=0: start the JIT cold
+  try {
+    k.restore(snap.meta, snapshotWriter(snap), jit);
+    // XNU_SNAPSHOT_CHECK=1 (tests): frozen again before it runs, all of it: memory (every page, also the zero ones), registers, JIT modules
+    if (process.env.XNU_SNAPSHOT_CHECK) {
+      const a = k.capture(BigInt(snap.meta.to)), was = snap.meta.sysregs, is = a.meta.sysregs;
+      const diff = [memoryHash(a.memory) !== snap.meta.memSha && 'memory', a.meta.memBytes !== snap.meta.memBytes && 'size', a.meta.to !== snap.meta.to && 'fiber',
+        JSON.stringify([was.regs, was.deadline, was.irq]) !== JSON.stringify([is.regs, is.deadline, is.irq]) && 'registers', BigInt(is.counter) < BigInt(was.counter) && 'counter',
+        jit && JSON.stringify(a.jit.map(([s, b]) => [s, fileHash(b)])) !== JSON.stringify(jit.map(([s, b]) => [s, fileHash(b)])) && 'JIT modules'].filter(Boolean);
+      print(`[run.mjs] frozen again: ${diff.length ? `DIFFERS: ${diff.join(', ')}` : `identical (${snap.meta.memSha.slice(0, 16)})`}\n`);
+    }
+    snap.took = performance.now() - t0; snap.blocks = jit?.length ?? 0;
+  } catch (e) {
+    print(`[run.mjs] snapshot ${snapLoad} refused: ${e.message}\n`);
+    if (!argv.includes('--boot')) process.exit(2);
+    snap = null; k = await makeKernel();   // a normal boot, on a memory of its own
+  }
+}
 kRef = k;
 kMem = k.memory;
 process.on('exit', () => {   // --input exits before the kernel returns: the JIT's counts here too
@@ -244,17 +291,17 @@ process.on('exit', () => {   // --input exits before the kernel returns: the JIT
   k.report?.();   // XNU_KW_STATS
   if (st.jitCompiles || st.jitFailures) process.stdout.write(`[run.mjs] jit: ${st.jitCompiles} blocks compiled (${(st.jitMs).toFixed(0)} ms), ${st.jitFailures} failed\n`);
 });
-if (snapHeader) {
-  const { meta } = snapHeader;
-  if (meta.extra.kernel !== kernelHash || meta.extra.kwemu !== kwemuHash) {
-    console.error(`run.mjs: ${snapLoad} was saved with another xnu.wasm/kwemu.wasm`); process.exit(2);
-  }
-  const t0 = performance.now();
-  const jit = process.env.XNU_SNAPSHOT_JIT === '0' ? null : readSnapshotJit(snapLoad, snapHeader);   // XNU_SNAPSHOT_JIT=0: start the JIT cold
-  k.restore(meta, snapshotWriter(snapLoad, snapHeader), jit);
-  tail = meta.extra.tail ?? ''; tailDirty = true;
-  print(`[run.mjs] resumed ${snapLoad} (${(meta.runs.reduce((a, r) => a + r[1], 0) / 2 ** 20).toFixed(0)} MiB, ${jit ? jit.length : 0} JIT blocks) in ${(performance.now() - t0).toFixed(0)} ms\n`);
+if (snap) {
+  const { meta } = snap;
+  // the guest's random generators reseed when enough of its clock has passed (host/snapshot.mjs RESEED_MS)
+  const wait = resumeWaitMs(BigInt(meta.utcNs), BigInt(Date.now()) * 1000000n);
+  if (wait && !process.env.XNU_SEED) await new Promise((r) => setTimeout(r, wait));
+  if (meta.disk?.mode !== 'clone' && meta.disk) takeSnapshot(snap, diskFile);   // from here on this machine runs: the snapshot is used up
+  const flows = net ? resetFlows(net, meta.extra.flows ?? []) : 0;
+  print(`[run.mjs] resumed ${snapLoad} (${(meta.runs.reduce((a, r) => a + r[1], 0) / 2 ** 20).toFixed(0)} MiB, ${snap.blocks} JIT blocks) in ${snap.took.toFixed(0)} ms` +
+    `${wait ? `, waited ${wait} ms` : ''}${flows ? `, ${flows} connections reset` : ''}\n`);
+  atPrompt = true;   // it was saved at one
 } else {
   k.selfTest();
 }
-if (argv.includes('--boot') || snapHeader) await k.boot();
+if (argv.includes('--boot') || snap) await k.boot();
