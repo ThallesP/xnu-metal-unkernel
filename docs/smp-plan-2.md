@@ -122,7 +122,8 @@ Under the lock means: right in way 2 as it is; must change for way 3. "Now" mean
 ## Stages and gates
 
 Agent-hours are estimates for one agent, machine time included; past estimates in this project were often low. Each stage is off unless
-asked for (a build flag and `?cpus=N`), and the one-CPU build is compared byte for byte (`cmp xnu.wasm`) at each.
+asked for (a build flag and `?cpus=N`), and the one-CPU build must be the same code at each: objects that differ from before only in
+`__LINE__` constants (compile both with `-D__LINE__=7` and `cmp`; wasm_pmap.c needs unique lines: its differing bytes are counted instead).
 
 | stage | content | gate | hours |
 |---|---|---|---|
