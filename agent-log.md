@@ -2755,3 +2755,10 @@ S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB
 - Ahead-of-time compile (tools/kwemu-aot, private tree): over the block JIT in Chromium 159 on synthetic programs 1.3x (25 functions), 2.8x (400),
   4.2-4.7x (1500), jitbench geomean 0.85 (direction to be confirmed). One session's functions cover 77 % of another's instructions: a recording may
   only order the work. Deciding measurement: a replay of recorded macOS code.
+
+- 2026-12-01 10:53, CORRECTION: kwemu 0023 (pairs) as in object c1c88617 is WITHDRAWN. On the SMP kernel with 4 CPUs dyld aborts in 4 of 5 boots (47-49
+  crashes); none with 0022 (11 boots), none with 0023 on 1 CPU. Cause not known; its tests did not start further CPUs as the kernel does. The tearing in
+  0022 stands (two-Worker tests), so every several-CPU pass on 0022 is provisional. IC IVAU counts from the counting object (same source) are discarded.
+- 10:18: the account's weekly limit (resets Dec 6, 13:00 New York) stopped the SMP, snapshot and AOT agents; agents run again since 10:46. SMP's 2-CPU
+  net-multi-user run was cut off (no result). Uncommitted and unverified on main: the snapshot agent's sparse save (tools/xnu-node/snapshot.mjs, run.mjs,
+  host/gpustate.mjs, tests/snapshot, touched.c) and the AOT agent's replay (tools/kwemu-aot/replay*, trace.mjs).
