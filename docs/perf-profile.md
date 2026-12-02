@@ -162,3 +162,12 @@ measured; the kernel-fork profiler (X12) is suspect and not used. First-login li
 3. FP/SIMD and acquire loads (LDAPR) are the slow classes of the JIT (micro2).
 4. iconservicesagent 227 s: crash/restart and work per icon (Settings phase).
 Amdahl bounds and class fixes: in the report; guesses are labelled.
+
+## E. 2026-12-02: a TextEdit launch on a resumed settled desktop (bi-d18, Node, 1 CPU, 4 GiB; details and limits in agent-log.md)
+Guest user instructions over the 100 s after `open -a TextEdit` (kern.wasm_prof): **WindowServer 68-74 %**, TextEdit 4-8 %. WindowServer composites
+once per VSync while anything moves (wait cursor, Dock icon, caret) and never keeps up. 55-60 % of its instructions were os_log fault backtraces for
+"IOSurfaceQueryTransactionList got non-success return from kernel" (our IOSurface user client answered selector 0x3d unsupported, once per frame):
+fixed in port/iokit-wasm/XNUWasmIOSurface.cpp; WindowServer then drew more frames with the same CPU, no launch gain measured (2 runs each).
+Host time of the guest thread in the launch: user code 82 % (kwemu interpreter 22, dispatch 13, lookupSlow 10-11, decode 5-6, compiled code 22),
+kernel 4-5 % (no subsystem above 1.3 %), host JS 10.5 % (GPU 6-7), JIT compile 0.1 %. The CPU profiler slows the launch 2.5x.
+Next lever being measured: fewer VSyncs (boot-arg wasm_vsync_hz in port/iokit-wasm/XNUWasmDisplay.cpp).

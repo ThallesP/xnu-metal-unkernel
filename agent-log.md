@@ -2867,3 +2867,72 @@ S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB
   220-240 s / 260-422 s; the owner's try17 site (bi-d17) 177 s / not reached by 711 s. The slowness is not SMP and not this tree's host; the 12-01
   "Dock ~2 min" was a picked file with a persisted overlay (warm boots) and is not reproduced here. Disk over synchronous XHR: ~1.2 ms a request,
   17 % of the time. No fix made yet; Chrome app times still not measured.
+
+## 2026-12-02: what a TextEdit launch on the resumed settled desktop is made of (snapshot agent)
+
+Setup: bi-d18, Node 24, 1 CPU, 4 GiB, host GPU, a settled desktop snapshot with boot-arg `wasm_prof=1` (work/snapdesk/snapS: saved when the
+guest's 1-min load fell below 8, 27 min after the Dock). work/snapdesk/run.sh resume + in/launch.txt: 60 s idle, `open -a TextEdit`, 100 s,
+60 s idle with TextEdit open, kill it, open it again. Per phase: `ps` CPU per process and `kern.wasm_prof` (user instructions per program,
+pc samples, calls), dumped by a launchd job (ProcessType Interactive: the console's shell is clamped to utility QoS and took 20+ minutes
+to print under load); host: `node --cpu-prof` (1 ms), XNU_SMP_M; window = first frame with >= 60000 more near-white pixels (watch.mjs, raw
+PPM frames: PNG compression of the frames had been 10 % of the host's time, my own instrumentation). Profiled runs p3, p4 (settled; p4
+overlapped a 75 s kernel build), p1, p2 (an earlier snapshot saved at load 40: not settled, shares only). Symbols: prof-report.py with lldb
+(this Mac is 26.6.2 25G83 like the guest).
+
+Where the time goes (launch 1, open -> window; p3 240 s, p4 303 s with the profiler; shares of the guest thread's host time):
+- **User code emulation 82 %** (in kw_run, XNU_SMP_M; cpuprofile: kwemu 59-60 % + JIT code 22-23 %). Inside kwemu: the op interpreter
+  (runOps) 22 %, dispatch (kw_run) 13 %, `Cpu.lookupSlow` 10-11 %, block decode 5-6 %, the rest < 1 % each. JIT compile: 846 modules,
+  248 ms (0.1 %). 1700-1900 thread switches and ~600 user TLB flushes per second.
+- Kernel 4-5 %, flat: scheduler 1.1-1.3, IPC 0.5-0.6, VM 0.5-0.6, code signing (sha256) < 0.1, file I/O 0.1; no function above 0.35 s of 240 s.
+- Host JS 10.5 %: the host GPU 6-7 % (gpu.mjs), console 1 s, disk reads 0.6-0.9 s. Shader translation 1 %, GC 0.4 %, idle 1 %.
+- GPU: draws waited for pipelines 3.1-4.2 s in the whole run.
+By process (user instructions over the 100 s after the open; p3 / p4): **WindowServer 19.2 G of 28.4 G (68 %) / 17.3 G of 23.5 G (74 %)**,
+TextEdit 1.8 / 1.0 G, secinitd 1.1, Spotlight 1.0 / 0.6, Dock 0.5 / 0.35, iconservicesagent 0.5 / 0.3. ps CPU agrees (WindowServer 141 / 164 s
+of 174 / 195 s). Settled idle before the open: 7 G instructions per 60 s (routined 2 G), WindowServer absent.
+**WindowServer's own time: 55-60 % is os_log fault backtraces** (`_os_log_impl_flatten_and_send` -> `os_log_backtrace_*` -> dyld image UUID
+lookups: forEachLoadCommand 25 %, getUuid 9 %, forEachImageTextSegment 8 %, _NSGetProgname 6 %, serialize 5 %, uuid_compare 4 %), the rest
+CoreAnimation render updates (prepare_layer, find_named_object, shape math). `log stream`: one fault per frame, "(IOSurface)
+IOSurfaceQueryTransactionList got non-success return from kernel" (173 in 20 s with the caret blinking). Cause: our IOSurface user client
+answered selector 0x3d (query transaction list) unsupported; it was called 131072+ times in one boot. So about 40 % of all guest
+instructions during the launch were a log message about our driver.
+WindowServer composites continuously while anything moves (the spinning wait cursor at (0,0) and the Dock icon during the launch, the
+caret afterwards): presents 37-47 per second at the end of the runs; the console shell starves meanwhile.
+TextEdit itself: 55 % of its instructions in `getMethodNoSuper_nolock` (Objective-C method lookup slow path).
+Second launch (TextEdit killed, opened again): window 94 / 89 s after the open (p3 / p4), WindowServer again 62-67 % of the instructions.
+Fix 1 (ours, cheap): IOSurface selector 0x3d answered with success and zero transactions (port/iokit-wasm/XNUWasmIOSurface.cpp; kernel
+bi-d18s = bi-d18 + that file). The faults are gone (`log stream`: none) and WindowServer's samples are CoreAnimation only. Launch times,
+window after the open, unprofiled, under the timing lock (s; launch 1 / launch 2): before b1 94.4 / 42.6, b2 92.6 / 60.3; after a1 84.2 / 52.5,
+a2 142.1 / 59.8. **No gain**: WindowServer used the same instructions (14.3-16.7 G per 100 s) and drew more frames instead (presents 27.9 k
+against 20.6 k in a run; 45-47 per s at the end of both). Limits: two runs each; before and after are two different snapshots (one boot
+each), whose background work differs (secinitd 3.3 G and iconservicesagent 1.7-2.5 G in the after runs); unprofiled runs are 2.5x faster
+than profiled ones (94 s against 240 s): shares above, not times.
+The CPU profiler slows the launch about 2.5x; wasm_prof=1 is on in all of these (its cost not measured).
+Fix 2 tried, not valid as run: the display's whole rate at 15 Hz (boot-arg changing the timing, the IOMFB refresh interval and the VSync
+timer; kernel bi-d18r). Launch 1 / 2: r1 89.3 / 21.8 s, r2 38.1 / 22.8 s, WindowServer 3.0-5.1 G instructions instead of 14-17 G, 12 frames
+per s. But the frames show WindowServer chose another mode for it: the UI drawn at 2x (a 512x384-point desktop), no wallpaper (black), so
+there was less to draw and TextEdit's window filled the screen. Not comparable. Next try (paused behind the timing lock at the time of writing): the mode stays
+60 Hz and only the VSyncs come at 15 Hz (boot-arg wasm_vsync_hz, kernel bi-d18v).
+Ranking (TextEdit launch on a resumed settled desktop, 1 CPU) and the fixes it points to:
+1. WindowServer, 62-74 % of the guest's user instructions while the app launches: it composites once per VSync (60 Hz) whenever anything
+   moves (the wait cursor, the Dock's icon, later the caret) and never keeps up, at priority 79 above the app. Of that, 55-60 % was the
+   IOSurface fault logging (fixed, but the time went into more frames, no launch gain measured), the rest CoreAnimation per frame. Lever:
+   fewer frames (VSyncs at 10-20 Hz: boot-arg wasm_vsync_hz, being measured; the 15 Hz whole-mode try cut WindowServer to 3-5 G instructions
+   and the second launch to 22 s, but on a changed display mode). Estimate if it holds: WindowServer 3-4x less, launch up to 2x faster.
+2. Emulating cold code: kwemu outside compiled code ~50 % of the host's time (interpreter 22, dispatch 13, lookupSlow 10-11, decode 5-6),
+   compiled code 22 %; ~600 user TLB flushes and ~1800 thread switches per second. Levers: whole-function/ahead-of-time compile of the shared
+   cache (TODO 0.3; launch code is mostly first-run), ASIDs so a switch keeps lookups warm (lookupSlow + decode: up to 15 % of the host time).
+   Not ours to change today (kwemu, other agents).
+3. Smaller: TextEdit spends 55 % of its own instructions in the Objective-C method lookup slow path (getMethodNoSuper_nolock: the shared
+   cache's preoptimized method caches not used?), but it is 4-8 % of the launch; host GPU code 6-7 %; the kernel 4-5 % in all, no subsystem
+   above 1.3 %; JIT compile 0.1 %.
+Runs that overlapped other boots: p4 (my kernel build), saveS (another agent's desktop: Dock at 573 s instead of 127). saveS2 and saveV
+were paused (SIGSTOP) while another agent held the timing lock; saveV first held the lock itself for its settle (released on request).
+- Chrome snapshots, step 1 designed, not built: the kernel says which linear memory holds nothing needed (export, called with the guest
+  stopped at a fiber switch, one CPU: no locks needed). From port/osfmk-wasm/wasm_pmap.c's model: (a) DRAM pages on a free queue
+  (vmp_q_state VM_PAGE_ON_FREE_Q / _FREE_LOCAL_Q / _FREE_LOPAGE_Q) whose bytes are at their own address (wasm_pgmeta.home == 0);
+  (b) every DRAM page whose home moved into the kernel map's range (its own address is stale: the bytes live at the KVA);
+  (c) the kernel map's dynamic range outside vm_map entries (descending into submaps), since kernel VA that no page was entered at is
+  still used by pageable kernel buffers inside entries. Everything else is saved. Test first in Node: every page touched.c says holds
+  non-zero bytes and the kernel says is unneeded must be (a)-(c) by construction; resume with the kernel's list must pass boot.test.
+  Then: the format into host/ (fs and compression passed in), OPFS sync handle in web/worker.mjs, lazydisk overlay index + length as the disk
+  stamp, ?resume=1, tests/browser on the local preview.

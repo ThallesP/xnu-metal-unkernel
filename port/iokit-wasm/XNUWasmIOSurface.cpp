@@ -1190,10 +1190,13 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		/*
 		 * Accepted without doing anything, scalar outputs zero: connect's second half (0x2b, 0x2c), surface
 		 * notifications (0x11, 0x12: never sent), log, purgeable, ownership (and identity), tiled, compressed
-		 * tile use, shared event listener removal, CoreVideo's bridged keys. Any other call
-		 * answers unsupported: one answered with success and nothing written made WindowServer read NULL.
+		 * tile use, shared event listener removal, CoreVideo's bridged keys, and 0x3d: query the transaction list
+		 * (surface id, buffer, count, 2 more in; written, actual and selected length out: zero, no transactions).
+		 * IOSurfaceQueryTransactionList logs a fault with a backtrace for every failure, and QuartzCore asks per
+		 * frame: unsupported, it was most of WindowServer's work while anything moved (2026-12-02 profile).
+		 * Any other call answers unsupported: one answered with success and nothing written made WindowServer read NULL.
 		 */
-		static const uint8_t accepted[] = { 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x1f, 0x29, 0x2b, 0x2c, 0x2f, 0x39 };
+		static const uint8_t accepted[] = { 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x1f, 0x29, 0x2b, 0x2c, 0x2f, 0x39, 0x3d };
 		bool ok = false;
 		for (size_t i = 0; i < sizeof(accepted); i++) {
 			ok |= accepted[i] == selector;
