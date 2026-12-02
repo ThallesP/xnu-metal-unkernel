@@ -9,6 +9,7 @@
 //   returns { boot, bootFile(file), bootUrl(url), bootOpfs(), bootGuest(name), reboot(), stop(), clear(), autostart() }
 // A Mach-O (magic cf fa ed fe) boots as the RAM-disk init; anything else is a disk image (read on demand,
 // web/lazydisk.mjs, root on wd0).
+// ?snapshot=1: the machine can be saved (xnu.saveMachine()); ?resume=1: resume the saved machine (the same disk picked) instead of booting.
 // Query: ?kernel=URL&kwemu=URL (default build/xnu.wasm, build/kwemu.wasm; web/compat.mjs plan), ?guest=NAME (boot
 // guests/NAME without picking a file), ?disk=opfs (boot the image already in OPFS), ?disk=URL (an image on a server
 // that answers Range requests), ?net=1 (a network through the dev server's Wisp proxy; ?wisp=wss://... names
@@ -129,6 +130,11 @@ export function startXnu(ui) {
     }, 500);
   };
   if (q.get('fps') === '1') xnu.showFps();
+  // Save the running machine into OPFS (web/snapshot.mjs): resolves to the Worker's answer { ok, ms, bytes, ... }. The page must have
+  // been opened with ?snapshot=1 (or ?resume=1) and a disk picked as a file. ?resume=1 resumes it after a reload: the same disk must be picked.
+  const snapWaiters = [];
+  const resumeWanted = q.get('resume') === '1';
+  xnu.saveMachine = () => new Promise((res) => { if (!worker) return res({ ok: false, error: 'no machine is running' }); snapWaiters.push(res); worker.postMessage({ type: 'snapshot' }); });
   xnu.gpuStats = () => new Promise((res) => { if (!worker) return res(null); gpuWaiters.push(res); worker.postMessage({ type: 'gpuStats' }); });
 
   // GUI events ring: Int32 [0] write index, [1] read index (records), then records of
@@ -228,6 +234,7 @@ export function startXnu(ui) {
     const mode = queryMode || ui.mode?.() || 'single';
     msg = { ...msg, diskStats, compat: page, caps: xnu.compat.caps,
       fallback: pl.fallback && { ...pl.fallback, kernelUrl: new URL(pl.fallback.kernelUrl, location.href).href, kwemuUrl: new URL(pl.fallback.kwemuUrl, location.href).href } };
+    if (q.has('snapshot') || resumeWanted) env.XNU_YIELD = '1';   // the kernel's loop must yield for a save request to arrive (web/worker.mjs)
     worker?.terminate();
     prepPending = false; prepLines = [];
     term?.reset(); xnu.output = ''; xnu.result = xnu.stats = xnu.error = null; xnu.frames = 0;
@@ -276,6 +283,16 @@ export function startXnu(ui) {
         emit('gpuFrame', { n: xnu.gpuFrames });
       } else if (m.type === 'gpuStats') {
         for (const f of gpuWaiters.splice(0)) f(m.stats);
+      } else if (m.type === 'snapshot') {   // the answer to xnu.saveMachine()
+        xnu.snapshot = m;
+        setStatus(m.ok ? `Machine saved: ${(m.bytes / 2 ** 20).toFixed(0)} MiB in browser storage, ${(m.ms / 1000).toFixed(1)} s` : `Machine not saved: ${m.error}`);
+        emit('snapshot', m);
+        for (const f of snapWaiters.splice(0)) f(m);
+      } else if (m.type === 'resume') {   // a ?resume=1 boot: the saved machine is back, or refused (a normal boot follows)
+        xnu.resume = m;
+        setStatus(m.ok ? `Resumed the saved machine in ${(m.ms / 1000).toFixed(1)} s` : `Not resumed: ${m.why}`);
+        emit('resume', m);
+        if (m.ok && !xnu.ready) { xnu.ready = true; setPhase('ready'); }   // the machine was at its prompt when saved (the kernel's own resume line follows it)
       } else if (m.type === 'build') {   // the Worker fell back to another kernel build (web/compat.mjs plan)
         xnu.compat.plan = { ...xnu.compat.plan, build: m.build };
       } else if (m.type === 'status') {
@@ -301,7 +318,7 @@ export function startXnu(ui) {
       type: 'boot',
       kernelUrl: new URL(pl.kernelUrl, location.href).href,
       kwemuUrl: new URL(pl.kwemuUrl, location.href).href,
-      env, mode, cache: q.get('cache') !== '0', input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas, cacheUrl: q.get('gpucache') } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
+      env, mode, resume: resumeWanted, cache: q.get('cache') !== '0', input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas, cacheUrl: q.get('gpucache') } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
     }, gpuCanvas ? [gpuCanvas] : []);
   }
 

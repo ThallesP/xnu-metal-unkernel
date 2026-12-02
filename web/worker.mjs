@@ -12,21 +12,28 @@
 //                 wisp?: URL (a network: unkernel's NetStack over a Wisp proxy),
 //                 gpu?: { airwgslUrl, canvas?: OffscreenCanvas } (the host GPU for the guest's Metal: host/gpu.mjs on
 //                   navigator.gpu; frames it renders for the display are presented on canvas) }
+//                 resume?: true (web/snapshot.mjs: resume the machine saved in OPFS instead of booting; refused -> a normal boot),
+// Messages in, later: { type: 'snapshot' } (save the running machine into OPFS: the answer is { type: 'snapshot', ok, ms, raw, packed, bytes, ... }),
+//               { type: 'gpuStats' }.
 // Messages out: { type: 'out', text } (console), { type: 'status', text },
 //               { type: 'fb', width, height, rgba: ArrayBuffer } (the display),
 //               { type: 'plane', layer, visible, src, dst, hot, display, image? } (a plane above it: web/planes.mjs),
 //               { type: 'gpuFrame', width, height, n } (the display shows a GPU frame on the gpu canvas),
 //               { type: 'done', result, stats } or { type: 'error', message },
+//               { type: 'resume', ok, ms, why? } (a resume's result), { type: 'snapshot', ... } (a save's),
 //               { type: 'gpuStats', stats } (the answer to a { type: 'gpuStats' } message; the boot loop yields every ~8 ms)
 import { createKernel, hfsVolume } from '../host/kernel.mjs';
 import { udifExpand } from '../host/udif.mjs';
 import { Planes, straight } from '../host/planes.mjs';
 import { hfsRootOwn, hfsQuick } from '../host/hfs-rootown.mjs';
+import { flowsOf, resetFlows, resumeWaitMs } from '../host/snapshot.mjs';
+import * as snap from './snapshot.mjs';
 
 const post = (m) => self.postMessage(m);
 // Batch console output: the kernel prints in small pieces, a message each is slow.
 let pending = '';
-const print = (s) => { pending += s; if (pending.length > 4096 || s.includes('\n')) flush(); };
+let tail = '';   // the console's last 4 KiB: a snapshot keeps it (the resumed page shows the prompt the machine was at)
+const print = (s) => { tail = (tail + s).slice(-4096); pending += s; if (pending.length > 4096 || s.includes('\n')) flush(); };
 const flush = () => { if (pending) { post({ type: 'out', text: pending }); pending = ''; } };
 
 async function fetchBytes(url, onProgress = null) {
@@ -154,6 +161,7 @@ async function lazyDev(source, ro, persist = true, useCache = true) {
   const ov = persist && !ro ? await opfsOverlay(key) : null;
   const cache = useCache ? await opfsCache(key) : null;
   const dev = lazyDisk(source, { ro, persist: ov, cache });
+  dev.key = key;
   try {
     const r = checkDisk(dev, dev.name);
     dev.multiUserReady = r.found;
@@ -164,10 +172,12 @@ async function lazyDev(source, ro, persist = true, useCache = true) {
 }
 
 // The devices this Worker gets from WebGPU (host/gpu.mjs's one): report(why) when one is lost, nothing draws after that
+let adapterFacts = null;   // the adapter's own description (vendor, architecture, device): a snapshot belongs to it
 function watchLoss(gpu, report) {
   const request = gpu.requestAdapter.bind(gpu);
   gpu.requestAdapter = async (...a) => {
     const ad = await request(...a), device = ad?.requestDevice.bind(ad);
+    if (ad?.info) { const { vendor, architecture, device: dv, description } = ad.info; adapterFacts = { vendor, architecture, device: dv, description }; }
     if (ad) ad.requestDevice = async (...d) => { const dev = await device(...d); dev.lost.then((l) => report(l.message || l.reason || '')); return dev; };
     return ad;
   };
@@ -202,7 +212,7 @@ async function idbShaderCache() {
 // frame that comes too soon is kept and sent with the next one or when the
 // kernel goes idle (fbFlush), so the last frame always arrives.
 const FB_MS = 33;
-let fbLast = 0, fbPending = null, fbMemory = null;   // fbMemory: the kernel's WebAssembly.Memory
+let fbLast = 0, fbPending = null, fbMemory = null, fbArgs = null;   // fbArgs: the scanout as last given (a snapshot redraws it)   // fbMemory: the kernel's WebAssembly.Memory
 // at = the scanout's offset in linear memory (a view would detach when memory grows)
 function fbSend(at, w, h, stride) {
   const out = new Uint32Array(w * h);
@@ -220,6 +230,7 @@ function fbSend(at, w, h, stride) {
 }
 function fbPresent(px, w, h, stride) {
   if (!fbMemory) return;
+  fbArgs = [px.byteOffset, w, h, stride];
   if (performance.now() - fbLast >= FB_MS) fbSend(px.byteOffset, w, h, stride);
   else fbPending = [px.byteOffset, w, h, stride];
 }
@@ -272,9 +283,33 @@ function diskStatsSave() {
   DISK_STATS2.forEach((k, i) => { diskStatsView[8 + i] = st[k] ?? -1; });
   if (kStats) { diskStatsView[6] = kStats.jitCompiles ?? 0; diskStatsView[7] = kStats.jitMs ?? 0; }
 }
+let kRef = null, snapCtx = null, snapBusy = false, netRef = null;   // the running machine, for { type: 'snapshot' }
+function askSnapshot() {
+  const say = (m) => post({ type: 'snapshot', ...m });
+  if (!kRef || !snapCtx) return say({ ok: false, error: 'no machine is running' });
+  if (snapBusy) return say({ ok: false, error: 'a save is already under way' });
+  if (!snapCtx.yields) return say({ ok: false, error: 'this boot cannot stop at a fiber switch (open the page with ?snapshot=1)' });
+  snapBusy = true;
+  kRef.requestSnapshot(async (state) => {   // the guest stands still until this resolves
+    const t0 = performance.now();
+    let seal = null;
+    try {
+      if (state.refused) throw new Error(state.refused);
+      seal = diskDev?.seal?.();
+      if (!seal) throw new Error('this disk keeps no changes in browser storage (a snapshot needs a picked disk image read on demand, not ?direct=1 or ?import=1)');
+      const r = await snap.saveMachine(state, { stamp: snapCtx.stamp, disk: { key: diskDev.key, ...seal }, extra: { flows: flowsOf(netRef), tail, fb: fbArgs } });
+      diskDev.sealKeep(seal.token);
+      say({ ok: true, ms: Math.round(r.ms), pauseMs: Math.round(performance.now() - t0), raw: r.raw, packed: r.packed, bytes: r.bytes, runs: r.runs, gpuMs: r.gpuMs ?? null, scanMs: r.scanMs, packMs: r.packMs, memMiB: Math.round(state.memory.byteLength / 2 ** 20), overlayBytes: seal.dataBytes });
+    } catch (e) {
+      if (seal) diskDev.sealDrop(seal.token);
+      say({ ok: false, error: String(e && e.message || e) });
+    } finally { snapBusy = false; }
+  });
+}
 let gpuStats = null;   // () => the host GPU's counters (host/gpu.mjs stats, frameRate), for { type: 'gpuStats' }
 self.onmessage = async ({ data: m }) => {
   if (m.type === 'gpuStats') { post({ type: 'gpuStats', stats: gpuStats?.() ?? null }); return; }
+  if (m.type === 'snapshot') { askSnapshot(); return; }
   if (m.type !== 'boot') return;
   let raw = null;
   try {
@@ -344,6 +379,7 @@ self.onmessage = async ({ data: m }) => {
       const { wispBackend } = await import('/vendor/net-wisp.mjs');
       net = new NetStack({ backend: wispBackend(m.wisp), log: (t) => print(t + '\n') });
       post({ type: 'status', text: `network: Wisp ${m.wisp}` });
+      netRef = net;
     }
     let gpu = null, gpuMem = null;
     if (m.gpu && self.navigator?.gpu) {
@@ -369,6 +405,8 @@ self.onmessage = async ({ data: m }) => {
       gpuStats = () => ({ ...gpu.stats, frames: gpu.frameRate(), drops: gpu.drops() });
       post({ type: 'status', text: `host GPU: WebGPU${aw ? '' : ' (no shader translator)'}` });
     }
+    // what a saved machine belongs to (web/snapshot.mjs); the options above are final here
+    const stamp = await snap.machineStamp({ kernel, kwemu, env: m.env, wisp: m.wisp, gpu, adapter: adapterFacts, disk: raw?.key ? { key: raw.key } : null, mode: m.mode }).catch((e) => ({ unavailable: String(e) }));
     const k = await createKernel({
       kernel, kwemu,
       ramdisk: m.ramdisk ? new Uint8Array(m.ramdisk) : null,
@@ -380,10 +418,42 @@ self.onmessage = async ({ data: m }) => {
     });
     fbMemory = k.memory; kStats = k.stats;
     gpuMem = k.memory;
+    kRef = k; snapCtx = { stamp, yields: !!(m.wisp || m.gpu || m.env.XNU_YIELD === '1') };
     const tInst = performance.now();
-    post({ type: 'status', text: 'booting' });
+    let resumed = null;
+    if (m.resume) {
+      post({ type: 'status', text: 'resuming the saved machine', progress: { phase: 'boot' } });
+      const t1 = performance.now();
+      const o = await snap.openMachine({ stamp, disk: (d) => (!raw?.sealCheck ? 'this boot has no disk that keeps changes' : d.key !== raw.key ? `another disk image (${d.key})` : raw.sealCheck(d)) });
+      if (o.refused) {
+        print(`[snapshot] not resumed: ${o.refused}; a normal boot instead\n`);
+        post({ type: 'resume', ok: false, why: o.refused });
+      } else {
+        try {
+          raw.sealRevert(o.meta.disk);
+          const jit = await snap.readJit(o.src, o.meta, { codec: snap.codec });
+          await k.restore(o.meta, snap.memoryWriter(o.src, o.meta, { codec: snap.codec, hash: snap.hash }), jit);
+          const tMem = performance.now();
+          const g = await snap.readGpu(o.src, o.meta, { codec: snap.codec });
+          if (g) { try { await gpu.load(g); } finally { g.close(); } }
+          const pl = snap.planesFromJson(o.meta);
+          if (pl) planes.load(pl);
+          const flows = netRef ? resetFlows(netRef, o.meta.extra.flows ?? []) : 0;
+          const wait = resumeWaitMs(BigInt(o.meta.utcNs), BigInt(Date.now()) * 1000000n);
+          if (wait) await new Promise((r) => setTimeout(r, wait));   // the guest's random generators reseed (host/snapshot.mjs)
+          if (o.meta.extra.tail) { print(o.meta.extra.tail); flush(); }
+          const f = o.meta.extra.fb; if (f) fbSend(...f);
+          gpu?.showAgain();
+          resumed = { ok: true, ms: Math.round(performance.now() - t1), memMs: Math.round(tMem - t1), waitMs: wait, flows, mib: Math.round(snap.savedBytes(o.meta) / 2 ** 20) };
+          post({ type: 'resume', ...resumed });
+        } catch (e) {
+          throw new Error(`the saved machine could not be restored (${e && e.message || e}); open the page without ?resume=1 for a normal boot`);
+        } finally { o.close(); }
+      }
+    }
+    post({ type: 'status', text: resumed ? 'resumed' : 'booting' });
     if (gpuNotice) post({ type: 'status', text: gpuNotice, progress: { phase: 'boot' } });
-    k.selfTest();
+    if (!resumed) k.selfTest();
     const result = await k.boot();
     flush(); fbFlush();
     const tEnd = performance.now();

@@ -133,15 +133,33 @@ export function lazyDisk(source, { name = null, ro = false, persist = null, cach
   const fetchBase = (u8, pos) => { const t = performance.now(); st.baseReads++; readBase(u8, pos); st.baseMs += performance.now() - t; };
   const readBaseC = rc ? (u8, pos) => rc.read(u8, pos, fetchBase) : fetchBase;
 
-  // the write overlay: block number -> 4 KiB; persist: an OPFS sync handle pair { data, index }
+  // the write overlay: block number -> 4 KiB; persist: an OPFS sync handle triple { data, index, epoch }.
+  // Seals (snapshots, web/snapshot.mjs): the data file and the index are append-only up to a seal: a block written again after one gets a
+  // new slot (and a new index record, the last record of a block wins), so the overlay as it was at the seal stays intact in the files'
+  // first dataBytes / indexBytes. A snapshot names its seal; a resume cuts the files back to it (sealRevert). The seals live in `epoch`.
   const over = new Map();
-  let slots = 0;
-  if (persist) {
-    const n = persist.index.getSize() / 8;
+  let slots = 0, seals = [], sealSlots = 0;
+  const loadIndex = (limit = Infinity) => {
+    over.clear();
+    const n = Math.min(persist.index.getSize(), limit) / 8;
     const idx = new Uint32Array(Math.max(1, n * 2));
     persist.index.read(new Uint8Array(idx.buffer, 0, n * 8), { at: 0 });
     for (let i = 0; i < n; i++) over.set(idx[2 * i], { slot: idx[2 * i + 1] });
     slots = persist.data.getSize() / BLOCK;
+  };
+  const saveSeals = () => {
+    if (!persist.epoch) return;
+    const b = new TextEncoder().encode(JSON.stringify({ seals }));
+    persist.epoch.truncate(0); persist.epoch.write(b, { at: 0 }); persist.epoch.flush();
+    sealSlots = seals.reduce((a, x) => Math.max(a, x.dataBytes / BLOCK), 0);
+  };
+  if (persist) {
+    loadIndex();
+    try {
+      const n = persist.epoch?.getSize() ?? 0;
+      if (n) { const b = new Uint8Array(n); persist.epoch.read(b, { at: 0 }); seals = JSON.parse(new TextDecoder().decode(b)).seals ?? []; }
+    } catch { seals = []; }
+    sealSlots = seals.reduce((a, x) => Math.max(a, x.dataBytes / BLOCK), 0);
   }
   const overlayGet = (b) => {
     const o = over.get(b);
@@ -158,6 +176,9 @@ export function lazyDisk(source, { name = null, ro = false, persist = null, cach
         persist.index.write(new Uint8Array(new Uint32Array([b, o.slot]).buffer), { at: persist.index.getSize() });
       }
       over.set(b, o);
+    } else if (persist && o.slot < sealSlots) {   // a sealed block: the new contents go to a slot of their own
+      o.slot = slots++;
+      persist.index.write(new Uint8Array(new Uint32Array([b, o.slot]).buffer), { at: persist.index.getSize() });
     }
     if (persist) persist.data.write(o.data, { at: o.slot * BLOCK });
   };
@@ -193,8 +214,34 @@ export function lazyDisk(source, { name = null, ro = false, persist = null, cach
       return u8.length;
     },
     flush() { persist?.data.flush(); persist?.index.flush(); rc?.flush(); },
+    // the overlay as it is now, sealed for a snapshot: { token, indexBytes, dataBytes } (the guest must stand still); null: nothing persists here
+    seal() {
+      if (!persist?.epoch) return null;
+      persist.data.flush(); persist.index.flush();
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => x.toString(16).padStart(2, '0')).join('');
+      const s = { token, indexBytes: persist.index.getSize(), dataBytes: persist.data.getSize() };
+      seals.push(s); saveSeals();
+      return s;
+    },
+    sealKeep(token) { seals = seals.filter((x) => x.token === token); saveSeals(); },   // the snapshot that names it is written: older seals go
+    sealDrop(token) { seals = seals.filter((x) => x.token !== token); saveSeals(); },   // it was not
+    // why a snapshot's disk (its { token, indexBytes, dataBytes }) is not this one's, or null
+    sealCheck(d) {
+      if (!persist?.epoch) return 'this disk keeps no changes in browser storage';
+      const s = seals.find((x) => x.token === d.token);
+      if (!s || s.indexBytes !== d.indexBytes || s.dataBytes !== d.dataBytes) return 'the disk of that snapshot is gone (another save replaced it, or the site data was cleared)';
+      if (persist.index.getSize() < d.indexBytes || persist.data.getSize() < d.dataBytes) return 'the disk is shorter than it was at the save';
+      return null;
+    },
+    // cut the overlay back to the sealed one (what the guest wrote after the save is dropped): the resumed machine runs on it
+    sealRevert(d) {
+      persist.index.truncate(d.indexBytes); persist.data.truncate(d.dataBytes);
+      persist.index.flush(); persist.data.flush();
+      loadIndex(d.indexBytes);
+      seals = seals.filter((x) => x.token === d.token); saveSeals();
+    },
     stats: () => ({ ...st, ...(rc?.stats() ?? {}), overlayBlocks: over.size, fetchedBytes: src.fetched?.() ?? null }),
-    close() { persist?.data.close(); persist?.index.close(); rc?.close(); },
+    close() { persist?.data.close(); persist?.index.close(); persist?.epoch?.close(); rc?.close(); },
   };
   return dev;
 }
@@ -204,7 +251,14 @@ export async function opfsOverlay(key) {
   try {
     const dir = await navigator.storage.getDirectory();
     const safe = key.replace(/[^A-Za-z0-9._-]/g, '_');
-    const open = async (n) => (await dir.getFileHandle(`overlay-${safe}.${n}`, { create: true })).createSyncAccessHandle();
-    return { data: await open('data'), index: await open('index') };
+    // a page reloaded a moment ago: its Worker still holds the files until the browser has torn it down (NoModificationAllowedError)
+    const open = async (n) => {
+      const fh = await dir.getFileHandle(`overlay-${safe}.${n}`, { create: true });
+      for (let i = 0; ; i++) {
+        try { return await fh.createSyncAccessHandle(); }
+        catch (e) { if (e.name !== 'NoModificationAllowedError' || i >= 50) throw e; await new Promise((r) => setTimeout(r, 100)); }
+      }
+    };
+    return { data: await open('data'), index: await open('index'), epoch: await open('epoch') };
   } catch { return null; }
 }

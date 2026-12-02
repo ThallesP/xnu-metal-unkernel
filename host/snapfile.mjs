@@ -80,12 +80,22 @@ export function* writeSnapshot(state, { codec, hash, out: sink, id, stamp = {}, 
   out(new TextEncoder().encode(MAGIC));
   // memory: [compressed length, offset, length, offset, length...] of each part
   const tScan = performance.now(), runs = nonzeroRuns(u8, touched), scanMs = performance.now() - tScan, mh = memoryHasher(u8.byteLength, hash), mem = [], buf = new Uint8Array(PART);
+  // an asynchronous codec compresses several parts at once (CompressionStream: ~60 MB/s each, on threads of the browser); they are written in order
+  const ahead = codec.sync ? 1 : 4, pend = [];
+  const finish = function* () {
+    const [i, p, t] = pend.shift(), z = yield p;
+    packMs += performance.now() - t; out(z); packed += z.length; mem[i][0] = z.length;
+  };
   for (const g of grouped(runs)) {
     let n = 0;
-    for (const r of g) { buf.set(u8.subarray(r[0], r[0] + r[1]), n); n += r[1]; mh.add(r, u8); }
-    mem.push([yield* part(buf.subarray(0, n)), ...g.flat()]);
+    const b = codec.sync ? buf : new Uint8Array(g.reduce((a, r) => a + r[1], 0));
+    for (const r of g) { b.set(u8.subarray(r[0], r[0] + r[1]), n); n += r[1]; mh.add(r, u8); }
+    mem.push([0, ...g.flat()]);
+    pend.push([mem.length - 1, codec.compress(b.subarray(0, n)), performance.now()]);
     raw += n;
+    while (pend.length >= ahead) yield* finish();
   }
+  while (pend.length) yield* finish();
   // kwemu's JIT modules: [u32 slot][u32 length][bytes]..., a few MiB
   let jit = null;
   if (state.jit?.length) {
