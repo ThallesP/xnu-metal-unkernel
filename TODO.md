@@ -47,17 +47,21 @@ The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New Yo
        Chrome (bi-d17, 1 CPU, login still busy, one session): Safari's window ~3 min, example.com ~12 min, Terminal's prompt ~10 min; nothing timed on a
        settled desktop. Levers: items 1-4, 6 and the low-disk check (7a). Judge by app-open times in Chrome (window seen, first and second launch,
        busy and settled, repeated), not in Node.
-1. [ ] Several CPUs (branch smp, worktree work/smp-tree, docs/smp-log.md there). Desktop in Node, ONE run each, kwemu 0022, isa-warm18 clone, 4 GiB
-       (Dock after start / TextEdit / Safari window after opening, settle 5 min): bi-d19 1 CPU 70 / 97 / 197 s; SMP kernel 1 CPU 83 / 135 / 256 s;
-       2 CPUs 53 / 28 / 44 s; 4 CPUs 151 / 21 / 38 s. The 4-CPU run had crash lines (AccessibilityUIServer 30, ControlCenter 19, dock.extra 5, heard 4,
-       all signal 6), the 2-CPU run none. Limits: "visible" is lsappinfo's list, not a window seen; the bi-d19 and 1-CPU runs started at host load
-       ~4.3, the others at 1.5-2.0, so the ratios are flattered. The agent's next steps: a fence before page-table entries become valid (missing, by reading), then
-       the perl test with 0023 variant A (the simd128 flag alone fails in 4 of 6 boots), then series B (work/smp-cli.img with smprace must be remade). Next: repeat (>=3 each, order alternated); why 4 CPUs reach the Dock later and crash; one thread alone
-       is 8-20 % slower on the SMP kernel (separate kernel atomics / kwemu atomics / table size); bi-d19's own full list; cryptexd's crash count
-       (4/5/11); then Chrome on 2 CPUs. No correctness verdict while kwemu tears pairs:
-2. [ ] kwemu pairs (LDP/STP, Q, 16-byte CASP/STXP) single-copy atomic. 0022 tears them between Workers; 0023 (object c1c88617, not committed) is WRONG on
-       several CPUs (9 of 15 boots on 4 CPUs; 0022 0 of 18). Variant A (simd128 flag only) fails too, so suspect the flag or a kernel ordering gap, not only the pair code (notes: work/kwemu-jit/NOTES-SMP.md). First a harness that starts CPUs as the kernel does and fails with it; then the fix; 20 clean
-       4-CPU boots. After: IC IVAU epochs (count first), shared compiled code between CPUs (registry design in agent notes), Chromium Workers, large ranges, ASID.
+1. [ ] Several CPUs (branch smp, worktree work/smp-tree, docs/smp-log.md there). Desktop in Node, kwemu 0023, kernel d6b3199, isa-warm18 clone, 4 GiB,
+       3 complete runs each, order alternated, under the timing lock (2026-12-01 22:26 - 12-02 01:04, host load 1.5-4.4). Medians, s: Dock after start /
+       TextEdit / Safari visible after `open` (5 min after the Dock): 1 CPU 102 / 124 / >=296; 2 CPUs 77 / 25 / 47; 4 CPUs 114 / 7 / 29. Spread large
+       (1 CPU TextEdit 30-165, 4 CPUs Dock 108-195). "Visible" = lsappinfo's list, not a window seen. The 0022 run's 58 crash lines (lazily named class
+       etc.) did not come back in 5 complete 4-CPU boots; analyticsd signal 11 (3 a boot) happens on bi-d19 and 1 CPU too: not SMP.
+       OPEN BUG: 2 of 6 4-CPU boots ended with "rpc: two callers (a host call without the kernel lock)" (host/smp/rpc.mjs; serial poll and disk
+       paths): first thing to fix (smp-log next step 1). Then: why the Dock is later on 4 CPUs than on 2; one thread 9-11 % slower than bi-d19 (CLI,
+       0023 adds nothing visible); bi-d19 desktop baseline; Chrome on 2 CPUs. A page-table fence is in (d6b3199; it did not fix 0023's failure).
+2. [x] kwemu pairs single-copy atomic: patches/kwemu/0023 (6b5016d). The first 0023 (c1c88617) failed because V8 13.6's Liftoff (Node 24.22) truncates
+       memory64 addresses of v128.load*_splat to 32 bits; simd128 made LLVM use one in REV16/32/64, wrong when a CPU's kwemu stack is above 4 GiB
+       (CPUs 1.., half the boots); 0022's JIT LD1R had the same exposure for guest pages above 4 GiB. Now no load*_splat; test/smp in a kernel's
+       layout with --tier liftoff fails on c1c88617 and 0022, passes on 0023; 20 4-CPU perl boots 0 aborts (0022: 20, 0). Object
+       work/kwemu-smp/kwemu-jit-0023b-atomics-mib16.o. Not done: thread moves between CPUs in test/smp; an automatic no-load*_splat check; Chrome's
+       V8 (158) not tested with the repro. After: IC IVAU epochs (count first; branch ring is on the old pair branch), shared compiled code between
+       CPUs, Chromium Workers, large ranges (large2), ASID.
 3. [ ] Ahead-of-time / background whole-function compile (tools/kwemu-aot): must cover arbitrary and downloaded code (a recording only orders the work; one
        session's functions cover 77 % of another's instructions; the cache slides per boot). Synthetic: 1.3x / 2.8x / 4.2-4.7x over the JIT; jitbench 0.85
        unexplained. Deciding test: replay of recorded macOS code (uncommitted: tools/kwemu-aot/replay*, trace.mjs).

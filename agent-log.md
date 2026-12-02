@@ -2824,3 +2824,16 @@ S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB
      ?resume=1 restores before boot(), gpu.load() on navigator.gpu, showAgain() on the canvas; the stamp adds the site's build id and
      the adapter's facts (another GPU or browser is refused, as in Node).
   5. Test: tests/browser (Playwright, local preview only): single-user page, save, reload, resume, the same answers; then the desktop.
+
+## 2026-12-01 21:00 to 12-02 01:05 (SMP agent; experiments, nothing live)
+- kwemu 0023's failure EXPLAINED and fixed: V8 13.6's Liftoff (Node 24.22, arm64) computes the memory64 address of v128.load*_splat as
+  mem_start + uxtw(index) (low 32 bits). simd128 made LLVM build REV16/32/64 from a stack copy with load8_splat; CPUs 1.. of the SMP kernel have
+  kwemu stacks from kmem_alloc, above 4 GiB in about half the boots (failing boots: 0x148da0000, 0x1e81c8000; good ones below 4 GiB), and REV
+  stays cold (Liftoff): dyld's REV32.8B of libperl's fat header gave "unknown". Path: fence did not help (A 6/8 bad); JIT off still bad;
+  --no-liftoff 0/8; guest probe of vector REV showed byte 0 zeroed; Liftoff machine code showed the uxtw; plain-wasm repro (Node 26 right).
+  0022's JIT LD1R used load*_splat too. Committed patches/kwemu/0023 (6b5016d): no load*_splat, pairs/Q in one access, 16-byte CASP/STXP under
+  the lock, test/smp in a kernel's layout (fails on the old objects). Gates in the patch header; 20 4-CPU boots 0 aborts against 20 on 0022.
+- Branch smp: page-table fence (d6b3199), log (1f55a8d). Desktop medians (3 complete runs each, timing lock, load 1.5-4.4), Dock / TextEdit /
+  Safari s: 1 CPU 102 / 124 / >=296; 2 CPUs 77 / 25 / 47; 4 CPUs 114 / 7 / 29. 0022's 4-CPU crash kinds gone in 5 boots. analyticsd signal 11
+  in every boot on every kernel incl. bi-d19 (not SMP). NEW open bug: 2 of 6 4-CPU boots ended with "rpc: two callers" (host/smp/rpc.mjs).
+  CLI: one thread on the SMP kernel 9-11 % slower than bi-d19 (0023 adds nothing visible).
