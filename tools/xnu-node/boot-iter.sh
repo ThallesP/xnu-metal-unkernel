@@ -29,7 +29,7 @@ for f in $RAWS; do
     -o "$OUT/port/obj/raw__port__$(basename "$f").o"
 done
 if [ -n "${XNU_SMP:-}" ]; then
-  "$XNU_CC" --target=wasm64-unknown-unknown -O1 -matomics -mbulk-memory -ffreestanding -nostdinc -DXNU_SMP_KERNEL=1 -c "$ROOT/port/smp/xnu_smp.c" -o "$OUT/port/obj/raw__smp__xnu_smp.c.o"
+  "$XNU_CC" --target=wasm64-unknown-unknown -O1 -matomics -mbulk-memory -ffreestanding -nostdinc -DXNU_SMP_KERNEL=1 ${XNU_SMP_CFLAGS:-} -c "$ROOT/port/smp/xnu_smp.c" -o "$OUT/port/obj/raw__smp__xnu_smp.c.o"
 else rm -f "$OUT/port/obj/raw__smp__xnu_smp.c.o"; fi
 python3 - "$OUT/port/results.json" <<'EOF'
 import json, sys

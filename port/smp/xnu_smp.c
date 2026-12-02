@@ -187,6 +187,14 @@ try_lock(void)
 static void
 locked(void)
 {
+#if XNU_SMP_HOLD
+	/* the time and the holder of each take; a take from another CPU: the gap since its release */
+	ME->t_acq = xnu_smp_now();
+	if (S->last_owner != 1 + self && (S->pad[0] | S->pad[1])) {
+		ME->n_handoff++;
+		ME->t_gap += ME->t_acq - ((smp_u64)S->pad[0] | (smp_u64)S->pad[1] << 32);
+	}
+#endif
 	S->lock_gen++;
 	if (S->last_owner == 1 + self && load(&S->waiters)) {
 		S->in_a_row++;
@@ -200,7 +208,11 @@ locked(void)
 	}
 }
 
+#ifdef XNU_SMP_LOCK_SPINS
+#define LOCK_SPINS XNU_SMP_LOCK_SPINS
+#else
 #define LOCK_SPINS 4000          /* about 10 us: most holds are shorter, and blocking costs a wake-up (5-10 us) and its kick */
+#endif
 /*
  * A kicked CPU needs microseconds to wake, so one that takes and drops the lock all the time would keep it: after this
  * many times in a row it waits (bounded) until someone else has had it. (Measured in tests/smp: without it a CPU that moved
@@ -261,6 +273,11 @@ xnu_smp_lock(void)
 static void
 unlock_raw(void)
 {
+#if XNU_SMP_HOLD
+	smp_u64 t = xnu_smp_now();
+	ME->t_hold += t - ME->t_acq;
+	S->pad[0] = (smp_u32)t; S->pad[1] = (smp_u32)(t >> 32);
+#endif
 	store(&S->lock, 0);
 	if (load(&S->waiters) == 0) {
 		return;

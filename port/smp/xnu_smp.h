@@ -47,7 +47,10 @@ struct xnu_smp_cpu {
 	smp_u64 root;           /*  40  the page table it has loaded (written under the lock) */
 	smp_u64 *jit_busy;      /*  48  kwemu's {u32 jit_busy, u32 flush_all} pair, or 0 */
 	smp_u64 pad1;
-	smp_u64 pad2[4];
+	smp_u64 t_hold;         /*  64  counter ticks holding the kernel lock (XNU_SMP_HOLD builds; 0 otherwise) */
+	smp_u64 t_acq;          /*  72  when it took it last */
+	smp_u64 n_handoff;      /*  80  takes after another CPU's release (XNU_SMP_HOLD) */
+	smp_u64 t_gap;          /*  88  ticks from that release to this take, summed */
 	smp_u64 ctx[XNU_SMP_CTX_WORDS];     /*  96  its values of the context words while another CPU holds the lock */
 	smp_u64 n_lock, n_lock_wait, n_yield, n_flush_sent, n_flush_wait, n_flush_done, n_idle;  /* 160 counters */
 	smp_u64 fuzz_state;     /* 216 */
