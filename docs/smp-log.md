@@ -199,3 +199,27 @@ Run: XNU_CPUS=N node tools/xnu-node/run.mjs BUILD/shared/xnu.wasm (XNU_SMP_FUZZ=
    holding), during boot and during an app launch; then finer locks there, measured as lock-held share and TextEdit times in Chrome.
 2. Separate the read cache, a warm profile and the HOLD build in the 4-CPU app times (one change at a time).
 3. The 9-11 % one-thread cost (Chrome, 1 CPU: SMP kernel vs bi-d19). Shared compiled code: the kwemu AOT/compile-cache agent's.
+
+## Snapshots with several CPUs: what it would take (2026-12-02, read from the code; nothing built)
+Today: host/kernel.mjs capture() refuses with 'several CPUs'; web/worker.mjs answers { type: 'snapshot' } with an error and `?resume=1` with
+`?cpus=N` prints "not resumed" and boots normally. What would have to be added, in order:
+1. A stop-the-world point. A save is taken by CPU 0 at a fiber switch (kernel stack all in linear memory via Asyncify). With N CPUs every CPU must be
+   at such a point at once: raise an IPI (a new IRQ.SNAPSHOT next to IRQ.STOP in host/smp/smp.mjs), each CPU Worker unwinds its fiber at its next
+   switch or idle (idle CPUs already wait in Atomics.wait, so they only need to acknowledge), CPU 0 waits for all acknowledgements, with the
+   kernel lock held by the saver so no CPU restarts. kwemu must not be mid-block on any CPU (user windows end at the IPI; kwemu's state is in linear memory).
+2. Per-CPU state that is not in linear memory, to be put in the file: each CPU instance's Asyncify globals (state, data pointer), __stack_pointer values,
+   each kwemu instance's JIT modules (jitModules is per Worker: capture() keeps CPU 0's only; the others' compiled modules would have to be
+   gathered by message and reinstalled into the same table slots, or dropped with kw_host_reset(cpu) for each CPU and recompiled), sysregs per CPU
+   (host/sysregs.mjs save()/load() is one object: needs one per CPU: timers, MPIDR-dependent registers, pending IRQ lines), the entry fiber each CPU
+   was about to run (`to` is one value today: an array), the xnu_smp area (in linear memory: kept) and the RPC/lock words (reset to idle on resume).
+3. The GPU is in its own Worker with several CPUs (web/gpu-worker.mjs): its save()/load() (host/gpustate.mjs) would be called by message instead of
+   in-process; the memory it reads back is shared, so the drained-GPU rule (captureGpu) carries over.
+4. Resume: start N-1 CPU Workers first (startOthers, waiting at waitForStart), restore memory and per-CPU state into each instance, then start every CPU at
+   its saved fiber; xnu_wasm_resumed work (clock, reseed) runs on CPU 0 only. A snapshot must be refused for another CPU count: add ncpus and the
+   smp build hash to the stamp (web/snapshot.mjs machineStamp).
+5. Size and time: memory is the same SharedArrayBuffer (8 GiB wasm memory, runs of non-zero pages), so the save and resume costs do not grow with CPUs
+   (807 MiB file, 46 s save, 7.7 s resume on 1 CPU); the stop-the-world rendezvous adds milliseconds. The page's `snapshot=1` mode forces fiber yields
+   (XNU_YIELD=1), which on several CPUs only CPU 0 uses today (`!smp.cpu` in fiberLoopAsync): the other CPUs would need yield points too (an Asyncify
+   unwind at every switch costs; they now run kernel code to completion between lock handoffs).
+Risk: item 2's per-CPU kwemu and sysreg state is the unknown part (a missed register makes a resumed CPU behave wrongly only under load); the
+single-CPU snapshot tests (tests/snapshot/boot.test.mjs: save/resume, kills, clocks, fsck) would need an N-CPU variant first. Estimate: a few days.
