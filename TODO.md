@@ -46,7 +46,7 @@ The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New Yo
 0. [ ] MAKE IT FASTER (owner, 2026-12-01, after using the desktop in Chrome on one CPU: "it's sooo slow"). Apps must open in seconds, not minutes.
        Profile of a TextEdit launch on a resumed settled desktop (Node, 1 CPU; docs/perf-profile.md E): WindowServer is 68-74 % of the guest's
        instructions (compositing every VSync while anything moves); its IOSurface fault logging is fixed (no launch gain: more frames instead);
-       next: VSyncs at 10-20 Hz (boot-arg wasm_vsync_hz, measuring), then cold-code emulation (AOT, ASIDs). Baseline in
+       next: VSyncs at 10-20 Hz (boot-arg wasm_vsync_hz, built, not measured: measure in Chrome), then cold-code emulation (AOT, ASIDs). Node numbers. Baseline in
        Chrome (bi-d17, 1 CPU, login still busy, one session): Safari's window ~3 min, example.com ~12 min, Terminal's prompt ~10 min; nothing timed on a
        settled desktop. Levers: items 1-4, 6 and the low-disk check (7a). Judge by app-open times in Chrome (window seen, first and second launch,
        busy and settled, repeated), not in Node.

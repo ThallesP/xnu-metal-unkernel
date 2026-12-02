@@ -93,6 +93,12 @@ static int gFBCursor = 1;   /* boot-arg wasm_fb_cursor=0: no cursor plane */
 
 static uint32_t gWidth = 1024, gHeight = 768;
 static constexpr uint32_t kRefreshHz = 60;
+/*
+ * boot-arg wasm_vsync_hz=N (1..60, default 60): how often VSyncs are sent; the display still says 60 Hz (a mode of another rate made
+ * WindowServer pick a scaled mode without the wallpaper). WindowServer composites once per VSync while anything moves (a blinking caret,
+ * the wait cursor, the Dock); emulated, a frame costs tens of ms of the one CPU (docs/perf-profile.md, 2026-12-02).
+ */
+static uint32_t gVSyncHz = kRefreshHz;
 static constexpr uint32_t kTimingID = 2, kColorID = 1;
 static uint8_t *gFB;            /* the scanout: gWidth x gHeight BGRA */
 
@@ -541,7 +547,7 @@ AppleParavirtDisplay::setVSync(IOMobileFramebufferUserClient *client, bool on)
 			if (vsyncClients[i] == NULL) {
 				vsyncClients[i] = client;
 				if (n == 0) {
-					vblTimer->setTimeoutMS(1000 / kRefreshHz);
+					vblTimer->setTimeoutMS(1000 / gVSyncHz);
 				}
 				break;
 			}
@@ -570,7 +576,7 @@ AppleParavirtDisplay::vbl(OSObject *owner, IOTimerEventSource *sender)
 		}
 	}
 	if (any) {
-		sender->setTimeoutMS(1000 / kRefreshHz);
+		sender->setTimeoutMS(1000 / gVSyncHz);
 	}
 	IOLockUnlock(self->lock);
 }
@@ -882,6 +888,9 @@ xnu_wasm_display_publish(IOService *parent)
 	}
 	if (PE_parse_boot_argn("wasm_fb_cursor", &v, sizeof(v))) {
 		gFBCursor = v != 0;
+	}
+	if (PE_parse_boot_argn("wasm_vsync_hz", &v, sizeof(v)) && v >= 1 && v <= kRefreshHz) {
+		gVSyncHz = v;
 	}
 	char size[32];
 	if (PE_parse_boot_argn("wasm_fb", size, sizeof(size))) {   /* wasm_fb=WIDTHxHEIGHT */

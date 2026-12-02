@@ -170,4 +170,4 @@ once per VSync while anything moves (wait cursor, Dock icon, caret) and never ke
 fixed in port/iokit-wasm/XNUWasmIOSurface.cpp; WindowServer then drew more frames with the same CPU, no launch gain measured (2 runs each).
 Host time of the guest thread in the launch: user code 82 % (kwemu interpreter 22, dispatch 13, lookupSlow 10-11, decode 5-6, compiled code 22),
 kernel 4-5 % (no subsystem above 1.3 %), host JS 10.5 % (GPU 6-7), JIT compile 0.1 %. The CPU profiler slows the launch 2.5x.
-Next lever being measured: fewer VSyncs (boot-arg wasm_vsync_hz in port/iokit-wasm/XNUWasmDisplay.cpp).
+Next lever, not measured yet (to be measured in Chrome): fewer VSyncs (boot-arg wasm_vsync_hz in port/iokit-wasm/XNUWasmDisplay.cpp, default 60 = unchanged). All of E is Node.

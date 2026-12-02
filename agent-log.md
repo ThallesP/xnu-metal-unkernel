@@ -2910,8 +2910,11 @@ The CPU profiler slows the launch about 2.5x; wasm_prof=1 is on in all of these 
 Fix 2 tried, not valid as run: the display's whole rate at 15 Hz (boot-arg changing the timing, the IOMFB refresh interval and the VSync
 timer; kernel bi-d18r). Launch 1 / 2: r1 89.3 / 21.8 s, r2 38.1 / 22.8 s, WindowServer 3.0-5.1 G instructions instead of 14-17 G, 12 frames
 per s. But the frames show WindowServer chose another mode for it: the UI drawn at 2x (a 512x384-point desktop), no wallpaper (black), so
-there was less to draw and TextEdit's window filled the screen. Not comparable. Next try (paused behind the timing lock at the time of writing): the mode stays
+there was less to draw and TextEdit's window filled the screen. Not comparable. Next try, not finished: the mode stays
 60 Hz and only the VSyncs come at 15 Hz (boot-arg wasm_vsync_hz, kernel bi-d18v).
+  The VSync-only knob (kernel bi-d18v) booted to a normal desktop at 60 Hz mode with wasm_vsync_hz=15 (normal scale in its frames), but its
+  snapshot was stopped before the save: the owner asked for speed results in Chrome only (2026-12-02), so it is to be measured there.
+  These are all Node numbers: they narrow the cause (WindowServer per-VSync compositing), they are not the speed result.
 Ranking (TextEdit launch on a resumed settled desktop, 1 CPU) and the fixes it points to:
 1. WindowServer, 62-74 % of the guest's user instructions while the app launches: it composites once per VSync (60 Hz) whenever anything
    moves (the wait cursor, the Dock's icon, later the caret) and never keeps up, at priority 79 above the app. Of that, 55-60 % was the
