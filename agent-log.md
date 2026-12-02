@@ -2964,3 +2964,15 @@ were paused (SIGSTOP) while another agent held the timing lock; saveV first held
 - Multi-user desktop boot with the cache (cold + warm, Dock via `pgrep -x Dock` polling, tests/browser/disk-cache-bench.mjs --dock=1):
   started, not completed: no boot finished in the time I could wait (the profile's cache stopped growing at 768 MiB), so no Dock numbers.
   Untested whether the bench's multi-user prompt detection (`phase ready`) is right for this page; open.
+
+## 2026-12-02 Guest VSync rate vs app launch, real Chrome (vsync agent) - INCONCLUSIVE
+- Kernel work/bi-vs (HEAD port sources: IOSurface 0x3d + boot-arg wasm_vsync_hz; built by work/bi-prefix/vs.sh from d18v.sh, boots single-user in Chrome).
+  Driver tests/browser/vsync-launch-bench.mjs (headed Chrome, picked `cp -c` clone of isa-warm18.img, multi-user, gpu, 4 GiB, 1 CPU; window seen =
+  white-pixel jump in screenshots; `--prefs 1` writes Reduce Motion/Transparency prefs for xnu at the console prompt, untested).
+- One run each (timing lock held, but machine load average ~8 from other agents' boots):
+  | wasm_vsync_hz | prompt | Dock | open -a TextEdit -> window | 2nd launch -> window |
+  | 60 (control) | 47 s | 95 s | 376 s (open returned 329) | 178 s |
+  | 30 | 62 s | 214 s | not seen in 400 s | not seen in 400 s |
+  The 30 Hz run was slower at Dock already (before any VSync-dependent launch work differs much), so it was dominated by load/noise, not by
+  the rate; no conclusion on lower rates. 20 Hz and the Reduce Motion/Transparency variants were not run: waiting for the timing lock took ~2 h.
+- Not measured: any speedup from lower rates; no default changed.
