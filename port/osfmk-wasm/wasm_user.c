@@ -87,6 +87,10 @@ KW(kw_run) extern uint32_t kw_run(struct kw_cpu *cpu, struct kw_regs *regs);
 KW(kw_set_pgd) extern void kw_set_pgd(struct kw_cpu *cpu, uint64_t pgd);
 KW(kw_flush_tlb_all) extern void kw_flush_tlb_all(struct kw_cpu *cpu);
 KW(kw_flush_tlb_range) extern void kw_flush_tlb_range(struct kw_cpu *cpu, uint64_t start, uint64_t end);
+#ifdef XNU_WASM_KW_PGD_FLUSH
+/* kwemu patches/kwemu/0025: a page-table change in any address space (the decoded blocks of a page that is mapped again at the same address stay valid over a switch) */
+KW(kw_flush_tlb_range_pgd) extern void kw_flush_tlb_range_pgd(struct kw_cpu *cpu, uint64_t pgd, uint64_t start, uint64_t end);
+#endif
 KW(kw_clear_reservation) extern void kw_clear_reservation(struct kw_cpu *cpu);
 KW(kw_abi_version) extern uint32_t kw_abi_version(void);
 KW(kw_set_pac_keys) extern void kw_set_pac_keys(struct kw_cpu *cpu, const uint64_t keys[10]);
@@ -218,9 +222,15 @@ kw_setup(void)
 void
 xnu_wasm_user_tlb_flush(uint64_t root, uint64_t start, uint64_t end)
 {
+#ifdef XNU_WASM_KW_PGD_FLUSH
+	if (wasm_kw_ready) {
+		kw_flush_tlb_range_pgd(wasm_kw_cpu, root, start, end);
+	}
+#else
 	if (wasm_kw_ready && root == wasm_kw_pgd) {
 		kw_flush_tlb_range(wasm_kw_cpu, start, end);
 	}
+#endif
 }
 
 /* a nested (shared region) pmap changed: its tables are in the running task's */

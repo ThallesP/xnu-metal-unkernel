@@ -3037,3 +3037,18 @@ were paused (SIGSTOP) while another agent held the timing lock; saveV first held
   an AppKit app: JIT vs AOT from a recording vs AOT from a run-time snapshot, headed Chrome 158) is written and queued
   (work/aot/run-q9.sh, jobs-q9.jsonl -> work/aot/q9-chrome.out, `node work/aot/sum.mjs work/aot/q9-chrome.out`) but never got the
   lock in ~3 h of queueing (a first try failed on an unserved import, fixed). So the deciding measurement is Node-only so far.
+
+## 2026-12-02 kwemu: rebase onto upstream c17c6b7 (step 0), memo of exec generations (lever 2), threshold (lever 1) (speed agent)
+- Base: clone work/kwemu-jit branch `up24` (worktree work/kwemu-up) = upstream c17c6b7 + our 0001-0012, 0018, 0019, 0023, 0024 (7 commits). Dropped as superseded by upstream 07f198b/c28018f/01567f9/d43fc9b:
+  0013, 0014 (FP/vector), 0016, 0017, 0020, 0021, 0022 (our regions/chaining: upstream's chained exit validates by exec-TLB generations, no chain_gen); 0015 (integer NEON ld2/st4) not ported; old 0007 dropped.
+  Patch files generated and verified to rebuild up24's tree: scratchpad ns/out (NOT yet in patches/kwemu, Chrome gate not met).
+- Gates (Node unless said): unit tests 155 x 6 configs, both atomics settings (only pactest.elf missing, as before); no-splat check; test/smp 4 CPUs all tests incl. migrate and simd_rev at liftoff/turbofan/dynamic, also with KWEMU_JIT_CHAIN=1;
+  SMP kernel 4 CPUs in-t.txt: 8 boots 0 bad (p0024 object 4/4); 1 CPU 3/3 each; macos cases shell-basics/tools/net-apps/memory-pressure pass; desktop boot in Node reaches Dock+Finder (analyticsd crashes as on p0024).
+  Host caps (host/kernel.mjs, uncommitted): bits 6 (fused FMA probe), 7 (tail calls), 9 (chaining) so upstream's chaining/FMA are used.
+- Chrome (headed, picked file, multiuser, 4 GiB, 1 CPU, load 7-12 from other agents, lock shared): control p0024 (t18) vs rebased (up1), dock / TextEdit window 1 / window 2 seconds:
+  t18-1 196/702/265, up1-1 258/978/(lost), t18-2 127/318/88, up1-2 124/383/157. Rebased is slower in both pairs on launches (+20 % and +74 % window 2); Dock equal in pair 2. Not a clean A/B (load differs per run).
+  Node desktop, 500 s: guest instructions retired p0024 67.3 G, rebased 49.7 G (chaining off 40.7 G; load differs). So the rebase does NOT win here; suspects: our dropped NEON/FP inline work (0013-0015) in WindowServer, V8 tail-call chaining.
+- Lever 2 (branch `memo` in work/kwemu-memo, on up24, commit daad2c6 + uncommitted lookupSlow tweak? no: committed): exec-fill generations memoised by (vpn, host page, epoch), kept over kw_set_pgd; ABI kw_flush_tlb_range_pgd (kernel must report PTE changes of every space; off until first call; off with atomics);
+  kernel side behind -DXNU_WASM_KW_PGD_FLUSH (port/osfmk-wasm/wasm_user.c, uncommitted). Unit tests added; mutants (host ignored, no epoch bump on code store/mark eviction) fail them. Node net-apps: page walks r 983k -> 495k, hand-backs 1.03M -> 0.41M. Not measured in Chrome (no lock time).
+- Lever 1: kernels for thresholds 2^10..2^16 on p0024 (bi-spd-t10..t16) and on up24 (bi-spd-u10..u16) built, Node screen on p0024 all pass (jit compiles in net-apps: 2^18 388, 2^16 938); not measured in Chrome.
+- Bench: tests/browser/kwemu-speed-bench.mjs (copy of vsync-launch-bench with 1500 s window cap), work/spd-run2.sh (fair lock). A launch takes 5-16 min under load; the old 400 s cap cut a run.
