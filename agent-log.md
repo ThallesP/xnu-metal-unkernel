@@ -3136,3 +3136,11 @@ were paused (SIGSTOP) while another agent held the timing lock; saveV first held
   load and is not moved by the cache either way. So the SMP gain is the CPUs (1 CPU bi-d19: 235 / 235 s), the HOLD lock counters were not the cause; the cache is a smaller extra. 2 runs per cell,
   1 s-level resolution is 5 s, load differs per run: differences under ~10 s are not shown.
 - Snapshots with several CPUs: not possible today; what it takes is in docs/smp-log.md (stop-the-world IPI, per-CPU Asyncify/sysreg/JIT state, GPU Worker save, N-CPU stamp, tests).
+
+## 2026-12-02 18:35 AOT replay in Chrome (lead; experiment)
+headed Chrome 158, load ~2, tools/kwemu-aot/replay-chrome.mjs (run-q9.sh, after f8506c4's jithost fix), ns/insn cold | warm:
+| trace | JIT | AOT, recording 99 % | AOT, run-time snapshot |
+| q9 201 M | 3.17 / 2.88 | 2.57 / 1.71 | 2.81 / 1.72 |
+| WindowServer 241 M | 3.06 / 2.76 | 3.36 / 1.93 | 4.45 / 2.79 |
+| AppKit app l3 927 M | 3.48 / 2.99 | 2.13 / 1.17 | 2.30 / 1.32 |
+Interpreter 4.36. Warm AOT 1.4-2.6x the block JIT in Chrome; cold WindowServer loses (module build/validate). Raw: tools/kwemu-aot/ab/aot-chrome-2026-12-02.out.
