@@ -190,7 +190,7 @@ index 49bc4a7..328369d 100644
                  overflow(e);
 diff --git a/src/a64/jit/aot.zig b/src/a64/jit/aot.zig
 new file mode 100644
-index 0000000..a3d1352
+index 0000000..53bbd41
 --- /dev/null
 +++ b/src/a64/jit/aot.zig
 @@ -0,0 +1,2661 @@
@@ -678,7 +678,7 @@ index 0000000..a3d1352
 +    rt.* = .{ .funcs = funcs, .tab = undefined, .mask = 0 };
 +    var t: Tr = .{ .cpu = cpu, .in = .{ .entries = ents.items, .alts = alts.items, .edges = &.{}, .exec = ex.items, .flags = 0, .base = 0 }, .a = a, .rt = rt, .e = .{ .buf = undefined, .cap = 0, .cpup = cpu, .mem32 = cpu.priv.jit.caps & jc.cap_mem32 != 0, .table = true, .simd = true } };
 +    // the code each place reaches (its function's blocks), and the words of all
-+    var word: std.AutoHashMapUnmanaged(u64, u32) = .empty;
++    var runs: std.ArrayList([2]u64) = .empty;
 +    var heads: std.AutoHashMapUnmanaged(u64, void) = .empty;
 +    var oke: std.ArrayList(u64) = .empty;
 +    var oka: std.ArrayList(u64) = .empty;
@@ -696,14 +696,9 @@ index 0000000..a3d1352
 +            const x = b.op.imm;
 +            if (x <= b.pc + 4 * @as(u64, b.body) and x != f.entry and t.map.get(x) != null) try heads.put(a, x, {});
 +        }
-+        for (t.blocks.items) |b| for (0..b.n) |k| {
-+            const pc = b.pc + 4 * k;
-+            if (t.word(pc)) |w| try word.put(a, pc, w);
-+        };
-+        for (t.tables.items) |q| {
-+            var pc = q[0];
-+            while (pc < q[1]) : (pc += 4) if (t.word(pc)) |w| try word.put(a, pc, w);
-+        }
++        // runs of code (pc, n): sorted and merged below, the words read then (a map of every word took too much room)
++        for (t.blocks.items) |b| if (b.n > 0) try runs.append(a, .{ b.pc, b.n });
++        for (t.tables.items) |q| if (q[1] > q[0]) try runs.append(a, .{ q[0], (q[1] - q[0]) / 4 });
 +        try (if (f.alt) &oka else &oke).append(a, f.entry);
 +    }
 +    // the places taken (those whose code is not mapped now stay; one that failed 8 times is dropped)
@@ -727,27 +722,28 @@ index 0000000..a3d1352
 +        std.mem.sort(u64, oka.items, {}, std.sort.asc(u64));
 +        std.mem.sort(u64, oke.items, {}, std.sort.asc(u64));
 +    }
-+    var pcs = try a.alloc(u64, word.count());
-+    {
-+        var it = word.keyIterator();
-+        var i: usize = 0;
-+        while (it.next()) |k| : (i += 1) pcs[i] = k.*;
-+    }
-+    std.mem.sort(u64, pcs, {}, std.sort.asc(u64));
-+    var rs: std.ArrayList([2]u64) = .empty;
-+    for (pcs) |pc| {
++    std.mem.sort([2]u64, runs.items, {}, struct {
++        fn lt(_: void, x: [2]u64, y: [2]u64) bool {
++            return x[0] < y[0];
++        }
++    }.lt);
++    var rs: std.ArrayList([2]u64) = .empty; // pc, words
++    for (runs.items) |x| {
 +        if (rs.items.len > 0) {
 +            const l = &rs.items[rs.items.len - 1];
-+            if (l[0] + 4 * l[1] == pc) {
-+                l[1] += 1;
++            const end = l[0] + 4 * l[1];
++            if (x[0] <= end) {
++                if (x[0] + 4 * x[1] > end) l[1] = (x[0] + 4 * x[1] - l[0]) / 4;
 +                continue;
 +            }
 +        }
-+        try rs.append(a, .{ pc, 1 });
++        try rs.append(a, x);
 +    }
++    var npcs: usize = 0;
++    for (rs.items) |x| npcs += @intCast(x[1]);
 +    const ne = oke.items.len;
 +    const na = oka.items.len;
-+    const len = 1 + ne + 1 + na + 1 + 1 + 2 * rs.items.len + (pcs.len + 1) / 2;
++    const len = 1 + ne + 1 + na + 1 + 1 + 2 * rs.items.len + (npcs + 1) / 2;
 +    if (len > out.len) return 0;
 +    var p: usize = 0;
 +    out[p] = ne;
@@ -766,8 +762,12 @@ index 0000000..a3d1352
 +        p += 2;
 +    }
 +    const ws: [*]u32 = @ptrCast(out.ptr + p);
-+    for (pcs, 0..) |pc, i| ws[i] = word.get(pc).?;
-+    if (pcs.len & 1 != 0) ws[pcs.len] = 0;
++    var i: usize = 0;
++    for (rs.items) |x| for (0..@intCast(x[1])) |k| {
++        ws[i] = t.word(x[0] + 4 * k) orelse 0; // (in a decoded run: mapped)
++        i += 1;
++    };
++    if (npcs & 1 != 0) ws[npcs] = 0;
 +    return len;
 +}
 +/// Arrivals before a unit is asked for (0: never ask).
@@ -3283,7 +3283,7 @@ index 5967d82..4717eea 100644
                  // Side exit after k + 1 instructions: refund the rest.
                  const k = (@intFromPtr(r.op) - @intFromPtr(first)) / @sizeOf(Op);
 diff --git a/src/a64/tier_tests.zig b/src/a64/tier_tests.zig
-index fcbf02f..e51f695 100644
+index fcbf02f..751dec0 100644
 --- a/src/a64/tier_tests.zig
 +++ b/src/a64/tier_tests.zig
 @@ -1122,6 +1122,58 @@ fn fuzzSetup(gpa: std.mem.Allocator, seed: u64) !Fz {
@@ -3377,7 +3377,7 @@ index fcbf02f..e51f695 100644
          const want: u32 = if (kt == mach.EV_INTERRUPT) mach.EV_BUDGET else kt;
          var bad = kr != want or T.cpu.icount != Rm.cpu.icount or !std.mem.eql(u8, std.mem.asBytes(&T.regs), std.mem.asBytes(&Rm.regs));
          if (kt != mach.EV_BUDGET and kt != mach.EV_INTERRUPT and !std.mem.eql(u8, std.mem.asBytes(&T.cpu.ev), std.mem.asBytes(&Rm.cpu.ev))) bad = true;
-@@ -1273,6 +1336,7 @@ test "a64 tier fuzz: random instruction soups, tier (wasm64 unit tests: the JIT)
+@@ -1273,7 +1336,47 @@ test "a64 tier fuzz: random instruction soups, tier (wasm64 unit tests: the JIT)
          if (options.a64_fuzz != 0 and (n <= 64 or k % 64 == 0)) std.debug.print("a64 fuzz: seeds from {d}\n", .{options.a64_fuzz_seed + k});
          try fuzzOne(t.allocator, options.a64_fuzz_seed + k, 30_000);
      }
@@ -3385,6 +3385,46 @@ index fcbf02f..e51f695 100644
      if (jc.enabled) std.debug.print("a64 jit fuzz: {d} programs: {d} compiles ({d} regions grown), {d} entries, {d} hand-backs, {d} flushes during a compile\n", .{
          n, jit_totals.compiles, jit_totals.grows, jit_totals.entries, jit_totals.handbacks, jit_totals.flushes,
      });
+ }
++
++test "a64 jit aot: a guest store into a compiled function takes effect (its code is checked again, not run)" {
++    if (!(jc.enabled and options.aot)) return error.SkipZigTest;
++    const aot = @import("jit/aot.zig");
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    const code = 0x10000;
++    m.map(code, m.frame(), R | W | X);
++    // main at 0: x0 = 0, call f twice, svc; f at 0x100: x0 += 1, ret; the writer at 0x200 rewrites f's add to add #2
++    const main_ = [_]u32{ A.movz(0, 0, 0), A.bl(0x100 / 4 - 1), A.bl(0x100 / 4 - 2), A.svc };
++    const f = [_]u32{ A.addi(0, 0, 1), A.ret };
++    const writer = [_]u32{
++        A.movz(19, 1, 1), // x19 = 0x10000
++        A.movz(1, @truncate(A.addi(0, 0, 2) & 0xffff), 0),
++        A.movk(1, @truncate(A.addi(0, 0, 2) >> 16), 1),
++        A.strw(1, 19, 0x100 / 4), // f's first word
++        A.svc,
++    };
++    @memcpy(m.at(code)[0 .. main_.len * 4], std.mem.sliceAsBytes(&main_));
++    @memcpy(m.at(code + 0x100)[0 .. f.len * 4], std.mem.sliceAsBytes(&f));
++    @memcpy(m.at(code + 0x200)[0 .. writer.len * 4], std.mem.sliceAsBytes(&writer));
++    const mem = try t.allocator.alloc(u8, 48 << 20);
++    defer t.allocator.free(mem);
++    try t.expect(aot.setArea(m.cpu, @intFromPtr(mem[40 << 20 ..].ptr), 8 << 20));
++    var fb = std.heap.FixedBufferAllocator.init(mem[0 .. 16 << 20]);
++    _ = try aot.install(m.cpu, .{ .entries = &.{ code, code + 0x100 }, .edges = &.{}, .exec = &.{}, .flags = aot.F.exact_flags | aot.F.full, .base = 0 }, fb.allocator(), mem[16 << 20 .. 24 << 20], mem[24 << 20 .. 40 << 20]);
++    const q = &m.cpu.priv.a64.aot;
++    m.regs.pc = code;
++    try expectEv(&m, mach.EV_SYSCALL, m.run(1000));
++    try t.expectEqual(@as(u64, 2), m.regs.x[0]);
++    const entered = q.n_enter;
++    try t.expect(entered > 0); // it ran compiled
++    m.regs.pc = code + 0x200;
++    try expectEv(&m, mach.EV_SYSCALL, m.run(1000));
++    m.regs.pc = code;
++    try expectEv(&m, mach.EV_SYSCALL, m.run(1000));
++    try t.expectEqual(@as(u64, 4), m.regs.x[0]); // the new add #2, twice (the compiled f would give 2)
++    try t.expect(q.n_enter > entered); // main still ran compiled
++}
 diff --git a/src/emu/harness.zig b/src/emu/harness.zig
 index eefb53b..3c4f968 100644
 --- a/src/emu/harness.zig
