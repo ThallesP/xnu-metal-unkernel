@@ -1,0 +1,290 @@
+kwemu 0024: a check that nothing kwemu builds or emits has a v128.load*_splat, and a test/smp case of threads moving
+between CPUs. Tests and build only: kwemu's object is unchanged (sha256 6b1c74d9..., as 0023).
+
+- test/wasm-ops.mjs: a wasm code walker that knows every instruction's immediates (core, bulk memory, SIMD, threads,
+  memory64 memargs); each function body must decode to its exact end. test/no-splat.mjs FILE... fails on any
+  v128.load{8,16,32,64}_splat (V8 13.6's Liftoff, Node 24.22, truncates their memory64 addresses to 32 bits: see 0023).
+  zig build test runs it on kwemu.o and kwemu-jit.o; test/kwemu-jit-host.mjs checks every module the JIT emits as it
+  compiles it (the JIT unit tests compile some 72,000: their compile time went from about 4 to 11 s).
+  Checked: the first 0023 object (c1c88617) FAILS (2, in REV); 0022, 0023 and bi-d19's kwemu.wasm pass; a mutant JIT
+  that emits load*_splat for LD1R again fails the unit tests' host (36 compiles refused).
+- test/smp "migrate": 2 threads per CPU, each slice on the next CPU with a random budget (1-3000 instructions); a slice is
+  run as the kernel runs one (registers copied into the CPU's register file, kw_clear_reservation, kw_run, copied
+  back). Each thread's checksum (X and V registers, flags, LDP/STP on its own memory) must equal its run on CPU 0
+  alone. Passes at liftoff, turbofan and dynamic tiering and with the JIT off (4 CPUs, M5, Node 24.22); a host that
+  copies the register file without the V registers fails it.
+- Gates: unit tests 147 + 147, with and without -Dkwemu-atomics (pactest.elf is not built here, as before).
+
+diff --git a/build.zig b/build.zig
+index 51fe770..73768ff 100644
+--- a/build.zig
++++ b/build.zig
+@@ -219,6 +219,14 @@ pub fn build(b: *std.Build) void {
+     test_step.dependOn(&unit_a64_wasm_run.step);
+     test_step.dependOn(&unit_a64_wasm_nosimd.step);
+     test_step.dependOn(&a64_e2e.step);
++    // No v128.load*_splat in the built objects (test/no-splat.mjs, test/wasm-ops.mjs: V8 13.6's Liftoff truncates their
++    // memory64 addresses to 32 bits); the JIT's modules are checked as the test host compiles them.
++    const no_splat = b.addSystemCommand(&.{"node"});
++    no_splat.addFileArg(b.path("test/no-splat.mjs"));
++    no_splat.addFileArg(obj_wasm.getEmittedBin());
++    no_splat.addFileArg(obj_wasm_jit.getEmittedBin());
++    no_splat.has_side_effects = true;
++    test_step.dependOn(&no_splat.step);
+ }
+ 
+ fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64, jit_check: bool, mib: u32) *std.Build.Module {
+diff --git a/test/kwemu-jit-host.mjs b/test/kwemu-jit-host.mjs
+index df6717b..2d6e113 100644
+--- a/test/kwemu-jit-host.mjs
++++ b/test/kwemu-jit-host.mjs
+@@ -25,6 +25,8 @@
+ // once (what js/core/jit.ts does to have V8 compile it inside the call), and
+ // then the export kwemu_test_compile_hook, if the instance has one (the unit
+ // tests' stand-in for another CPU acting during a compile).
++import { forEachOp, isLoadSplat } from "./wasm-ops.mjs";
++
+ export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fail = process.env.KWEMU_JIT_FAIL } = {}) {
+   const [failRate, failSeed, failSlots] = fail ? [Number(fail.split(":")[0]), Number(fail.split(":")[1] ?? 1) >>> 0, (fail.split(":")[2] ?? "").split(",").filter(Boolean).map(Number)] : [0, 1, []];
+   let seed = failSeed || 1;
+@@ -50,6 +52,8 @@ export function createJitHost({ available = true, eager = false, mem32 = false,
+           } catch {}
+           return -1;
+         }
++        // Every module kwemu emits: no v128.load*_splat (V8 13.6's Liftoff truncates their memory64 addresses; test/wasm-ops.mjs).
++        forEachOp(bytes, (pre, op) => { if (isLoadSplat(pre, op)) throw new Error("a v128.load*_splat in a compiled module"); });
+         const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { memory: mem, table } });
+         if (saved.has(slot)) {
+           if (strict) stats.errors.push(`compile into installed slot ${slot}`);
+diff --git a/test/no-splat.mjs b/test/no-splat.mjs
+new file mode 100644
+index 0000000..2deac73
+--- /dev/null
++++ b/test/no-splat.mjs
+@@ -0,0 +1,13 @@
++#!/usr/bin/env node
++// SPDX-License-Identifier: MIT
++// node test/no-splat.mjs FILE...: fails if a wasm module or object has a v128.load*_splat (test/wasm-ops.mjs says why).
++import fs from 'node:fs';
++import { forEachOp, isLoadSplat } from './wasm-ops.mjs';
++let bad = 0;
++for (const file of process.argv.slice(2)) {
++  const hits = []; let ops = 0;
++  const funcs = forEachOp(fs.readFileSync(file), (pre, op, fn, at) => { ops++; if (isLoadSplat(pre, op)) hits.push(`function ${fn} at 0x${at.toString(16)}`); });
++  console.log(`${hits.length ? 'FAIL' : 'ok  '} ${file}: ${funcs} functions, ${ops} instructions, ${hits.length} v128.load*_splat${hits.length ? ': ' + hits.slice(0, 5).join(', ') : ''}`);
++  bad += hits.length;
++}
++process.exit(bad ? 1 : 0);
+diff --git a/test/smp/cpu.mjs b/test/smp/cpu.mjs
+index be61aec..4ff0d4d 100644
+--- a/test/smp/cpu.mjs
++++ b/test/smp/cpu.mjs
+@@ -4,7 +4,7 @@
+ // TLB shootdowns). Nothing here is Node's or a browser's. See smp.mjs.
+ export const L = {
+   // linear addresses: kwemu's data, the control words, register files, stacks, kw_cpu, guest RAM
+-  emu: 0x200000, ctl: 0x100000, regs: 0x110000, stacks: 0x400000, stack: 0x40000, cpu: 0x1000000, cpuSize: 0x1000000, share: 0x9000000, ram: 0xb000000, ramSize: 0x2000000,
++  emu: 0x200000, ctl: 0x100000, regs: 0x110000, threads: 0x120000, stacks: 0x400000, stack: 0x40000, cpu: 0x1000000, cpuSize: 0x1000000, share: 0x9000000, ram: 0xb000000, ramSize: 0x2000000,
+   pages: 0xd000000 / 65536,
+ };
+ // --kernel (the default): what an SMP kernel gives kwemu (xnu-wasm port/smp): CPU 0's stack and struct kw_cpu low (the kernel's
+@@ -133,5 +133,26 @@ export async function makeCpu({ id, ncpus, kwemu, memory, createJitHost, jit, op
+       return { err: `event ${kind} at pc 0x${M.u64[rq + 32].toString(16)} addr 0x${M.u64[cq + 6].toString(16)} insn 0x${M.u64[cq + 7].toString(16)}`, stats };
+     }
+   };
+-  return { run, ex };
++  // One slice of a thread that moves between CPUs, as the kernel runs one (osfmk-wasm wasm_user.c): its saved registers
++  // are copied into this CPU's register file, kw_clear_reservation, kw_run for a budget, copied back. The thread's
++  // state lives at L.threads + 4096 * thread; which CPU runs it next is the caller's choice.
++  const REGS_BYTES = 1024;
++  const slice = ({ entry, data, iters, thread, budget, first }) => {
++    const tr = L.threads + 4096 * thread, tq = tr / 8;
++    if (first) {
++      M.u64.fill(0n, tq, tq + REGS_BYTES / 8);
++      [thread, data, iters].forEach((v, i) => { M.u64[tq + i] = BigInt(v); });
++      M.u64[tq + 31] = BigInt(0x7f0000 + 0x1000 * (thread % 16)); M.u64[tq + 32] = BigInt(entry);
++    }
++    M.u8.copyWithin(regs, tr, tr + REGS_BYTES);
++    M.u64[cq + 3] = BigInt(budget);
++    ex.kw_clear_reservation(BigInt(cpu));
++    const kind = ex.kw_run(BigInt(cpu), BigInt(regs));
++    if (Atomics.load(M.i32, irq)) answer();
++    M.u8.copyWithin(tr, regs, regs + REGS_BYTES);
++    if (kind === 0 || kind === 6) return { done: false };
++    if (kind === 1 && M.u64[tq + 8] === 0n) return { done: true, x0: M.u64[tq].toString() };
++    return { err: `thread ${thread} on cpu ${id}: event ${kind} at pc 0x${M.u64[tq + 32].toString(16)} addr 0x${M.u64[cq + 6].toString(16)}` };
++  };
++  return { run, slice, ex };
+ }
+diff --git a/test/smp/litmus.S b/test/smp/litmus.S
+index a95cf48..0f99bc5 100644
+--- a/test/smp/litmus.S
++++ b/test/smp/litmus.S
+@@ -39,6 +39,7 @@ _start:
+ 	b smc_storm
+ 	b half_mix
+ 	b simd_rev
++	b migrate
+ 
+ .macro finish reg
+ 	mov x0, \reg
+@@ -661,3 +662,35 @@ simd_rev:
+ 	subs x2, x2, #1
+ 	b.ne 1b
+ 	finish x9
++
++// A thread the host moves between CPUs (main.mjs, slices): X and V registers, flags, a pair on its own memory; x0 at
++// the end is a checksum of everything, which must equal the same thread's run on one CPU.
++migrate:
++	add x7, x1, x0, lsl #8
++	movz x10, #0x1234
++	add x10, x10, x0
++	fmov d0, x10
++	dup v1.2d, x10
++	movi v2.16b, #0
++	mov x11, #0
++1:	add v0.2d, v0.2d, v1.2d
++	rev64 v1.16b, v1.16b
++	eor v2.16b, v2.16b, v0.16b
++	ext v1.16b, v1.16b, v2.16b, #3
++	adds x10, x10, x11
++	cset x12, cs
++	add x11, x11, x12
++	stp x10, x11, [x7]
++	ldp x13, x14, [x7]
++	add x10, x13, #1
++	eor x11, x14, x10, ror #7
++	subs x2, x2, #1
++	b.ne 1b
++	fmov x13, d2
++	mov x14, v2.d[1]
++	fmov x15, d0
++	eor x0, x10, x11
++	eor x0, x0, x13
++	eor x0, x0, x14, ror #13
++	eor x0, x0, x15, ror #29
++	finish x0
+diff --git a/test/smp/main.mjs b/test/smp/main.mjs
+index f30d3cb..574a62e 100644
+--- a/test/smp/main.mjs
++++ b/test/smp/main.mjs
+@@ -4,7 +4,7 @@ import { L, C, Machine, setLayout } from './cpu.mjs';
+ const IT = { tear: 400000, sum: 60000, mp: 200000, sb: 20000, lock: 20000, smc: 4000, remap: 600 };
+ const n = (c) => c.ncpus;
+ export const TESTS = ['pair_x_16', 'pair_w_8', 'pair_w_4', 'q_16', 'ldp_strq', 'ldrq_stp', 'ldnp_stnp', 'ldxp_stp', 'x_unaligned', 'lse_add', 'lse_mix', 'llsc_add', 'casp_inc',
+-  'mp_stlr', 'mp_dmb', 'mp_ldapr', 'sb_dmb', 'lock_llsc', 'lock_casa', 'smc_ivau', 'remap_data', 'remap_code', 'stxp_inc', 'pair_x_x', 'casp_ldp', 'stxp_ldrq', 'casp_casp', 'smc_local', 'smc_ctrl', 'smc_storm', 'half_mix', 'simd_rev'].map((name, k) => ({
++  'mp_stlr', 'mp_dmb', 'mp_ldapr', 'sb_dmb', 'lock_llsc', 'lock_casa', 'smc_ivau', 'remap_data', 'remap_code', 'stxp_inc', 'pair_x_x', 'casp_ldp', 'stxp_ldrq', 'casp_casp', 'smc_local', 'smc_ctrl', 'smc_storm', 'half_mix', 'simd_rev', 'migrate'].map((name, k) => ({
+   name, k,
+   iters: /^(pair|q_|ldp|ldrq|ldnp|ldxp|x_)/.test(name) ? IT.tear : /^(casp_|stxp_l)/.test(name) && name !== 'casp_inc' ? IT.sum : /^mp/.test(name) ? IT.mp : /^sb/.test(name) ? IT.sb : /^lock/.test(name) ? IT.lock : /^smc/.test(name) ? IT.smc : /^remap/.test(name) ? IT.remap : IT.sum,
+   // what the memory must hold afterwards (d: u64 at data)
+@@ -42,7 +42,7 @@ export async function runAll({ kwemu, elf, spawn, ncpus, opts, only, log }) {
+   for (let i = 1; i < ncpus; i++) ws.push(await spawn(i, { id: i, ncpus, kwemu, memory, opts }));
+   const d = (i) => Atomics.load(M.u64, (M.pa(dataPa) / 8) + i);
+   for (let rep = 0; rep < opts.reps; rep++) for (const t of TESTS) {
+-    if (only ? !only.test(t.name) : t.name === 'half_mix' && !opts.known) continue; // half_mix: not covered, expected to fail
++    if (t.name === 'migrate' || (only ? !only.test(t.name) : t.name === 'half_mix' && !opts.known)) continue; // half_mix: not covered, expected to fail
+     M.u8.fill(0, M.pa(dataPa), M.pa(dataPa) + 4096); M.u8.fill(0, M.pa(codePa), M.pa(codePa) + 4096); M.map(page, 0, 0);
+     if (t.name === 'lse_mix') M.u64[(M.pa(dataPa) / 8) + 48] = 1n;
+     Atomics.store(M.i32, M.ctl(C.bar), 0);
+@@ -54,6 +54,27 @@ export async function runAll({ kwemu, elf, spawn, ncpus, opts, only, log }) {
+     log(`${ok ? 'ok  ' : 'FAIL'} ${t.name.padEnd(11)} cpus ${active} ${String(Date.now() - t0).padStart(5)} ms  errors seen ${seen}${wrong.length ? ` memory ${wrong.map(([a, b]) => `${a} want ${b}`)}` : ''}${errs.length ? ' ' + errs.map((x) => x.err).join('; ') : ''}  insns ${r.map((x) => x.insns)} compiles ${r.map((x) => x.jit?.compiles)} flushes ${r.map((x) => x.stats?.flushes)}${r.some((x) => x.stats?.skipped) ? ' skipped ' + r.map((x) => x.stats.skipped) : ''}${r.some((x) => x.jit?.errors?.length) ? ' JIT ' + JSON.stringify(r.map((x) => x.jit.errors)) : ''}`);
+     if (errs.length) { log('stopping: a CPU did not finish'); break; }
+   }
++  // Threads that move between CPUs (the kernel's scheduler does): 2 per CPU, each slice on the next CPU with a random
++  // budget; every thread's result must be what it computes on CPU 0 alone (X, V and flags, pairs on its stack).
++  if (!only || only.test('migrate')) {
++    const mt = TESTS.find((t) => t.name === 'migrate'), n = 2 * ncpus, iters = Math.max(1, Math.round(20000 * opts.scale));
++    const job = (thread, budget, first) => ({ kind: 'slice', entry: entry + 4 * mt.k, data, iters, thread, budget, first });
++    const want = [];
++    for (let t = 0; t < n; t++) { let r = await ws[0].ask(job(t, 1e9, true)); while (!r.done && !r.err) r = await ws[0].ask(job(t, 1e9, false)); want.push(r.x0 ?? r.err); }
++    let rnd = (opts.seed * 2654435761 + 7) >>> 0; const rand = (k) => { rnd ^= rnd << 13; rnd >>>= 0; rnd ^= rnd >>> 17; rnd ^= rnd << 5; rnd >>>= 0; return rnd % k; };
++    const got = Array(n).fill(null), started = Array(n).fill(false); let moves = 0, slices = 0;
++    const t0 = Date.now();
++    for (let round = 0; got.some((x) => x === null) && Date.now() - t0 < opts.timeout; round++) {
++      const live = [...Array(n).keys()].filter((t) => got[t] === null), pick = live.slice(0, ncpus);
++      const rs = await Promise.all(pick.map((t, i) => ws[(i + round) % ncpus].ask(job(t, 1 + rand(3000), !started[t]))));
++      pick.forEach((t, i) => { started[t] = true; slices++; if (rs[i].err) got[t] = rs[i].err; else if (rs[i].done) got[t] = rs[i].x0; });
++      moves += pick.length;
++      live.push(live.shift());
++    }
++    const wrong = got.map((x, t) => [t, x, want[t]]).filter(([, x, w]) => x !== w);
++    if (wrong.length) bad++;
++    log(`${wrong.length ? 'FAIL' : 'ok  '} migrate     threads ${n} slices ${slices} ${String(Date.now() - t0).padStart(5)} ms${wrong.length ? ' ' + wrong.slice(0, 3).map(([t, x, w]) => `thread ${t}: ${x} want ${w}`).join('; ') : ''}`);
++  }
+   ws.forEach((w) => w.end());
+   return bad;
+ }
+diff --git a/test/smp/smp.mjs b/test/smp/smp.mjs
+index efe0a18..85cf5d2 100644
+--- a/test/smp/smp.mjs
++++ b/test/smp/smp.mjs
+@@ -8,7 +8,7 @@ import fs from 'node:fs'; import v8 from 'node:v8'; import { Worker, isMainThrea
+ import { runAll } from './main.mjs'; import { makeCpu } from './cpu.mjs'; import { createJitHost } from '../kwemu-jit-host.mjs';
+ if (!isMainThread) {
+   const c = await makeCpu({ ...workerData, createJitHost, jit: workerData.opts.jit });
+-  parentPort.on('message', (j) => { let r; try { r = c.run(j); } catch (e) { r = { err: String(e.stack ?? e).split('\n').slice(0, 6).join(' | ') }; } parentPort.postMessage(r); });
++  parentPort.on('message', (j) => { let r; try { r = j.kind === 'slice' ? c.slice(j) : c.run(j); } catch (e) { r = { err: String(e.stack ?? e).split('\n').slice(0, 6).join(' | ') }; } parentPort.postMessage(r); });
+   parentPort.postMessage('ready');
+ } else {
+   const a = process.argv.slice(2), o = (n, d) => { const i = a.indexOf('--' + n); return i < 0 ? d : a[i + 1]; };
+diff --git a/test/wasm-ops.mjs b/test/wasm-ops.mjs
+new file mode 100644
+index 0000000..897073a
+--- /dev/null
++++ b/test/wasm-ops.mjs
+@@ -0,0 +1,55 @@
++// SPDX-License-Identifier: MIT
++// A wasm code walker that knows every instruction's immediates (core, bulk memory, SIMD, threads), for checks of what a
++// module or object contains. forEachOp(bytes, (prefix, op, func, at) => ...): prefix 0 for one-byte opcodes, else 0xfc/0xfd/0xfe.
++const leb = (b, p) => { let r = 0n, s = 0n, x; do { x = b[p++]; r |= BigInt(x & 127) << s; s += 7n; } while (x & 128); return [r, p]; };
++const skipLeb = (b, p) => { while (b[p++] & 128); return p; };
++const memarg = (b, p) => { const [a, q] = leb(b, p); p = q; if (a & 64n) p = skipLeb(b, p); return skipLeb(b, p); };
++function blockType(b, p) { const t = b[p]; return t === 0x40 || (t >= 0x6f && t <= 0x7f) || t === 0x7b ? p + 1 : skipLeb(b, p); }
++
++export function forEachOp(bytes, f) {
++  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
++  if (b[0] !== 0 || b[1] !== 0x61 || b[2] !== 0x73 || b[3] !== 0x6d) throw new Error('not a wasm module');
++  let funcs = 0;
++  for (let i = 8; i < b.length;) {
++    const id = b[i]; const [n, j] = leb(b, i + 1); const end = j + Number(n); i = end;
++    if (id !== 10) continue;
++    let [count, p] = leb(b, j);
++    for (let k = 0n; k < count; k++, funcs++) {
++      const [size, q] = leb(b, p); const fend = q + Number(size); p = q;
++      let [nl, r] = leb(b, p); p = r;
++      for (let l = 0n; l < nl; l++) { p = skipLeb(b, p); const t = b[p++]; if (t === 0x63 || t === 0x64) p = skipLeb(b, p); }
++      while (p < fend) {
++        const at = p, op = b[p++];
++        if (op === 0xfc || op === 0xfd || op === 0xfe) {
++          const [s, q2] = leb(b, p); p = q2; const sub = Number(s);
++          f(op, sub, funcs, at);
++          if (op === 0xfc) {
++            if (sub === 8 || sub === 10 || sub === 12 || sub === 14) p = skipLeb(b, skipLeb(b, p));
++            else if (sub >= 9) p = skipLeb(b, p);
++          } else if (op === 0xfd) {
++            if (sub <= 11 || sub === 92 || sub === 93) p = memarg(b, p);
++            else if (sub === 12 || sub === 13) p += 16;
++            else if (sub >= 21 && sub <= 34) p += 1;
++            else if (sub >= 84 && sub <= 91) p = memarg(b, p) + 1;
++          } else if (sub === 3) p += 1; else p = memarg(b, p);
++          continue;
++        }
++        f(0, op, funcs, at);
++        if (op >= 0x02 && op <= 0x04) p = blockType(b, p);
++        else if (op === 0x0c || op === 0x0d || op === 0x10 || op === 0x12 || (op >= 0x20 && op <= 0x26) || op === 0xd2 || op === 0x3f || op === 0x40) p = skipLeb(b, p);
++        else if (op === 0x0e) { const [c, q3] = leb(b, p); p = q3; for (let t = 0n; t <= c; t++) p = skipLeb(b, p); }
++        else if (op === 0x11 || op === 0x13) p = skipLeb(b, skipLeb(b, p));
++        else if (op === 0x1c) { const [c, q3] = leb(b, p); p = q3 + Number(c); }
++        else if (op >= 0x28 && op <= 0x3e) p = memarg(b, p);
++        else if (op === 0x41 || op === 0x42) p = skipLeb(b, p);
++        else if (op === 0x43) p += 4; else if (op === 0x44) p += 8;
++        else if (op === 0xd0) p += 1;
++      }
++      if (p !== fend) throw new Error(`function ${funcs}: decoded to ${p}, its body ends at ${fend}`);
++    }
++  }
++  return funcs;
++}
++
++// v128.load{8,16,32,64}_splat: V8 13.6's Liftoff (Node 24) truncates their memory64 addresses to 32 bits. kwemu uses none.
++export const isLoadSplat = (prefix, op) => prefix === 0xfd && op >= 7 && op <= 10;
