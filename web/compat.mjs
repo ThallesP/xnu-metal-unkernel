@@ -161,12 +161,14 @@ const has64 = (p) => !!p.memory64 && !!p.table64;
 export function plan(q, env, p) {
   const bigRam = Number(env.XNU_DRAM_MIB || 0) > 2048;
   const want64 = has64(p) && (bigRam || (q.get('gpu') === '1' && !small(p)));
-  const w32 = q.get('w32') === '1' || (q.get('w32') !== '0' && p.wasm && !want64);
+  // ?cpus=N: the kernel built for several CPUs (build/shared/, the server's --smp-build): memory64 only
+  const smp = Number(q.get('cpus') || 0) >= 1;
+  const w32 = !smp && (q.get('w32') === '1' || (q.get('w32') !== '0' && p.wasm && !want64));
   const custom = !!(q.get('kernel') || q.get('kwemu'));
   const out = {
-    build: w32 ? 'w32' : 'w64',
-    kernelUrl: q.get('kernel') || (w32 ? 'build/xnu32.wasm' : 'build/xnu.wasm'),
-    kwemuUrl: q.get('kwemu') || (w32 ? 'build/kwemu32.wasm' : 'build/kwemu.wasm'),
+    build: smp ? 'smp' : w32 ? 'w32' : 'w64',
+    kernelUrl: q.get('kernel') || (smp ? 'build/shared/xnu.wasm' : w32 ? 'build/xnu32.wasm' : 'build/xnu.wasm'),
+    kwemuUrl: q.get('kwemu') || (smp ? 'build/shared/kwemu.wasm' : w32 ? 'build/kwemu32.wasm' : 'build/kwemu.wasm'),
     fallback: w32 && has64(p) && !custom
       ? { build: 'w64', kernelUrl: 'build/xnu.wasm', kwemuUrl: 'build/kwemu.wasm', full: q.get('w32') !== '1' && !small(p) } : null,
     env: { ...env },

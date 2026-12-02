@@ -1,0 +1,12 @@
+set +H; s0=$(date +%s); e() { echo "gi-t $(( $(date +%s) - s0 )) $*"; }; e start
+W() { e "$1 load $(sysctl -n vm.loadavg) ws $(ps axo time,comm | awk '/WindowServer/{print $1; exit}')"; }
+D() { pgrep -x Dock >/dev/null && pgrep -x Finder >/dev/null; }
+n=0; while [ $n -lt 300 ]; do n=$((n+1)); D && break; sleep 1; done; W dock; d0=$(date +%s)
+U() { while [ $(( $(date +%s) - d0 )) -lt $1 ]; do sleep 2; done; W "dock+$1"; }
+U 120
+U 300
+A() { a0=$(date +%s); launchctl asuser 501 /usr/bin/open -a "$1"; n=0; while [ $n -lt 150 ]; do n=$((n+1)); launchctl asuser 501 lsappinfo visibleProcessList | grep -q "$2" && break; sleep 1; done; e "$1 visible after $(( $(date +%s) - a0 ))"; }
+A TextEdit TextEdit
+A Safari Safari
+sleep 30; W end; ps axo time,comm | sort -rn | head -4
+sync; echo end-of-script

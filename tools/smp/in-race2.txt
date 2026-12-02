@@ -1,0 +1,2 @@
+for i in 1 2; do /usr/local/bin/smprace 6 2 | grep -v "^ok"; echo rc=$?; done
+echo end-of-script

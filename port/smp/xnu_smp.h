@@ -20,6 +20,7 @@ typedef unsigned long long smp_u64;
 
 #define XNU_SMP_MAX_CPUS  16
 #define XNU_SMP_CTX_WORDS 8
+#define XNU_SMP_RING      16
 
 /* bits of a CPU's pending word; kwemu leaves user code when it is not 0 (struct kw_cpu.irq_pending points at it) */
 #define XNU_SMP_IPI       0x01u   /* XNU's IPI (sendIPI): taken by the kernel, under the lock */
@@ -46,15 +47,19 @@ struct xnu_smp_cpu {
 	smp_u64 root;           /*  40  the page table it has loaded (written under the lock) */
 	smp_u64 *jit_busy;      /*  48  kwemu's {u32 jit_busy, u32 flush_all} pair, or 0 */
 	smp_u64 pad1;
-	/* the shootdown asked for, if it is the only one since the last answer */
-	smp_u64 flush_start;    /*  64 */
-	smp_u64 flush_end;      /*  72 */
-	smp_u64 pad2[2];
+	smp_u64 t_hold;         /*  64  counter ticks holding the kernel lock (XNU_SMP_HOLD builds; 0 otherwise) */
+	smp_u64 t_acq;          /*  72  when it took it last */
+	smp_u64 n_handoff;      /*  80  takes that waited for another CPU (XNU_SMP_HOLD) */
+	smp_u64 t_gap;          /*  88  ticks from that release to this take, summed */
 	smp_u64 ctx[XNU_SMP_CTX_WORDS];     /*  96  its values of the context words while another CPU holds the lock */
 	smp_u64 n_lock, n_lock_wait, n_yield, n_flush_sent, n_flush_wait, n_flush_done, n_idle;  /* 160 counters */
-	smp_u64 pad3;
-	/* 224 */
-	smp_u64 pad4[4];
+	smp_u64 fuzz_state;     /* 216 */
+	smp_u64 n_flush_all;    /* 224 */
+	smp_u64 t_lock;         /* 232  counter ticks waiting for the kernel lock (slow path), and idle; t_user: the host, ns in kw_run */
+	smp_u64 t_idle;         /* 240 */
+	smp_u64 t_user;         /* 248 */
+	/* 256: the ranges of the last shootdowns asked for, by request number; more than these since the last answer: everything */
+	struct { smp_u64 start, end; } ring[XNU_SMP_RING];
 } __attribute__((aligned(256)));
 
 struct xnu_smp {
@@ -69,7 +74,9 @@ struct xnu_smp {
 	smp_u32 ctx_count;      /*  96 */
 	smp_u32 last_owner;     /* 100  1 + the CPU that had the lock last */
 	smp_u32 in_a_row;       /* 104  times it took it while others wanted it */
-	smp_u32 pad[37];
+	smp_u32 fuzz;           /* 108  not 0: random delays, lock drops and raises (the host sets it: XNU_SMP_FUZZ) */
+	smp_u32 fault;          /* 112  a fault put in to see that the tests find it (XNU_SMP_FAULT): 1 no shootdown, 2 not waited for, 3 no flush on entry */
+	smp_u32 pad[35];
 	struct xnu_smp_cpu cpu[XNU_SMP_MAX_CPUS];   /* 256 */
 };
 
@@ -79,6 +86,7 @@ extern struct xnu_smp xnu_smp_area;
 void xnu_smp_init(smp_u32 ncpus);               /* CPU 0, once, before any other instance runs */
 void xnu_smp_attach(smp_u32 cpu);               /* every CPU, in its own instance */
 smp_u32 xnu_smp_self(void);
+void xnu_smp_pte_fence(void);
 void xnu_smp_ctx_add(smp_u64 *word);            /* before the first other CPU is attached */
 
 /* the kernel lock */
@@ -116,12 +124,16 @@ smp_u32 xnu_smp_user_reenter(void);             /* after exit returned 0: open t
  * shared region's tables are in everyone's). The caller flushes its own TLB.
  */
 void xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end);
-void xnu_smp_set_root(smp_u64 root);            /* under the lock: this CPU's page table (kw_set_pgd drops its TLB) */
+void xnu_smp_set_root(smp_u64 root);            /* under the lock: this CPU's page table; kw_set_pgd, which drops its TLB, follows */
 
-/* provided by the port (wasm_user.c), or by the tests */
+smp_u32 xnu_smp_fuzz_budget(smp_u32 normal);    /* instructions until the next timer look: few, with fuzz */
+
+/* provided by the port (wasm_smp.c), or by the tests */
 void xnu_smp_flush_range(smp_u64 start, smp_u64 end);   /* kw_flush_tlb_range on this CPU */
 void xnu_smp_flush_all(void);                           /* kw_flush_tlb_all on this CPU */
 void xnu_smp_rpc_serve(void);                           /* host: make the call CPU k asked for (CPU 0) */
+void xnu_smp_stopped(void) __attribute__((noreturn));   /* XNU_SMP_STOP: the machine has ended on another CPU */
+smp_u64 xnu_smp_now(void);                              /* the counter (24 MHz) */
 void xnu_smp_fail(const char *what, smp_u64 a, smp_u64 b) __attribute__((noreturn));
 
 #endif

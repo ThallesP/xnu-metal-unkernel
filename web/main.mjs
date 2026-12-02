@@ -12,7 +12,7 @@
 // ?snapshot=1: the machine can be saved (xnu.saveMachine()); ?resume=1: resume the saved machine (the same disk picked) instead of booting.
 // Query: ?kernel=URL&kwemu=URL (default build/xnu.wasm, build/kwemu.wasm; web/compat.mjs plan), ?guest=NAME (boot
 // guests/NAME without picking a file), ?disk=opfs (boot the image already in OPFS), ?disk=URL (an image on a server
-// that answers Range requests), ?net=1 (a network through the dev server's Wisp proxy; ?wisp=wss://... names
+// that answers Range requests), ?cpus=N (a kernel built for several CPUs: ?kernel=build/shared/xnu.wasm&kwemu=build/shared/kwemu.wasm), ?net=1 (a network through the dev server's Wisp proxy; ?wisp=wss://... names
 // another), and any XNU_* knob (XNU_TIMEOUT, XNU_BOOTARGS, ...).
 // The guest's display (worker 'fb' frames, RGBA) is drawn on the screen canvas; with it focused, keys, the pointer,
 // buttons and the wheel go to the guest as 16-byte records in a SharedArrayBuffer ring (the kernel's HID keyboard and
@@ -318,7 +318,7 @@ export function startXnu(ui) {
       type: 'boot',
       kernelUrl: new URL(pl.kernelUrl, location.href).href,
       kwemuUrl: new URL(pl.kwemuUrl, location.href).href,
-      env, mode, resume: resumeWanted, cache: q.get('cache') !== '0', input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas, cacheUrl: q.get('gpucache') } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
+      env, mode, resume: resumeWanted, cpus: Number(q.get('cpus') || 0), cache: q.get('cache') !== '0', input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas, cacheUrl: q.get('gpucache') } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
     }, gpuCanvas ? [gpuCanvas] : []);
   }
 

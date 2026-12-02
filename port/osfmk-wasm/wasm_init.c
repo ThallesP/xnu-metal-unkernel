@@ -165,6 +165,10 @@ xnu_wasm_start(void)
 
 	xnu_wasm_macho_init();
 	uint32_t dt_len;
+#if XNU_WASM_SMP
+	extern void xnu_wasm_smp_init(void);
+	xnu_wasm_smp_init();            /* the kernel lock: this CPU has it from here on */
+#endif
 
 	xnu_wasm_log("xnu-wasm: arm_init\n");
 

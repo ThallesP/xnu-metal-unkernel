@@ -61,6 +61,9 @@ extern "C" {
 __XNU_WASM_HOST("rsr64") extern unsigned long long __xnu_wasm_rsr64(const char *reg);
 __XNU_WASM_HOST("wsr64") extern void __xnu_wasm_wsr64(const char *reg, unsigned long long value);
 __XNU_WASM_HOST("wfe") extern void __xnu_wasm_wfe(void);
+#if XNU_WASM_SMP
+extern void __xnu_wasm_wfi(void);       /* idle; WFE is a spin, which hands the kernel lock on (port/raw/wasm_sysreg.c) */
+#endif
 __XNU_WASM_HOST("trap") extern void __xnu_wasm_trap(unsigned int code, int fatal);
 __XNU_WASM_HOST("unimplemented") extern void __xnu_wasm_unimplemented(const char *name);
 #ifdef __cplusplus
@@ -74,7 +77,11 @@ __XNU_WASM_HOST("unimplemented") extern void __xnu_wasm_unimplemented(const char
 
 /* Hints. WFE waits for an event: yield to the host. */
 #define __builtin_arm_wfe()   __xnu_wasm_wfe()
+#if XNU_WASM_SMP
+#define __builtin_arm_wfi()   __xnu_wasm_wfi()
+#else
 #define __builtin_arm_wfi()   __xnu_wasm_wfe()
+#endif
 #define __builtin_arm_sev()   ((void)0)
 #define __builtin_arm_sevl()  ((void)0)
 #define __builtin_arm_yield() ((void)0)

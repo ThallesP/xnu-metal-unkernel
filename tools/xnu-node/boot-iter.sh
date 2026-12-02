@@ -16,15 +16,21 @@ cp -r "$OBJ/../stubs" "$OUT/port/" 2>/dev/null || true
 # IOHIDFamily built in (tools/xnu-hid): headers, iig output, personalities
 # (again whenever the generators, not the tests next to them, or the IOHIDFamily patches change; prepare.sh publishes by renames: a stale personality table made IOKit ask user space for the kext)
 if [ ! -f "$W/hidgen/stamp" ] || [ -n "$(find "$ROOT"/tools/xnu-hid/{prepare.sh,personalities.py,defs-macos26.py,sources.txt} "$ROOT/patches/IOHIDFamily" "$W/IOHIDFamily-defs" -newer "$W/hidgen/stamp" 2>/dev/null | head -1)" ]; then bash "$ROOT/tools/xnu-hid/prepare.sh" > /dev/null; fi
-{ ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; ls "$ROOT"/port/iokit-wasm/*.cpp | sed 's/^/iokit:/'; ls "$ROOT"/port/bsd-wasm/*.c | sed 's/^/bsd:/'; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" ${XNU_EXTRA_REBUILD:+"$XNU_EXTRA_REBUILD"} | grep -v '^#' | grep .; ls "$HFS_SRC"/core/*.c "$HFS_SRC"/core/*.cpp "$HFS_SRC"/hfs_encodings/hfs_encodinghint.c | sed 's/^/kext:/'; ls "$PTHREAD_SRC"/kern/*.c | sed 's/^/pthread:/'; ls "$XNU_GEN"/src/ioconf.c | sed 's/^/bsd:/'; ls "$XNU_GEN"/mig/src/mach/mach_vm_server.c | sed 's/^/osfmk:/'; ls "$W"/libdispatch/src/firehose/firehose_buffer.c | sed 's/^/bsd:/'; bash "$ROOT/tools/xnu-hid/list.sh"; } > "$OUT/port.txt"
+{ ls "$ROOT"/port/osfmk-wasm/*.c | sed 's/^/osfmk:/'; ls "$ROOT"/port/iokit-wasm/*.cpp | sed 's/^/iokit:/'; ls "$ROOT"/port/bsd-wasm/*.c | sed 's/^/bsd:/'; [ -z "${XNU_SMP:-}" ] || echo "osfmk:$ROOT/port/smp/wasm_smp.c"; cat "$ROOT/port/reuse.txt" "$ROOT/port/rebuild.txt" ${XNU_EXTRA_REBUILD:+"$XNU_EXTRA_REBUILD"} | grep -v '^#' | grep .; ls "$HFS_SRC"/core/*.c "$HFS_SRC"/core/*.cpp "$HFS_SRC"/hfs_encodings/hfs_encodinghint.c | sed 's/^/kext:/'; ls "$PTHREAD_SRC"/kern/*.c | sed 's/^/pthread:/'; ls "$XNU_GEN"/src/ioconf.c | sed 's/^/bsd:/'; ls "$XNU_GEN"/mig/src/mach/mach_vm_server.c | sed 's/^/osfmk:/'; ls "$W"/libdispatch/src/firehose/firehose_buffer.c | sed 's/^/bsd:/'; bash "$ROOT/tools/xnu-hid/list.sh"; } > "$OUT/port.txt"
 # Incremental (.d files); drop objects whose source left the list (stale duplicates).
 python3 "$ROOT/tools/xnu-node/prune_objs.py" "$OUT/port.txt" "$OUT/port/obj"
 t0=$(date +%s); python3 "$ROOT/tools/xnu-triage/tri3.py" --jobs "${XNU_JOBS:-$(getconf _NPROCESSORS_ONLN)}" --incremental --only-wasm --obj --extra-flags="-O1 -DMOCKFS=1 ${XNU_EXTRA_CFLAGS:-}" "$OUT/port" $(cat "$OUT/port.txt") | tail -1
 # port/raw: no XNU headers (the sysreg/WFE hooks the XNU objects call)
-for f in "$ROOT"/port/raw/*.c; do
-  "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc $(python3 "$ROOT/tools/prefix_map.py") -c "$f" \
+# XNU_SMP=1: several CPUs (port/smp; docs/smp-plan-2.md). Then also XNU_EXTRA_CFLAGS=-DXNU_WASM_SMP=1 and XNU_SHARED_MIB.
+RAWS=$(ls "$ROOT"/port/raw/*.c); RAWF=""
+if [ -n "${XNU_SMP:-}" ]; then RAWF="-DXNU_WASM_SMP=1"; fi
+for f in $RAWS; do
+  "${XNU_CC:-clang}" --target=wasm64-unknown-unknown -O1 -ffreestanding -nostdinc $RAWF $(python3 "$ROOT/tools/prefix_map.py") -c "$f" \
     -o "$OUT/port/obj/raw__port__$(basename "$f").o"
 done
+if [ -n "${XNU_SMP:-}" ]; then
+  "$XNU_CC" --target=wasm64-unknown-unknown -O1 -matomics -mbulk-memory -ffreestanding -nostdinc -DXNU_SMP_KERNEL=1 ${XNU_SMP_CFLAGS:-} -c "$ROOT/port/smp/xnu_smp.c" -o "$OUT/port/obj/raw__smp__xnu_smp.c.o"
+else rm -f "$OUT/port/obj/raw__smp__xnu_smp.c.o"; fi
 python3 - "$OUT/port/results.json" <<'EOF'
 import json, sys
 for f, a, w, rc in json.load(open(sys.argv[1])):
@@ -46,7 +52,7 @@ node "$ROOT/tools/xnu-link/arm64_div.mjs" "$OUT/xnu-noasync.wasm" "$OUT/xnu-noas
 # host CPU -19..-29 % on single-user command mixes (agent-log, perf fork, 2026-11-30); off until a desktop
 # boot is measured with it. For a finished build: tools/xnu-link/opt-kernel.sh.
 t2=$(date +%s); "$WASM_OPT" --enable-memory64 --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
-  --enable-nontrapping-float-to-int --fpcast-emu --pass-arg=max-func-params@16 \
+  --enable-nontrapping-float-to-int ${XNU_SMP:+--enable-threads} --fpcast-emu --pass-arg=max-func-params@16 \
   --asyncify --pass-arg=asyncify-imports@xnu_host.fiber_switch \
   ${ASYNCIFY_OPT:-} -g "$OUT/xnu-noasync.wasm" -o "$OUT/xnu.wasm"
 # kwemu (pithings/unkernel, GPL): its own module over the kernel's memory, its
@@ -61,12 +67,20 @@ EMU=$(python3 "$ROOT/tools/xnu-link/export_addr.py" "$OUT/xnu-noasync.wasm" xnu_
 zig wasm-ld -mwasm64 --no-entry --import-memory --global-base="$EMU" -z stack-size=262144 --export-table --export=__data_end \
   $(for f in kw_cpu_init kw_run kw_set_pgd kw_flush_tlb_all kw_flush_tlb_range kw_clear_reservation \
       kw_abi_version kw_set_pac_keys kw_set_tpidrro kw_set_counter kw_set_isa kw_isa_supported kw_host_reset; do echo "--export=$f"; done) \
-  --export-if-defined=kw_debug_stats --export-if-defined=kw_debug_cpu_of_jit_buf --export-if-defined=kw_flush_tlb_range_pgd \
+  --export-if-defined=kw_debug_stats --export-if-defined=kw_debug_counts --export-if-defined=kw_debug_cpu_of_jit_buf --export-if-defined=kw_flush_tlb_range_pgd \
   "$KWEMU_O" -o "$OUT/kwemu64.wasm"
 case "$KWEMU_O" in
   *-jit.o) cp "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" ;;
   *) python3 "$ROOT/tools/xnu-link/table32.py" "$OUT/kwemu64.wasm" "$OUT/kwemu.wasm" > /dev/null ;;
 esac
 python3 "$ROOT/tools/xnu-link/kwemu_layout.py" "$OUT/xnu-noasync.wasm" "$OUT/kwemu.wasm"
+# XNU_SHARED_MIB=8192 (the kernel's VA top; docs/smp-plan-2.md S0): the same kernel and kwemu on a shared memory, in $OUT/shared
+if [ -n "${XNU_SHARED_MIB:-}" ]; then
+  mkdir -p "$OUT/shared"
+  node "$ROOT/tools/xnu-link/shared_memory.mjs" primary "$OUT/xnu.wasm" "$OUT/shared/xnu.wasm" --max-mib "$XNU_SHARED_MIB"
+  node "$ROOT/tools/xnu-link/shared_memory.mjs" secondary "$OUT/xnu.wasm" "$OUT/shared/xnu-cpu.wasm" --max-mib "$XNU_SHARED_MIB"
+  node "$ROOT/tools/xnu-link/shared_memory.mjs" import "$OUT/kwemu.wasm" "$OUT/shared/kwemu.wasm" --max-mib "$XNU_SHARED_MIB"
+  node "$ROOT/tools/xnu-link/shared_memory.mjs" import-nodata "$OUT/kwemu.wasm" "$OUT/shared/kwemu-cpu.wasm" --max-mib "$XNU_SHARED_MIB"
+fi
 t3=$(date +%s); echo "[iter] compile $((t1-t0))s link $((t2-t1))s asyncify $((t3-t2))s"
 node "$ROOT/tools/xnu-node/run.mjs" "$OUT/xnu.wasm" --boot ${XNU_RAMDISK:+--ramdisk "$XNU_RAMDISK"} ${XNU_DISK:+--disk "$XNU_DISK"}

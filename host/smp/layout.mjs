@@ -1,9 +1,9 @@
 // struct xnu_smp (port/smp/xnu_smp.h) as JavaScript sees it. Off unless something imports it: the one-CPU host does not.
 export const IRQ = { IPI: 1, IPI_DEFER: 2, DEVICE: 4, FLUSH: 8, KICK: 16, RPC: 32, STOP: 64 };
-export const MAX_CPUS = 16, CPU_SIZE = 256, CPU0 = 256;
-export const G = { lock: 0, lockGen: 4, waiters: 8, ncpus: 12, rpcState: 16, unchecked: 20, skew: 24, fuzz: 108 };
+export const MAX_CPUS = 16, CPU_SIZE = 512, CPU0 = 256;
+export const G = { lock: 0, lockGen: 4, waiters: 8, ncpus: 12, rpcState: 16, unchecked: 20, skew: 24, fuzz: 108, fault: 112 };
 export const C = { irq: 0, inUser: 4, flushReq: 8, flushAck: 12, wantLock: 16, idle: 20, online: 24, deadline: 32, root: 40,
-  nLock: 160, nLockWait: 168, nYield: 176, nFlushSent: 184, nFlushWait: 192, nFlushDone: 200, nIdle: 208 };
+  nLock: 160, nLockWait: 168, nYield: 176, nFlushSent: 184, nFlushWait: 192, nFlushDone: 200, nIdle: 208, nFlushAll: 224, tLock: 232, tIdle: 240, tUser: 248, tHold: 64, nHandoff: 80, tGap: 88 };
 
 // memory: the kernel's shared WebAssembly.Memory; at: address of xnu_smp_area
 export class SmpArea {
@@ -20,7 +20,7 @@ export class SmpArea {
   get skew() { return Atomics.load(this.i64, G.skew / 8); }
   counters(c) {
     const r = {};
-    for (const k of ['nLock', 'nLockWait', 'nYield', 'nFlushSent', 'nFlushWait', 'nFlushDone', 'nIdle']) r[k] = Number(this.i64[(CPU0 + c * CPU_SIZE + C[k]) / 8]);
+    for (const k of ['nLock', 'nLockWait', 'nYield', 'nFlushSent', 'nFlushWait', 'nFlushDone', 'nIdle', 'nFlushAll', 'tLock', 'tHold', 'nHandoff', 'tGap']) r[k] = Number(this.i64[(CPU0 + c * CPU_SIZE + C[k]) / 8]);
     return r;
   }
 }

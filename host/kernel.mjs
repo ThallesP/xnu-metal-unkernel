@@ -111,7 +111,18 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   if (env.XNU_SEED && !Number.isFinite(Number(env.XNU_SEED))) throw new Error(`XNU_SEED=${env.XNU_SEED}: not a number`);
   const rng = env.XNU_SEED === undefined || env.XNU_SEED === '' ? null : seededRng(Number(env.XNU_SEED));
   // several CPUs (host/smp/smp.mjs; a kernel built with XNU_SMP=1): null with one
-  const smp = smpOpt ? new (await import('./smp/smp.mjs')).Smp(smpOpt, () => ex, log) : null;
+  const smp = smpOpt ? new (await import('./smp/smp.mjs')).Smp({ env, ...smpOpt }, () => ex, log) : null;
+  // XNU_LOOP_WATCH=1: how long this thread's event loop goes without a turn (a heartbeat every 100 ms; a gap over 1 s is
+  // logged), and the guest's polls of a GPU read-back (surface_cpu op 2), which finish only in this thread's event loop
+  const loopWatch = env.XNU_LOOP_WATCH ? { last: performance.now(), max: 0, long: 0, longMs: 0, polls: 0, pollsBusy: 0, yields: 0 } : null;
+  if (loopWatch) {
+    setInterval(() => {
+      const t = performance.now(), g = t - loopWatch.last; loopWatch.last = t;
+      if (g > loopWatch.max) loopWatch.max = g;
+      if (g > 1000) { loopWatch.long++; loopWatch.longMs += g; if (loopWatch.long <= 30) log(`[loop] no turn of the event loop for ${g.toFixed(0)} ms (gpu busy ${!!gpu?.busy?.()}, read-back polls ${loopWatch.polls}, busy ${loopWatch.pollsBusy}, yields ${loopWatch.yields})`); }
+    }, 100);
+    setInterval(() => log(`[loop] ${(performance.now() / 1000).toFixed(0)} s: longest gap ${loopWatch.max.toFixed(0)} ms, gaps over 1 s ${loopWatch.long} (${(loopWatch.longMs / 1000).toFixed(1)} s), read-back polls ${loopWatch.polls} (busy ${loopWatch.pollsBusy}), yields ${loopWatch.yields}${smp?.rpc ? `; rpc ${smp.rpc.report() || 'none'}` : ''}${gpu?.rpc ? `; gpu calls ${gpu.rpc.report() || 'none'}` : ''}`), 30000);
+  }
   const now24MHz = smp ? smp.now24MHz : () => performance.now() * 24000;
   let lastNet = -1e9;
   const netRx = [];
@@ -189,7 +200,11 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     fb_layer(d, p) { planes?.set((n) => view(d, n), (n) => view(p, n)); },
     // CPU access to an IOSurface (lock: op 0 start making memory current -> 1 while a read-back runs, op 2 still
     // running?; write unlock: op 1 memory is newer than the GPU's copy): host/gpu.mjs surfaceCpu
-    surface_cpu(p, len, op) { return gpu?.surfaceCpu?.(Number(p), Number(len), op) ? 1 : 0; },
+    surface_cpu(p, len, op) {
+      const r = gpu?.surfaceCpu?.(Number(p), Number(len), op) ? 1 : 0;
+      if (loopWatch && op === 2) { loopWatch.polls++; if (r) loopWatch.pollsBusy++; }
+      return r;
+    },
     // GUI input (port/hid-wasm/XNUWasmHIDDevice.cpp, polled every 8 ms): up to max 16-byte
     // event records into guest memory at p; events(u8, max) -> count (web/main.mjs's format)
     input_events(p, max) { return events ? events(view(p, Number(max) * 16), Number(max)) : 0; },
@@ -303,6 +318,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
         moves: [...c.slice(0, 7), c[10], c[11]], odd: mm.odd, run: mm.run.slice(0, mm.run.findLastIndex((x) => x) + 1) }));
     };
   }
+  if (smp) smp.timeRuns(kwImports, env);
   ({ exports: ex } = (await WebAssembly.instantiate(kernel, { xnu_host: host, kwemu: kwImports, ...(smp?.imports ?? {}) })).instance);
   mem = ex.memory;
   smp?.attach(mem);
@@ -572,6 +588,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   let statNext = statEvery ? performance.now() + statEvery : 0, statLast = null;
   function statLine() {
     mm?.line();
+    if (smp && !smp.cpu) log(`[smpstat] ${smp.shares()}`);
     const t = performance.now(), P = globalThis.process, sec = (u) => (u ? (u.user + u.system) / 1e6 : 0);
     const c = { t, cpu: sec(P?.cpuUsage?.()), thr: sec(P?.threadCpuUsage?.()), n: stats.jitCompiles, ms: stats.jitMs, sw: stats.switches, kw: kwCounts() };
     const l = statLast ?? { t: idleT.t0, cpu: 0, thr: 0, n: 0, ms: 0, sw: 0, kw: null }, d = (c.t - l.t) / 1000, per = (x) => (100 * x / d).toFixed(0);
@@ -623,7 +640,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     for (;;) {
       // every ~8 ms; at once while the host GPU waits on a readback (mapAsync completes in the event loop)
       if (performance.now() - lastYield > 8 || gpu?.busy?.()) {
-        smp?.yieldBegin(); await macrotask(); smp?.yieldEnd(); lastYield = performance.now();
+        smp?.yieldBegin(); await macrotask(); smp?.yieldEnd(); lastYield = performance.now(); if (loopWatch) loopWatch.yields++;
       }
       smp?.check();
       if (statEvery && performance.now() >= statNext) statLine();
@@ -641,7 +658,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       }
       stats.switches++;
       if (snapRequest) { const cb = snapRequest; snapRequest = null; await cb(gpu ? await captureGpu(to) : capture(to)); }
-      next = enter(to);
+      next = smp ? () => enter(to)() : enter(to);   // (several CPUs: enter after the yield, which calls the kernel)
     }
   }
 
@@ -650,7 +667,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     if (smp && !smp.cpu) {   // the other CPUs' Workers come up first (they wait for xnu_host.cpu_start)
       if (!smp.started) return smp.startOthers().then(() => boot());
     }
-    if ((net || gpu || env.XNU_YIELD === '1') && ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) {
+    if ((net || gpu || env.XNU_YIELD === '1') && !smp?.cpu && ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) {   // (CPUs 1..: a GPU channel needs no yields)
       return fiberLoopAsync().then((r) => { log(`xnu_wasm_start() [fibers] -> ${r}`); return done(r); },
         (e) => { log(`xnu_wasm_start() [fibers] -> ${e.message}`); log(String(e.stack).split('\n').slice(1, 14).join('\n')); return done(null); });
     }
@@ -693,12 +710,14 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     reported = true;
     const wall = performance.now() - idleT.t0;
     const cpu = globalThis.process?.cpuUsage?.();   // the host process's CPU time: steadier than wall time on a busy machine
+    if (smp && !smp.cpu) smp.report();
     if (cpu) log(`[host] CPU user ${(cpu.user / 1e6).toFixed(1)} s, system ${(cpu.system / 1e6).toFixed(1)} s`);
     log(`[idle] ${(wall / 1000).toFixed(1)} s: slept in real time ${(idleT.sleptMs / 1000).toFixed(1)} s (${(100 * idleT.sleptMs / wall).toFixed(1)} %, ${idleT.sleeps} sleeps), ` +
       `virtual-time skips ${(sysregs.skipped() / 24e6).toFixed(1)} s, idle spins ${stats.idleSpins}`);
     kwStats();
   }
   function done(r) {
+    if (smp && !smp.cpu) smp.stop();
     if (env.XNU_DEBUG_BLOCKS) {
       const re = new RegExp(env.XNU_DEBUG_BLOCKS);
       for (const [f, st] of blockedAt) {

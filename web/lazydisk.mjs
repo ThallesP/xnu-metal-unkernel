@@ -37,16 +37,19 @@ function urlSource(url) {
   const h = req('HEAD');
   const size = Number(h.getResponseHeader('Content-Length'));
   if (h.status !== 200 || !size) throw new Error(`${url}: HTTP ${h.status}, no size`);
-  let fetched = 0;
+  let fetched = 0, requests = 0, ms = 0, slow = 0, longest = 0;
   return {
     size, name: decodeURIComponent(new URL(url).pathname.split('/').pop() || 'disk'),
     at(pos, len) {
+      const t0 = performance.now();
       const x = req('GET', { Range: `bytes=${pos}-${pos + len - 1}` });
+      const dt = performance.now() - t0; requests++; ms += dt; if (dt > 10) slow++; if (dt > longest) longest = dt;
       if (x.status !== 206) throw new Error(`${url}: HTTP ${x.status} for a range request (the server must send 206)`);
       fetched += len;
       return new Uint8Array(x.response);
     },
     fetched: () => fetched,
+    timing: () => ({ requests, ms: Math.round(ms), over10ms: slow, longestMs: Math.round(longest) }),
   };
 }
 
@@ -240,7 +243,7 @@ export function lazyDisk(source, { name = null, ro = false, persist = null, cach
       loadIndex(d.indexBytes);
       seals = seals.filter((x) => x.token === d.token); saveSeals();
     },
-    stats: () => ({ ...st, ...(rc?.stats() ?? {}), overlayBlocks: over.size, fetchedBytes: src.fetched?.() ?? null }),
+    stats: () => ({ ...st, ...(rc?.stats() ?? {}), overlayBlocks: over.size, fetchedBytes: src.fetched?.() ?? null, ...(src.timing?.() ?? {}) }),
     close() { persist?.data.close(); persist?.index.close(); persist?.epoch?.close(); rc?.close(); },
   };
   return dev;

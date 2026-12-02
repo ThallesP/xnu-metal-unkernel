@@ -1,0 +1,8 @@
+# Kernel code that shares memory with user processes without a lock: real atomics with several CPUs, also under the
+# kernel lock (user code runs outside it). For XNU_ATOMICS_FILES; add them to the rebuild list too (port/smp-rebuild.txt).
+iokit/Kernel/IODataQueue.cpp
+iokit/Kernel/IOSharedDataQueue.cpp
+osfmk/arm/commpage/commpage.c
+bsd/skywalk/channel/channel.c
+bsd/skywalk/channel/channel_ring.c
+libdispatch/src/firehose/firehose_buffer.c

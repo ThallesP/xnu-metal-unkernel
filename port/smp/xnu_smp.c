@@ -8,11 +8,17 @@
 #include "xnu_smp.h"
 
 #define EXPORT __attribute__((used, visibility("default")))
+#if XNU_SMP_KERNEL
+#define IMPORT(n)       /* the kernel's own functions (port/osfmk-wasm/wasm_smp.c) */
+#else
 #define IMPORT(n) __attribute__((import_module("xnu_smp"), import_name(n)))
+#endif
 
 IMPORT("flush_range") void xnu_smp_flush_range(smp_u64 start, smp_u64 end);
 IMPORT("flush_all") void xnu_smp_flush_all(void);
 IMPORT("rpc_serve") void xnu_smp_rpc_serve(void);
+IMPORT("stopped") void xnu_smp_stopped(void) __attribute__((noreturn));
+IMPORT("now") smp_u64 xnu_smp_now(void);
 IMPORT("fail") void xnu_smp_fail(const char *what, smp_u64 a, smp_u64 b);
 
 EXPORT struct xnu_smp xnu_smp_area;
@@ -74,6 +80,13 @@ xnu_smp_self(void)
 	return self;
 }
 
+/* before a page-table entry becomes valid (wasm_pmap.c sv_make): the bytes it leads to first, as every CPU sees them */
+void
+xnu_smp_pte_fence(void)
+{
+	fence();
+}
+
 EXPORT void
 xnu_smp_ctx_add(smp_u64 *word)
 {
@@ -85,6 +98,46 @@ xnu_smp_ctx_add(smp_u64 *word)
 	for (smp_u32 c = 0; c < S->ncpus; c++) {
 		CPU(c)->ctx[i] = *word;         /* what a CPU finds the first time it takes the lock */
 	}
+}
+
+/* ---- fuzz ------------------------------------------------------------------ */
+
+/* XNU_SMP_FUZZ: the scheduling of CPUs at random, from a seed. Only delays and wake-ups that may happen anyway. */
+static smp_u32
+fuzz_rnd(void)
+{
+	smp_u64 x = ME->fuzz_state;
+	if (x == 0) {
+		x = ((smp_u64)S->fuzz << 32 | 0x9e3779b9u) * (2 * self + 1);
+	}
+	x ^= x << 13;
+	x ^= x >> 7;
+	x ^= x << 17;
+	ME->fuzz_state = x;
+	return (smp_u32)(x >> 32);
+}
+
+static void
+fuzz_point(void)
+{
+	smp_u32 r;
+
+	if (S->fuzz == 0) {
+		return;
+	}
+	r = fuzz_rnd();
+	for (volatile smp_u32 i = 0; i < (r & 3 ? r % 64 : r % 8192); i++) {
+	}
+	if ((r >> 8 & 15) == 0) {
+		or_(&CPU((r >> 16) % S->ncpus)->irq, XNU_SMP_KICK);     /* carries nothing: kw_run or a wait ends early */
+		notify(&CPU((r >> 16) % S->ncpus)->irq);
+	}
+}
+
+EXPORT smp_u32
+xnu_smp_fuzz_budget(smp_u32 normal)
+{
+	return S->fuzz == 0 ? normal : 1 + fuzz_rnd() % 2000;
 }
 
 /* ---- interrupts ------------------------------------------------------------ */
@@ -132,8 +185,16 @@ try_lock(void)
 }
 
 static void
-locked(void)
+locked(int waited)
 {
+#if XNU_SMP_HOLD
+	/* the time of each take; a take that had to wait for another CPU: the gap from its release to this take */
+	ME->t_acq = xnu_smp_now();
+	if (waited && S->last_owner != 1 + self && (S->pad[0] | S->pad[1])) {
+		ME->n_handoff++;
+		ME->t_gap += ME->t_acq - ((smp_u64)S->pad[0] | (smp_u64)S->pad[1] << 32);
+	}
+#endif
 	S->lock_gen++;
 	if (S->last_owner == 1 + self && load(&S->waiters)) {
 		S->in_a_row++;
@@ -147,7 +208,11 @@ locked(void)
 	}
 }
 
-#define LOCK_SPINS 200
+#ifdef XNU_SMP_LOCK_SPINS
+#define LOCK_SPINS XNU_SMP_LOCK_SPINS
+#else
+#define LOCK_SPINS 4000          /* about 10 us: most holds are shorter, and blocking costs a wake-up (5-10 us) and its kick */
+#endif
 /*
  * A kicked CPU needs microseconds to wake, so one that takes and drops the lock all the time would keep it: after this
  * many times in a row it waits (bounded) until someone else has had it. (Measured in tests/smp: without it a CPU that moved
@@ -161,15 +226,24 @@ xnu_smp_lock(void)
 	if (!S->unchecked && load(&S->lock) == 1 + self) {
 		xnu_smp_fail("xnu_smp_lock: held by this CPU", self, 0);
 	}
+	fuzz_point();
 	if (load(&S->waiters) && load(&S->last_owner) == 1 + self && load(&S->in_a_row) >= LOCK_IN_A_ROW) {
 		smp_u32 gen = load(&S->lock_gen);
 		for (smp_u32 i = 0; i < 5 && load(&S->waiters) && load(&S->lock_gen) == gen; i++) {
 			wait32(&S->lock_gen, gen, 20000);
 		}
 	}
+	for (smp_u32 i = 0; i < 20; i++) {
+		if (load(&S->lock) == 0 && try_lock()) {
+			locked(0);
+			return;
+		}
+	}
+	smp_u64 t0 = xnu_smp_now();
 	for (smp_u32 i = 0; i < LOCK_SPINS; i++) {
 		if (load(&S->lock) == 0 && try_lock()) {
-			locked();
+			locked(1);
+			ME->t_lock += xnu_smp_now() - t0;
 			return;
 		}
 	}
@@ -181,6 +255,9 @@ xnu_smp_lock(void)
 			answer_unlocked(seen);
 			continue;
 		}
+		if (seen & XNU_SMP_STOP) {
+			xnu_smp_stopped();
+		}
 		if (try_lock()) {
 			break;
 		}
@@ -189,12 +266,18 @@ xnu_smp_lock(void)
 	store(&ME->want_lock, 0);
 	add(&S->waiters, -1);
 	ME->n_lock_wait++;
-	locked();
+	locked(1);
+	ME->t_lock += xnu_smp_now() - t0;
 }
 
 static void
 unlock_raw(void)
 {
+#if XNU_SMP_HOLD
+	smp_u64 t = xnu_smp_now();
+	ME->t_hold += t - ME->t_acq;
+	S->pad[0] = (smp_u32)t; S->pad[1] = (smp_u32)(t >> 32);
+#endif
 	store(&S->lock, 0);
 	if (load(&S->waiters) == 0) {
 		return;
@@ -217,6 +300,7 @@ xnu_smp_unlock(void)
 	for (smp_u32 i = 0; i < S->ctx_count; i++) {
 		ME->ctx[i] = *(smp_u64 *)(unsigned long)S->ctx_addr[i];
 	}
+	fuzz_point();
 	unlock_raw();
 }
 
@@ -230,7 +314,7 @@ xnu_smp_spin_yield(void)
 	smp_u32 gen = S->lock_gen;
 
 	ME->n_yield++;
-	if (S->ncpus == 1) {
+	if (S->ncpus <= 1) {
 		return;
 	}
 	xnu_smp_unlock();
@@ -255,6 +339,7 @@ xnu_smp_idle(long long timeout_ns)
 		return seen;
 	}
 	ME->n_idle++;
+	smp_u64 t0 = xnu_smp_now();
 	store(&ME->idle, 1);
 	xnu_smp_unlock();
 	for (;;) {
@@ -262,6 +347,9 @@ xnu_smp_idle(long long timeout_ns)
 		if (seen & (XNU_SMP_KICK | XNU_SMP_RPC)) {
 			answer_unlocked(seen);
 			continue;
+		}
+		if (seen & XNU_SMP_STOP) {
+			xnu_smp_stopped();
 		}
 		if (seen & XNU_SMP_FOR_KERNEL) {
 			break;
@@ -275,6 +363,7 @@ xnu_smp_idle(long long timeout_ns)
 		}
 	}
 	store(&ME->idle, 0);
+	ME->t_idle += xnu_smp_now() - t0;
 	xnu_smp_lock();
 	return load(&ME->irq) & ~XNU_SMP_KICK;
 }
@@ -337,19 +426,45 @@ xnu_smp_clock_jump(smp_u64 ticks)
  * flush_req, then reads in_user; a CPU that opens its window writes in_user, then reads flush_req (all seq_cst): so
  * either the shootdown sees the window and waits, or the window's opener sees the request and flushes first.
  */
+/*
+ * The shootdowns asked of this CPU since it last answered: their ranges, or everything when there were more than the ring
+ * holds. A requester writes its range before it counts its request; a slot is written again only XNU_SMP_RING requests
+ * later, so if the count has not gone that far after the ranges were read, they were whole.
+ */
+static void
+answer_flush(void)
+{
+	smp_u32 req = load(&ME->flush_req), ack = ME->flush_ack;
+
+	and_(&ME->irq, ~XNU_SMP_FLUSH);
+	if (req == ack) {
+		return;
+	}
+	if (req - ack <= XNU_SMP_RING) {
+		for (smp_u32 r = ack + 1; r != req + 1; r++) {
+			xnu_smp_flush_range(ME->ring[r % XNU_SMP_RING].start, ME->ring[r % XNU_SMP_RING].end);
+		}
+	}
+	if (load(&ME->flush_req) - ack > XNU_SMP_RING) {
+		xnu_smp_flush_all();
+		ME->n_flush_all++;
+	}
+	ME->n_flush_done++;
+	store(&ME->flush_ack, req);
+}
+
 static smp_u32
 open_window(void)
 {
-	smp_u32 req, seen;
+	smp_u32 seen;
 
+	if (load(&ME->irq) & XNU_SMP_STOP) {
+		xnu_smp_stopped();
+	}
 	store(&ME->in_user, 1);
-	req = load(&ME->flush_req);
-	if (req != ME->flush_ack) {
-		/* asked while it was not in user code: which ranges is not kept */
-		xnu_smp_flush_all();
-		ME->n_flush_done++;
-		and_(&ME->irq, ~XNU_SMP_FLUSH);
-		store(&ME->flush_ack, req);
+	fuzz_point();
+	if (load(&ME->flush_req) != ME->flush_ack && S->fault != 3) {
+		answer_flush();
 	}
 	seen = load(&ME->irq);
 	if (seen & XNU_SMP_FOR_KERNEL) {
@@ -373,25 +488,6 @@ xnu_smp_user_enter(void)
 		xnu_smp_lock();
 	}
 	return k;
-}
-
-/* a shootdown that waits for this CPU (in_user 1): its range if it is the only one */
-static void
-answer_flush(void)
-{
-	smp_u32 req = load(&ME->flush_req);
-
-	and_(&ME->irq, ~XNU_SMP_FLUSH);
-	if (req == ME->flush_ack) {
-		return;
-	}
-	if (req == ME->flush_ack + 1) {
-		xnu_smp_flush_range(ME->flush_start, ME->flush_end);
-	} else {
-		xnu_smp_flush_all();
-	}
-	ME->n_flush_done++;
-	store(&ME->flush_ack, req);
 }
 
 EXPORT smp_u32
@@ -419,6 +515,8 @@ EXPORT void
 xnu_smp_set_root(smp_u64 root)
 {
 	store(&ME->root, root);
+	/* the kw_set_pgd that follows (no user code before it) drops every translation: what was asked so far is done */
+	store(&ME->flush_ack, load(&ME->flush_req));
 }
 
 EXPORT void
@@ -429,16 +527,21 @@ xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end)
 	if (!S->unchecked && load(&S->lock) != 1 + self) {
 		xnu_smp_fail("xnu_smp_shootdown: without the kernel lock", self, load(&S->lock));
 	}
+	if (S->fault == 1) {
+		return;
+	}
+	fuzz_point();
 	fence();        /* the page-table stores before this, as everyone sees them */
 	for (smp_u32 c = 0; c < S->ncpus; c++) {
 		struct xnu_smp_cpu *p = CPU(c);
 		if (c == self || !load(&p->online) || (root != 0 && load(&p->root) != root)) {
 			continue;
 		}
-		/* the only requester is this CPU (the lock), so req moves only here; a range is used if all before were answered */
-		p->flush_start = start;
-		p->flush_end = end;
-		mine[c] = add(&p->flush_req, 1) + 1;
+		/* the only requester is this CPU (the lock), so req moves only here */
+		mine[c] = p->flush_req + 1;
+		p->ring[mine[c] % XNU_SMP_RING].start = start;
+		p->ring[mine[c] % XNU_SMP_RING].end = end;
+		store(&p->flush_req, mine[c]);
 		asked |= 1u << c;
 		if (load(&p->in_user)) {
 			or_(&p->irq, XNU_SMP_FLUSH);    /* kwemu polls the word; nobody blocks on it in user code */
@@ -447,7 +550,7 @@ xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end)
 	}
 	for (smp_u32 c = 0; c < S->ncpus; c++) {
 		struct xnu_smp_cpu *p = CPU(c);
-		if (!(asked & (1u << c))) {
+		if (!(asked & (1u << c)) || S->fault == 2) {
 			continue;
 		}
 		for (smp_u32 n = 0; load(&p->in_user) && load(&p->flush_ack) != mine[c]; n++) {
@@ -462,6 +565,9 @@ xnu_smp_shootdown(smp_u64 root, smp_u64 start, smp_u64 end)
 				if (load(&busy[0])) {
 					break;
 				}
+			}
+			if (load(&ME->irq) & XNU_SMP_STOP) {
+				xnu_smp_stopped();
 			}
 			if (n > 2000) {
 				wait32(&p->flush_ack, mine[c] - 1, 50000);

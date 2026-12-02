@@ -171,42 +171,6 @@ async function lazyDev(source, ro, persist = true, useCache = true) {
   return dev;
 }
 
-// The devices this Worker gets from WebGPU (host/gpu.mjs's one): report(why) when one is lost, nothing draws after that
-let adapterFacts = null;   // the adapter's own description (vendor, architecture, device): a snapshot belongs to it
-function watchLoss(gpu, report) {
-  const request = gpu.requestAdapter.bind(gpu);
-  gpu.requestAdapter = async (...a) => {
-    const ad = await request(...a), device = ad?.requestDevice.bind(ad);
-    if (ad?.info) { const { vendor, architecture, device: dv, description } = ad.info; adapterFacts = { vendor, architecture, device: dv, description }; }
-    if (ad) ad.requestDevice = async (...d) => { const dev = await device(...d); dev.lost.then((l) => report(l.message || l.reason || '')); return dev; };
-    return ad;
-  };
-}
-
-// The host GPU's shader-translation cache in IndexedDB: read whole before the boot (host/gpu.mjs wants synchronous
-// lookups), written back as translations come.
-async function idbShaderCache() {
-  const db = await new Promise((res, rej) => {
-    const r = indexedDB.open('xnu-wasm-gpu', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('shaders');
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-  });
-  const map = new Map();
-  await new Promise((res, rej) => {
-    const r = db.transaction('shaders').objectStore('shaders').openCursor();
-    r.onsuccess = () => { const c = r.result; if (!c) return res(); map.set(c.key, c.value); c.continue(); };
-    r.onerror = () => rej(r.error);
-  });
-  post({ type: 'status', text: `shader cache: ${map.size} translations` });
-  return {
-    get: (k) => map.get(k),
-    recipes: () => [...map.keys()].filter((k) => k.startsWith('pipeline:')).map((k) => k.slice(9)),   // the WebGPU pipelines to make ahead
-    recordPipeline(t) { this.set('pipeline:' + t, '1'); },
-    keepDrop(name, json) { this.set('drop:' + name, json); },   // the first work of a kind that could not be done (local: IndexedDB xnu-wasm-gpu)
-    set: (k, v) => { map.set(k, v); try { db.transaction('shaders', 'readwrite').objectStore('shaders').put(v, k); } catch {} },
-  };
-}
-
 // The display (XNUWasmDisplay.cpp's scanout, BGRA with stride): frames go to
 // the page as RGBA (transferred, not copied again), at most ~30 a second. A
 // frame that comes too soon is kept and sent with the next one or when the
@@ -288,6 +252,7 @@ function askSnapshot() {
   const say = (m) => post({ type: 'snapshot', ...m });
   if (!kRef || !snapCtx) return say({ ok: false, error: 'no machine is running' });
   if (snapBusy) return say({ ok: false, error: 'a save is already under way' });
+  if (smpArea() || snapCtx.smp) return say({ ok: false, error: 'a machine with several CPUs cannot be saved (web/snapshot.mjs saves one CPU\'s fiber state); open the page without ?cpus=' });
   if (!snapCtx.yields) return say({ ok: false, error: 'this boot cannot stop at a fiber switch (open the page with ?snapshot=1)' });
   snapBusy = true;
   kRef.requestSnapshot(async (state) => {   // the guest stands still until this resolves
@@ -306,9 +271,12 @@ function askSnapshot() {
     } finally { snapBusy = false; }
   });
 }
+let gpuAdapter = () => null;   // the host GPU's adapter description (vendor, architecture, device): a snapshot belongs to it
 let gpuStats = null;   // () => the host GPU's counters (host/gpu.mjs stats, frameRate), for { type: 'gpuStats' }
+let gpuWorker = null;  // several CPUs: the host GPU's own Worker (web/gpu-worker.mjs), which answers { type: 'gpuStats' } itself
+let smpArea = () => null;
 self.onmessage = async ({ data: m }) => {
-  if (m.type === 'gpuStats') { post({ type: 'gpuStats', stats: gpuStats?.() ?? null }); return; }
+  if (m.type === 'gpuStats') { if (gpuWorker) gpuWorker.postMessage(m); else post({ type: 'gpuStats', stats: gpuStats?.() ?? null }); return; }
   if (m.type === 'snapshot') { askSnapshot(); return; }
   if (m.type !== 'boot') return;
   let raw = null;
@@ -340,6 +308,14 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'status', text: `no ${m.kernelUrl}: loading the memory64 kernel` });
       [kernel, kwemu] = await Promise.all([fetchBytes(m.fallback.kernelUrl), fetchBytes(m.fallback.kwemuUrl)]);
       post({ type: 'build', build: m.fallback.build });
+    }
+    // ?cpus=N (N >= 2): a kernel built for several CPUs (XNU_SMP=1; ?kernel= its shared/xnu.wasm): the other CPUs' instances,
+    // xnu-cpu.wasm and kwemu-cpu.wasm next to it, run in Workers of their own (host/smp/cpus.mjs)
+    let smp = null;
+    if (m.cpus >= 1) {
+      const sib = (u, a, b) => u.replace(new RegExp(a.replace('.', '\\.') + '$'), b);
+      const others = m.cpus < 2 ? null : await Promise.all([fetchBytes(sib(m.kernelUrl, 'xnu.wasm', 'xnu-cpu.wasm')), fetchBytes(sib(m.kwemuUrl, 'kwemu.wasm', 'kwemu-cpu.wasm'))]);
+      smp = { cpu: 0, ncpus: m.cpus, others: others && { kernel: others[0], kwemu: others[1], env: { ...m.env } } };
     }
     const tFetch = performance.now();
     const mem64 = moduleMemory64(kernel);
@@ -381,34 +357,37 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'status', text: `network: Wisp ${m.wisp}` });
       netRef = net;
     }
-    let gpu = null, gpuMem = null;
-    if (m.gpu && self.navigator?.gpu) {
-      const { createGpu } = await import('../host/gpu.mjs');
-      const aw = await fetchBytes(m.gpu.airwgslUrl).catch(() => null);
-      let shown = 0, shownAt = 0;
-      const cache = await idbShaderCache().catch(() => null);
-      // a pre-translated pack (gpu/metal2webgpu/scan/pretranslate.mjs PACK.json): merged into the cache once
-      if (cache && m.gpu.cacheUrl) {
-        try {
-          const pack = await (await fetch(m.gpu.cacheUrl)).json();
-          let added = 0;
-          for (const [k, v] of Object.entries(pack)) if (!cache.get(k)) { cache.set(k, v); added++; }
-          post({ type: 'status', text: `shader cache: ${added} pre-translated added` });
-        } catch (e) { print(`[gpu] shader pack ${m.gpu.cacheUrl}: ${e.message}\n`); }
-      }
-      watchLoss(navigator.gpu, (why) => { const t = gpuLostNotice(why); print(`[gpu] ${t}\n`); flush(); post({ type: 'status', text: t }); });
-      gpu = await createGpu({ gpu: navigator.gpu, memory: () => gpuMem.buffer, airwgsl: aw, log: (t) => print(t + '\n'), env: m.env,
-        canvas: m.gpu.canvas ?? null, cache,
-        // the page counts frames (a message at most every 100 ms: the canvas itself needs none)
-        onPresent: (w, h) => { shown++; const t = performance.now(); if (shown === 1 || t - shownAt > 100) { shownAt = t; post({ type: 'gpuFrame', width: w, height: h, n: shown }); } } })
-        .catch((e) => { throw new Error(gpuBlocker({ state: 'error', detail: e.message })); });   // gone since the page's check
-      gpuStats = () => ({ ...gpu.stats, frames: gpu.frameRate(), drops: gpu.drops() });
-      post({ type: 'status', text: `host GPU: WebGPU${aw ? '' : ' (no shader translator)'}` });
+    let gpu = null, gpuMem = null, gpuSab = null;
+    if (m.gpu && self.navigator?.gpu && smp) {
+      // several CPUs: the host GPU in a Worker of its own (host/smp/gpu-channel.mjs says why), every CPU calls it directly
+      const { gpuChannel, gpuChannelBuffer } = await import('../host/smp/gpu-channel.mjs');
+      gpuSab = gpuChannelBuffer();
+      gpuWorker = new Worker(new URL('./gpu-worker.mjs', import.meta.url), { type: 'module', name: 'gpu' });
+      const ready = new Promise((res, rej) => {
+        gpuWorker.onmessage = ({ data: g }) => {
+          if (g.type === 'print') print(g.text);
+          else if (g.type === 'ready') res(g);
+          else if (g.type === 'failed') rej(new Error(g.message));
+          else post(g);                           // status, gpuFrame, gpuStats: for the page
+        };
+        gpuWorker.onerror = (e) => rej(new Error(`the GPU Worker: ${e.message}`));
+      });
+      gpuWorker.postMessage({ type: 'start', gpu: { ...m.gpu }, env: m.env, sab: gpuSab }, m.gpu.canvas ? [m.gpu.canvas] : []);
+      const g = await ready;
+      post({ type: 'status', text: `host GPU: WebGPU in its own Worker${g.translator ? '' : ' (no shader translator)'}` });
+      gpu = gpuChannel(gpuSab, () => smpArea(), 0, (t) => print(t + '\n'));
+      smp.gpuChannel = gpuSab;
+    } else if (m.gpu && self.navigator?.gpu) {
+      const { startHostGpu } = await import('./gpu-host.mjs');
+      const h = await startHostGpu({ opts: m.gpu, env: m.env, post, print, flush, memory: () => gpuMem.buffer });
+      gpu = h.gpu; gpuStats = h.stats; gpuAdapter = h.adapter;
     }
     // what a saved machine belongs to (web/snapshot.mjs); the options above are final here
-    const stamp = await snap.machineStamp({ kernel, kwemu, env: m.env, wisp: m.wisp, gpu, adapter: adapterFacts, disk: raw?.key ? { key: raw.key } : null, mode: m.mode }).catch((e) => ({ unavailable: String(e) }));
+    const stamp = await snap.machineStamp({ kernel, kwemu, env: m.env, wisp: m.wisp, gpu, adapter: gpuAdapter(), disk: raw?.key ? { key: raw.key } : null, mode: m.mode }).catch((e) => ({ unavailable: String(e) }));
+    // XNU_LOOP_WATCH=1 (measurements): the disk's counters every 30 s (reads, bytes, HTTP requests and their time)
+    if (m.env.XNU_LOOP_WATCH) setInterval(() => { const st = diskDev?.stats?.(); if (st) print(`[disk] ${(performance.now() / 1000).toFixed(0)} s: ${JSON.stringify(st)}\n`); }, 30000);
     const k = await createKernel({
-      kernel, kwemu,
+      kernel, kwemu, smp,
       ramdisk: m.ramdisk ? new Uint8Array(m.ramdisk) : null,
       disk: raw ? hfsVolume(raw, m.diskFile?.name || m.diskName || 'disk.img', print) : null,
       env: m.env, print, input: ringInput(m.input), net,
@@ -418,10 +397,15 @@ self.onmessage = async ({ data: m }) => {
     });
     fbMemory = k.memory; kStats = k.stats;
     gpuMem = k.memory;
-    kRef = k; snapCtx = { stamp, yields: !!(m.wisp || m.gpu || m.env.XNU_YIELD === '1') };
+    kRef = k; snapCtx = { stamp, smp: !!smp, yields: !!(m.wisp || m.gpu || m.env.XNU_YIELD === '1') };
+    smpArea = () => k.smp?.area;
+    gpuWorker?.postMessage({ type: 'memory', memory: k.memory });
     const tInst = performance.now();
     let resumed = null;
-    if (m.resume) {
+    if (m.resume && smp) {
+      print('[snapshot] not resumed: a machine with several CPUs cannot be saved or resumed (web/snapshot.mjs); a normal boot instead\n');
+      post({ type: 'resume', ok: false, why: 'several CPUs (?cpus=) have no snapshots' });
+    } else if (m.resume) {
       post({ type: 'status', text: 'resuming the saved machine', progress: { phase: 'boot' } });
       const t1 = performance.now();
       const o = await snap.openMachine({ stamp, disk: (d) => (!raw?.sealCheck ? 'this boot has no disk that keeps changes' : d.key !== raw.key ? `another disk image (${d.key})` : raw.sealCheck(d)) });

@@ -13,6 +13,8 @@ export function instance({ cpu, module, memory, rpcSab, hostCalls = null }) {
     xnu_smp: {
       flush_range: (s, e) => ex.tlb_flush_range(s, e), flush_all: () => ex.tlb_flush_all(),
       rpc_serve: () => { rpc.serve(host); },
+      now: () => BigInt(Math.floor(performance.now() * 24000)),
+      stopped: () => { throw new Error('stopped'); },
       fail: (p, a, b) => { const u = new Uint8Array(memory.buffer); let e = Number(p); while (u[e]) e++; throw new Error(`${new TextDecoder().decode(u.slice(Number(p), e))} (${a}, ${b})`); },
     },
     test: { device_call: (x) => (cpu === 0 ? host.device_call(x) : rpc.call(area, 0, [x])) },

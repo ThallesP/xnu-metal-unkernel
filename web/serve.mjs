@@ -1,6 +1,6 @@
 // Dev server for the browser host, with COOP/COEP (cross-origin isolation:
 // SharedArrayBuffer, precise timers, measureUserAgentSpecificMemory).
-//   node web/serve.mjs [--port 8080] [--build DIR] [--disks DIR]
+//   node web/serve.mjs [--port 8080] [--host ADDR] [--build DIR] [--disks DIR]
 // Routes: / -> web/, /host/ -> host/, /build/ -> DIR (boot-iter.sh's output:
 // xnu.wasm, kwemu.wasm; default $XNU_BUILD or work/bi), /guests/ ->
 // tests/darwin/mac-built (our own test programs, built on the Mac), /vendor/ ->
@@ -16,14 +16,30 @@ import { upgradeWebSocket, wispSession } from './wisp-server.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
 const port = Number(arg('--port', process.env.PORT || 8080));
-const build = path.resolve(arg('--build', process.env.XNU_BUILD || path.join(ROOT, 'work', 'bi-d19')));
+// a build or tool directory under work/: this checkout's, else the main checkout's (a git worktree under work/ has none of its own)
+function workDir(...p) {
+  const own = path.join(ROOT, 'work', ...p);
+  if (fs.existsSync(own)) return own;
+  const main = path.resolve(ROOT, '..', '..', 'work', ...p);
+  return fs.existsSync(main) ? main : own;
+}
+const build = path.resolve(arg('--build', process.env.XNU_BUILD || workDir('bi-d19')));
+// ?cpus=N: the kernel built for several CPUs, <dir>/shared/{xnu,xnu-cpu,kwemu,kwemu-cpu}.wasm, served as /build/shared/
+const smpBuild = path.resolve(arg('--smp-build', process.env.XNU_SMP_BUILD || workDir('bi-smp')));
+function airwgslDir() {
+  const f = arg('--airwgsl', process.env.XNU_AIRWGSL);
+  if (f) return path.dirname(path.resolve(f));
+  return workDir('m2w', 'target-js', 'wasm32-unknown-unknown', 'release');
+}
 const routes = [
   ['/host/', path.join(ROOT, 'host')],
+  ['/build/shared/', path.join(smpBuild, 'shared')],
   ['/build/', build],
   ['/guests/', path.join(ROOT, 'tests', 'darwin', 'mac-built')],
-  ['/vendor/', path.join(ROOT, 'work', 'vendor')],
+  ['/vendor/', workDir('vendor')],
   // the optional AIR -> WGSL translator for ?gpu=1 (gpu/metal2webgpu/airwgsl-js, AGPL: built locally, not committed)
-  ['/gpu/', path.join(ROOT, 'work', 'm2w', 'target-js', 'wasm32-unknown-unknown', 'release')],
+  // (--airwgsl FILE or XNU_AIRWGSL, as tools/xnu-node/run.mjs: its directory; a worktree has no work/m2w of its own)
+  ['/gpu/', airwgslDir()],
   ['/THIRD_PARTY_NOTICES.md', path.join(ROOT, 'THIRD_PARTY_NOTICES.md')],
   // disk images for ?disk=/disks/NAME (read on demand with Range requests, web/lazydisk.mjs): only with --disks DIR
   ...(arg('--disks') ? [['/disks/', path.resolve(arg('--disks'))]] : []),
@@ -69,4 +85,6 @@ server.on('upgrade', (req, socket) => {
   upgradeWebSocket(req, socket, (ws) => wispSession(ws, (m) => console.log(m)));
 });
 if (!fs.existsSync(path.join(ROOT, 'web', 'index.html'))) console.log('xnu-wasm: web/index.html is missing: build the page first (cd web && npm install && npm run build)');
-server.listen(port, () => console.log(`xnu-wasm: http://localhost:${port}/ (build ${build})`));
+// --host 127.0.0.1: this machine only (the default listens on every interface)
+const host = arg('--host');
+server.listen(port, host, () => console.log(`xnu-wasm: http://${host ?? 'localhost'}:${port}/ (build ${build})`));

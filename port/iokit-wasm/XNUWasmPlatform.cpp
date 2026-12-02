@@ -27,6 +27,12 @@
 #include <IOKit/IOUserClient.h>
 #include <libkern/c++/OSSharedPtr.h>
 
+#if XNU_WASM_SMP
+extern "C" {
+#include "../smp/xnu_smp.h"
+extern void xnu_wasm_cpu_start(uint32_t cpu);
+}
+#endif
 extern "C" void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 extern "C" void xnu_wasm_interrupt_check(void);
 extern "C" void xnu_wasm_call_handler4(void *fn, void *a, void *b, void *c, int d);
@@ -55,7 +61,12 @@ OSDefineMetaClassAndStructors(XNUWasmPMGR, IOPMGR);
 void
 XNUWasmPMGR::enableCPUCore(unsigned int cpu_id, uint64_t entry_pa)
 {
+#if XNU_WASM_SMP
+	(void)entry_pa;
+	xnu_wasm_cpu_start(cpu_id);
+#else
 	panic("xnu-wasm: one CPU; asked to start CPU %u at 0x%llx", cpu_id, entry_pa);
+#endif
 }
 
 void
@@ -70,7 +81,13 @@ class XNUWasmInterrupts : public IOInterruptController
 {
 	OSDeclareDefaultStructors(XNUWasmInterrupts);
 public:
+#if XNU_WASM_SMP
+	static constexpr int kSources = 32 + 3 * XNU_SMP_MAX_CPUS;      /* the other CPUs' IPI, PMI, deferred IPI from 32 on */
+	/* vector of a CPU's pending bit: bits 0-2 are its own IPI, PMI, deferred IPI, the rest (CPU 0 only) the devices */
+	static int vectorOf(unsigned int cpu, int bit) { return cpu == 0 ? bit : 32 + 3 * (int)cpu + bit; }
+#else
 	static constexpr int kSources = 32;
+#endif
 
 	bool init(void) APPLE_KEXT_OVERRIDE;
 	IOReturn getInterruptType(IOService *nub, int source, int *interruptType) APPLE_KEXT_OVERRIDE;
@@ -83,7 +100,13 @@ public:
 	static constexpr int kIPI = 0, kPMI = 1, kDeferredIPI = 2, kFirstDevice = 3;
 	static const OSSymbol *name;
 
+#if XNU_WASM_SMP
+	/* under the kernel lock, like everything here; a device's source goes to CPU 0 */
+	uint32_t pendingOf[XNU_SMP_MAX_CPUS];
+	void raiseOn(unsigned int cpu, int bit, uint32_t irq);
+#else
 	uint32_t pending;
+#endif
 };
 
 OSDefineMetaClassAndStructors(XNUWasmInterrupts, IOInterruptController);
@@ -125,7 +148,11 @@ XNUWasmInterrupts::init(void)
 	for (int i = 0; i < kSources; i++) {
 		vectors[i].interruptLock = IOLockAlloc();
 	}
+#if XNU_WASM_SMP
+	bzero(pendingOf, sizeof(pendingOf));
+#else
 	pending = 0;
+#endif
 	return true;
 }
 
@@ -142,10 +169,21 @@ XNUWasmInterrupts::getInterruptType(IOService *nub __unused, int source __unused
 IOReturn
 XNUWasmInterrupts::handleInterrupt(void *refCon __unused, IOService *nub __unused, int source __unused)
 {
+#if XNU_WASM_SMP
+	unsigned int self = xnu_smp_self();
+	(void)xnu_smp_take(XNU_SMP_IPI | XNU_SMP_IPI_DEFER | XNU_SMP_DEVICE);
+	uint32_t p = pendingOf[self];
+	pendingOf[self] = 0;
+#else
 	uint32_t p = __atomic_exchange_n(&pending, 0, __ATOMIC_ACQ_REL);
 	(void)xnu_host_irq_set(0);
+#endif
 	for (int i = 0; i < kSources && p; i++, p >>= 1) {
+#if XNU_WASM_SMP
+		IOInterruptVector *v = &vectors[vectorOf(self, i)];
+#else
 		IOInterruptVector *v = &vectors[i];
+#endif
 		if ((p & 1) && v->interruptRegistered && !v->interruptDisabledSoft) {
 			xnu_wasm_call_handler4((void *)v->handler, v->target, v->refCon, v->nub, v->source);
 		}
@@ -153,6 +191,36 @@ XNUWasmInterrupts::handleInterrupt(void *refCon __unused, IOService *nub __unuse
 	return kIOReturnSuccess;
 }
 
+#if XNU_WASM_SMP
+void
+XNUWasmInterrupts::raiseOn(unsigned int cpu, int bit, uint32_t irq)
+{
+	pendingOf[cpu] |= 1u << bit;
+	xnu_smp_raise(cpu, irq);
+	if (cpu == xnu_smp_self()) {
+		xnu_wasm_interrupt_check();     /* unmasked: taken now, as on hardware */
+	}
+}
+
+void
+XNUWasmInterrupts::raise(int source)
+{
+	raiseOn(0, source, XNU_SMP_DEVICE);
+}
+
+void
+XNUWasmInterrupts::sendIPI(unsigned int cpu_id, bool deferred)
+{
+	raiseOn(cpu_id, deferred ? kDeferredIPI : kIPI, deferred ? XNU_SMP_IPI_DEFER : XNU_SMP_IPI);
+}
+
+void
+XNUWasmInterrupts::cancelDeferredIPI(unsigned int cpu_id)
+{
+	pendingOf[cpu_id] &= ~(1u << kDeferredIPI);
+	/* its word keeps the bit: a spurious interrupt finds nothing pending */
+}
+#else
 void
 XNUWasmInterrupts::raise(int source)
 {
@@ -177,6 +245,7 @@ XNUWasmInterrupts::cancelDeferredIPI(unsigned int cpu_id __unused)
 		(void)xnu_host_irq_set(0);
 	}
 }
+#endif /* XNU_WASM_SMP */
 
 /* ---- platform expert ---- */
 
@@ -295,7 +364,14 @@ XNUWasmPlatform::createNub(IORegistryEntry *from)
 		 * interrupt sources (the "AIC IPI" configuration): ours */
 		OSArray *specs = OSArray::withCapacity(3), *ctrls = OSArray::withCapacity(3);
 		for (uint32_t src = 0; src < 3; src++) {
+#if XNU_WASM_SMP
+			OSData *reg = OSDynamicCast(OSData, from->getProperty("reg"));
+			uint32_t cpu = reg ? *(const uint32_t *)reg->getBytesNoCopy() : 0;
+			uint32_t source = (uint32_t)XNUWasmInterrupts::vectorOf(cpu, (int)src);
+			OSData *d = OSData::withBytes(&source, sizeof(source));
+#else
 			OSData *d = OSData::withBytes(&src, sizeof(src));
+#endif
 			specs->setObject(d);
 			ctrls->setObject(OSSymbol::withCStringNoCopy("XNUWasmInterrupts"));
 			OSSafeReleaseNULL(d);
