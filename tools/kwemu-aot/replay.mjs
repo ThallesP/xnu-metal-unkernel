@@ -3,7 +3,7 @@
 import fs from 'node:fs'; import { replay } from './replay-core.mjs';
 const [hp, tf, sf] = process.argv.slice(2);
 const { createJitHost } = await import(process.env.JITHOST ?? new URL('../../work/kwemu-aotp/test/kwemu-jit-host.mjs', import.meta.url).href);
-const M32 = !!process.env.MEM32, queue = [], jit = createJitHost({ available: !process.env.NOJIT, mem32: M32, aotPre: !!process.env.PRE, onWant: (pc, bytes) => queue.push({ pc, bytes }) }); let mem;
+const M32 = !!process.env.MEM32, queue = [], jit = createJitHost({ available: !process.env.NOJIT, mem32: M32, aotPre: !!process.env.PRE, splatCheck: false, onWant: (pc, bytes) => queue.push({ pc, bytes }) }); let mem;
 const inst = await WebAssembly.instantiate(await WebAssembly.compile(fs.readFileSync(hp)), { unkernel: jit.imports, env: { host_write: (fd, p, l) => process.stderr.write(Buffer.from(mem.buffer, Number(p), Number(l))), host_now_ns: () => Number(process.hrtime.bigint()) } });
 const ex = inst.exports; mem = ex.memory; jit.attach(ex);
 const trace = new Uint8Array(fs.readFileSync(tf)), spec = sf ? new Uint8Array(fs.readFileSync(sf)) : null;

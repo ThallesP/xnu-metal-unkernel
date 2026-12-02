@@ -3969,7 +3969,7 @@ index 223aebc..040ab29 100644
  
  pub fn setPgd(cpu: *Cpu, pgd: u64) void {
 diff --git a/test/kwemu-jit-host.mjs b/test/kwemu-jit-host.mjs
-index 2d6e113..cad1f0b 100644
+index 2d6e113..7905009 100644
 --- a/test/kwemu-jit-host.mjs
 +++ b/test/kwemu-jit-host.mjs
 @@ -27,14 +27,15 @@
@@ -3977,7 +3977,7 @@ index 2d6e113..cad1f0b 100644
  import { forEachOp, isLoadSplat } from "./wasm-ops.mjs";
  
 -export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fail = process.env.KWEMU_JIT_FAIL } = {}) {
-+export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fail = process.env.KWEMU_JIT_FAIL, aotPre = false, onWant = null } = {}) {
++export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fail = process.env.KWEMU_JIT_FAIL, aotPre = false, onWant = null, splatCheck = true } = {}) {
    const [failRate, failSeed, failSlots] = fail ? [Number(fail.split(":")[0]), Number(fail.split(":")[1] ?? 1) >>> 0, (fail.split(":")[2] ?? "").split(",").filter(Boolean).map(Number)] : [0, 1, []];
    let seed = failSeed || 1;
    const rnd = () => ((seed ^= seed << 13), (seed ^= seed >>> 17), (seed = (seed ^ (seed << 5)) >>> 0) / 2 ** 32);
@@ -3991,6 +3991,15 @@ index 2d6e113..cad1f0b 100644
    const imports = {
      kw_host_jit_caps: () => (available ? 1 : 0) | (mem32 ? 2 : 0) | (eager ? 4 : 0) | (table_ ? 16 : 0) | (simd ? 32 : 0),
      kw_host_jit_compile(ptr, len, slot, flags) {
+@@ -53,7 +54,7 @@ export function createJitHost({ available = true, eager = false, mem32 = false,
+           return -1;
+         }
+         // Every module kwemu emits: no v128.load*_splat (V8 13.6's Liftoff truncates their memory64 addresses; test/wasm-ops.mjs).
+-        forEachOp(bytes, (pre, op) => { if (isLoadSplat(pre, op)) throw new Error("a v128.load*_splat in a compiled module"); });
++        if (splatCheck) forEachOp(bytes, (pre, op) => { if (isLoadSplat(pre, op)) throw new Error("a v128.load*_splat in a compiled module"); });
+         const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { memory: mem, table } });
+         if (saved.has(slot)) {
+           if (strict) stats.errors.push(`compile into installed slot ${slot}`);
 @@ -77,6 +78,37 @@ export function createJitHost({ available = true, eager = false, mem32 = false,
          stats.compileNs += process.hrtime.bigint() - t0;
        }

@@ -7,14 +7,15 @@ const { chromium } = createRequire(root + 'tests/browser/package.json')('playwri
 const worker = `globalThis.process={env:{},hrtime:{bigint:()=>BigInt(Math.round(performance.now()*1e6))}};
 const {createJitHost}=await import('/jithost.mjs'), {replay}=await import('/core.mjs');
 onmessage=async(ev)=>{const j=ev.data; try{ const get=async(p)=>new Uint8Array(await (await fetch('/f?'+p)).arrayBuffer());
- const jit=createJitHost({available:!j.nojit,mem32:!!j.mem32,aotPre:!!j.pre}); let mem; const inst=await WebAssembly.instantiate(await WebAssembly.compile(await get(j.h)),{unkernel:jit.imports,env:{host_write:()=>{},host_now_ns:()=>performance.now()*1e6}});
+ const jit=createJitHost({available:!j.nojit,mem32:!!j.mem32,aotPre:!!j.pre,splatCheck:false}); let mem; const inst=await WebAssembly.instantiate(await WebAssembly.compile(await get(j.h)),{unkernel:jit.imports,env:{host_write:()=>{},host_now_ns:()=>performance.now()*1e6}});
  const ex=inst.exports; mem=ex.memory; jit.attach(ex); const trace=await get(j.trace), spec=j.spec?await get(j.spec):null, res=[];
  for(let k=0;k<(j.repeat??1);k++){ const r=replay(ex,mem,trace,{spec:k?null:spec,again:!!(k&&spec),flags:j.aot??20,idx:j.mem32?Number:BigInt}); res.push(r); if(r.bad) break; }
  postMessage({res,compiles:jit.stats.compiles,jitBytes:jit.stats.bytes,aotStats:jit.stats.aot?{moduleMs:jit.stats.aot.moduleMs,preMs:jit.stats.aot.preMs,bytes:jit.stats.aot.bytes.length}:null,errors:jit.stats.errors.slice(0,3)});
 }catch(e){postMessage({err:e.message+e.stack})}}; postMessage('ready')`;
 const srv = http.createServer((q, r) => { const H = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cache-Control': 'no-store' }, send = (t, b) => { r.writeHead(200, { ...H, 'Content-Type': t }); r.end(b); };
   if (q.url === '/') return send('text/html', '<!doctype html>'); if (q.url === '/w.mjs') return send('text/javascript', worker);
-  if (q.url === '/core.mjs') return send('text/javascript', fs.readFileSync(here + 'replay-core.mjs')); if (q.url === '/merge.mjs') return send('text/javascript', fs.readFileSync(here + 'merge.mjs')); if (q.url === '/jithost.mjs') return send('text/javascript', fs.readFileSync(process.env.JITHOST ?? root + 'work/kwemu-aotp/test/kwemu-jit-host.mjs'));
+  if (q.url === '/core.mjs') return send('text/javascript', fs.readFileSync(here + 'replay-core.mjs')); if (q.url === '/merge.mjs') return send('text/javascript', fs.readFileSync(here + 'merge.mjs'));
+  if (q.url === '/wasm-ops.mjs') return send('text/javascript', fs.readFileSync(new URL('wasm-ops.mjs', 'file://' + (process.env.JITHOST ?? root + 'work/kwemu-aotp/test/kwemu-jit-host.mjs')).pathname)); // the JIT host's import if (q.url === '/jithost.mjs') return send('text/javascript', fs.readFileSync(process.env.JITHOST ?? root + 'work/kwemu-aotp/test/kwemu-jit-host.mjs'));
   if (q.url.startsWith('/f?')) return send('application/octet-stream', fs.readFileSync(decodeURIComponent(q.url.slice(3)))); r.writeHead(404, H); r.end(); });
 await new Promise((k) => srv.listen(0, '127.0.0.1', k)); const br = await chromium.launch({ channel: process.env.CHANNEL ?? 'chrome', headless: !process.env.HEADED, args: process.env.JSFLAGS ? ['--js-flags=' + process.env.JSFLAGS] : [] }); console.error(process.env.CHANNEL ?? 'chrome', br.version(), process.env.HEADED ? 'headed' : 'headless');
 const py = `import ctypes,sys
