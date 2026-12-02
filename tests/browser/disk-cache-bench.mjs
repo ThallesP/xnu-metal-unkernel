@@ -7,6 +7,7 @@ import { chromium } from '@playwright/test';
 const [base, img, profile] = process.argv.slice(2, 5);
 const opt = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) || `--${n}=${d}`).split('=').slice(1).join('=');
 const cache = opt('cache', 1), boots = Number(opt('boots', 2)), query = opt('query', 'single=1');
+const dock = opt('dock', 0) === '1';   // multi-user: after the console prompt, poll for the Dock process
 const cmd = opt('cmd', 'sw_vers; ls /usr/bin | wc -l; cat /usr/bin/* > /dev/null 2>&1; touch /tmp/x && echo w-ok; echo DONE-$((6*7))');
 for (let i = 0; i < boots; i++) {
   const ctx = await chromium.launchPersistentContext(profile, { headless: true });
@@ -15,10 +16,19 @@ for (let i = 0; i < boots; i++) {
   await page.goto(`${base}?${query}${cache === '0' ? '&cache=0' : ''}`);
   await page.setInputFiles('#file', img);
   try {
-    await page.waitForFunction(() => /root# $/.test(window.xnu.output) || window.xnu.state === 'error', null, { timeout: 1500000, polling: 250 });
+    await page.waitForFunction((d) => (d ? window.xnu.phase === 'ready' || /# $/.test(window.xnu.output) : /root# $/.test(window.xnu.output)) || window.xnu.state === 'error', dock, { timeout: 1500000, polling: 250 });
     tP = (Date.now() - t0) / 1000;
-    await page.evaluate((c) => window.xnu.type(c + '\n'), cmd);
-    await page.waitForFunction(() => /DONE-42/.test(window.xnu.output) || window.xnu.state === 'error', null, { timeout: 1500000, polling: 250 });
+    if (dock) {
+      for (;;) {
+        await page.evaluate(() => window.xnu.type('pgrep -x Dock >/dev/null && echo DOCK-UP$((1+1))\n'));
+        await new Promise((r) => setTimeout(r, 10000));
+        if (await page.evaluate(() => /DOCK-UP2/.test(window.xnu.output) || window.xnu.state === 'error')) break;
+        if (Date.now() - t0 > 1500000) break;
+      }
+    } else {
+      await page.evaluate((c) => window.xnu.type(c + '\n'), cmd);
+      await page.waitForFunction(() => /DONE-42/.test(window.xnu.output) || window.xnu.state === 'error', null, { timeout: 1500000, polling: 250 });
+    }
     tD = (Date.now() - t0) / 1000;
   } catch (e) { err = e.message.split('\n')[0]; }
   const ds = await page.evaluate(() => window.xnu.diskStats()).catch(() => null);

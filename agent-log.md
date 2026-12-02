@@ -2936,3 +2936,28 @@ were paused (SIGSTOP) while another agent held the timing lock; saveV first held
   non-zero bytes and the kernel says is unneeded must be (a)-(c) by construction; resume with the kernel's list must pass boot.test.
   Then: the format into host/ (fs and compression passed in), OPFS sync handle in web/worker.mjs, lazydisk overlay index + length as the disk
   stamp, ?resume=1, tests/browser on the local preview.
+
+## 2026-12-02 Disk reads in Chrome: an OPFS read cache under lazydisk (disk agent)
+- Design (web/diskcache.mjs, wired in web/lazydisk.mjs and web/worker.mjs lazyDev; ?cache=0 turns it off): 256 KiB granules of the
+  virtual disk, fetched on first touch (read-ahead 1..16 granules after a sequential streak), appended to an OPFS data file, with an index
+  file (granule -> slot, header = size + hash of 16 sampled blocks, so another image under the same key resets it). Under the write
+  overlay, so writes win; works for a picked File, a URL and a .dmg (it caches inflated bytes). Capped at min(8 GiB, free quota); a failed
+  write or refused handle turns it off (reads go on uncached); only one image's cache is kept. tests/diskcache.test.mjs (Node, fake handles
+  + a real UDZO .dmg): random reads/writes vs a reference, reopen, other image, cap, failing handle, torn index.
+- Quota (Chrome, measured): a file truncated to 24 GiB charges 24,576 MiB to storage.estimate() usage although du shows ~4 MB on disk
+  (holes are sparse on disk but charged to quota), so the single sparse disk-sized file was not used.
+- Single-user boot, picked file (the owner's path), bi-d19 build, headless Chromium via Playwright, `cp -c` clone of isa-warm18.img,
+  one run each (boots 1 and 2 on one profile), lock held; 27.5k reads, 418 MB wanted by the guest in the prompt + `cat /usr/bin/*`:
+  | | prompt | commands done | time in disk reads | source reads |
+  | ?cache=0, boot 1 / 2 | 2.86 / 2.59 s | 5.64 / 5.11 s | 4.11 / 3.82 s (0.14 ms per read) | 27,570 |
+  | cache, cold | 2.35 s | 3.36 s | 1.91 s | 1,178 fills, 1.03 GB fetched (2.5x what was wanted: read-ahead) |
+  | cache, warm | 1.33 s | 1.84 s | 0.30 s | 0 |
+  So the picked file costs ~0.14 ms per block read (FileReaderSync on File.slice), not 1.2 ms like HTTP ranges; the warm cache cuts disk time
+  ~13x here. Limits: tiny boot (the shell, not the desktop), one run per cell, a local SSD file; HTTP ranges (the live ?disk=URL path) were
+  not re-measured, there the saving should be larger (1.2 ms per request, 105k requests) but the cold read-ahead cost is the open question.
+- Not done here: smp tree port. Needs: web/diskcache.mjs copied; the `cache` option and rc/readBaseC/stats edits in web/lazydisk.mjs (it
+  differs from main's by the urlSource timing patch: a hand merge); the 3 edits in lazyDev/boot dispatch in web/worker.mjs and `cache:` in
+  web/main.mjs boot message; diskStats buffer 64 -> 128 bytes.
+- Multi-user desktop boot with the cache (cold + warm, Dock via `pgrep -x Dock` polling, tests/browser/disk-cache-bench.mjs --dock=1):
+  started, not completed: no boot finished in the time I could wait (the profile's cache stopped growing at 768 MiB), so no Dock numbers.
+  Untested whether the bench's multi-user prompt detection (`phase ready`) is right for this page; open.
