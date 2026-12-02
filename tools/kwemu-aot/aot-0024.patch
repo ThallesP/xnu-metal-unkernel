@@ -1,5 +1,5 @@
 diff --git a/build.zig b/build.zig
-index 27a64c6..5ec4187 100644
+index 73768ff..1afb1e6 100644
 --- a/build.zig
 +++ b/build.zig
 @@ -52,6 +52,8 @@ pub fn build(b: *std.Build) void {
@@ -55,8 +55,8 @@ index 27a64c6..5ec4187 100644
      const unit_a64_wasm_run = b.addSystemCommand(&.{"node"});
      unit_a64_wasm_run.addFileArg(b.path("test/kwemu-unit-wasm.mjs"));
      unit_a64_wasm_run.addFileArg(unit_a64_wasm.getEmittedBin());
-@@ -221,12 +233,14 @@ pub fn build(b: *std.Build) void {
-     test_step.dependOn(&a64_e2e.step);
+@@ -229,12 +241,14 @@ pub fn build(b: *std.Build) void {
+     test_step.dependOn(&no_splat.step);
  }
  
 -fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64, jit_check: bool, mib: u32) *std.Build.Module {
@@ -190,10 +190,10 @@ index 49bc4a7..328369d 100644
                  overflow(e);
 diff --git a/src/a64/jit/aot.zig b/src/a64/jit/aot.zig
 new file mode 100644
-index 0000000..8bd96ea
+index 0000000..a3d1352
 --- /dev/null
 +++ b/src/a64/jit/aot.zig
-@@ -0,0 +1,1970 @@
+@@ -0,0 +1,2661 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +//! Ahead-of-time translation, a prototype (-Dkwemu-aot): whole guest
 +//! functions to wasm functions, with the JIT's own emitter for every op
@@ -246,6 +246,7 @@ index 0000000..8bd96ea
 +    pub const group: u32 = 16; // one TLB check for a block's accesses from one base
 +    pub const no_budget: u32 = 32; // no instruction count (ceiling)
 +    pub const no_exits: u32 = 64; // flat: no TLB and no exits either
++    pub const pic: u32 = 256; // the code may be mapped anywhere (a multiple of 4096 away)
 +    pub const full: u32 = 128; // translate code that was not executed too
 +};
 +pub const flat_mask: u64 = (512 << 20) - 1;
@@ -298,11 +299,59 @@ index 0000000..8bd96ea
 +};
 +
 +// ---- run time -----------------------------------------------------------------
++//
++// The functions installed on a CPU are in its registry (`Reg`), in memory the host gives
++// (kw_aot_area): an open-addressing table by guest pc (`Ent`: pc, the chain generation it was
++// last validated under, its table slot) and, beside it, what each function was translated from
++// (its ranges of words), against which it is validated before it runs under a new generation.
++// Modules come from anywhere (this CPU's own translation, a compile Worker, a cache of an earlier
++// boot): a module never holds an address of the registry; it reads the table's address from the
++// CPU (lookups) and the entries of its own functions from its link table (`env.link`, kw_aot_link).
 +
-+inline fn root(cpu: *Cpu) ?*Root {
-+    return @ptrFromInt(cpu.priv.a64.aot.root);
-+}
++/// What one installed function was translated from.
++const RFunc = extern struct { nr: u32, roff: u32 }; // ranges at Reg.ranges[roff ..][0..nr]
++const RRange = extern struct { pc: u64, n: u32, woff: u32 }; // words at Reg.words[woff ..][0..n]
++pub const Reg = struct {
++    tab: [*]Ent, // cap entries
++    fi: [*]u32, // per entry: its RFunc, or none
++    cap: usize,
++    funcs: [*]RFunc,
++    nf: usize = 0,
++    max_f: usize,
++    ranges: [*]RRange,
++    nr: usize = 0,
++    max_r: usize,
++    words: [*]u32,
++    nw: usize = 0,
++    max_w: usize,
++    links: [*]u64, // link tables of modules
++    nl: usize = 0,
++    max_l: usize,
++    full: u64 = 0, // registrations refused for want of room
++    // places reached by a call or a return that had no unit (note): pc, arrivals; a direct-mapped table
++    hot: [*]Hot,
++    hcap: usize,
++    threshold: u32 = 64, // arrivals before kw_host_aot_want (kw_aot_config)
++    calls_only: bool = false, // only call targets (kw_aot_config bit 31)
++    no_returns: bool = false, // not where returns (and exits of compiled code) arrive (bit 30)
++    no_loops: bool = false, // not loop heads (bit 29)
++    wants: u64 = 0,
++    collect_fail: u64 = 0,
++    snap_fail: u64 = 0,
++    scratch: []u8, // collect's
++    spec: []u64, // collect's output
++    seen: [*]Seen, // decoded blocks (decoded), open addressing by pc
++    scap: usize,
++    ns: usize = 0,
++    per_unit: bool = false, // ask for each unit at its threshold (note), else snapshots (kw_aot_snapshot)
++    full_snaps: bool = false, // a snapshot takes every place past the threshold again, with all code decoded since (bit 27)
++    ready: u64 = 0, // places past the threshold not yet in a snapshot
++};
++const Hot = extern struct { pc: u64, n: u32, kind: u8, state: u8, fails: u8, _: u8 = 0 }; // state 0 counting, 1 asked for
++/// Decoded code, by block start: what a snapshot reads (executed code only).
++const Seen = extern struct { pc: u64, n: u32, _: u32 = 0 };
 +
++/// The function of a module being translated at entry pc (its funcs are sorted).
 +fn find(rt: *Root, pc: u64) ?*Func {
 +    var lo: usize = 0;
 +    var hi: usize = rt.funcs.len;
@@ -313,25 +362,95 @@ index 0000000..8bd96ea
 +    return if (lo < rt.funcs.len and rt.funcs[lo].entry == pc) &rt.funcs[lo] else null;
 +}
 +
++inline fn reg(cpu: *Cpu) ?*Reg {
++    return @ptrFromInt(cpu.priv.a64.aot.reg);
++}
++
++/// Lay a registry out in [area, area + len); false if it is too small.
++pub fn setArea(cpu: *Cpu, area: u64, len: u64) bool {
++    if (len < 1 << 20) return false;
++    var at = std.mem.alignForward(u64, area, 64);
++    const end = area + len;
++    const take = struct {
++        fn f(p: *u64, n: u64) u64 {
++            const x = p.*;
++            p.* = std.mem.alignForward(u64, x + n, 64);
++            return x;
++        }
++    }.f;
++    const r: *Reg = @ptrFromInt(take(&at, @sizeOf(Reg)));
++    // a fixed split: table 1/8 (entries of 16 + 4 bytes), functions, ranges, link tables, the rest words
++    const room = end - at;
++    var cap: u64 = 1024;
++    while (cap * 2 * 20 <= room / 8) cap *= 2;
++    const max_f = cap / 2;
++    const max_r = max_f * 8;
++    const max_l = max_f * 2;
++    const tab = take(&at, cap * @sizeOf(Ent));
++    const fi = take(&at, cap * 4);
++    const funcs = take(&at, max_f * @sizeOf(RFunc));
++    const ranges = take(&at, max_r * @sizeOf(RRange));
++    const links = take(&at, max_l * 8);
++    const hcap = cap;
++    const hot = take(&at, hcap * @sizeOf(Hot));
++    const scap = cap * 2;
++    const seen = take(&at, scap * @sizeOf(Seen));
++    // collect's scratch and output: an eighth of the area each, at most 16 and 4 MiB
++    const sl = @min(room / 4, 32 << 20);
++    const ol = @min(room / 8, 8 << 20) & ~@as(u64, 7);
++    const scr = take(&at, sl);
++    const so = take(&at, ol);
++    if (at >= end) return false;
++    const max_w = (end - at) / 4;
++    r.* = .{ .tab = @ptrFromInt(tab), .fi = @ptrFromInt(fi), .cap = cap, .funcs = @ptrFromInt(funcs), .max_f = max_f, .ranges = @ptrFromInt(ranges), .max_r = max_r, .words = @ptrFromInt(at), .max_w = max_w, .links = @ptrFromInt(links), .max_l = max_l, .hot = @ptrFromInt(hot), .hcap = hcap, .seen = @ptrFromInt(seen), .scap = scap, .scratch = @as([*]u8, @ptrFromInt(scr))[0..sl], .spec = @as([*]u64, @ptrFromInt(so))[0 .. ol / 8] };
++    @memset(@as([*]u8, @ptrFromInt(hot))[0 .. hcap * @sizeOf(Hot)], 0);
++    @memset(@as([*]u8, @ptrFromInt(seen))[0 .. scap * @sizeOf(Seen)], 0);
++    for (r.tab[0..cap]) |*x| x.* = .{ .pc = 0, .gen = 0, .slot = 0 };
++    @memset(r.fi[0..cap], none);
++    const q = &cpu.priv.a64.aot;
++    q.reg = @intFromPtr(r);
++    q.tab = tab;
++    q.mask16 = (cap - 1) << 4;
++    q.root = 0;
++    q.enter = @intFromPtr(&enterStub);
++    return true;
++}
++
++/// The entry of pc in r's table (a probe from its home), or null.
++fn lookupEnt(r: *Reg, pc: u64) ?*Ent {
++    var i = (pc >> 2) & (r.cap - 1);
++    var k: usize = 0;
++    while (k < r.cap) : (k += 1) {
++        const e = &r.tab[i];
++        if (e.pc == pc) return e;
++        if (e.pc == 0) return null;
++        i = (i + 1) & (r.cap - 1);
++    }
++    return null;
++}
++
 +/// f's code in memory, mapped executable now, is what was translated.
-+fn validate(cpu: *Cpu, rt: *Root, f: *Func) bool {
-+    if (!f.ok) return false;
-+    for (f.ranges) |r| {
++fn validate(cpu: *Cpu, r: *Reg, e: *Ent) bool {
++    const i = r.fi[(@intFromPtr(e) - @intFromPtr(r.tab)) / @sizeOf(Ent)];
++    if (i == none) return false;
++    const f = r.funcs[i];
++    for (r.ranges[f.roff..][0..f.nr]) |rg| {
++        const ws = r.words[rg.woff..][0..rg.n];
 +        var k: usize = 0;
-+        while (k < r.words.len) {
-+            const pc = r.pc + 4 * k;
++        while (k < ws.len) {
++            const pc = rg.pc + 4 * k;
 +            const h = cpu.execHost(pc) catch return false;
-+            const n = @min(r.words.len - k, (4096 - (pc & 4095)) / 4);
++            const n = @min(ws.len - k, (4096 - (pc & 4095)) / 4);
 +            var mask: u64 = 0;
-+            for (0..n) |i| {
-+                if (Cpu.hostRead(u32, h + 4 * i) != r.words[k + i]) return false;
-+                mask |= @as(u64, 1) << @intCast(((pc + 4 * i) & 4095) >> 6);
++            for (0..n) |j| {
++                if (Cpu.hostRead(u32, h + 4 * j) != ws[k + j]) return false;
++                mask |= @as(u64, 1) << @intCast(((pc + 4 * j) & 4095) >> 6);
 +            }
 +            cpu.markCode(h & ~@as(u64, 4095), mask);
 +            k += n;
 +        }
 +    }
-+    rt.tab[f.ent].gen = @truncate(cpu.priv.chain_gen);
++    e.gen = @truncate(cpu.priv.chain_gen);
 +    cpu.priv.a64.aot.n_validate += 1;
 +    return true;
 +}
@@ -339,17 +458,420 @@ index 0000000..8bd96ea
 +pub const none: u32 = std.math.maxInt(u32);
 +/// The table slot of the function at pc, if it may be entered now, or none.
 +pub inline fn slotFor(cpu: *Cpu, pc: u64) u32 {
-+    const rt = root(cpu) orelse return none;
-+    const e = &rt.tab[(pc >> 2) & rt.mask];
++    const r = reg(cpu) orelse return none;
++    const e = &r.tab[(pc >> 2) & (r.cap - 1)];
 +    if (e.pc == pc and e.gen == @as(u32, @truncate(cpu.priv.chain_gen))) return e.slot;
-+    return slowSlot(cpu, rt, pc, e);
++    return slowSlot(cpu, r, pc);
 +}
-+noinline fn slowSlot(cpu: *Cpu, rt: *Root, pc: u64, e: *Ent) u32 {
-+    if (e.pc == 0) return none;
-+    const f = find(rt, pc) orelse return none;
-+    const x = &rt.tab[f.ent];
-+    if (x.gen != @as(u32, @truncate(cpu.priv.chain_gen)) and !validate(cpu, rt, f)) return none;
-+    return x.slot;
++noinline fn slowSlot(cpu: *Cpu, r: *Reg, pc: u64) u32 {
++    const e = lookupEnt(r, pc) orelse return none;
++    if (e.gen != @as(u32, @truncate(cpu.priv.chain_gen)) and !validate(cpu, r, e)) return none;
++    return e.slot;
++}
++
++/// A call (BL, BLR, BLRA*) or a return (RET, RETA*).
++pub inline fn cameBy(w: u32) bool {
++    return w & 0xfc00_0000 == 0x9400_0000 or w & 0xffff_fc1f == 0xd63f_0000 or w & 0xfeff_f800 == 0xd63f_0800 or
++        w & 0xffff_fc1f == 0xd65f_0000 or w & 0xffff_fbff == 0xd65f_0bff;
++}
++extern "unkernel" fn kw_host_aot_want(cpu: u64, pc: u64, spec: [*]const u64, len: u64) void;
++/// `run` arrived at pc by a call or a return and pc has no unit: count it; at the threshold,
++/// collect its unit (from memory: aot.collect) and hand it to the host, which may translate it
++/// (elsewhere: a compile Worker) and install it later (kw_aot_register).
++pub noinline fn note(cpu: *Cpu, pc: u64, how: u8) void {
++    const r = reg(cpu) orelse return;
++    if (r.threshold == 0 or (how != 1 and r.calls_only) or (how == 2 and r.no_returns) or (how == 3 and r.no_loops)) return;
++    const h = &r.hot[(pc >> 2) & (r.hcap - 1)];
++    if (h.pc != pc) {
++        if (h.n > 1 and h.state == 0) { // the one there keeps it unless it has not been seen again
++            h.n -= 1;
++            return;
++        }
++        h.* = .{ .pc = pc, .n = 0, .kind = how, .state = 0, .fails = 0 };
++    }
++    h.n +|= 1;
++    if (h.n != r.threshold or h.state != 0) return;
++    if (!r.per_unit) {
++        r.ready += 1;
++        return;
++    }
++    h.state = 1;
++    const n = collect(cpu, pc, r.scratch, r.spec);
++    if (n == 0) {
++        r.collect_fail += 1;
++        return;
++    }
++    r.wants += 1;
++    kw_host_aot_want(@intFromPtr(cpu), pc, r.spec.ptr, n);
++}
++/// Where compiled code handed back (a diagnosis: kw_aot_hbs).
++pub var hb_pcs: [1024][2]u64 = @splat(.{ 0, 0 });
++pub fn noteHb(pc: u64) void {
++    const e = &hb_pcs[(pc >> 2) & 1023];
++    if (e[0] != pc) e.* = .{ pc, 0 };
++    e[1] += 1;
++}
++/// (diagnosis) the decoded block that holds pc: its start << 16 | instructions, or 0.
++pub fn seenAt(cpu: *Cpu, pc: u64) u64 {
++    const r = reg(cpu) orelse return 0;
++    var best: u64 = 0;
++    for (r.seen[0..r.scap]) |e| if (e.pc != 0 and e.pc <= pc and pc < e.pc + 4 * @as(u64, e.n)) {
++        best = e.pc << 16 | e.n;
++    };
++    return best;
++}
++/// A block was decoded (executed code, for snapshots).
++pub inline fn decoded(cpu: *Cpu, pc: u64, n: usize) void {
++    const r = reg(cpu) orelse return;
++    if (r.threshold == 0 or r.per_unit) return;
++    var i = ((pc >> 2) *% 0x9e37_79b9_7f4a_7c15 >> 20) & (r.scap - 1); // dense code would cluster on pc >> 2
++    var k: usize = 0;
++    while (k < 64) : (k += 1) {
++        const e = &r.seen[i];
++        if (e.pc == pc) {
++            if (n > e.n) e.n = @intCast(n);
++            return;
++        }
++        if (e.pc == 0) {
++            if (r.ns * 2 >= r.scap) return; // full: later code is not snapshot
++            e.* = .{ .pc = pc, .n = @intCast(n) };
++            r.ns += 1;
++            return;
++        }
++        i = (i + 1) & (r.scap - 1);
++    }
++}
++/// snapshot into the registry's own buffer; its address in *at.
++pub fn snapshotOwn(cpu: *Cpu, at: *u64) usize {
++    const r = reg(cpu) orelse return 0;
++    at.* = @intFromPtr(r.spec.ptr);
++    return snapshot(cpu, r.scratch, r.spec);
++}
++/// The places past the threshold that no snapshot took yet.
++pub fn ready(cpu: *Cpu) u64 {
++    const r = reg(cpu) orelse return 0;
++    return r.ready;
++}
++/// A snapshot: the call targets (entries) and loop heads (alternative entries) past the threshold and
++/// not taken before, with the decoded code reachable from them (executed code only, read from this
++/// CPU's address space now), as one spec with words (kw_aot_build's input, flag 1 << 30) into out.
++/// Its length in u64s, 0: none (places whose code is not mapped now stay for a later snapshot).
++pub fn snapshot(cpu: *Cpu, scratch: []u8, out: []u64) usize {
++    // what the snapshot keeps, and (the last quarter) what one function's discovery needs, reset for each
++    var fb = std.heap.FixedBufferAllocator.init(scratch[0 .. scratch.len / 4 * 3]);
++    var fb1 = std.heap.FixedBufferAllocator.init(scratch[scratch.len / 4 * 3 ..]);
++    return snapshotIn(cpu, fb.allocator(), &fb1, out) catch {
++        if (reg(cpu)) |r| r.snap_fail += 1;
++        return 0;
++    };
++}
++fn snapshotIn(cpu: *Cpu, a: std.mem.Allocator, fb1: *std.heap.FixedBufferAllocator, out: []u64) !usize {
++    const r = reg(cpu) orelse return 0;
++    // the executed ranges: decoded blocks, merged
++    var bl: std.ArrayList([2]u64) = .empty;
++    for (r.seen[0..r.scap]) |e| if (e.pc != 0) try bl.append(a, .{ e.pc, e.pc + 4 * @as(u64, e.n) });
++    std.mem.sort([2]u64, bl.items, {}, struct {
++        fn lt(_: void, x: [2]u64, y: [2]u64) bool {
++            return x[0] < y[0];
++        }
++    }.lt);
++    var ex: std.ArrayList([2]u64) = .empty; // pc, count
++    for (bl.items) |b| {
++        if (ex.items.len > 0) {
++            const l = &ex.items[ex.items.len - 1];
++            const end = l[0] + 4 * l[1];
++            if (b[0] <= end) {
++                if (b[1] > end) l[1] = (b[1] - l[0]) / 4;
++                continue;
++            }
++        }
++        try ex.append(a, .{ b[0], (b[1] - b[0]) / 4 });
++    }
++    // the places
++    var ents: std.ArrayList(u64) = .empty;
++    var alts: std.ArrayList(u64) = .empty;
++    var hs: std.ArrayList(*Hot) = .empty;
++    for (r.hot[0..r.hcap]) |*h| {
++        if (h.pc == 0 or (h.state != 0 and !r.full_snaps) or h.n < r.threshold) continue;
++        try hs.append(a, h);
++        // call targets are functions; places returns, exits and loops arrive at are entries into functions
++        if (h.kind == 1 or h.kind == 4) try ents.append(a, h.pc) else try alts.append(a, h.pc);
++    }
++    if (hs.items.len == 0) return 0;
++    // and every function the decoded code calls directly (BL into decoded code), to a fixed point: the module
++    // calls them directly instead of through the registry
++    {
++        const inExec = struct {
++            fn f(ex2: []const [2]u64, pc: u64) bool {
++                var lo: usize = 0;
++                var hi: usize = ex2.len;
++                while (lo < hi) {
++                    const m = (lo + hi) / 2;
++                    if (ex2[m][0] <= pc) lo = m + 1 else hi = m;
++                }
++                return lo > 0 and pc < ex2[lo - 1][0] + 4 * ex2[lo - 1][1];
++            }
++        }.f;
++        var set: std.AutoHashMapUnmanaged(u64, void) = .empty;
++        for (ents.items) |e| try set.put(a, e, {});
++        var work: std.ArrayList(u64) = .empty;
++        try work.appendSlice(a, ents.items);
++        try work.appendSlice(a, alts.items);
++        var seen_w: std.AutoHashMapUnmanaged(u64, void) = .empty;
++        var steps: usize = 0;
++        while (work.pop()) |start| {
++            steps += 1;
++            if (steps > 200_000) break;
++            // the decoded range holding start: its BLs
++            var lo: usize = 0;
++            var hi: usize = ex.items.len;
++            while (lo < hi) {
++                const m = (lo + hi) / 2;
++                if (ex.items[m][0] <= start) lo = m + 1 else hi = m;
++            }
++            if (lo == 0) continue;
++            const rg = ex.items[lo - 1];
++            if (start >= rg[0] + 4 * rg[1]) continue;
++            if ((try seen_w.getOrPut(a, rg[0])).found_existing) continue;
++            var pc = rg[0];
++            while (pc < rg[0] + 4 * rg[1]) : (pc += 4) {
++                const p0 = cpu.hostPageOf(pc) orelse break;
++                const w = Cpu.hostRead(u32, p0 + (pc & 4095));
++                var tg: ?u64 = null;
++                if (w & 0xfc00_0000 == 0x9400_0000) {
++                    const off: i64 = @as(i26, @bitCast(@as(u26, @truncate(w))));
++                    tg = pc +% @as(u64, @bitCast(off * 4));
++                } else if (w & 0x7c00_0000 == 0x1400_0000 or w & 0xff00_0010 == 0x5400_0000 or w & 0x7e00_0000 == 0x3400_0000) {
++                    // branches stay in the function: follow them to more decoded code
++                    const off: i64 = if (w & 0x7c00_0000 == 0x1400_0000) @as(i26, @bitCast(@as(u26, @truncate(w)))) else @as(i19, @bitCast(@as(u19, @truncate(w >> 5))));
++                    const x = pc +% @as(u64, @bitCast(off * 4));
++                    if (inExec(ex.items, x)) try work.append(a, x);
++                    continue;
++                }
++                if (tg) |x| if (inExec(ex.items, x) and !(try set.getOrPut(a, x)).found_existing) {
++                    try ents.append(a, x);
++                    try work.append(a, x);
++                };
++            }
++        }
++        // an alternative entry that is also a function's entry is that entry
++        var k: usize = 0;
++        while (k < alts.items.len) {
++            if (set.contains(alts.items[k])) _ = alts.swapRemove(k) else k += 1;
++        }
++    }
++    std.mem.sort(u64, ents.items, {}, std.sort.asc(u64));
++    std.mem.sort(u64, alts.items, {}, std.sort.asc(u64));
++    const n = ents.items.len + alts.items.len;
++    const funcs = try a.alloc(Func, n);
++    {
++        var ie: usize = 0;
++        var ia: usize = 0;
++        for (funcs) |*f| {
++            const alt = ie == ents.items.len or (ia < alts.items.len and alts.items[ia] < ents.items[ie]);
++            const pc = if (alt) alts.items[ia] else ents.items[ie];
++            if (alt) ia += 1 else ie += 1;
++            f.* = .{ .entry = pc, .ent = 0, .alt = alt };
++        }
++    }
++    const rt = try a.create(Root);
++    rt.* = .{ .funcs = funcs, .tab = undefined, .mask = 0 };
++    var t: Tr = .{ .cpu = cpu, .in = .{ .entries = ents.items, .alts = alts.items, .edges = &.{}, .exec = ex.items, .flags = 0, .base = 0 }, .a = a, .rt = rt, .e = .{ .buf = undefined, .cap = 0, .cpup = cpu, .mem32 = cpu.priv.jit.caps & jc.cap_mem32 != 0, .table = true, .simd = true } };
++    // the code each place reaches (its function's blocks), and the words of all
++    var word: std.AutoHashMapUnmanaged(u64, u32) = .empty;
++    var heads: std.AutoHashMapUnmanaged(u64, void) = .empty;
++    var oke: std.ArrayList(u64) = .empty;
++    var oka: std.ArrayList(u64) = .empty;
++    for (funcs) |f| {
++        fb1.reset();
++        t.t = fb1.allocator();
++        t.blocks = .empty;
++        t.ops = .empty;
++        t.tables = .empty;
++        const good = t.build(f.entry) catch false;
++        if (!good) continue;
++        // its loop heads (targets of backward branches): `run` may come back into a loop the code left
++        for (t.blocks.items) |b| {
++            if (b.n == 0 or (b.term != .jump and b.term != .cond)) continue;
++            const x = b.op.imm;
++            if (x <= b.pc + 4 * @as(u64, b.body) and x != f.entry and t.map.get(x) != null) try heads.put(a, x, {});
++        }
++        for (t.blocks.items) |b| for (0..b.n) |k| {
++            const pc = b.pc + 4 * k;
++            if (t.word(pc)) |w| try word.put(a, pc, w);
++        };
++        for (t.tables.items) |q| {
++            var pc = q[0];
++            while (pc < q[1]) : (pc += 4) if (t.word(pc)) |w| try word.put(a, pc, w);
++        }
++        try (if (f.alt) &oka else &oke).append(a, f.entry);
++    }
++    // the places taken (those whose code is not mapped now stay; one that failed 8 times is dropped)
++    for (hs.items) |h| {
++        const ok = std.mem.indexOfScalar(u64, oke.items, h.pc) != null or std.mem.indexOfScalar(u64, oka.items, h.pc) != null;
++        if (ok) {
++            h.state = 1;
++            r.ready -|= 1;
++        } else {
++            h.fails +|= 1;
++            if (h.fails >= 8) {
++                h.state = 1;
++                r.ready -|= 1;
++            }
++        }
++    }
++    if (oke.items.len + oka.items.len == 0) return 0;
++    {
++        var it = heads.keyIterator();
++        while (it.next()) |x| if (std.mem.indexOfScalar(u64, oke.items, x.*) == null and std.mem.indexOfScalar(u64, oka.items, x.*) == null) try oka.append(a, x.*);
++        std.mem.sort(u64, oka.items, {}, std.sort.asc(u64));
++        std.mem.sort(u64, oke.items, {}, std.sort.asc(u64));
++    }
++    var pcs = try a.alloc(u64, word.count());
++    {
++        var it = word.keyIterator();
++        var i: usize = 0;
++        while (it.next()) |k| : (i += 1) pcs[i] = k.*;
++    }
++    std.mem.sort(u64, pcs, {}, std.sort.asc(u64));
++    var rs: std.ArrayList([2]u64) = .empty;
++    for (pcs) |pc| {
++        if (rs.items.len > 0) {
++            const l = &rs.items[rs.items.len - 1];
++            if (l[0] + 4 * l[1] == pc) {
++                l[1] += 1;
++                continue;
++            }
++        }
++        try rs.append(a, .{ pc, 1 });
++    }
++    const ne = oke.items.len;
++    const na = oka.items.len;
++    const len = 1 + ne + 1 + na + 1 + 1 + 2 * rs.items.len + (pcs.len + 1) / 2;
++    if (len > out.len) return 0;
++    var p: usize = 0;
++    out[p] = ne;
++    p += 1;
++    @memcpy(out[p..][0..ne], oke.items);
++    p += ne;
++    out[p] = na;
++    p += 1;
++    @memcpy(out[p..][0..na], oka.items);
++    p += na;
++    out[p] = 0; // edges
++    out[p + 1] = rs.items.len;
++    p += 2;
++    for (rs.items) |x| {
++        out[p..][0..2].* = x;
++        p += 2;
++    }
++    const ws: [*]u32 = @ptrCast(out.ptr + p);
++    for (pcs, 0..) |pc, i| ws[i] = word.get(pc).?;
++    if (pcs.len & 1 != 0) ws[pcs.len] = 0;
++    return len;
++}
++/// Arrivals before a unit is asked for (0: never ask).
++pub fn config(cpu: *Cpu, threshold: u32) void {
++    if (reg(cpu)) |r| {
++        r.threshold = threshold & 0x07ff_ffff;
++        r.calls_only = threshold >> 31 != 0;
++        r.no_returns = threshold >> 30 & 1 != 0;
++        r.no_loops = threshold >> 29 & 1 != 0;
++        r.per_unit = threshold >> 28 & 1 != 0;
++        r.full_snaps = threshold >> 27 & 1 != 0;
++    }
++}
++/// How `run` got to `to` from the instruction w at pc: 1 a call, 2 a return, 3 a backward branch (a loop
++/// head), 4 an indirect jump, 0 otherwise.
++pub inline fn arrival(w: u32, pc: u64, to: u64) u8 {
++    if (w & 0xfc00_0000 == 0x9400_0000 or w & 0xffff_fc1f == 0xd63f_0000 or w & 0xfeff_f800 == 0xd63f_0800) return 1;
++    if (w & 0xffff_fc1f == 0xd65f_0000 or w & 0xffff_fbff == 0xd65f_0bff) return 2;
++    // BR, BRAA..: an indirect jump (objc_msgSend's into a method, a tail call, a switch)
++    if (w & 0xffff_fc1f == 0xd61f_0000 or w & 0xfeff_f800 == 0xd61f_0800) return 4;
++    const direct = w & 0x7c00_0000 == 0x1400_0000 or w & 0xff00_0010 == 0x5400_0000 or w & 0x7e00_0000 == 0x3400_0000 or w & 0x7e00_0000 == 0x3600_0000;
++    if (direct and to <= pc) return 3;
++    return 0;
++}
++
++/// Forget every installed function (a module that replaces them all follows: a full snapshot's);
++/// what was counted and decoded stays.
++pub fn reset(cpu: *Cpu) void {
++    const r = reg(cpu) orelse return;
++    for (r.tab[0..r.cap]) |*e| e.* = .{ .pc = 0, .gen = 0, .slot = 0 };
++    @memset(r.fi[0..r.cap], none);
++    r.nf = 0;
++    r.nr = 0;
++    r.nw = 0;
++    r.nl = 0;
++}
++
++/// Room for a module's link table of n functions; its address (0: none).
++pub fn link(cpu: *Cpu, n: u64) u64 {
++    const r = reg(cpu) orelse return 0;
++    if (r.nl + n > r.max_l) {
++        r.full += 1;
++        return 0;
++    }
++    const at = &r.links[r.nl];
++    r.nl += @intCast(n);
++    @memset(r.links[r.nl - @as(usize, @intCast(n)) .. r.nl], 0);
++    return @intFromPtr(at);
++}
++
++/// Install the n functions a module put at table slots base.. (its descriptor, `Desc`): their
++/// entries, moved by delta (a slid image), into the table, and into the module's link table `lk`.
++/// A function that was not translated gets an entry that never validates. Returns how many
++/// were installed (fewer when the registry is full).
++pub fn register(cpu: *Cpu, desc: [*]const u64, base: u64, lk: u64, delta: u64) u64 {
++    const r = reg(cpu) orelse return 0;
++    const links: [*]u64 = @ptrFromInt(lk);
++    var p = desc;
++    const n: usize = @intCast(p[0]);
++    p += 1;
++    var done: u64 = 0;
++    for (0..n) |i| {
++        const entry = p[0] +% delta;
++        const ok = p[1] & 1 != 0;
++        const nr: usize = @intCast(p[1] >> 32);
++        const rs: [*]const [2]u64 = @ptrCast(p + 2);
++        var nw: usize = 0;
++        for (rs[0..nr]) |x| nw += @intCast(x[1]);
++        const ws: [*]const u32 = @ptrCast(@alignCast(p + 2 + 2 * nr));
++        p += 2 + 2 * nr + (nw + 1) / 2;
++        // its entry: an existing one for the same pc is taken over (the newest code wins)
++        var e = lookupEnt(r, entry);
++        if (e == null) {
++            if (r.nf * 2 >= r.cap) {
++                r.full += 1;
++                continue;
++            }
++            var j = (entry >> 2) & (r.cap - 1);
++            while (r.tab[j].pc != 0) j = (j + 1) & (r.cap - 1);
++            e = &r.tab[j];
++        }
++        const ei = (@intFromPtr(e.?) - @intFromPtr(r.tab)) / @sizeOf(Ent);
++        var fi: u32 = none;
++        if (ok and r.nf < r.max_f and r.nr + nr <= r.max_r and r.nw + nw <= r.max_w) {
++            fi = @intCast(r.nf);
++            r.funcs[r.nf] = .{ .nr = @intCast(nr), .roff = @intCast(r.nr) };
++            r.nf += 1;
++            var w: usize = 0;
++            for (rs[0..nr]) |x| {
++                const k: u32 = @intCast(x[1]);
++                r.ranges[r.nr] = .{ .pc = x[0] +% delta, .n = k, .woff = @intCast(r.nw) };
++                r.nr += 1;
++                @memcpy(r.words[r.nw..][0..k], ws[w..][0..k]);
++                r.nw += k;
++                w += k;
++            }
++        } else if (ok) r.full += 1;
++        // a generation that is not current: validated before its first use
++        e.?.* = .{ .pc = entry, .gen = @truncate(cpu.priv.chain_gen -% 1), .slot = @intCast(base + i) };
++        r.fi[ei] = fi;
++        links[i] = @intFromPtr(e.?);
++        done += 1;
++    }
++    return done;
 +}
 +
 +/// NZCV into regs.nzcv, if compiled code left it unpacked.
@@ -387,16 +909,16 @@ index 0000000..8bd96ea
 +    cp.priv.a64.aot.n_fill += 1;
 +    return cp.aotHost(va, k & 0xfff, k >> 12 != 0);
 +}
-+fn hValidate(_: u64, cpu: u64, i: u64, _: u64) callconv(.c) u64 {
++fn hValidate(_: u64, cpu: u64, ent: u64, _: u64) callconv(.c) u64 {
 +    const cp: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu)));
-+    const rt = root(cp).?;
-+    return @intFromBool(validate(cp, rt, &rt.funcs[@intCast(i)]));
++    const r = reg(cp) orelse return 0;
++    return @intFromBool(validate(cp, r, @ptrFromInt(@as(usize, @intCast(ent)))));
 +}
 +fn hFind(_: u64, cpu: u64, pc: u64, _: u64) callconv(.c) u64 {
 +    const cp: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu)));
 +    cp.priv.a64.aot.n_find += 1;
-+    const s = slotFor(cp, pc);
-+    return if (s == none) 0 else s;
++    const sl = slotFor(cp, pc);
++    return if (sl == none) 0 else sl;
 +}
 +
 +// ---- the translator ---------------------------------------------------------------
@@ -480,7 +1002,7 @@ index 0000000..8bd96ea
 +    nclass: u32 = 0,
 +    hints: std.ArrayList(Hint) = .empty,
 +    start: usize = 0,
-+    self: u64 = 0,
++    entry: u64 = 0,
 +    // where emission is
 +    valid: Regs = .{},
 +    dirty: Regs = .{},
@@ -1104,7 +1626,7 @@ index 0000000..8bd96ea
 +        var s = t.dirty;
 +        const fl = s.flags and (t.flive or t.flag(F.exact_flags));
 +        s.flags = fl;
-+        e.k64(pc);
++        e.k64(pc -% t.entry); // the exit adds the entry: a small constant here
 +        e.set(cm.l_npc);
 +        e.k64(refund);
 +        e.set(cm.l_code);
@@ -1298,12 +1820,10 @@ index 0000000..8bd96ea
 +        e.close();
 +    }
 +    fn fill(t: *Tr, e: *Emit, size: u64, write: bool) void {
-+        _ = t;
-+        e.get(jc.l_x);
 +        e.get(jc.l_cpu);
 +        e.get(cm.l_va);
 +        e.k64(size | @as(u64, @intFromBool(write)) << 12);
-+        e.callTable(@intFromPtr(&hFill));
++        e.call(@intCast(t.rt.funcs.len + 1)); // a small call site: there are many
 +    }
 +    fn groupAccess(t: *Tr, e: *Emit, k: usize, pc: u64, size: u64, write: bool) void {
 +        const q = t.acc[t.opk];
@@ -1410,7 +1930,11 @@ index 0000000..8bd96ea
 +            }
 +            const u = t.useNow();
 +            e.use = &u;
-+            jit.emitOp(e, o, k, pc, &t.dummy, false);
++            if (e.pic and o.h == .movi and t.word(pc).? & 0x1f00_0000 == 0x1000_0000) { // ADR, ADRP
++                vec.flush(e);
++                e.kpc(o.imm);
++                cm.set(e, o.a);
++            } else jit.emitOp(e, o, k, pc, &t.dummy, false);
 +            e.use = null;
 +            t.valid.add(f.writes);
 +            t.dirty.add(f.writes);
@@ -1428,7 +1952,7 @@ index 0000000..8bd96ea
 +        e.get(jc.l_x);
 +        e.get(jc.l_cpu);
 +        e.k64(o.aux());
-+        e.k64(pc);
++        e.kpc(pc);
 +        e.callTable(@intFromPtr(&opexec.jitGeneric));
 +        e.set(l_a0);
 +        alu.exactNow(e);
@@ -1497,11 +2021,14 @@ index 0000000..8bd96ea
 +        e.get(jc.l_jl);
 +    }
 +
-+    /// Callee i may be entered, else leave towards it.
++    /// Callee i may be entered, else leave towards it. Its registry entry is link[i] (env.link).
 +    fn guard(t: *Tr, e: *Emit, i: u32) void {
 +        if (t.flag(F.no_guard)) return;
 +        const f = &t.rt.funcs[i];
-+        e.k64(@intFromPtr(&t.rt.tab[f.ent]));
++        e.ops(&.{ W.global_get, 1 }); // link
++        e.addr();
++        e.mem(W.i64_load, 3, 8 * @as(u64, i));
++        e.tee(l_a0);
 +        e.addr();
 +        e.mem(W.i32_load, 2, @offsetOf(Ent, "gen"));
 +        e.get(jc.l_cpu);
@@ -1512,12 +2039,12 @@ index 0000000..8bd96ea
 +        e.open(W.@"if", W.void_t);
 +        e.get(jc.l_x);
 +        e.get(jc.l_cpu);
-+        e.k64(i);
++        e.get(l_a0);
 +        e.k64(0);
 +        e.callTable(@intFromPtr(&hValidate));
 +        e.op(W.i64_eqz);
 +        e.open(W.@"if", W.void_t);
-+        e.k64(f.entry);
++        e.kpc(f.entry);
 +        e.get(jc.l_jl);
 +        e.op(W.@"return");
 +        e.close();
@@ -1529,9 +2056,13 @@ index 0000000..8bd96ea
 +        e.get(cm.l_npc);
 +        e.k64(2);
 +        e.op(W.i64_shl);
-+        e.k64(t.rt.mask << 4);
++        e.get(jc.l_cpu);
++        e.addr();
++        e.mem(W.i64_load, 3, aot_off + @offsetOf(state.Aot, "mask16"));
 +        e.op(W.i64_and);
-+        e.k64(@intFromPtr(t.rt.tab));
++        e.get(jc.l_cpu);
++        e.addr();
++        e.mem(W.i64_load, 3, aot_off + @offsetOf(state.Aot, "tab"));
 +        e.op(W.i64_add);
 +        e.tee(cm.l_e);
 +        e.addr();
@@ -1577,7 +2108,7 @@ index 0000000..8bd96ea
 +        const r = x.s[0];
 +        e.set(jc.l_jl);
 +        e.tee(cm.l_npc);
-+        e.k64(ra);
++        e.kpc(ra);
 +        e.op(W.i64_ne);
 +        if (!t.flag(F.no_budget)) {
 +            e.get(jc.l_jl);
@@ -1635,7 +2166,7 @@ index 0000000..8bd96ea
 +                const ra = tpc + 4;
 +                e.get(jc.l_x);
 +                e.addr();
-+                e.k64(ra);
++                e.kpc(ra);
 +                e.mem(W.i64_store, 3, cm.off(30));
 +                switch (x.term) {
 +                    .call => {
@@ -1645,10 +2176,15 @@ index 0000000..8bd96ea
 +                        e.call(i);
 +                        try t.afterCall(e, bi, ra);
 +                    },
-+                    .call_unknown => {
-+                        e.k64(x.tpc);
-+                        e.get(jc.l_jl);
-+                        e.op(W.@"return");
++                    .call_unknown => { // a function of another module, if one is installed: through the registry
++                        e.kpc(x.tpc);
++                        e.set(cm.l_npc);
++                        t.lookup(e);
++                        e.set(l_a0);
++                        t.pushArgs(e);
++                        e.get(l_a0);
++                        callSlot(e, false);
++                        try t.afterCall(e, bi, ra);
 +                    },
 +                    else => {
 +                        e.get(l_res);
@@ -1686,7 +2222,7 @@ index 0000000..8bd96ea
 +                const d = t.dirty;
 +                for (x.sw) |s| {
 +                    e.get(cm.l_npc);
-+                    e.k64(bs[s].pc);
++                    e.kpc(bs[s].pc);
 +                    e.op(W.i64_eq);
 +                    if (t.plain(bi, s, e)) |lab| {
 +                        e.op(W.br_if);
@@ -1889,6 +2425,7 @@ index 0000000..8bd96ea
 +        const f = &t.rt.funcs[i];
 +        const e = &t.e;
 +        const p0 = e.pos;
++        t.entry = f.entry;
 +        const size = e.reserve();
 +        t.start = e.pos;
 +        const h0 = t.hints.items.len;
@@ -1919,6 +2456,15 @@ index 0000000..8bd96ea
 +            t.next = nil;
 +            t.depth = 0;
 +            t.nclass = @intCast(t.classes.items.len);
++            // cpu == 0: return at once, touching nothing. A host calls every function so (in a Worker of its own)
++            // to have V8 compile them before a CPU enters them: the compiled code is the module's, shared.
++            e.get(jc.l_cpu);
++            e.op(W.i64_eqz);
++            e.open(W.@"if", W.void_t);
++            e.k64(0);
++            e.get(jc.l_jl);
++            e.op(W.@"return");
++            e.close();
 +            for (0..t.nclass) |_| e.open(W.block, W.void_t);
 +            // budget and depth
 +            if (!t.flag(F.no_budget)) {
@@ -1934,7 +2480,7 @@ index 0000000..8bd96ea
 +                e.addr();
 +                e.k64(1);
 +                e.mem(W.i64_store, 3, hb_off);
-+                e.k64(f.entry);
++                e.kpc(f.entry);
 +                e.get(jc.l_jl);
 +                e.op(W.@"return");
 +                e.close();
@@ -1959,12 +2505,13 @@ index 0000000..8bd96ea
 +                    e.mem(W.i64_store, 3, hb_off);
 +                }
 +                e.get(cm.l_npc);
++                e.kpc(t.entry);
++                e.op(W.i64_add);
 +                e.get(jc.l_jl);
 +                e.get(cm.l_code);
 +                e.op(W.i64_add);
 +                e.op(W.@"return");
 +            }
-+            if (t.nclass == 0) {}
 +            e.op(W.end);
 +            if (pass == 1 and t.classes.items.len != t.nclass) t.failed = true;
 +        }
@@ -1976,7 +2523,15 @@ index 0000000..8bd96ea
 +            e.pos = t.start;
 +            t.hints.shrinkRetainingCapacity(h0);
 +            e.op(0);
-+            e.k64(f.entry); // not translated: back to `run`
++            e.nest = 1;
++            e.get(jc.l_cpu); // cpu == 0: see above
++            e.op(W.i64_eqz);
++            e.open(W.@"if", W.void_t);
++            e.k64(0);
++            e.get(jc.l_jl);
++            e.op(W.@"return");
++            e.close();
++            e.kpc(f.entry); // not translated: back to `run`
 +            e.get(jc.l_cpu);
 +            e.addr();
 +            e.k64(1);
@@ -2009,7 +2564,9 @@ index 0000000..8bd96ea
 +};
 +
 +/// Translate `in`; returns the module (in memory of `a`).
-+pub fn translate(cpu: *Cpu, in: Input, a: std.mem.Allocator, scratch: []u8, out: []u8) ![]const u8 {
++pub const Out = struct { module: []const u8, desc: []const u64 };
++/// Translate `in`: the module (in out) and its descriptor (in memory of `a`).
++pub fn translate(cpu: *Cpu, in: Input, a: std.mem.Allocator, scratch: []u8, out: []u8) !Out {
 +    const n = in.entries.len + in.alts.len;
 +    const rt = try a.create(Root);
 +    var tabn: usize = 1024;
@@ -2033,7 +2590,7 @@ index 0000000..8bd96ea
 +        f.* = .{ .entry = pc, .ent = @intCast(at), .alt = alt };
 +    }
 +    rt.* = .{ .funcs = funcs, .tab = tab.ptr, .mask = tabn - 1 };
-+    var t: Tr = .{ .cpu = cpu, .in = in, .a = a, .rt = rt, .e = .{ .buf = out.ptr + out.len / 2, .cap = out.len / 2, .cpup = cpu, .mem32 = cpu.priv.jit.caps & jc.cap_mem32 != 0, .table = true, .simd = true } };
++    var t: Tr = .{ .cpu = cpu, .in = in, .a = a, .rt = rt, .e = .{ .buf = out.ptr + out.len / 2, .cap = out.len / 2, .cpup = cpu, .mem32 = cpu.priv.jit.caps & jc.cap_mem32 != 0, .table = true, .simd = true, .pic = in.flags & F.pic != 0 } };
 +    t.hooks = .{ .ctx = &t, .handBack = Tr.handBack, .tlbCheck = Tr.tlbCheck };
 +    t.e.aot = &t.hooks;
 +    var fh: std.ArrayList(FnHints) = .empty;
@@ -2078,20 +2635,40 @@ index 0000000..8bd96ea
 +        e.op(W.end);
 +        e.patch(size);
 +    }
++    { // fill(cpu, va, size | write << 12)
++        const size = e.reserve();
++        e.op(0);
++        e.nest = 1;
++        e.k64(0);
++        e.get(0);
++        e.get(1);
++        e.get(2);
++        e.callTable(@intFromPtr(&hFill));
++        e.op(W.end);
++        e.patch(size);
++    }
 +    if (!e.ok) return error.OutOfMemory;
 +    const code = out[out.len / 2 ..][0..e.pos];
 +    var m: Emit = .{ .buf = out.ptr, .cap = out.len / 2, .mem32 = false };
 +    m.ops(&.{ 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 });
-+    m.ops(&.{ 0x01, 0x11, 0x02, 0x60, 0x04, W.i64_t, W.i64_t, W.i64_t, W.i64_t, 0x01, W.i64_t, 0x60, 0x04, W.i64_t, W.i64_t, W.i64_t, W.i64_t, 0x02, W.i64_t, W.i64_t });
-+    m.buf[9] = 0x12;
++    m.ops(&.{ 0x01, 0x18, 0x03, 0x60, 0x04, W.i64_t, W.i64_t, W.i64_t, W.i64_t, 0x01, W.i64_t, 0x60, 0x04, W.i64_t, W.i64_t, W.i64_t, W.i64_t, 0x02, W.i64_t, W.i64_t, 0x60, 0x03, W.i64_t, W.i64_t, W.i64_t, 0x01, W.i64_t });
++    m.buf[9] = 0x19;
 +    const lim: u8 = if (t.e.mem32) 0 else 4;
-+    m.ops(&.{ 0x02, 0x0f + 14 + 12, 0x03, 0x03, 'e', 'n', 'v', 0x06, 'm', 'e', 'm', 'o', 'r', 'y', 0x02, lim, 0x00, 0x03, 'e', 'n', 'v', 0x05, 't', 'a', 'b', 'l', 'e', 0x01, 0x70, lim, 0x00, 0x03, 'e', 'n', 'v', 0x03, 'a', 'o', 't', 0x01, 0x70, lim, 0x00 });
++    const ix: u8 = if (t.e.mem32) W.i32_t else W.i64_t; // the tables' index type
++    // imports: env.memory, env.table (kwemu's), env.aot (these functions' table), and the globals
++    // env.base (the slide, pic code), env.link (the link table: kw_aot_link), env.tbase (the first slot)
++    m.op(0x02);
++    var s = m.reserve();
++    m.ops(&.{ 0x06, 0x03, 'e', 'n', 'v', 0x06, 'm', 'e', 'm', 'o', 'r', 'y', 0x02, lim, 0x00, 0x03, 'e', 'n', 'v', 0x05, 't', 'a', 'b', 'l', 'e', 0x01, 0x70, lim, 0x00, 0x03, 'e', 'n', 'v', 0x03, 'a', 'o', 't', 0x01, 0x70, lim, 0x00, 0x03, 'e', 'n', 'v', 0x04, 'b', 'a', 's', 'e', 0x03, W.i64_t, 0x00 });
++    m.ops(&.{ 0x03, 'e', 'n', 'v', 0x04, 'l', 'i', 'n', 'k', 0x03, W.i64_t, 0x00, 0x03, 'e', 'n', 'v', 0x05, 't', 'b', 'a', 's', 'e', 0x03, ix, 0x00 });
++    m.patch(s);
 +    // functions
 +    m.op(0x03);
-+    var s = m.reserve();
-+    m.uleb(n + 1);
++    s = m.reserve();
++    m.uleb(n + 2);
 +    for (0..n) |_| m.op(1);
 +    m.op(0);
++    m.op(2);
 +    m.patch(s);
 +    m.op(0x07); // export "f": enter
 +    s = m.reserve();
@@ -2100,9 +2677,7 @@ index 0000000..8bd96ea
 +    m.patch(s);
 +    m.op(0x09); // elements: the functions at `base`, then enter
 +    s = m.reserve();
-+    m.ops(&.{ 0x01, 0x02, 0x01, if (t.e.mem32) W.i32_const else W.i64_const });
-+    m.sleb(in.base);
-+    m.op(W.end);
++    m.ops(&.{ 0x01, 0x02, 0x01, W.global_get, 0x02, W.end }); // at env.tbase
 +    m.op(0x00); // funcref
 +    m.uleb(n);
 +    for (0..n) |i| m.uleb(i);
@@ -2128,19 +2703,55 @@ index 0000000..8bd96ea
 +    }
 +    m.patch(s);
 +    m.op(0x0a);
-+    m.uleb(code.len + lebLen(n + 1));
-+    m.uleb(n + 1);
++    m.uleb(code.len + lebLen(n + 2));
++    m.uleb(n + 2);
 +    m.ops(code);
 +    if (!m.ok) return error.OutOfMemory;
-+    cpu.priv.a64.aot.root = @intFromPtr(rt);
-+    cpu.priv.a64.aot.enter = @intFromPtr(&enterStub);
-+    return out[0..m.pos];
++    cpu.priv.a64.aot.root = @intFromPtr(rt); // its statistics (kw_aot_build)
++    // the descriptor (register's input): n, then per function: entry, ok | ranges << 32, the ranges
++    // (pc, words), its words (padded to 8 bytes)
++    var d: std.ArrayList(u64) = .empty;
++    try d.append(a, n);
++    for (rt.funcs) |f| {
++        const ok = f.ok;
++        const nr: u64 = if (ok) f.ranges.len else 0;
++        try d.append(a, f.entry);
++        try d.append(a, @intFromBool(ok) | nr << 32);
++        if (!ok) continue;
++        var nw: usize = 0;
++        for (f.ranges) |r| {
++            try d.append(a, r.pc);
++            try d.append(a, r.words.len);
++            nw += r.words.len;
++        }
++        const at = d.items.len;
++        try d.appendNTimes(a, 0, (nw + 1) / 2);
++        const ws: [*]u32 = @ptrCast(d.items.ptr + at);
++        var w: usize = 0;
++        for (f.ranges) |r| {
++            @memcpy(ws[w..][0..r.words.len], r.words);
++            w += r.words.len;
++        }
++    }
++    return .{ .module = out[0..m.pos], .desc = d.items };
++}
++/// The registry of a CPU that was initialised again (a replay's next pass): its functions stay installed.
++pub fn reuse(cpu: *Cpu, rp: u64) void {
++    const r: *Reg = @ptrFromInt(@as(usize, @intCast(rp)));
++    const q = &cpu.priv.a64.aot;
++    q.reg = rp;
++    q.tab = @intFromPtr(r.tab);
++    q.mask16 = (r.cap - 1) << 4;
++    q.enter = @intFromPtr(&enterStub);
++    for (r.tab[0..r.cap]) |*e| e.gen = @truncate(cpu.priv.chain_gen -% 1);
 +}
 +extern "unkernel" fn kw_host_aot_base() u32;
 +/// Instantiate the module (imports env.memory, env.table, env.aot: the table
 +/// of ahead-of-time functions, grown by `slots`; env.base: a global, the
 +/// slide) and put its export "f" into slot `enter` of env.table. < 0: failed.
-+extern "unkernel" fn kw_host_aot(ptr: [*]const u8, len: usize, slots: u32, enter: u64) i32;
++/// Imports env.link and env.tbase too: the globals `link` and `slots`' first slot (the table's length before
++/// it grew; kw_host_aot_base).
++extern "unkernel" fn kw_host_aot(ptr: [*]const u8, len: usize, slots: u32, enter: u64, link: u64) i32;
 +
 +extern "unkernel" fn kw_host_aot_ready(cpu: u64) void;
 +/// The first user code of a shared cache runs: the host may call kw_aot_build.
@@ -2150,14 +2761,94 @@ index 0000000..8bd96ea
 +/// Translate and install; the module's length.
 +pub fn install(cpu: *Cpu, in0: Input, a: std.mem.Allocator, scratch: []u8, out: []u8) !usize {
 +    var in = in0;
++    if (reg(cpu) == null) { // no registry (kw_aot_area): only translated, for its statistics
++        const m = try translate(cpu, in, a, scratch, out);
++        return m.module.len;
++    }
 +    in.base = kw_host_aot_base();
 +    const m = try translate(cpu, in, a, scratch, out);
-+    if (kw_host_aot(m.ptr, m.len, @intCast(in.entries.len + in.alts.len), cpu.priv.a64.aot.enter) < 0) {
-+        cpu.priv.a64.aot.root = 0;
-+        return error.Host;
-+    }
-+    return m.len;
++    const n = in.entries.len + in.alts.len;
++    const lk = link(cpu, n);
++    if (lk == 0) return error.Full;
++    if (kw_host_aot(m.module.ptr, m.module.len, @intCast(n), cpu.priv.a64.aot.enter, lk) < 0) return error.Host;
++    _ = register(cpu, m.desc.ptr, in.base, lk, 0);
++    return m.module.len;
 +}
++/// The unit at `entry` in this CPU's address space, read from memory: what control flow reaches
++/// from it without entering a call (F.full), with jump tables, as kw_aot_build's input with its
++/// words (flag 1 << 30): one entry, no alternative entries, no edges, the ranges, the words.
++/// Its length in u64 (0: nothing translatable there, or out too small).
++const collect_loop_heads = false;
++pub fn collect(cpu: *Cpu, entry: u64, scratch: []u8, out: []u64) usize {
++    var fb = std.heap.FixedBufferAllocator.init(scratch);
++    const a = fb.allocator();
++    return collectIn(cpu, entry, a, out) catch 0;
++}
++fn collectIn(cpu: *Cpu, entry: u64, a: std.mem.Allocator, out: []u64) !usize {
++    const funcs = try a.alloc(Func, 1);
++    funcs[0] = .{ .entry = entry, .ent = 0 };
++    const rt = try a.create(Root);
++    rt.* = .{ .funcs = funcs, .tab = undefined, .mask = 0 };
++    var t: Tr = .{ .cpu = cpu, .in = .{ .entries = &.{entry}, .edges = &.{}, .exec = &.{}, .flags = F.full, .base = 0 }, .a = a, .rt = rt, .e = .{ .buf = undefined, .cap = 0, .cpup = cpu, .mem32 = cpu.priv.jit.caps & jc.cap_mem32 != 0, .table = true, .simd = true } };
++    t.t = a;
++    if (!try t.build(entry)) return 0;
++    var rs: std.ArrayList([2]u64) = .empty; // pc, end
++    for (t.blocks.items) |b| if (b.n > 0) try rs.append(a, .{ b.pc, b.pc + 4 * @as(u64, b.n) });
++    for (t.tables.items) |q| try rs.append(a, q);
++    std.mem.sort([2]u64, rs.items, {}, struct {
++        fn lt(_: void, x: [2]u64, y: [2]u64) bool {
++            return x[0] < y[0];
++        }
++    }.lt);
++    var m: std.ArrayList([2]u64) = .empty; // merged: pc, words
++    for (rs.items) |r| {
++        if (m.items.len > 0) {
++            const l = &m.items[m.items.len - 1];
++            const end = l[0] + 4 * l[1];
++            if (r[0] <= end) {
++                if (r[1] > end) l[1] = (r[1] - l[0]) / 4;
++                continue;
++            }
++        }
++        try m.append(a, .{ r[0], (r[1] - r[0]) / 4 });
++    }
++    // alternative entries: loop heads (targets of backward branches), so that `run` can come back into
++    // a loop the code left (a hand-back, a call it could not make)
++    // (off: each one is translated again from there on as a function of its own; collecting them made a 200 M
++    // instruction trace's module 6x larger and its replay slower, 2026-12-02)
++    var alts: std.ArrayList(u64) = .empty;
++    if (collect_loop_heads) for (t.blocks.items) |b| {
++        if (b.n == 0) continue;
++        const tpc = b.pc + 4 * @as(u64, b.body);
++        const tg: ?u64 = switch (b.term) {
++            .jump, .cond => b.op.imm,
++            else => null,
++        };
++        if (tg) |x| if (x <= tpc and x != entry and t.map.get(x) != null and std.mem.indexOfScalar(u64, alts.items, x) == null) try alts.append(a, x);
++    };
++    std.mem.sort(u64, alts.items, {}, std.sort.asc(u64));
++    var nw: usize = 0;
++    for (m.items) |r| nw += @intCast(r[1]);
++    const na = alts.items.len;
++    const len = 4 + na + 1 + 2 * m.items.len + (nw + 1) / 2;
++    if (len > out.len) return 0;
++    out[0] = 1;
++    out[1] = entry;
++    out[2] = na;
++    @memcpy(out[3..][0..na], alts.items);
++    out[3 + na] = 0; // edges
++    out[4 + na] = m.items.len;
++    for (m.items, 0..) |r, i| out[5 + na + 2 * i ..][0..2].* = r;
++    const ws: [*]u32 = @ptrCast(out.ptr + 5 + na + 2 * m.items.len);
++    var w: usize = 0;
++    for (m.items) |r| for (0..@intCast(r[1])) |k| {
++        ws[w] = t.word(r[0] + 4 * k) orelse return 0;
++        w += 1;
++    };
++    if (nw & 1 != 0) ws[nw] = 0;
++    return len;
++}
++
 +fn lebLen(v0: u64) u64 {
 +    var v = v0;
 +    var k: u64 = 1;
@@ -2178,7 +2869,7 @@ index ec7193e..287b72a 100644
          .bcond, .bcond_x => {
              // AL and NV (all 16 bits): taken whatever the flags.
 diff --git a/src/a64/jit/emit.zig b/src/a64/jit/emit.zig
-index 0797d77..c0f91ea 100644
+index 0797d77..ba2971a 100644
 --- a/src/a64/jit/emit.zig
 +++ b/src/a64/jit/emit.zig
 @@ -239,7 +239,7 @@ pub fn emitOp(e: *Emit, o: Op, k: usize, pc: u64, b: *const Block, self_loop: bo
@@ -2190,6 +2881,15 @@ index 0797d77..c0f91ea 100644
      const l = O.xzrLoad(@truncate(o.aux()), o.imm) orelse return null;
      return if (mem.supported(l)) l else null;
  }
+@@ -265,7 +265,7 @@ fn generic(e: *Emit, o: Op, at: At) void {
+     e.get(jc.l_x);
+     e.get(jc.l_cpu);
+     e.k64(o.aux());
+-    e.k64(at.pc);
++    e.kpc(at.pc);
+     e.callTable(@intFromPtr(&opexec.jitGeneric));
+     e.set(cm.l_t);
+     e.x.stale = true;
 @@ -290,7 +290,7 @@ fn generic(e: *Emit, o: Op, at: At) void {
  /// (having written nothing).
  const Light = struct { read: Use = .{}, write: Use = .{} };
@@ -2199,11 +2899,33 @@ index 0797d77..c0f91ea 100644
      const V = struct {
          fn r(n: u32) Use {
              return .{ .vread = @as(u32, 1) << @intCast(n & 31) };
+@@ -374,7 +374,7 @@ fn lightCall(e: *Emit, o: Op, at: At, l: Light) void {
+     e.get(jc.l_x);
+     e.get(jc.l_cpu);
+     e.k64(o.aux());
+-    e.k64(at.pc);
++    e.kpc(at.pc);
+     e.callTable(@intFromPtr(&opexec.jitGeneric));
+     e.op(W.i64_eqz);
+     e.op(W.i32_eqz);
+diff --git a/src/a64/jit/generic.zig b/src/a64/jit/generic.zig
+index 605f3a7..04887a8 100644
+--- a/src/a64/jit/generic.zig
++++ b/src/a64/jit/generic.zig
+@@ -634,7 +634,7 @@ fn callRaw(e: *Emit, f: Fast, at: At) void {
+     e.get(jc.l_x);
+     e.get(jc.l_cpu);
+     e.k64(f.raw);
+-    e.k64(at.pc);
++    e.kpc(at.pc);
+     e.callTable(@intFromPtr(&opexec.jitGeneric));
+     e.op(W.drop);
+ }
 diff --git a/src/a64/jit/mem.zig b/src/a64/jit/mem.zig
-index 3d8d456..0c66ffb 100644
+index 9b3971e..e034527 100644
 --- a/src/a64/jit/mem.zig
 +++ b/src/a64/jit/mem.zig
-@@ -47,7 +47,7 @@ pub const Ext = struct {};
+@@ -48,7 +48,7 @@ pub const Ext = struct {};
  const l_host: u32 = cm.l_mem;
  
  /// Bytes of one element of kind h (one register of a pair, a Q half: 8).
@@ -2212,11 +2934,33 @@ index 3d8d456..0c66ffb 100644
      return switch (h) {
          .ldr8_i, .ldr8_w, .ldr8_r, .str8_i, .str8_w, .str8_r => 1,
          .ldr16_i, .ldr16_w, .ldr16_r, .str16_i, .str16_w, .str16_r => 2,
+@@ -121,7 +121,7 @@ pub fn usage(o: Op) Use {
+ /// l_va = slot b + off (b = XZR: a literal's absolute address).
+ fn vaImm(e: *Emit, b: u8, off: u64) void {
+     if (b == ops.zr) {
+-        e.k64(off);
++        e.kpc(off); // a literal
+     } else {
+         cm.get(e, b);
+         if (off != 0) {
+diff --git a/src/a64/jit/vec.zig b/src/a64/jit/vec.zig
+index 84b7c30..3175054 100644
+--- a/src/a64/jit/vec.zig
++++ b/src/a64/jit/vec.zig
+@@ -2361,7 +2361,7 @@ fn vecFpSlow(e: *Emit, v: V, at: At) void {
+     e.get(jc.l_x);
+     e.get(jc.l_cpu);
+     e.k64(v.imm);
+-    e.k64(at.pc);
++    e.kpc(at.pc);
+     e.callTable(@intFromPtr(&opexec.jitGeneric));
+     e.op(W.drop);
+     cm.loadV(e, v.d);
 diff --git a/src/a64/opexec.zig b/src/a64/opexec.zig
-index b32093d..8de2f2e 100644
+index ae91f0e..1f48589 100644
 --- a/src/a64/opexec.zig
 +++ b/src/a64/opexec.zig
-@@ -220,9 +220,11 @@ noinline fn execGeneric(cpu: *Cpu, x: [*]u64, raw: u32, pc: u64) Next {
+@@ -251,9 +251,11 @@ noinline fn execGeneric(cpu: *Cpu, x: [*]u64, raw: u32, pc: u64) Next {
  /// (retired), 1 (not executed: a fault, a trap, MRS CNTVCT_EL0; the
  /// interpreter runs it again) or 2 (retired, the block must end: a store
  /// into decoded code, IC IVAU).
@@ -2229,31 +2973,70 @@ index b32093d..8de2f2e 100644
      return switch (execGeneric(cp, @ptrFromInt(@as(usize, @intCast(x))), @truncate(raw), pc)) {
          .cont => 0,
 diff --git a/src/a64/run.zig b/src/a64/run.zig
-index ecab9ad..563d4aa 100644
+index ecab9ad..3ff3ab6 100644
 --- a/src/a64/run.zig
 +++ b/src/a64/run.zig
-@@ -146,6 +146,10 @@ pub fn exportAbi() void {
+@@ -146,6 +146,22 @@ pub fn exportAbi() void {
      // (js/core/jit.ts) needs to read them.
      @export(&kw_debug_run_ref, .{ .name = "kw_debug_run_ref" });
      @export(&kw_debug_last_stop, .{ .name = "kw_debug_last_stop" });
 +    if (options.aot and @import("../emu/jitcore.zig").enabled) {
 +        @export(&kw_aot_build, .{ .name = "kw_aot_build" });
++        @export(&kw_aot_reuse, .{ .name = "kw_aot_reuse" });
++        @export(&kw_aot_area, .{ .name = "kw_aot_area" });
++        @export(&kw_aot_link, .{ .name = "kw_aot_link" });
++        @export(&kw_aot_register, .{ .name = "kw_aot_register" });
++        @export(&kw_aot_translate, .{ .name = "kw_aot_translate" });
++        @export(&kw_aot_collect, .{ .name = "kw_aot_collect" });
++        @export(&kw_aot_config, .{ .name = "kw_aot_config" });
++        @export(&kw_aot_ready, .{ .name = "kw_aot_ready" });
++        @export(&kw_aot_reset, .{ .name = "kw_aot_reset" });
++        @export(&kw_aot_hbs, .{ .name = "kw_aot_hbs" });
++        @export(&kw_aot_seen_at, .{ .name = "kw_aot_seen_at" });
++        @export(&kw_aot_snapshot, .{ .name = "kw_aot_snapshot" });
 +        @export(&kw_aot_counters, .{ .name = "kw_aot_counters" });
 +    }
      if (kwemu.stats_on) @export(&kw_debug_stats, .{ .name = "kw_debug_stats" });
      if (kwemu.stats_on and @import("../emu/jitcore.zig").enabled)
          @export(&kwemu.kw_debug_cpu_of_jit_buf, .{ .name = "kw_debug_cpu_of_jit_buf" });
-@@ -202,6 +206,47 @@ fn kw_host_reset(cpu: *Cpu) callconv(.c) void {
+@@ -174,6 +190,12 @@ fn kw_cpu_init(cpu: *Cpu) callconv(.c) void {
+     cpuInit(cpu);
+ }
+ fn kw_run(cpu: *Cpu, regs: *Regs) callconv(.c) u32 {
++    if (kwemu.record_on) {
++        kwemu.traceBegin(cpu, @intFromPtr(regs));
++        const e = run(cpu, regs);
++        kwemu.traceEnd(cpu, @intFromPtr(regs), e);
++        return e;
++    }
+     return run(cpu, regs);
+ }
+ fn kw_set_pgd(cpu: *Cpu, pgd: u64) callconv(.c) void {
+@@ -202,6 +224,105 @@ fn kw_host_reset(cpu: *Cpu) callconv(.c) void {
      tier.epochInit(cpu);
  }
  
-+fn kw_aot_counters(cpu: *Cpu) callconv(.c) *[10]u64 {
++fn kw_aot_reuse(cpu: *Cpu, r: u64) callconv(.c) void {
++    @import("jit/aot.zig").reuse(cpu, r);
++}
++/// The memory of this CPU's registry of installed functions (at least 1 MiB; aot.setArea). 0: too small.
++fn kw_aot_area(cpu: *Cpu, area: u64, len: u64) callconv(.c) u32 {
++    return @intFromBool(@import("jit/aot.zig").setArea(cpu, area, len));
++}
++/// Room for a module's link table (env.link) of n functions; 0: the registry is full.
++fn kw_aot_link(cpu: *Cpu, n: u64) callconv(.c) u64 {
++    return @import("jit/aot.zig").link(cpu, n);
++}
++/// Install a module's functions (its descriptor; slots base.., link table, the slide since translation).
++fn kw_aot_register(cpu: *Cpu, desc: [*]const u64, base: u64, lk: u64, delta: u64) callconv(.c) u64 {
++    return @import("jit/aot.zig").register(cpu, desc, base, lk, delta);
++}
++fn kw_aot_counters(cpu: *Cpu) callconv(.c) *[13]u64 {
 +    return @ptrCast(&cpu.priv.a64.aot);
 +}
-+/// spec: n, entries..., m, (from, to)..., k, (pc, count)... (u64). Returns the
-+/// module's length in out; stat: insns, bytes, skipped, irreducible, bugs.
-+fn kw_aot_build(cpu: *Cpu, spec: [*]const u64, flags: u32, flat_base: u64, work: [*]u8, work_len: usize, out: [*]u8, out_len: usize, stat: [*][8]u64) callconv(.c) usize {
-+    const aot = @import("jit/aot.zig");
++/// A spec (kw_aot_build's input): n, entries..., na, alts..., m, (from, to)..., k, (pc, count)...
++/// (u64), and with flags bit 30 the words of the k ranges (u32, padded to 8 bytes).
++fn parseSpec(spec: [*]const u64, flags: u32, a: std.mem.Allocator) ?@import("jit/aot.zig").Input {
 +    var p = spec;
 +    const n: usize = @intCast(p[0]);
 +    const ents = p[1..][0..n];
@@ -2271,37 +3054,85 @@ index ecab9ad..563d4aa 100644
 +        for (exec[0..k]) |x| nw += @intCast(x[1]);
 +        break :blk @as([*]const u32, @ptrCast(@alignCast(exec + k)))[0..nw];
 +    } else null;
-+    var fb = std.heap.FixedBufferAllocator.init(work[0 .. work_len / 4 * 3]);
-+    const wat = fb.allocator().alloc(u64, k) catch return 0;
++    const wat = a.alloc(u64, k) catch return null;
 +    var at: u64 = 0;
 +    for (exec[0..k], wat) |x, *q| {
 +        q.* = at;
 +        at += x[1];
 +    }
-+    const len = aot.install(cpu, .{ .entries = ents, .alts = alts, .edges = edges[0..m], .exec = exec[0..k], .flags = flags, .base = 0, .flat_base = flat_base, .words = words, .wat = wat }, fb.allocator(), work[work_len / 4 * 3 .. work_len], out[0..out_len]) catch return 0;
++    return .{ .entries = ents, .alts = alts, .edges = edges[0..m], .exec = exec[0..k], .flags = flags, .base = 0, .words = words, .wat = wat };
++}
++/// Translate and install (kw_host_aot) the spec; the module's length; stat: insns, bytes, skipped, irreducible, bugs, ...
++fn kw_aot_build(cpu: *Cpu, spec: [*]const u64, flags: u32, flat_base: u64, work: [*]u8, work_len: usize, out: [*]u8, out_len: usize, stat: [*][8]u64) callconv(.c) usize {
++    const aot = @import("jit/aot.zig");
++    var fb = std.heap.FixedBufferAllocator.init(work[0 .. work_len / 4 * 3]);
++    var in = parseSpec(spec, flags, fb.allocator()) orelse return 0;
++    in.flat_base = flat_base;
++    const len = aot.install(cpu, in, fb.allocator(), work[work_len / 4 * 3 .. work_len], out[0..out_len]) catch return 0;
 +    const rt: *aot.Root = @ptrFromInt(cpu.priv.a64.aot.root);
-+    stat[0] = .{ rt.insns, rt.bytes, rt.skipped, rt.irreducible, rt.bugs, n, rt.st[0] << 32 | rt.st[1], 0 };
++    stat[0] = .{ rt.insns, rt.bytes, rt.skipped, rt.irreducible, rt.bugs, in.entries.len, rt.st[0] << 32 | rt.st[1], 0 };
 +    stat[1] = rt.st;
 +    if (flags & 1 << 29 != 0) for (0..4) |i| {
 +        stat[2 + i] = if (i < 3) rt.cl[8 * i ..][0..8].* else rt.bad_word;
 +    };
 +    return len;
 +}
++/// Translate only (a compile Worker): the module at out, its length; res: descriptor address and length (u64s), insns, skipped.
++fn kw_aot_translate(cpu: *Cpu, spec: [*]const u64, flags: u32, work: [*]u8, work_len: usize, out: [*]u8, out_len: usize, res: *[4]u64) callconv(.c) usize {
++    const aot = @import("jit/aot.zig");
++    var fb = std.heap.FixedBufferAllocator.init(work[0 .. work_len / 4 * 3]);
++    const in = parseSpec(spec, flags, fb.allocator()) orelse return 0;
++    const r = aot.translate(cpu, in, fb.allocator(), work[work_len / 4 * 3 .. work_len], out[0..out_len]) catch return 0;
++    const rt: *aot.Root = @ptrFromInt(cpu.priv.a64.aot.root);
++    res.* = .{ @intFromPtr(r.desc.ptr), r.desc.len, rt.insns, rt.skipped };
++    if (r.module.ptr != out) @memmove(out[0..r.module.len], r.module);
++    return r.module.len;
++}
++/// Arrivals by call or return at a place without a unit before it is asked for (kw_host_aot_want); 0: never.
++fn kw_aot_config(cpu: *Cpu, threshold: u32) callconv(.c) void {
++    @import("jit/aot.zig").config(cpu, threshold);
++}
++fn kw_aot_seen_at(cpu: *Cpu, pc: u64) callconv(.c) u64 {
++    return @import("jit/aot.zig").seenAt(cpu, pc);
++}
++fn kw_aot_hbs() callconv(.c) usize {
++    return @intFromPtr(&@import("jit/aot.zig").hb_pcs);
++}
++/// Forget every installed function (before a module that replaces them all).
++fn kw_aot_reset(cpu: *Cpu) callconv(.c) void {
++    @import("jit/aot.zig").reset(cpu);
++}
++/// Places past the threshold that no snapshot took yet.
++fn kw_aot_ready(cpu: *Cpu) callconv(.c) u64 {
++    return @import("jit/aot.zig").ready(cpu);
++}
++/// A snapshot of them (aot.snapshot): a spec with words; its length in u64s, its address in *at.
++fn kw_aot_snapshot(cpu: *Cpu, at: *u64) callconv(.c) usize {
++    return @import("jit/aot.zig").snapshotOwn(cpu, at);
++}
++/// The unit at pc in the current address space (aot.collect): its spec with words at out (u64s); its length, 0: none.
++fn kw_aot_collect(cpu: *Cpu, pc: u64, scratch: [*]u8, scratch_len: usize, out: [*]u64, out_len: usize) callconv(.c) usize {
++    return @import("jit/aot.zig").collect(cpu, pc, scratch[0..scratch_len], out[0..out_len]);
++}
 +
  fn kw_set_pac_keys(cpu: *Cpu, keys: *const [10]u64) callconv(.c) void {
      for (0..5) |i| cpu.priv.a64.pac_keys[i] = .{ keys[2 * i], keys[2 * i + 1] };
  }
 diff --git a/src/a64/state.zig b/src/a64/state.zig
-index eb73d7a..ec1fb77 100644
+index eb73d7a..e15df85 100644
 --- a/src/a64/state.zig
 +++ b/src/a64/state.zig
-@@ -39,7 +39,29 @@ pub const Regs = extern struct {
+@@ -39,7 +39,33 @@ pub const Regs = extern struct {
  /// is emulator-private (not ABI); the exclusive monitor's address is
  /// `core.Hart.resv` (cleared by kw_clear_reservation and kw_set_pgd), its
  /// first value `Hart.resv_val`.
 +pub const Aot = extern struct {
 +    /// aot.Root, 0: none
 +    root: u64 = 0,
++    /// aot.Reg (the functions installed: kw_aot_area), its table and (mask << 4), read by compiled code's lookups
++    reg: u64 = 0,
++    tab: u64 = 0,
++    mask16: u64 = 0,
 +    /// Table slot of the module's `enter`.
 +    enter: u64 = 0,
 +    /// Compiled code left before an op it cannot do: interpret the next block.
@@ -2326,19 +3157,20 @@ index eb73d7a..ec1fb77 100644
      /// common.implemented); kw_set_isa.
      isa: u64 = 0,
 diff --git a/src/a64/tier.zig b/src/a64/tier.zig
-index 5967d82..7066fbc 100644
+index 5967d82..4717eea 100644
 --- a/src/a64/tier.zig
 +++ b/src/a64/tier.zig
-@@ -26,6 +26,8 @@ const core = @import("../cpu/core.zig");
+@@ -26,6 +26,9 @@ const core = @import("../cpu/core.zig");
  const kwemu = @import("../emu/kwemu.zig");
  const jc = @import("../emu/jitcore.zig");
  const jit = @import("jit/emit.zig");
 +const aot = @import("jit/aot.zig");
 +const aot_on = jc.enabled and @import("kwemu_options").aot;
++const aot_hb_diag = false; // true: where compiled code hands back (kw_aot_hbs), outside stats builds too
  const Op = ops.Op;
  const Cpu = kwemu.Cpu;
  const Block = kwemu.Block;
-@@ -88,7 +90,7 @@ pub const Blocks = struct {
+@@ -88,7 +91,7 @@ pub const Blocks = struct {
              // and direct branches that stay in this page, except towards
              // the block's own start: those end it, so a loop re-enters it
              // without a lookup (see `run`).
@@ -2347,19 +3179,47 @@ index 5967d82..7066fbc 100644
                  if (ops.sideExit(d.op.h)) |hx| {
                      if (d.op.imm != pc) {
                          d.op.h = hx;
-@@ -130,6 +132,7 @@ pub const Blocks = struct {
+@@ -130,6 +133,20 @@ pub const Blocks = struct {
              .ninsn = @intCast(ninsn),
              .mask = mask,
          };
 +        if (kwemu.record_on) kwemu.Rec.decoded(cpu, b, @intFromPtr(words), end);
++        if (aot_on) { // its instructions, as runs of consecutive ones (a block follows direct jumps in its page)
++            const os = arena[start..][0..ninsn];
++            var rs = pc;
++            var q = pc;
++            for (os, 0..) |op, k| {
++                const nx = ops.nextPc(op, q);
++                if (nx != q +% 4 or k + 1 == ninsn) {
++                    aot.decoded(cpu, rs, @intCast((q - rs) / 4 + 1));
++                    rs = nx;
++                }
++                q = nx;
++            }
++        }
      }
  };
  
-@@ -290,9 +293,33 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -259,6 +276,13 @@ pub fn trapEvent(cpu: *Cpu, regs: *Regs) u32 {
+     };
+ }
+ 
++/// The raw word of a decoded block's last instruction (the words follow its ops in the arena).
++inline fn lastRaw(cpu: *Cpu, blk: *const Block) u32 {
++    const arena = cpu.opArena(Op);
++    const raws: [*]const u32 = @ptrCast(arena + cpu.opIndex(blk.op) + blk.n);
++    return raws[blk.ninsn - 1];
++}
++
+ /// kw_run: blocks run compiled (`-Dkwemu-jit`, once hot: jit.C.ready) or
+ /// through `runOps`. Compiled code returns "done" (pc set; a side exit
+ /// refunds the rest of its block here, a region's own side exits did it
+@@ -290,9 +314,40 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
      // -Dkwemu-stats: how the last compiled pass left (jit.C.countExit), and
      // from which block, for jit.C.countNext.
      var xk: u32 = 0;
 +    var skip = false; // aot: the next block is not entered ahead of time
++    var came: u8 = 0; // aot: regs.pc was reached by a call (1), a return or an exit of compiled code (2): aot.note
 +    if (aot_on and regs.pc >= 0x1_8000_0000 and cpu.priv.a64.aot.asked == 0) {
 +        cpu.priv.a64.aot.asked = 1;
 +        aot.ask(cpu);
@@ -2376,20 +3236,34 @@ index 5967d82..7066fbc 100644
 +                    cpu.priv.a64.aot.n_insns += left - jl;
 +                    left = jl;
 +                    skip = cpu.priv.a64.aot.hb != 0;
-+                    if (skip) cpu.priv.a64.aot.n_hb += 1;
++                    if (skip) {
++                        cpu.priv.a64.aot.n_hb += 1;
++                        if (kwemu.stats_on or aot_hb_diag) aot.noteHb(regs.pc);
++                    }
 +                    cpu.priv.a64.aot.hb = 0;
++                    came = if (skip) 0 else 2; // it left by a call or a return it could not make itself, or an exit
 +                    if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .compiled, 0);
 +                    _ = epochCheck(cpu);
 +                    left_region = false;
 +                    continue;
 +                }
++                if (came != 0) aot.note(cpu, regs.pc, came);
 +            }
 +            skip = false;
++            came = 0;
 +        }
          const b = cpu.lookupIn(Blocks, regs.pc) catch |e| return switch (e) {
              error.Misaligned => event(cpu, .misaligned, 0, regs.pc, 0),
              error.PageFault => event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0),
-@@ -390,6 +417,14 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -366,6 +421,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+                 }
+                 if (code >= jc.code_done) {
+                     if (code >= jc.code_side) left += blk.ninsn - (code - jc.code_side + 1);
++                    if (aot_on and code < jc.code_side) came = aot.arrival(lastRaw(cpu, blk), blk.end_pc -% 4, regs.pc);
+                     left_region = true;
+                     if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .compiled, blk.pc);
+                     _ = epochCheck(cpu);
+@@ -390,9 +446,18 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
          // Self-loop passes that fit `cap` run inside runOps.
          const r = opexec.runOps(o, x, cpu, blk.end_pc, blk.pc, blk.ninsn, cap);
          const passes = cap - r.left;
@@ -2404,11 +3278,15 @@ index 5967d82..7066fbc 100644
          left -= passes;
          if (jc.enabled and passes != 0) jc.loopDone(blk, passes);
          if (r.next == .done or r.next == .side) {
++            if (aot_on and r.next == .done) came = aot.arrival(lastRaw(cpu, blk), blk.end_pc -% 4, regs.pc);
+             if (r.next == .side) {
+                 // Side exit after k + 1 instructions: refund the rest.
+                 const k = (@intFromPtr(r.op) - @intFromPtr(first)) / @sizeOf(Op);
 diff --git a/src/a64/tier_tests.zig b/src/a64/tier_tests.zig
-index fcbf02f..b8edb1b 100644
+index fcbf02f..e51f695 100644
 --- a/src/a64/tier_tests.zig
 +++ b/src/a64/tier_tests.zig
-@@ -1122,6 +1122,57 @@ fn fuzzSetup(gpa: std.mem.Allocator, seed: u64) !Fz {
+@@ -1122,6 +1122,58 @@ fn fuzzSetup(gpa: std.mem.Allocator, seed: u64) !Fz {
  /// Totals of the JIT fuzz (wasm64 unit tests).
  var jit_totals: struct { compiles: u64 = 0, entries: u64 = 0, handbacks: u64 = 0, grows: u64 = 0, flushes: u64 = 0 } = .{};
  
@@ -2420,7 +3298,7 @@ index fcbf02f..b8edb1b 100644
 +    const aot = @import("jit/aot.zig");
 +    var rr = Rng.init(seed ^ 0x1f83_d9ab_fb41_bd6b);
 +    const r = rr.random();
-+    if (aot_mem == null) aot_mem = try std.heap.wasm_allocator.alloc(u8, 40 << 20);
++    if (aot_mem == null) aot_mem = try std.heap.wasm_allocator.alloc(u8, 48 << 20);
 +    const mem = aot_mem.?;
 +    var ents: std.ArrayList(u64) = .empty;
 +    defer ents.deinit(gpa);
@@ -2454,7 +3332,8 @@ index fcbf02f..b8edb1b 100644
 +        const a = code_va + 4 * k;
 +        if (r.uintLessThan(u32, 12) == 0 and std.mem.indexOfScalar(u64, ents.items[0..n], a) == null) try alts.append(gpa, a);
 +    }
-+    _ = try aot.install(T.cpu, .{ .entries = ents.items[0..n], .alts = alts.items, .edges = edges.items, .exec = &.{}, .flags = flags, .base = 0 }, fb.allocator(), mem[16 << 20 .. 24 << 20], mem[24 << 20 ..]);
++    if (!aot.setArea(T.cpu, @intFromPtr(mem[40 << 20 ..].ptr), 8 << 20)) return error.NoArea;
++    _ = try aot.install(T.cpu, .{ .entries = ents.items[0..n], .alts = alts.items, .edges = edges.items, .exec = &.{}, .flags = flags, .base = 0 }, fb.allocator(), mem[16 << 20 .. 24 << 20], mem[24 << 20 .. 40 << 20]);
 +    const rt: *aot.Root = @ptrFromInt(@as(usize, @intCast(T.cpu.priv.a64.aot.root)));
 +    aot_totals.programs += 1;
 +    aot_totals.funcs += n;
@@ -2466,7 +3345,7 @@ index fcbf02f..b8edb1b 100644
  fn fuzzOne(gpa: std.mem.Allocator, seed: u64, max_insns: u64) !void {
      var f = try fuzzSetup(gpa, seed);
      defer for (&f.m) |*m| m.deinit();
-@@ -1156,6 +1207,14 @@ fn fuzzOne(gpa: std.mem.Allocator, seed: u64, max_insns: u64) !void {
+@@ -1156,6 +1208,14 @@ fn fuzzOne(gpa: std.mem.Allocator, seed: u64, max_insns: u64) !void {
          };
          jit_tests.hook = .{ .cpu = T.cpu, .flush_every = 2 };
      }
@@ -2481,7 +3360,7 @@ index fcbf02f..b8edb1b 100644
      defer if (jc.enabled) {
          const st = &T.cpu.priv.jit;
          jit_totals.compiles += st.compiles;
-@@ -1165,6 +1224,8 @@ fn fuzzOne(gpa: std.mem.Allocator, seed: u64, max_insns: u64) !void {
+@@ -1165,6 +1225,8 @@ fn fuzzOne(gpa: std.mem.Allocator, seed: u64, max_insns: u64) !void {
          jit_totals.flushes += jit_tests.hook.flushes;
          jit_tests.hook = .{};
      };
@@ -2490,7 +3369,7 @@ index fcbf02f..b8edb1b 100644
      while (T.cpu.icount < max_insns and f.events < 4000) {
          const slice: u64 = switch (r.uintLessThan(u32, 4)) {
              0 => 1 + r.uintLessThan(u64, 8),
-@@ -1179,6 +1240,7 @@ fn fuzzOne(gpa: std.mem.Allocator, seed: u64, max_insns: u64) !void {
+@@ -1179,6 +1241,7 @@ fn fuzzOne(gpa: std.mem.Allocator, seed: u64, max_insns: u64) !void {
              else => delta + 1,
          });
          f.events += 1;
@@ -2498,7 +3377,7 @@ index fcbf02f..b8edb1b 100644
          const want: u32 = if (kt == mach.EV_INTERRUPT) mach.EV_BUDGET else kt;
          var bad = kr != want or T.cpu.icount != Rm.cpu.icount or !std.mem.eql(u8, std.mem.asBytes(&T.regs), std.mem.asBytes(&Rm.regs));
          if (kt != mach.EV_BUDGET and kt != mach.EV_INTERRUPT and !std.mem.eql(u8, std.mem.asBytes(&T.cpu.ev), std.mem.asBytes(&Rm.cpu.ev))) bad = true;
-@@ -1273,6 +1335,7 @@ test "a64 tier fuzz: random instruction soups, tier (wasm64 unit tests: the JIT)
+@@ -1273,6 +1336,7 @@ test "a64 tier fuzz: random instruction soups, tier (wasm64 unit tests: the JIT)
          if (options.a64_fuzz != 0 and (n <= 64 or k % 64 == 0)) std.debug.print("a64 fuzz: seeds from {d}\n", .{options.a64_fuzz_seed + k});
          try fuzzOne(t.allocator, options.a64_fuzz_seed + k, 30_000);
      }
@@ -2507,7 +3386,7 @@ index fcbf02f..b8edb1b 100644
          n, jit_totals.compiles, jit_totals.grows, jit_totals.entries, jit_totals.handbacks, jit_totals.flushes,
      });
 diff --git a/src/emu/harness.zig b/src/emu/harness.zig
-index eefb53b..d9c2680 100644
+index eefb53b..3c4f968 100644
 --- a/src/emu/harness.zig
 +++ b/src/emu/harness.zig
 @@ -41,6 +41,7 @@ pub const Options = struct {
@@ -2534,7 +3413,38 @@ index eefb53b..d9c2680 100644
          var buf: [512]u8 = undefined;
          m.host.write(2, std.fmt.bufPrint(&buf, fmt, args) catch return);
      }
-@@ -193,8 +195,9 @@ pub const Machine = struct {
+@@ -164,6 +166,30 @@ pub const Machine = struct {
+         return p;
+     }
+ 
++    /// Replay: map the page (a frame of its own) with these effective rights.
++    pub fn replayPage(m: *Machine, vpn: u64, prot: u32) usize {
++        return m.replayMap(vpn, prot, 0);
++    }
++    /// Map page vpn onto physical frame `pa` (0: its own frame, allocated
++    /// at the first map), so that aliases of one page stay one page.
++    pub fn replayMap(m: *Machine, vpn: u64, prot: u32, pa: u64) usize {
++        const s = m.slot(vpn << 12, true).?;
++        if (pa != 0) s.* = (pa >> 12) << 10 else if (s.* == 0) s.* = (m.allocFrame() >> 12) << 10;
++        const frame = s.* & ~@as(u64, 0x3ff);
++        s.* = frame | (if (prot != 0) pte_v | pte_u | pte_a | (if (prot & 1 != 0) pte_r else 0) | (if (prot & 2 != 0) pte_w | pte_r | pte_d else 0) | (if (prot & 4 != 0) pte_x else 0) else 0);
++        kw.kw_flush_tlb_range(m.cpu, vpn << 12, (vpn + 1) << 12);
++        return @intFromPtr(m.hostPtr((frame >> 10) << 12));
++    }
++
++    pub fn allocFramePub(m: *Machine) u64 {
++        return m.allocFrame();
++    }
++    /// The physical frame of page vpn (0: none).
++    pub fn replayFrame(m: *Machine, vpn: u64) u64 {
++        const s = m.slot(vpn << 12, false) orelse return 0;
++        return ((s.* & ~@as(u64, 0x3ff)) >> 10) << 12;
++    }
++
+     fn reserve(m: *Machine, start: u64, end: u64, prot: u64) void {
+         var va = start;
+         while (va < end) : (va += page) {
+@@ -193,8 +219,9 @@ pub const Machine = struct {
      }
  
      /// Give a reserved page a frame. New PTEs have A=0, D=0.
@@ -2546,7 +3456,7 @@ index eefb53b..d9c2680 100644
          s.* = ((frame >> 12) << 10) | (s.* & prot_bits) | pte_v | pte_u;
          m.stats.demand_faults += 1;
      }
-@@ -205,7 +208,7 @@ pub const Machine = struct {
+@@ -205,7 +232,7 @@ pub const Machine = struct {
          const s = m.slot(va, false) orelse return null;
          if (s.* & pte_v == 0) {
              if (s.* & pte_resv == 0) return null;
@@ -2555,7 +3465,16 @@ index eefb53b..d9c2680 100644
          }
          const off: usize = @intCast(va & (page - 1));
          return m.hostPtr(((s.* >> 10) & ((1 << 44) - 1)) << 12)[off..page];
-@@ -630,7 +633,7 @@ pub const Machine = struct {
+@@ -521,7 +548,7 @@ pub const Machine = struct {
+     // ---- run loop ------------------------------------------------------------------
+ 
+     /// One kw_run (or reference) call with `budget`; returns the event kind.
+-    fn step(m: *Machine, budget: u64) u32 {
++    pub fn step(m: *Machine, budget: u64) u32 {
+         m.cpu.budget = budget;
+         return if (m.opt.ref) kw_debug_run_ref(m.cpu, &m.regs) else kw.kw_run(m.cpu, &m.regs);
+     }
+@@ -630,7 +657,7 @@ pub const Machine = struct {
          const pte = s.*;
          if (pte & pte_v == 0) {
              if (pte & pte_resv == 0) return m.die(11, "segfault at 0x{x} pc=0x{x}", .{ va, m.pc() });
@@ -2565,16 +3484,27 @@ index eefb53b..d9c2680 100644
          }
          const need: u64 = switch (access) {
 diff --git a/src/emu/harness_wasm.zig b/src/emu/harness_wasm.zig
-index 5eea590..749b612 100644
+index 5eea590..7421ba2 100644
 --- a/src/emu/harness_wasm.zig
 +++ b/src/emu/harness_wasm.zig
-@@ -14,6 +14,13 @@ const harness = @import("harness.zig");
+@@ -14,6 +14,24 @@ const harness = @import("harness.zig");
  
  extern "env" fn host_write(fd: i32, ptr: [*]const u8, len: usize) void;
  extern "env" fn host_now_ns() f64;
 +const aot_on = @import("kwemu_options").aot and @import("kwemu_options").jit;
 +extern fn kw_aot_build(cpu: *kw.struct_kw_cpu, spec: [*]const u64, flags: u32, flat_base: u64, work: [*]u8, work_len: usize, out: [*]u8, out_len: usize, stat: [*][8]u64) usize;
-+extern fn kw_aot_counters(cpu: *kw.struct_kw_cpu) *[10]u64;
++extern fn kw_aot_reuse(cpu: *kw.struct_kw_cpu, r: u64) void;
++extern fn kw_aot_counters(cpu: *kw.struct_kw_cpu) *[13]u64;
++extern fn kw_aot_area(cpu: *kw.struct_kw_cpu, area: u64, len: u64) u32;
++extern fn kw_aot_config(cpu: *kw.struct_kw_cpu, threshold: u32) void;
++extern fn kw_aot_snapshot(cpu: *kw.struct_kw_cpu, at: *u64) usize;
++extern fn kw_aot_ready(cpu: *kw.struct_kw_cpu) u64;
++extern fn kw_aot_hbs() usize;
++extern fn kw_aot_seen_at(cpu: *kw.struct_kw_cpu, pc: u64) u64;
++export fn kwh_rseen(pc: u64) u64 {
++    return kw_aot_seen_at(rm.cpu, pc);
++}
++extern fn kw_aot_collect(cpu: *kw.struct_kw_cpu, pc: u64, scratch: [*]u8, scratch_len: usize, out: [*]u64, out_len: usize) usize;
 +var aot_flags: u32 = 0;
 +export fn kwh_aot_flags(f: u32) void {
 +    aot_flags = f;
@@ -2582,7 +3512,7 @@ index 5eea590..749b612 100644
  
  pub const panic = std.debug.FullPanic(struct {
      fn f(msg: []const u8, _: ?usize) noreturn {
-@@ -32,7 +39,7 @@ fn nowNs() u64 {
+@@ -32,15 +50,141 @@ fn nowNs() u64 {
  }
  
  var cpu_block: [kw.KW_CPU_SIZE]u8 align(8) = undefined;
@@ -2590,8 +3520,10 @@ index 5eea590..749b612 100644
 +var scratch: [(if (aot_on) 200 else 48) << 20]u8 align(8) = undefined;
  var phys: ?[]align(4096) u8 = null;
  var phys_used: usize = 0; // bytes handed out by the previous run
- const phys_size = 512 << 20;
-@@ -41,6 +48,22 @@ export fn kwh_buf(len: usize) ?[*]u8 {
+-const phys_size = 512 << 20;
++const phys_size = 1024 << 20;
+ 
+ export fn kwh_buf(len: usize) ?[*]u8 {
      return if (len <= scratch.len) &scratch else null;
  }
  
@@ -2611,10 +3543,120 @@ index 5eea590..749b612 100644
 +    return kw_aot_build(@ptrCast(&cpu_block), spec, flags, 0, m, 512 << 20, m + (512 << 20), 256 << 20, @ptrCast(@alignCast(&scratch[0])));
 +}
 +var scan_mem: ?[*]u8 = null;
++// ---- replay of a trace (tools/kwemu-aot/replay.mjs) ----------------------------
++
++var rm: harness.Machine = undefined;
++var rm_used = false;
++/// A machine with no guest; the address of its registers.
++export fn kwh_rinit(ref: u32) usize {
++    if (phys == null) {
++        const old = @wasmMemoryGrow(0, phys_size / 65536 + 1);
++        if (old < 0) return 0;
++        const start = std.mem.alignForward(usize, @as(usize, @intCast(old)) * 65536, 4096);
++        phys = @as([*]align(4096) u8, @ptrFromInt(start))[0..phys_size];
++    } else if (rm_used) @memset(phys.?[0..@intCast(rm.next_frame)], 0);
++    rm_used = true;
++    rm = harness.Machine.init(.{ .write = hostWrite, .now_ns = nowNs }, .{ .ref = ref != 0 }, phys.?, &cpu_block);
++    _ = kw.kw_set_isa(rm.cpu, kw.kw_isa_supported() | kw.KW_ISA_PAUTH_NOP);
++    // the keys of xnu-wasm's user space (port/osfmk-wasm/wasm_user.c): all zero; PACGA's results depend on them
++    const zero_keys: [10]u64 = @splat(0);
++    kw.kw_set_pac_keys(rm.cpu, &zero_keys);
++    return @intFromPtr(&rm.regs);
++}
++/// Map page vpn with prot (1 R, 2 W, 4 X; 0: none); its host address.
++export fn kwh_rpage(vpn: u64, prot: u32) usize {
++    return rm.replayPage(vpn, prot);
++}
++/// Map page vpn onto frame pa (from kwh_rframe; 0: a frame of its own); its host address.
++export fn kwh_rmap(vpn: u64, prot: u32, pa: u64) usize {
++    return rm.replayMap(vpn, prot, pa);
++}
++/// A new physical frame for kwh_rmap.
++export fn kwh_ralloc() u64 {
++    return rm.allocFramePub();
++}
++export fn kwh_rframe(vpn: u64) u64 {
++    return rm.replayFrame(vpn);
++}
++export fn kwh_rrun(budget: u64, counter: u64, tpidrro: u64, flush: u32) u32 {
++    if (flush != 0) kw.kw_set_pgd(rm.cpu, rm.root) else kw.kw_clear_reservation(rm.cpu);
++    kw.kw_set_counter(rm.cpu, counter);
++    kw.kw_set_tpidrro(rm.cpu, tpidrro);
++    return rm.step(budget);
++}
++export fn kwh_ricount() u64 {
++    return rm.cpu.icount;
++}
++export fn kwh_rev() usize {
++    return @intFromPtr(&rm.cpu.ev);
++}
++/// Ahead-of-time code for the replay machine from the spec at scratch + at.
++/// The replay machine's ahead-of-time memory (work, output, registry), made once; its registry
++/// is adopted again by a machine that was initialised again.
++fn aotSetup() bool {
++    if (raot_mem == null) {
++        const total = (640 + 128) << 20;
++        const old = @wasmMemoryGrow(0, total / 65536);
++        if (old < 0) return false;
++        raot_mem = @ptrFromInt(@as(usize, @intCast(old)) * 65536);
++        if (kw_aot_area(rm.cpu, @intFromPtr(raot_mem.? + (640 << 20)), 128 << 20) == 0) return false;
++        raot_root = kw_aot_counters(rm.cpu)[1]; // the registry
++    } else if (kw_aot_counters(rm.cpu)[1] == 0) kw_aot_reuse(rm.cpu, raot_root);
++    return true;
++}
++var raot_mem: ?[*]u8 = null;
++/// A registry for the replay machine (no code yet); `threshold`: arrivals before a unit is asked for (0: never).
++export fn kwh_rarea(threshold: u32) usize {
++    if (!aot_on or !aotSetup()) return 0;
++    kw_aot_config(rm.cpu, threshold);
++    return 1;
++}
++/// Places ready for a snapshot.
++export fn kwh_rready() u64 {
++    return if (aot_on and raot_mem != null) kw_aot_ready(rm.cpu) else 0;
++}
++/// A snapshot (aot.snapshot) of the replay machine: its length in u64s; its address at kwh_rsnapat.
++export fn kwh_rsnapshot() usize {
++    if (!aot_on or raot_mem == null) return 0;
++    return kw_aot_snapshot(rm.cpu, &snap_at);
++}
++var snap_at: u64 = 0;
++export fn kwh_rhbs() usize {
++    return if (aot_on) kw_aot_hbs() else 0;
++}
++export fn kwh_rsnapat() u64 {
++    return snap_at;
++}
++/// Ahead-of-time code for the replay machine from the spec at scratch + at (installed beside what is there).
++export fn kwh_raot(at: usize, flags: u32) usize {
++    if (!aot_on or !aotSetup()) return 0;
++    const m = raot_mem.?;
++    return kw_aot_build(rm.cpu, @ptrCast(@alignCast(&scratch[at])), flags, 0, m, 384 << 20, m + (384 << 20), 256 << 20, @ptrCast(@alignCast(&scratch[0])));
++}
++/// The unit at pc in the replay machine's address space (aot.collect) into scratch + at; its length in u64s.
++export fn kwh_rcollect(pc: u64, at: usize, cap: usize) usize {
++    if (!aot_on) return 0;
++    if (collect_mem == null) {
++        const old = @wasmMemoryGrow(0, (16 << 20) / 65536);
++        if (old < 0) return 0;
++        collect_mem = @ptrFromInt(@as(usize, @intCast(old)) * 65536);
++    }
++    return kw_aot_collect(rm.cpu, pc, collect_mem.?, 16 << 20, @ptrCast(@alignCast(&scratch[at])), cap);
++}
++var collect_mem: ?[*]u8 = null;
++/// After another kwh_rinit: the code installed before.
++export fn kwh_ragain() void {
++    if (aot_on and raot_mem != null) kw_aot_reuse(rm.cpu, raot_root);
++}
++var raot_root: u64 = 0;
++export fn kwh_rcounters() usize {
++    return if (aot_on) @intFromPtr(kw_aot_counters(rm.cpu)) else 0;
++}
++
  export fn kwh_run(elf_len: usize, args_len: usize, flags: u32) i32 {
      // Fresh zeroed physical memory per run (grown once; re-zero what was used).
      if (phys) |p| @memset(p[0..phys_used], 0) else {
-@@ -63,6 +86,7 @@ export fn kwh_run(elf_len: usize, args_len: usize, flags: u32) i32 {
+@@ -63,6 +207,7 @@ export fn kwh_run(elf_len: usize, args_len: usize, flags: u32) i32 {
          .stats = flags & 1 != 0,
          .verbose = flags & 2 != 0,
          .ref = flags & 4 != 0,
@@ -2622,7 +3664,7 @@ index 5eea590..749b612 100644
      }, phys.?, &cpu_block);
      m.load(scratch[0..elf_len], argv[0..argc], &.{ "HOME=/", "PATH=/bin", "TERM=dumb" }) catch |e| {
          hostWrite(2, @errorName(e));
-@@ -71,7 +95,28 @@ export fn kwh_run(elf_len: usize, args_len: usize, flags: u32) i32 {
+@@ -71,7 +216,29 @@ export fn kwh_run(elf_len: usize, args_len: usize, flags: u32) i32 {
      };
      if (flags & 8 != 0) kw.kw_set_counter(m.cpu, nowNs());
      if (flags & 16 != 0) _ = kw.kw_set_isa(m.cpu, kw.kw_isa_supported() | kw.KW_ISA_PAUTH_NOP);
@@ -2631,9 +3673,10 @@ index 5eea590..749b612 100644
 +        const at = std.mem.alignForward(usize, elf_len + args_len, 8);
 +        const spec: [*]const u64 = @ptrCast(@alignCast(&scratch[at]));
 +        const total = 512 << 20;
-+        const old = @wasmMemoryGrow(0, total / 65536);
++        const old = @wasmMemoryGrow(0, (total + (64 << 20)) / 65536);
 +        if (old < 0) return -4;
 +        const mem: [*]u8 = @ptrFromInt(@as(usize, @intCast(old)) * 65536);
++        if (kw_aot_area(m.cpu, @intFromPtr(mem + total), 64 << 20) == 0) return -4;
 +        var stats: [6][8]u64 = undefined;
 +        const t0 = nowNs();
 +        const len = kw_aot_build(m.cpu, spec, aot_flags, @intFromPtr(m.mem.ptr), mem, total / 2, mem + total / 2, total / 2, &stats);
@@ -2646,16 +3689,16 @@ index 5eea590..749b612 100644
      const status = m.run();
 +    if (aot_on and flags & 32 != 0) {
 +        const c = kw_aot_counters(m.cpu);
-+        m.print("[aot] enters {d} handbacks {d} fills {d} finds {d} validates {d} insns {d} of {d}\n", .{ c[4], c[5], c[6], c[7], c[8], c[9], m.cpu.icount });
++        m.print("[aot] enters {d} handbacks {d} fills {d} finds {d} validates {d} insns {d} of {d}\n", .{ c[7], c[8], c[9], c[10], c[11], c[12], m.cpu.icount });
 +    }
      phys_used = @intCast(m.next_frame);
      return status;
  }
 diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
-index 7621fae..3805d89 100644
+index e293b9e..335f567 100644
 --- a/src/emu/jitcore.zig
 +++ b/src/emu/jitcore.zig
-@@ -992,7 +992,7 @@ pub const priv_off = @offsetOf(Cpu, "priv");
+@@ -994,7 +994,7 @@ pub const priv_off = @offsetOf(Cpu, "priv");
  pub const tlb_r_off = priv_off + @offsetOf(@FieldType(Cpu, "priv"), "tlb_r");
  pub const tlb_w_off = priv_off + @offsetOf(@FieldType(Cpu, "priv"), "tlb_w");
  /// Data-TLB index mask applied to va >> 8: (entries - 1) * 16-byte entries.
@@ -2664,7 +3707,7 @@ index 7621fae..3805d89 100644
  
  const blocks_off = priv_off + @offsetOf(@FieldType(Cpu, "priv"), "blocks");
  const tlb_x_off = priv_off + @offsetOf(@FieldType(Cpu, "priv"), "tlb_x");
-@@ -1203,8 +1203,19 @@ pub fn Jit(comptime I: type) type {
+@@ -1205,8 +1205,20 @@ pub fn Jit(comptime I: type) type {
          const Op = I.Op;
          const Use = I.Use;
  
@@ -2682,10 +3725,11 @@ index 7621fae..3805d89 100644
 +            /// Ahead-of-time code (aot.zig): how an op leaves and how it finds
 +            /// its host address.
 +            aot: ?*const AotHooks = null,
++            pic: bool = false,
              pos: usize = 0,
              ok: bool = true,
              mem32: bool,
-@@ -1237,7 +1248,7 @@ pub fn Jit(comptime I: type) type {
+@@ -1239,7 +1251,7 @@ pub fn Jit(comptime I: type) type {
              site: u8 = 0,
  
              pub fn op(e: *Emit, b: u8) void {
@@ -2694,7 +3738,7 @@ index 7621fae..3805d89 100644
                      e.buf[e.pos] = b;
                      e.pos += 1;
                  } else e.ok = false;
-@@ -1280,7 +1291,8 @@ pub fn Jit(comptime I: type) type {
+@@ -1282,13 +1294,22 @@ pub fn Jit(comptime I: type) type {
              }
              /// The CPU whose block is being compiled (the owner of `buf`).
              pub fn cpu(e: *const Emit) *Cpu {
@@ -2704,7 +3748,21 @@ index 7621fae..3805d89 100644
                  return @alignCast(@fieldParentPtr("priv", priv));
              }
              pub fn k64(e: *Emit, v: u64) void {
-@@ -1399,7 +1411,8 @@ pub fn Jit(comptime I: type) type {
+                 e.op(W.i64_const);
+                 e.sleb(@bitCast(v));
+             }
++            /// A guest pc: position-independent in ahead-of-time code (global 0: the slide).
++            pub fn kpc(e: *Emit, v: u64) void {
++                if (e.pic) {
++                    e.ops(&.{ W.global_get, 0 });
++                    e.k64(v);
++                    e.op(W.i64_add);
++                } else e.k64(v);
++            }
+             /// A SIMD instruction (prefix 0xfd, opcode as a u32 LEB).
+             pub fn vop(e: *Emit, code: u32) void {
+                 e.op(0xfd);
+@@ -1401,7 +1422,8 @@ pub fn Jit(comptime I: type) type {
              }
              /// Leave the function: hand op k (at pc) back to the interpreter.
              pub fn handBack(e: *Emit, k: usize, pc: u64) void {
@@ -2714,7 +3772,7 @@ index 7621fae..3805d89 100644
                  e.site = 0;
                  I.sync(e);
                  e.k64(k);
-@@ -1413,6 +1426,7 @@ pub fn Jit(comptime I: type) type {
+@@ -1415,6 +1437,7 @@ pub fn Jit(comptime I: type) type {
              /// (same test as Cpu.load/storeChk: tag == vpn of the last byte).
              /// `tlb_off`: tlb_r_off or tlb_w_off.
              pub fn tlbCheck(e: *Emit, k: usize, pc: u64, tlb_off: u64, size: u64) void {
@@ -2723,7 +3781,7 @@ index 7621fae..3805d89 100644
                  e.get(I.l_va);
                  e.k64(8);
 diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
-index 59253fb..6222763 100644
+index 223aebc..040ab29 100644
 --- a/src/emu/kwemu.zig
 +++ b/src/emu/kwemu.zig
 @@ -124,7 +124,7 @@ const nblocks = 2 * nsets;
@@ -2735,7 +3793,7 @@ index 59253fb..6222763 100644
  /// The tenured ring's size in ops (the nursery has the rest, 300K): it holds
  /// the compiled set of one run of a Bun-based program, and a smaller
  /// nursery made npm slower (a64/performance.md, Tenured ring).
-@@ -175,6 +175,46 @@ const Mark = extern struct { key: u64, mask: u64 };
+@@ -175,6 +175,60 @@ const Mark = extern struct { key: u64, mask: u64 };
  
  pub const stats_on = @import("kwemu_options").stats;
  
@@ -2748,6 +3806,18 @@ index 59253fb..6222763 100644
 +///   kw_host_record(3, counts address, edges address, n edges)  kw_cpu_init
 +pub const record_on = @import("kwemu_options").record and @import("builtin").cpu.arch == .wasm64;
 +extern "unkernel" fn kw_host_record(kind: u32, a: u64, b: u64, c: u64) void;
++/// -Dkwemu-record: one process's run as a trace (tools/kwemu-aot/trace.mjs):
++///   (2, cpu, regs, 0) kw_run begins: nonzero, its page fills are wanted
++///   (3, cpu, regs, event) it ends;  (1, vpn, host page, access) a page is translated
++extern "unkernel" fn kw_host_trace(kind: u32, a: u64, b: u64, c: u64) u32;
++var trace_on: u32 = 0;
++pub fn traceBegin(cpu: *Cpu, regs: usize) void {
++    trace_on = kw_host_trace(2, @intFromPtr(cpu), regs, 0);
++}
++pub fn traceEnd(cpu: *Cpu, regs: usize, ev: u32) void {
++    if (trace_on != 0) _ = kw_host_trace(3, @intFromPtr(cpu), regs, ev);
++    trace_on = 0;
++}
 +pub const RecEdge = extern struct { from: u64, to: u64, n: u64 };
 +pub const rec_edges = 8192;
 +pub const Rec = if (record_on) extern struct {
@@ -2776,21 +3846,23 @@ index 59253fb..6222763 100644
 +    }
 +    pub fn start(self: *Cpu) void {
 +        kw_host_record(3, @intFromPtr(&self.priv.rec.n), @intFromPtr(&self.priv.rec.edge), rec_edges | @as(u64, nblocks) << 32);
++        // counter, then (next word back) tpidrro: for a trace
++        kw_host_record(4, @intFromPtr(&self.priv.a64.counter), @intFromPtr(&self.priv.a64.tpidrro), 0);
 +    }
 +} else extern struct {};
 +
  /// Room for this many op kinds (the ISA's op enum, A64: ops.H) in the
  /// per-op counters below.
  pub const max_ops = 192;
-@@ -286,6 +326,7 @@ const Priv = extern struct {
+@@ -286,6 +340,7 @@ const Priv = extern struct {
      jit: jc.State,
      /// A64 (src/a64): exclusive-monitor extras, enabled features.
      a64: a64_state.Priv,
 +    rec: Rec,
  };
  
- inline fn hostLoad(comptime T: type, addr: u64) T {
-@@ -408,7 +449,7 @@ pub const Cpu = extern struct {
+ // A guest access is one host access, so that another CPU never sees part of it
+@@ -428,7 +483,7 @@ pub const Cpu = extern struct {
  
      /// Host address of the page mapped at `va` (any permission), without a
      /// fault or a TLB fill; null if it is not mapped.
@@ -2799,7 +3871,15 @@ index 59253fb..6222763 100644
          const vpn = va >> page_shift;
          const x = self.priv.tlb_x[2 * @as(usize, @intCast(vpn & (tlb_n - 1))) ..][0..2];
          for (x) |e| if (e.tag == vpn) return (vpn << page_shift) +% e.add;
-@@ -536,7 +577,7 @@ pub const Cpu = extern struct {
+@@ -533,6 +588,7 @@ pub const Cpu = extern struct {
+         const vpn = va >> page_shift;
+         const i: usize = @intCast(vpn & (tlb_n - 1));
+         const add = host -% (vpn << page_shift);
++        if (record_on and trace_on != 0) _ = kw_host_trace(1, vpn, host, @intFromEnum(access));
+         switch (access) {
+             .read => self.priv.tlb_r[@intCast(vpn & (dtlb_n - 1))] = .{ .tag = vpn, .add = add },
+             .write => self.priv.tlb_w[@intCast(vpn & (dtlb_n - 1))] = .{ .tag = if (self.isMarked(host)) vpn | code_flag else vpn, .add = add },
+@@ -556,7 +612,7 @@ pub const Cpu = extern struct {
      }
  
      /// Host address of `va` for an exec fetch.
@@ -2808,7 +3888,7 @@ index 59253fb..6222763 100644
          const vpn = va >> page_shift;
          const x = self.priv.tlb_x[2 * @as(usize, @intCast(vpn & (tlb_n - 1))) ..][0..2];
          if (x[0].tag == vpn) return va +% x[0].add;
-@@ -589,6 +630,22 @@ pub const Cpu = extern struct {
+@@ -609,6 +665,22 @@ pub const Cpu = extern struct {
          return host;
      }
  
@@ -2831,7 +3911,7 @@ index 59253fb..6222763 100644
      // ---- decoded-code tracking ------------------------------------------------
  
      inline fn markSlot(self: *Cpu, host_page: u64) *Mark {
-@@ -602,7 +659,7 @@ pub const Cpu = extern struct {
+@@ -622,7 +694,7 @@ pub const Cpu = extern struct {
      }
  
      /// Record that `mask` chunks of `page` hold decoded code.
@@ -2840,7 +3920,7 @@ index 59253fb..6222763 100644
          switch (self.markChunks(page, mask)) {
              .none => {},
              // Stores to this page must now take the slow path.
-@@ -1028,6 +1085,7 @@ pub fn cpuInit(cpu: *Cpu) void {
+@@ -1048,6 +1120,7 @@ pub fn cpuInit(cpu: *Cpu) void {
      cpu.flushAll();
      cpu.resetCache();
      if (jc.enabled) jc.init(cpu);
@@ -2849,10 +3929,15 @@ index 59253fb..6222763 100644
  
  pub fn setPgd(cpu: *Cpu, pgd: u64) void {
 diff --git a/test/kwemu-jit-host.mjs b/test/kwemu-jit-host.mjs
-index df6717b..62ba8e2 100644
+index 2d6e113..cad1f0b 100644
 --- a/test/kwemu-jit-host.mjs
 +++ b/test/kwemu-jit-host.mjs
-@@ -29,10 +29,11 @@ export function createJitHost({ available = true, eager = false, mem32 = false,
+@@ -27,14 +27,15 @@
+ // tests' stand-in for another CPU acting during a compile).
+ import { forEachOp, isLoadSplat } from "./wasm-ops.mjs";
+ 
+-export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fail = process.env.KWEMU_JIT_FAIL } = {}) {
++export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fail = process.env.KWEMU_JIT_FAIL, aotPre = false, onWant = null } = {}) {
    const [failRate, failSeed, failSlots] = fail ? [Number(fail.split(":")[0]), Number(fail.split(":")[1] ?? 1) >>> 0, (fail.split(":")[2] ?? "").split(",").filter(Boolean).map(Number)] : [0, 1, []];
    let seed = failSeed || 1;
    const rnd = () => ((seed ^= seed << 13), (seed ^= seed >>> 17), (seed = (seed ^ (seed << 5)) >>> 0) / 2 ** 32);
@@ -2866,24 +3951,35 @@ index df6717b..62ba8e2 100644
    const imports = {
      kw_host_jit_caps: () => (available ? 1 : 0) | (mem32 ? 2 : 0) | (eager ? 4 : 0) | (table_ ? 16 : 0) | (simd ? 32 : 0),
      kw_host_jit_compile(ptr, len, slot, flags) {
-@@ -73,6 +74,26 @@ export function createJitHost({ available = true, eager = false, mem32 = false,
+@@ -77,6 +78,37 @@ export function createJitHost({ available = true, eager = false, mem32 = false,
          stats.compileNs += process.hrtime.bigint() - t0;
        }
      },
 +    kw_host_aot_ready() {},
++    // a unit kwemu asks for (aot.note): its spec with words, to translate (elsewhere) and install later
++    kw_host_aot_want(cpu, pc, spec, len) {
++      stats.wants = (stats.wants ?? 0) + 1;
++      if (onWant) onWant(pc, new BigUint64Array(mem.buffer, Number(spec), Number(len)).slice());
++    },
 +    kw_host_aot_base: () => Number(aotTable().length),
-+    kw_host_aot(ptr, len, slots, enter) {
++    kw_host_aot(ptr, len, slots, enter, link) {
 +      try {
 +        const bytes = new Uint8Array(mem.buffer, Number(ptr), Number(len)).slice();
 +        stats.aot = { bytes };
-+        aotTable().grow(idx(slots));
++        const base = Number(aotTable().grow(idx(slots)));
 +        const t0 = performance.now();
 +        const m = new WebAssembly.Module(bytes);
 +        stats.aot.moduleMs = performance.now() - t0;
-+        const i = new WebAssembly.Instance(m, { env: { memory: mem, table, aot, base: new WebAssembly.Global({ value: "i64" }, 0n) } });
++        const g = (v, t) => new WebAssembly.Global({ value: t }, t === "i64" ? BigInt(v) : Number(v));
++        const i = new WebAssembly.Instance(m, { env: { memory: mem, table, aot, base: g(0, "i64"), link: g(link, "i64"), tbase: g(base, mem32 ? "i32" : "i64") } });
 +        stats.aot.instanceMs = performance.now() - t0 - stats.aot.moduleMs;
 +        table.set(idx(enter), i.exports.f);
 +        stats.aots = (stats.aots ?? 0) + 1;
++        if (aotPre) { // what a compile Worker does: call each function once with cpu 0 (it returns at once), so V8 compiles it
++          const t1 = performance.now();
++          for (let k = base; k < base + Number(slots); k++) aot.get(idx(k))?.(0n, 0n, 0n, 0n);
++          stats.aot.preMs = performance.now() - t1;
++        }
 +        return 0;
 +      } catch (e) {
 +        stats.errors.push(`aot: ${e.message}`);

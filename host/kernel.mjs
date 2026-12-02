@@ -265,13 +265,15 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     },
   };
   if (smp) smp.hook(host, { sysregs, realtime, GuestHalt });
-  let kw = null;
-  const KW_FNS = ['kw_cpu_init', 'kw_run', 'kw_set_pgd', 'kw_flush_tlb_all', 'kw_flush_tlb_range',
+  let kw = null, aot = null;
+  const KW_FNS = ['kw_cpu_init', 'kw_run', 'kw_set_pgd', 'kw_flush_tlb_all', 'kw_flush_tlb_range', 'kw_flush_tlb_range_pgd',
     'kw_clear_reservation', 'kw_abi_version', 'kw_set_pac_keys', 'kw_set_tpidrro', 'kw_set_counter', 'kw_set_isa', 'kw_isa_supported'];
   const kwImports = Object.fromEntries(KW_FNS.map((n) => [n, (...a) => {
     if (!kw) throw new Error(`kwemu not loaded (${n})`);
     return kw.exports[n](...a);
   }]));
+  // after each kw_run: background compile's turn (host/aot.mjs: snapshots out, finished modules in)
+  { const run0 = kwImports.kw_run; kwImports.kw_run = (...a) => { const r = run0(...a); if (aot) aot.afterRun(); return r; }; }
   // XNU_SMP_M=1 (measurement M, docs/smp-plan-2.md; nothing is wrapped without it): a [m] line every XNU_STATS_MS and at the end,
   // totals since the start: user/other: ms in kw_run and between two kw_run (kernel, host, idle); evs: kw_run calls; flush: user TLB flush
   // calls; run[n]: samples (at a kw_run, at most one per 10 ms) with n runnable threads (the kernel's sched_run_buckets, the running one
@@ -319,13 +321,36 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   // and kwemu's table and put its f into the slot kwemu chose (keeping what was
   // there for kw_host_jit_free). XNU_JIT=0 turns it off.
   const jitSaved = new Map();
+  const jitProbe = (() => {
+    const ok = (f) => { try { return f(); } catch { return false; } };
+    const fmaBody = (t, op) => { const sp = t === 0x7c ? 0x14 : 0x13, ln = t === 0x7c ? 0x21 : 0x1f; const b = [0, 0x20, 0, 0xfd, sp, 0x20, 1, 0xfd, sp, 0x20, 2, 0xfd, sp, 0xfd, op, 2, 0xfd, ln, 0, 0x0b]; return [b.length, ...b]; };
+    const FMA = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 15, 2, 0x60, 3, 0x7c, 0x7c, 0x7c, 1, 0x7c, 0x60, 3, 0x7d, 0x7d, 0x7d, 1, 0x7d,
+      3, 5, 4, 0, 0, 1, 1, 7, 17, 4, 1, 97, 0, 0, 1, 98, 0, 1, 1, 99, 0, 2, 1, 100, 0, 3, 10, 85, 4, ...fmaBody(0x7c, 0x87), ...fmaBody(0x7c, 0x88), ...fmaBody(0x7d, 0x85), ...fmaBody(0x7d, 0x86)]);
+    let m = {};
+    return {
+      simd: () => (m.simd ??= ok(() => WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])))),
+      tail: () => (m.tail ??= ok(() => WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 6, 1, 4, 0, 18, 0, 11])))),
+      fma: () => (m.fma ??= ok(() => {
+        const { a, b, c, d } = new WebAssembly.Instance(new WebAssembly.Module(FMA)).exports;
+        const x = 1 + 2 ** -27, y = 1 + 2 ** -26, fx = 1 + 2 ** -12, fy = 1 + 2 ** -11;
+        return a(x, x, -y) === 2 ** -54 && b(x, x, y) === -(2 ** -54) && c(fx, fx, -fy) === 2 ** -24 && d(fx, fx, fy) === -(2 ** -24);
+      })),
+    };
+  })();
   let kwTable = null;
   const jitIdx = (slot) => (typeof kwTable.length === 'bigint' ? BigInt(slot) : Number(slot));
   stats.jitCompiles = 0; stats.jitBytes = 0; stats.jitFailures = 0; stats.jitMs = 0;
   const jitImports = {
     // bit 3 (cap_shared): the blocks import a shared memory and poll the interrupt word with an atomic load
     // bit 1 (cap_mem32): a memory64-lowered kernel (tools/xnu-link/lower32.sh): the blocks import a 32-bit memory and table
-    kw_host_jit_caps: () => (env.XNU_JIT === '0' || !kwTable ? 0 : 1 | (mem32 ? 2 : 0) | (mem.buffer instanceof ArrayBuffer ? 0 : 8) | 16 | (env.XNU_JIT_SIMD === '0' ? 0 : 32)),
+    // bit 5 simd, 6 fused relaxed madd (probe), 7 tail calls, 9 chaining between modules (kwemu patches 0025+ upstream 07f198b: needs 4 and 7);
+    // XNU_JIT_SIMD=0, XNU_JIT_FMA=0, XNU_JIT_TAIL=0, XNU_JIT_CHAIN=0 turn them off
+    kw_host_jit_caps: () => {
+      if (env.XNU_JIT === '0' || !kwTable) return 0;
+      const simd = env.XNU_JIT_SIMD !== '0' && jitProbe.simd(), tail = env.XNU_JIT_TAIL !== '0' && jitProbe.tail();
+      const fma = simd && env.XNU_JIT_FMA !== '0' && jitProbe.fma();
+      return 1 | (mem32 ? 2 : 0) | (mem.buffer instanceof ArrayBuffer ? 0 : 8) | 16 | (simd ? 32 : 0) | (fma ? 64 : 0) | (tail ? 128 : 0) | (tail && env.XNU_JIT_CHAIN !== '0' ? 512 : 0);
+    },
     kw_host_jit_compile(ptr, len, slot, flags) {
       const t0 = performance.now();
       stats.jitBuf = ptr;   // XNU_KW_STATS: finds kwemu's cpu (kw_debug_cpu_of_jit_buf)
@@ -349,6 +374,16 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     },
   };
   const jitModules = new Map();   // slot -> module bytes (installed now)
+  // the compile Worker of host/aot.mjs: a browser Worker, or a Node worker_threads one behind the same small interface
+  const aotWorker = () => {
+    const url = new URL('./aot-worker.mjs', import.meta.url);
+    if (typeof globalThis.Worker === 'function' && typeof globalThis.process?.versions?.node !== 'string') return new Worker(url, { type: 'module' });
+    const w = { onmessage: null, postMessage: (m, t) => nw.postMessage(m, t), terminate: () => nw.terminate() };
+    let nw = null;
+    import('node:worker_threads').then(({ Worker: NW }) => { nw = new NW(url); nw.unref(); nw.on('message', (data) => w.onmessage?.({ data })); for (const [m, t] of q) nw.postMessage(m, t); q.length = 0; });
+    const q = []; w.postMessage = (m, t) => (nw ? nw.postMessage(m, t) : q.push([m, t]));
+    return w;
+  };
   function jitInstall(slot, bytes) {
     const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { memory: mem, table: kwTable } });
     const i = jitIdx(slot);
@@ -357,8 +392,16 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     return inst;
   }
   if (kwemu) {
-    kw = (await WebAssembly.instantiate(kwemu, { env: { memory: mem }, unkernel: jitImports })).instance;
+    // whole-function compile in the background (host/aot.mjs), when this kwemu has it (-Dkwemu-aot)
+    const kwMod = kwemu instanceof WebAssembly.Module ? kwemu : await WebAssembly.compile(kwemu);
+    if (WebAssembly.Module.imports(kwMod).some((i) => i.name === 'kw_host_aot_want')) {
+      const { createAot } = await import('./aot.mjs');
+      aot = createAot({ env, log, kwemuBytes: kwMod, caps: () => jitImports.kw_host_jit_caps(), worker: aotWorker });
+      Object.assign(jitImports, aot.imports);
+    }
+    kw = await WebAssembly.instantiate(kwMod, { env: { memory: mem }, unkernel: jitImports }); // a Module gives the Instance
     kwTable = kw.exports.__indirect_function_table ?? null;
+    aot?.attach(kw, mem, kwTable);
     smp?.kwemu(kw);
     log(`kwemu: ABI ${kw.exports.kw_abi_version()}${kwTable && env.XNU_JIT !== '0' ? ', JIT tier on' : ''}`);
   }

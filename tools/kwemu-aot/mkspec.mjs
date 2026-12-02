@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // mkspec.mjs OUT COVER FUNCS.u64 REC:SLIDE[:hex] ...: the translator's input (spec with words) for the shared cache, from
-// recordings: the functions that make COVER (0.999) of the executed cache instructions. FUNCS: sorted function starts.
+// recordings: the functions that make COVER (0.999) of the executed cache instructions. FUNCS: sorted function starts, or - (none).
+// AOT_RANGE=all: every address (a replayed trace's recording, any program), not only the shared cache.
 import fs from 'node:fs';
 import { load, isRet } from './rec.mjs';
 const [out, cover, ff, ...recs] = process.argv.slice(2);
-const F = Array.from(new BigUint64Array(fs.readFileSync(ff).buffer.slice(0)), Number);
-const LO = 0x180000000, HI = 0x2e6460000, sx = (v, n) => (v << (32 - n)) >> (32 - n);
+const F = ff === '-' ? [] : Array.from(new BigUint64Array(fs.readFileSync(ff).buffer.slice(0)), Number);
+const ALL = process.env.AOT_RANGE === 'all', LO = ALL ? 0 : 0x180000000, HI = ALL ? 2 ** 64 : 0x2e6460000, sx = (v, n) => (v << (32 - n)) >> (32 - n);
 const word = new Map(), cnt = new Map(), edges = [], lasts = [], starts = new Set();
 for (const r of recs) {
   const [file, sl] = r.split(':'), slide = parseInt(sl ?? '0', 16), { blocks, words, edges: ed } = load(file);

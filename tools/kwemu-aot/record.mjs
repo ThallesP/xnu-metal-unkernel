@@ -49,12 +49,12 @@ if (FILE) {
       }
     } else if (kind === 1) { const s = cur[Number(a)]; if (s >= 0) cnt[s] += Number(b); }
     else if (kind === 2) edge(Number(a), Number(b), Number(c));
-    else { counts = Number(a); edges = Number(b); nedges = Number(c & 0xffffffffn); nblocks = Number(c >> 32n); }
+    else if (kind === 3) { counts = Number(a); edges = Number(b); nedges = Number(c & 0xffffffffn); nblocks = Number(c >> 32n); }
   }
   const real = WebAssembly.instantiate;
   WebAssembly.instantiate = async (m, imp, ...r) => {
     if (!imp?.unkernel) return real(m, imp, ...r);
-    imp.unkernel.kw_host_record = record;
+    imp.unkernel.kw_host_record = record; imp.unkernel.kw_host_trace ??= () => 0;
     mem = imp.env?.memory;
     const x = await real(m, imp, ...r); mem ??= (x.instance ?? x).exports.memory;
     return x;
