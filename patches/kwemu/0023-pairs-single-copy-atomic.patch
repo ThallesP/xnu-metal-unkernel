@@ -1,0 +1,1399 @@
+kwemu 0023: pairs single-copy atomic on several CPUs (atomics builds); 16-byte CASP/STXP in one access under the lock;
+no v128.load*_splat anywhere (an engine bug); test/smp in an SMP kernel's layout.
+
+- A guest access is one host access: LDP/STP X (16 bytes) and LDR/STR Q as one v128 load or store, LDP/STP W as one i64
+  (interpreter: kwemu.zig hostLoad/hostStore, ldst.zig pair, common.zig load128/store128; JIT: jit/mem.zig). The atomics
+  build turns on simd128 for this. NOT wasm's promise: wasm gives no single-copy atomicity to a v128 access; what holds
+  is the host's (ARM with FEAT_LSE2, Apple M-series: an aligned 16-byte LDR/STR Q is single-copy atomic; checked on an
+  M5 with test/smp, 0 torn reads). Elsewhere a pair may still tear, as in 0022.
+- 16-byte CASP / STXP: one load and one store under excl.zig's pair lock. A plain store by another CPU into those 16
+  bytes between the two is lost (half_mix in litmus.S shows it; run with --known).
+- simd128 made LLVM gather REV16/32/64's lanes from a stack copy with v128.load8_splat. V8 13.6's Liftoff (Node 24.22,
+  arm64) truncates the memory64 address of v128.load{8,16,32,64}_splat to 32 bits (`add x16, x1, w25, uxtw`): wrong
+  bytes whenever the address is at or above 4 GiB. An SMP kernel's CPUs 1.. have their kwemu stacks from kmem_alloc,
+  above 4 GiB in about half the boots: REV32 gave "unknown" for the fat header in dyld (perl's libperl.dylib) on 4 CPUs,
+  the withdrawn first 0023 (c1c88617) in 9 of 15 boots. TurboFan is right, V8 14.6 (Node 26) is right, so the function
+  had to stay cold to fail. Now REV is a constant shuffle per container size, and the JIT's LD1R is a scalar load and
+  a splat (0022's LD1R had the same exposure for guest pages above 4 GiB). The built module has no load*_splat.
+- test/smp: the default layout is a kernel's (CPU 0's stack and kw_cpu low, the others' and guest RAM above 4 GiB),
+  CPU 0 runs guest code alone before the others are made (kw_cpu_init late), --tier liftoff|turbofan, and simd_rev
+  (vector REV and LD1R against scalar results on every CPU). With --tier liftoff, simd_rev FAILS with c1c88617 (25420
+  errors) and with 0022 (8043: its JIT's LD1R), passes with this patch; all 31 tests pass at liftoff, turbofan and
+  dynamic tiering, with the JIT off too (4 CPUs, Node 24.22, M5).
+- Gates run: unit tests 147 + 147 (no SIMD host), with and without -Dkwemu-atomics; guest checks 79 ok (pactest.elf is
+  not built here, wasm32 skipped: no wasm-opt). SMP kernel (xnu-wasm branch smp, kernel k8 = 9117eec + a page-table
+  fence), 4 CPUs, perl test (16 perl -MPOSIX in parallel, then 24 mixed): 20 boots 0 crashes, 0022 20 boots 0 crashes;
+  7 more boots of this patch with Liftoff only (V8 flags), 0 crashes. Thread moves between CPUs are not in test/smp.
+  Object: kwemu-jit.o sha256 6b1c74d9..., zig 0.16.0, zig build -Dkwemu-atomics=true -Dkwemu-mib=16.
+
+diff --git a/build.zig b/build.zig
+index 27a64c6..51fe770 100644
+--- a/build.zig
++++ b/build.zig
+@@ -69,7 +69,7 @@ pub fn build(b: *std.Build) void {
+         .os_tag = .freestanding,
+         .cpu_model = .{ .explicit = &std.Target.wasm.cpu.mvp },
+         .cpu_features_add = std.Target.wasm.featureSet(if (atomics)
+-            &.{ .bulk_memory, .sign_ext, .nontrapping_fptoint, .mutable_globals, .atomics }
++            &.{ .bulk_memory, .sign_ext, .nontrapping_fptoint, .mutable_globals, .atomics, .simd128 } // simd128: 16-byte accesses in one (kwemu.zig, hostLoad)
+         else
+             &.{ .bulk_memory, .sign_ext, .nontrapping_fptoint, .mutable_globals }),
+     });
+diff --git a/src/a64/common.zig b/src/a64/common.zig
+index cde64a5..350968f 100644
+--- a/src/a64/common.zig
++++ b/src/a64/common.zig
+@@ -403,8 +403,9 @@ pub inline fn load(s: St, comptime T: type, va: u64) Error!T {
+ pub inline fn store(s: St, comptime T: type, va: u64, v: T) Error!void {
+     return s.m.store(T, va, v);
+ }
+-/// 16 bytes at va (two 64-bit accesses; no single-copy atomicity).
++/// 16 bytes at va. One CPU: two 64-bit accesses. Several: one access.
+ pub fn load128(s: St, va: u64) Error!u128 {
++    if (smp) return s.m.load(u128, va);
+     const lo = try s.m.load(u64, va);
+     const hi = try s.m.load(u64, va +% 8);
+     return v128(lo, hi);
+@@ -412,6 +413,7 @@ pub fn load128(s: St, va: u64) Error!u128 {
+ /// 16 bytes at va, all or nothing.
+ pub fn store128(s: St, va: u64, v: u128) Error!void {
+     try probeWrite(s, va, 16);
++    if (smp) return s.m.store(u128, va, v);
+     const h = lanes(u64, v);
+     try s.m.store(u64, va, h[0]);
+     try s.m.store(u64, va +% 8, h[1]);
+diff --git a/src/a64/excl.zig b/src/a64/excl.zig
+index 78b2ab0..f985087 100644
+--- a/src/a64/excl.zig
++++ b/src/a64/excl.zig
+@@ -40,6 +40,7 @@ const std = @import("std");
+ const c = @import("common.zig");
+ const core = @import("../cpu/core.zig");
+ const lse = @import("lse.zig");
++const kwemu = @import("../emu/kwemu.zig");
+ 
+ pub fn exec(s: c.St, inst: u32) c.Error!c.Exit {
+     const size: u2 = @intCast(c.bits(inst, 31, 30));
+@@ -112,11 +113,16 @@ pub fn loadExclusivePair(s: c.St, x: bool, n: u32, t: u32, t2: u32) c.Error!c.Ex
+     var v1: u64 = undefined;
+     var v2: u64 = undefined;
+     if (x) {
+-        // Two 64-bit loads: a torn pair (another CPU's STXP between them)
+-        // never passes the STXP that checks it, so the architectural
+-        // guarantee (single-copy atomic if the STXP succeeds) holds.
+-        v1 = try loadAtomic(s, 3, va);
+-        v2 = try loadAtomic(s, 3, va +% 8);
++        if (c.smp) { // one access (kwemu.zig, hostLoad), ordered as the atomic ones
++            c.barrier(s);
++            const v = c.lanes(u64, try c.load128(s, va));
++            c.barrier(s);
++            v1 = v[0];
++            v2 = v[1];
++        } else {
++            v1 = try loadAtomic(s, 3, va);
++            v2 = try loadAtomic(s, 3, va +% 8);
++        }
+         open(s, va, bytes, v1, v2);
+     } else {
+         // One 64-bit access (atomic). The monitor keeps the whole word, as
+@@ -265,26 +271,44 @@ var pair_lock: u32 = 0;
+ pub fn pairLock() void {
+     while (@cmpxchgWeak(u32, &pair_lock, 0, 1, .seq_cst, .monotonic) != null) std.atomic.spinLoopHint();
+ }
++/// A read-modify-write: what follows (a plain load, too) is ordered after the
++/// store it releases, as after CASPAL.
+ pub fn pairUnlock() void {
+-    @atomicStore(u32, &pair_lock, 0, .seq_cst);
++    _ = @atomicRmw(u32, &pair_lock, .Xchg, 0, .seq_cst);
++}
++/// Both halves in one access (kwemu.zig, hostLoad), under the lock.
++pub fn pairRead(p: *[2]u64) [2]u64 {
++    return c.lanes(u64, kwemu.Cpu.hostRead(u128, @intFromPtr(p)));
++}
++pub fn pairWrite(p: *[2]u64, v1: u64, v2: u64) void {
++    kwemu.Cpu.hostWrite(u128, @intFromPtr(p), c.v128(v1, v2));
+ }
+ 
+ /// The 128-bit STXP on shared memory. wasm has no 128-bit compare-and-swap,
+-/// so: under `pair_lock`, compare-and-swap the low half, then the high half
+-/// (undoing the low half if the high one changed).
++/// so, under `pair_lock`: one 16-byte load, the comparison, one 16-byte store.
+ ///
+-/// Guarantee: 128-bit STXPs and CASPs of all CPUs are serialised and each STXP passes only
+-/// if both halves still hold what its LDXP read (modulo ABA, as for STXR).
+-/// A torn LDXP (two loads around another CPU's STXP) cannot pass its STXP.
+-/// Plain loads may see a half-done STXP; the architecture allows that,
+-/// since only LDXP+STXP is 128-bit atomic in ARMv8.0 (LDP is two 64-bit
+-/// accesses). Not covered: another CPU writing one half with a plain or
+-/// 64-bit exclusive store while an STXP runs (mixed-size racing writers);
+-/// either may then win, and a failed STXP can briefly expose its low half.
+-/// QEMU instead stops all other CPUs (or uses a host 128-bit cmpxchg).
++/// Guarantee: 128-bit STXPs and CASPs of all CPUs are serialised, each passes
++/// only if both halves hold what it expects (STXP: what its LDXP read, modulo
++/// ABA), and a plain 16-byte reader (LDP, LDR Q, aligned) sees all of one or
++/// nothing of it, as on Apple's CPUs (FEAT_LSE2). That the two accesses are
++/// whole is not wasm's promise (it makes none for v128): it is what the
++/// engine's machine code and the host's CPU do. Measured on an Apple M5 with
++/// V8 (one LDR Q / STR Q each); x86 hosts and other engines are not measured.
++/// Not covered: a plain store, or a 64-bit exclusive or atomic one, of another
++/// CPU into the pair between the load and the store is lost (it is not under
++/// the lock): code that mixes 16-byte compare-and-swap with other writers of
++/// the same 16 bytes. QEMU instead stops all other CPUs (or uses a host 128-bit
++/// cmpxchg).
++/// Natively (the unit tests' threads): two 64-bit compare-and-swaps.
+ pub fn storePair128Shared(p: *[2]u64, old1: u64, old2: u64, v1: u64, v2: u64) bool {
+     pairLock();
+     defer pairUnlock();
++    if (c.smp) {
++        const now = pairRead(p);
++        if (now[0] != old1 or now[1] != old2) return false;
++        pairWrite(p, v1, v2);
++        return true;
++    }
+     if (@cmpxchgStrong(u64, &p[0], old1, v1, .seq_cst, .seq_cst) != null) return false;
+     if (@cmpxchgStrong(u64, &p[1], old2, v2, .seq_cst, .seq_cst) != null) {
+         _ = @cmpxchgStrong(u64, &p[0], v1, old1, .seq_cst, .seq_cst);
+diff --git a/src/a64/jit/mem.zig b/src/a64/jit/mem.zig
+index 3d8d456..9b3971e 100644
+--- a/src/a64/jit/mem.zig
++++ b/src/a64/jit/mem.zig
+@@ -25,6 +25,7 @@ const ops = @import("../ops.zig");
+ const jc = @import("../../emu/jitcore.zig");
+ const jit = @import("emit.zig");
+ const cm = @import("common.zig");
++const smp = @import("../common.zig").smp;
+ const Op = ops.Op;
+ const H = ops.H;
+ const Use = jit.Use;
+@@ -252,8 +253,40 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
+             const wb = o.h == .ldp32_w or o.h == .ldp64_w;
+             if (wb) vaIndex(e, o, o.e) else vaImm(e, o.b, o.imm);
+             e.tlbCheck(at.k, at.pc, r_off, 2 * size);
+-            keepHost(e);
+             const signed = o.d != 0; // LDPSW
++            // Several CPUs: both registers in one access (kwemu.zig, hostLoad).
++            if (smp and size == 4) {
++                e.mem(W.i64_load, 0, 0);
++                e.tee(cm.l_t);
++                if (signed) {
++                    e.k64(32);
++                    e.op(W.i64_shl);
++                    e.k64(32);
++                    e.op(W.i64_shr_s);
++                } else {
++                    e.k64(0xffff_ffff);
++                    e.op(W.i64_and);
++                }
++                cm.set(e, o.a);
++                e.get(cm.l_t);
++                e.k64(32);
++                e.op(if (signed) W.i64_shr_s else W.i64_shr_u);
++                cm.set(e, o.c);
++                if (wb and o.b != o.a and o.b != o.c) writeback(e, o);
++                return;
++            }
++            if (smp and e.simd) {
++                vmem(e, cm.S.v128_load, 0);
++                e.tee(cm.l_q);
++                e.vlane(cm.S.i64x2_extract_lane, 0);
++                cm.set(e, o.a);
++                e.get(cm.l_q);
++                e.vlane(cm.S.i64x2_extract_lane, 1);
++                cm.set(e, o.c);
++                if (wb and o.b != o.a and o.b != o.c) writeback(e, o);
++                return;
++            }
++            keepHost(e);
+             e.mem(loadOp(size, signed), 0, 0);
+             cm.set(e, o.a);
+             host(e);
+@@ -265,6 +298,27 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
+             const wb = o.h == .stp32_w or o.h == .stp64_w;
+             if (wb) vaIndex(e, o, o.e) else vaImm(e, o.b, o.imm);
+             e.tlbCheck(at.k, at.pc, w_off, 2 * size);
++            if (smp and size == 4) {
++                cm.get(e, o.a);
++                e.k64(0xffff_ffff);
++                e.op(W.i64_and);
++                cm.get(e, o.c);
++                e.k64(32);
++                e.op(W.i64_shl);
++                e.op(W.i64_or);
++                e.mem(W.i64_store, 0, 0);
++                if (wb) writeback(e, o);
++                return;
++            }
++            if (smp and e.simd) {
++                cm.get(e, o.a);
++                e.vop(cm.S.i64x2_splat);
++                cm.get(e, o.c);
++                e.vlane(cm.S.i64x2_replace_lane, 1);
++                vmem(e, cm.S.v128_store, 0);
++                if (wb) writeback(e, o);
++                return;
++            }
+             keepHost(e);
+             cm.get(e, o.a);
+             e.mem(storeOp(size), 0, 0);
+diff --git a/src/a64/jit/vec.zig b/src/a64/jit/vec.zig
+index edfec6d..84b7c30 100644
+--- a/src/a64/jit/vec.zig
++++ b/src/a64/jit/vec.zig
+@@ -3022,9 +3022,18 @@ fn ldstSingle(e: *Emit, v: V, at: At) void {
+             e.op(v.idx[0]);
+         },
+         else => {
+-            e.vop(@as(u32, 0x07) + v.size); // v128.load{8,16,32,64}_splat
+-            e.uleb(0);
++            // LD1R: a scalar load and a splat, not v128.load{8,16,32,64}_splat:
++            // V8 13.6's Liftoff (Node 24) truncates the memory64 address of
++            // those to 32 bits, and guest pages can lie above 4 GiB.
++            e.op(switch (v.size) {
++                0 => W.i32_load8_u,
++                1 => W.i32_load16_u,
++                2 => W.i32_load,
++                else => W.i64_load,
++            });
++            e.uleb(v.size);
+             e.uleb(0);
++            e.vop(@as(u32, 0x0f) + v.size); // i8x16 / i16x8 / i32x4 / i64x2.splat
+             cm.setVq(e, v.d, v.q);
+         },
+     }
+diff --git a/src/a64/ldst.zig b/src/a64/ldst.zig
+index f4168b9..de7b701 100644
+--- a/src/a64/ldst.zig
++++ b/src/a64/ldst.zig
+@@ -160,8 +160,20 @@ fn pair(s: c.St, inst: u32) c.Error!c.Exit {
+             c.setVq(s, t, v1);
+             c.setVq(s, t2, v2);
+         } else {
+-            var v1 = try loadN(s, @intCast(scale), va);
+-            var v2 = try loadN(s, @intCast(scale), va +% size);
++            var v1: u64 = undefined;
++            var v2: u64 = undefined;
++            if (c.smp and scale == 3) { // both registers in one access (kwemu.zig, hostLoad)
++                const v = c.lanes(u64, try c.load128(s, va));
++                v1 = v[0];
++                v2 = v[1];
++            } else if (c.smp) {
++                const v = try c.load(s, u64, va);
++                v1 = v & 0xffff_ffff;
++                v2 = v >> 32;
++            } else {
++                v1 = try loadN(s, @intCast(scale), va);
++                v2 = try loadN(s, @intCast(scale), va +% size);
++            }
+             if (signed) {
+                 v1 = c.sext(v1, 32);
+                 v2 = c.sext(v2, 32);
+@@ -175,6 +187,10 @@ fn pair(s: c.St, inst: u32) c.Error!c.Exit {
+         if (simd) {
+             try storeV(s, scale, va, c.vq(s, t));
+             try storeV(s, scale, va +% size, c.vq(s, t2));
++        } else if (c.smp and scale == 3) {
++            try c.store128(s, va, c.v128(c.xr(s, t), c.xr(s, t2)));
++        } else if (c.smp) {
++            try c.store(s, u64, va, (c.xr(s, t) & 0xffff_ffff) | c.xr(s, t2) << 32);
+         } else {
+             try storeN(s, @intCast(scale), va, c.xr(s, t));
+             try storeN(s, @intCast(scale), va +% size, c.xr(s, t2));
+diff --git a/src/a64/lse.zig b/src/a64/lse.zig
+index 658de8b..e98f700 100644
+--- a/src/a64/lse.zig
++++ b/src/a64/lse.zig
+@@ -44,9 +44,10 @@
+ //! loops, wasm has no atomic min/max), a W pair CASP is one 8-byte
+ //! compare-and-swap, and an X pair CASP takes excl.zig's `pair_lock`
+ //! (`casPair128Shared`), the lock every 128-bit STXP takes: all 128-bit
+-//! writers are serialised, and each one compares both halves inside the
+-//! lock. Not covered, as for STXP: a racing plain or 64-bit store (or
+-//! 64-bit atomic) to one half of a pair while a 128-bit CASP runs.
++//! writers are serialised, and each one reads, compares and writes both
++//! halves at once inside the lock (excl.zig, storePair128Shared, says what
++//! that rests on). Not covered, as for STXP: a racing store that is no CASP
++//! or STXP to the pair while a 128-bit CASP runs.
+ 
+ const std = @import("std");
+ const c = @import("common.zig");
+@@ -233,6 +234,11 @@ fn casPair128Plain(p: *allowzero align(1) [2]u64, s1: u64, s2: u64, t1: u64, t2:
+ pub fn casPair128Shared(p: *[2]u64, s1: u64, s2: u64, t1: u64, t2: u64) [2]u64 {
+     excl.pairLock();
+     defer excl.pairUnlock();
++    if (c.smp) {
++        const old = excl.pairRead(p);
++        if (old[0] == s1 and old[1] == s2) excl.pairWrite(p, t1, t2);
++        return old;
++    }
+     const o1 = @atomicLoad(u64, &p[0], .seq_cst);
+     const o2 = @atomicLoad(u64, &p[1], .seq_cst);
+     if (o1 != s1 or o2 != s2) return .{ o1, o2 };
+diff --git a/src/a64/opexec.zig b/src/a64/opexec.zig
+index b32093d..ae91f0e 100644
+--- a/src/a64/opexec.zig
++++ b/src/a64/opexec.zig
+@@ -156,6 +156,14 @@ noinline fn stSlow(comptime T: type, cpu: *Cpu, va: u64, v: T) u32 {
+ /// order (the first fault wins).
+ const Two = struct { a: u64, b: u64 };
+ inline fn ld2(comptime T: type, cpu: *Cpu, va: u64) ?Two {
++    if (c.smp and T == u64) { // both in one access (kwemu.zig, hostLoad)
++        const v = c.lanes(u64, ld(u128, cpu, va) orelse return null);
++        return .{ .a = v[0], .b = v[1] };
++    }
++    if (c.smp and T == u32) {
++        const v = ld(u64, cpu, va) orelse return null;
++        return .{ .a = v & 0xffff_ffff, .b = v >> 32 };
++    }
+     if (cpu.readFast(va, 2 * @sizeOf(T))) |hst|
+         return .{ .a = Cpu.hostRead(T, hst), .b = Cpu.hostRead(T, hst + @sizeOf(T)) };
+     const a = ld(T, cpu, va) orelse return null;
+@@ -165,12 +173,35 @@ inline fn ld2(comptime T: type, cpu: *Cpu, va: u64) ?Two {
+ /// Store the low T of v[0..n] at va, va + size, ..., all or nothing.
+ inline fn stN(comptime T: type, comptime n: usize, cpu: *Cpu, va: u64, v0: u64, v1: u64, v2: u64, v3: u64) u32 {
+     const v = [4]u64{ v0, v1, v2, v3 };
++    if (c.smp) return stNShared(T, n, cpu, va, v0, v1, v2, v3);
+     if (cpu.writeFast(va, n * @sizeOf(T))) |hst| {
+         inline for (0..n) |i| Cpu.hostWrite(T, hst + i * @sizeOf(T), @truncate(v[i]));
+         return st_ok;
+     }
+     return stNSlow(T, n, cpu, va, v0, v1, v2, v3);
+ }
++/// Several CPUs: a pair of W or X registers is one access, a pair of Q two.
++fn stNShared(comptime T: type, comptime n: usize, cpu: *Cpu, va: u64, v0: u64, v1: u64, v2: u64, v3: u64) u32 {
++    if (n == 2) {
++        if (cpu.writeFast(va, 2 * @sizeOf(T)) == null) { // as the reference (c.probeWrite)
++            cpu.probe(va, .write) catch return st_fault;
++            const last = va +% (2 * @sizeOf(T) - 1);
++            if (last >> 12 != va >> 12) cpu.probe(last, .write) catch return st_fault;
++        }
++        const smc = if (T == u64)
++            cpu.storeChk(u128, va, c.v128(v0, v1))
++        else
++            cpu.storeChk(u64, va, (v0 & 0xffff_ffff) | v1 << 32);
++        return @intFromBool(smc catch return st_fault);
++    }
++    // All or nothing: every page is writable before the first store.
++    cpu.probe(va, .write) catch return st_fault;
++    const last = va +% (n * @sizeOf(T) - 1);
++    if (last >> 12 != va >> 12) cpu.probe(last, .write) catch return st_fault;
++    const a = cpu.storeChk(u128, va, c.v128(v0, v1)) catch return st_fault;
++    const b = cpu.storeChk(u128, va +% 16, c.v128(v2, v3)) catch return st_fault;
++    return @intFromBool(a or b or cpu.priv.smc != 0);
++}
+ noinline fn stNSlow(comptime T: type, comptime n: usize, cpu: *Cpu, va: u64, v0: u64, v1: u64, v2: u64, v3: u64) u32 {
+     // As the reference (c.probeWrite, then each store through the path
+     // that tracks stores into decoded code).
+diff --git a/src/a64/simd_arith.zig b/src/a64/simd_arith.zig
+index ced9ae0..b0b67cd 100644
+--- a/src/a64/simd_arith.zig
++++ b/src/a64/simd_arith.zig
+@@ -330,11 +330,27 @@ pub fn setHalf(s: c.St, d: u32, part: bool, r: u64) void {
+ }
+ 
+ /// REV16, REV32, REV64: reverse the elements of each 2^cont-byte container.
++/// REV16/32/64: elements reversed in containers of `per`. A constant shuffle
++/// for each `per`: with a runtime index, LLVM (simd128) made a gather from a
++/// stack copy, v128.load8_splat and load8_lane, and V8 13.6's Liftoff (Node
++/// 24) truncates the memory64 address of a load*_splat to 32 bits: wrong
++/// results wherever kwemu's stack lies above 4 GiB (an SMP kernel's CPUs 1..).
+ fn rev(comptime T: type, v: u128, per: usize) u128 {
+-    const a = c.lanes(T, v);
+-    var r: [a.len]T = undefined;
+-    for (&r, 0..) |*x, i| x.* = a[i ^ (per - 1)];
+-    return c.fromLanes(T, r);
++    const n = 16 / @sizeOf(T);
++    return switch (per) {
++        inline 2, 4, 8 => |p| if (p > n) unreachable else revIn(T, v, p),
++        else => unreachable,
++    };
++}
++fn revIn(comptime T: type, v: u128, comptime per: usize) u128 {
++    const n = 16 / @sizeOf(T);
++    const mask = comptime blk: {
++        var m: [n]i32 = undefined;
++        for (&m, 0..) |*x, i| x.* = @intCast(i ^ (per - 1));
++        break :blk m;
++    };
++    const x: @Vector(n, T) = @bitCast(v);
++    return @bitCast(@shuffle(T, x, undefined, mask));
+ }
+ 
+ /// [SU]ADDLP, [SU]ADALP: adjacent pairs summed at twice the width.
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index 7621fae..e293b9e 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -872,6 +872,8 @@ pub const W = struct {
+     pub const local_tee = 0x22;
+     pub const i32_load = 0x28;
+     pub const i64_load = 0x29;
++    pub const i32_load8_u = 0x2d;
++    pub const i32_load16_u = 0x2f;
+     pub const i64_store = 0x37;
+     pub const i32_const = 0x41;
+     pub const i64_const = 0x42;
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 59253fb..223aebc 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -288,10 +288,30 @@ const Priv = extern struct {
+     a64: a64_state.Priv,
+ };
+ 
++// A guest access is one host access, so that another CPU never sees part of it
++// where the host's accesses are whole (aligned ones are on every host; on ARM
++// those inside 16 bytes; a pair of X registers and a Q register are 16 bytes:
++// one v128 access, with FEAT_LSE2 whole when aligned, as guests of Apple's CPUs
++// expect of LDP/STP). Volatile, so that LLVM neither splits nor repeats it.
++// The wasm specification promises none of this (no atomicity at all for v128
++// and plain accesses): it rests on the engine's machine code (V8: one load or
++// store instruction) and on the host's CPU (measured: Apple M5, no torn access
++// inside 64 bytes; x86 and other engines are not measured).
++const V16 = @Vector(2, u64);
+ inline fn hostLoad(comptime T: type, addr: u64) T {
++    if (T == u128 and core.smp) return @bitCast(@as(*allowzero align(1) const volatile V16, @ptrFromInt(@as(usize, @intCast(addr)))).*);
++    if (core.smp) return @as(*allowzero align(1) const volatile T, @ptrFromInt(@as(usize, @intCast(addr)))).*;
+     return std.mem.littleToNative(T, @as(*allowzero align(1) const T, @ptrFromInt(@as(usize, @intCast(addr)))).*);
+ }
+ inline fn hostStore(comptime T: type, addr: u64, v: T) void {
++    if (T == u128 and core.smp) {
++        @as(*allowzero align(1) volatile V16, @ptrFromInt(@as(usize, @intCast(addr)))).* = @bitCast(v);
++        return;
++    }
++    if (core.smp) {
++        @as(*allowzero align(1) volatile T, @ptrFromInt(@as(usize, @intCast(addr)))).* = v;
++        return;
++    }
+     @as(*allowzero align(1) T, @ptrFromInt(@as(usize, @intCast(addr)))).* = std.mem.nativeToLittle(T, v);
+ }
+ inline fn chunkMask(off: u64, len: u64) u64 {
+diff --git a/test/a64-test.mjs b/test/a64-test.mjs
+index 0ee1199..13caffb 100644
+--- a/test/a64-test.mjs
++++ b/test/a64-test.mjs
+@@ -92,7 +92,7 @@ let jit32Module = null, jit32Note = "";
+   else {
+     const dir = await mkdtemp(join(tmpdir(), "kwemu-a64-jit32-"));
+     const out = join(dir, "kwemu-harness-jit32.wasm");
+-    const p = spawnSync(wasmOpt, ["-g", "--enable-memory64", "--enable-bulk-memory", "--enable-sign-ext", "--enable-nontrapping-float-to-int", "--enable-mutable-globals", "--enable-threads", "--memory64-lowering", "--table64-lowering", jitPath, "-o", out], { encoding: "utf8" });
++    const p = spawnSync(wasmOpt, ["-g", "--enable-memory64", "--enable-bulk-memory", "--enable-sign-ext", "--enable-nontrapping-float-to-int", "--enable-mutable-globals", "--enable-threads", "--enable-simd", "--memory64-lowering", "--table64-lowering", jitPath, "-o", out], { encoding: "utf8" });
+     if (p.status !== 0) jit32Note = `FAIL a64 wasm-opt lowering: ${p.stderr}`;
+     else jit32Module = await WebAssembly.compile(await readFile(out));
+     await rm(dir, { recursive: true, force: true });
+diff --git a/test/smp/cpu.mjs b/test/smp/cpu.mjs
+new file mode 100644
+index 0000000..be61aec
+--- /dev/null
++++ b/test/smp/cpu.mjs
+@@ -0,0 +1,137 @@
++// SPDX-License-Identifier: MIT
++// One CPU of the test machine (a Worker): a kwemu instance of its own over the shared
++// memory, and as much kernel as the litmus tests need (system calls, page remaps with
++// TLB shootdowns). Nothing here is Node's or a browser's. See smp.mjs.
++export const L = {
++  // linear addresses: kwemu's data, the control words, register files, stacks, kw_cpu, guest RAM
++  emu: 0x200000, ctl: 0x100000, regs: 0x110000, stacks: 0x400000, stack: 0x40000, cpu: 0x1000000, cpuSize: 0x1000000, share: 0x9000000, ram: 0xb000000, ramSize: 0x2000000,
++  pages: 0xd000000 / 65536,
++};
++// --kernel (the default): what an SMP kernel gives kwemu (xnu-wasm port/smp): CPU 0's stack and struct kw_cpu low (the kernel's
++// static data), those of CPUs 1.. from kmem_alloc, which can lie above 4 GiB (it did in failing boots: 0x148da0000), and guest
++// RAM above 4 GiB too (pages move to kernel addresses up to 8 GiB). Engines have had 32-bit truncation bugs for memory64
++// indexes at and above 4 GiB (V8 13.6 Liftoff: v128.load*_splat), which a layout below 4 GiB never meets. --low: everything low.
++export function setLayout(kernel) {
++  if (!kernel) return;
++  Object.assign(L, { stackHi: 0x100000000, cpuHi: 0x101000000, ram: 0x108000000, pages: 0x10a000000 / 65536 });
++}
++export const cpuAddr = (id) => (id === 0 || !L.cpuHi ? L.cpu + L.cpuSize * id : L.cpuHi + L.cpuSize * (id - 1));
++export const stackTop = (id) => (id === 0 || !L.stackHi ? L.stacks + L.stack * (id + 1) : L.stackHi + L.stack * id);
++// control words (i32): per CPU 32 of them at 64 + 32 * id
++export const C = { go: 0, done: 1, errors: 2, frames: 3, bar: 4, per: 64, n: 32, irq: 0, req: 1, ack: 2, user: 3, start: 4, end: 5, run: 6 };
++const R = 2, W = 4, X = 8, V = 1, U = 16, A = 64, D = 128;
++export const PROT = { R, W, X };
++
++export class Machine {
++  constructor(memory) { this.memory = memory; this.u8 = new Uint8Array(memory.buffer); this.i32 = new Int32Array(memory.buffer); this.u64 = new BigUint64Array(memory.buffer); this.u32 = new Uint32Array(memory.buffer); }
++  ctl(i) { return (L.ctl >> 2) + i; }
++  per(id, i) { return this.ctl(C.per + C.n * id + i); }
++  // guest RAM: frame 0 is never used; frame 1 is the root table
++  frame() { const f = Atomics.add(this.i32, this.ctl(C.frames), 1); if (f * 4096 >= L.ramSize) throw new Error('out of frames'); return f * 4096; }
++  pa(x) { return L.ram + x; }
++  pte(va, make) {
++    let t = 4096;
++    for (let level = 3; level > 0; level--) {
++      const i = (this.pa(t) / 8) + Number((BigInt(va) >> BigInt(12 + 9 * level)) & 511n);
++      if (!(this.u64[i] & 1n)) { if (!make) return -1; const f = this.frame(); Atomics.store(this.u64, i, BigInt(f >> 12) << 10n | 1n); }
++      t = Number((this.u64[i] >> 10n) << 12n);
++    }
++    return (this.pa(t) / 8) + Number((BigInt(va) >> 12n) & 511n);
++  }
++  map(va, pa, prot) { Atomics.store(this.u64, this.pte(va, true), prot ? BigInt(pa >> 12) << 10n | BigInt(prot | U | A | D | V) : 0n); }
++}
++
++export async function makeCpu({ id, ncpus, kwemu, memory, createJitHost, jit, opts }) {
++  setLayout(opts.kernel);
++  const M = new Machine(memory);
++  let inst;
++  const jitHost = createJitHost({ available: jit !== 'off', simd: opts.simd !== false, fail: opts.fail ?? undefined });
++  const caps = jitHost.imports.kw_host_jit_caps;
++  jitHost.imports.kw_host_jit_caps = () => caps() | 8; // the memory is shared
++  inst = await WebAssembly.instantiate(kwemu, { env: { memory }, unkernel: jitHost.imports });
++  const ex = inst.exports ?? inst.instance.exports;
++  ex.__stack_pointer.value = BigInt(stackTop(id));
++  jitHost.attach({ memory, __indirect_function_table: ex.__indirect_function_table });
++  const cpu = cpuAddr(id), regs = L.regs + 4096 * id, cq = cpu / 8, rq = regs / 8, irq = M.per(id, C.irq);
++  ex.kw_cpu_init(BigInt(cpu));
++  ex.kw_set_isa?.(BigInt(cpu), ex.kw_isa_supported());
++  M.u64[cq] = BigInt(L.ram);
++  M.u64[cq + 2] = BigInt(irq << 2);
++  ex.kw_set_pgd(BigInt(cpu), 4096n);
++  if (opts.share && ex.kw_set_shared) ex.kw_set_shared(BigInt(cpu), BigInt(L.share), BigInt(opts.share));
++
++  let rnd = (opts.seed * 2654435761 + id * 40503 + 1) >>> 0;
++  const rand = (n) => { rnd ^= rnd << 13; rnd >>>= 0; rnd ^= rnd >>> 17; rnd ^= rnd << 5; rnd >>>= 0; return rnd % n; };
++  const stats = { flushes: 0, shootdowns: 0, events: 0, skipped: 0 };
++  // Answer the shootdowns asked of this CPU (before it runs guest code again).
++  const answer = () => {
++    Atomics.store(M.i32, irq, 0);
++    const req = Atomics.load(M.i32, M.per(id, C.req));
++    if (req === Atomics.load(M.i32, M.per(id, C.ack))) return;
++    if (opts.mutant === 'noflush') ;
++    else if (rand(2)) ex.kw_flush_tlb_all(BigInt(cpu));
++    else { // all asked since the last answer, if one
++      const s = Atomics.load(M.u32, M.per(id, C.start)), e = Atomics.load(M.u32, M.per(id, C.end));
++      if (req === Atomics.load(M.i32, M.per(id, C.ack)) + 1) ex.kw_flush_tlb_range(BigInt(cpu), BigInt(s), BigInt(e)); else ex.kw_flush_tlb_all(BigInt(cpu));
++    }
++    stats.flushes++;
++    // (opts.mutant noflush: forgets the flush, the remap tests must then fail)
++    Atomics.store(M.i32, M.per(id, C.ack), req);
++    Atomics.notify(M.i32, M.per(id, C.ack));
++  };
++  // One requester at a time (CPU 0 in these tests). A CPU in user code is interrupted and waited for;
++  // one that compiles may be asked to flush at the end of it instead (kw_emu.h, jit_busy); one outside
++  // user code answers before it goes back.
++  const shootdown = (va) => {
++    stats.shootdowns++;
++    ex.kw_flush_tlb_range(BigInt(cpu), BigInt(va), BigInt(va + 4096));
++    for (let c = 0; c < ncpus; c++) {
++      if (c === id) continue;
++      Atomics.store(M.u32, M.per(c, C.start), va); Atomics.store(M.u32, M.per(c, C.end), va + 4096);
++      const want = Atomics.add(M.i32, M.per(c, C.req), 1) + 1;
++      Atomics.store(M.i32, M.per(c, C.irq), 1);
++      const busy = (cpuAddr(c) + 64) / 4; // jit_busy, flush_all
++      while (Atomics.load(M.i32, M.per(c, C.user)) && Atomics.load(M.i32, M.per(c, C.ack)) - want < 0) {
++        if (opts.mutant === 'nowait') break; // (the remap tests may then fail)
++        if (opts.busy && Atomics.load(M.i32, busy) === 1) { Atomics.store(M.i32, busy + 1, 1); if (Atomics.load(M.i32, busy) === 1) { stats.skipped++; break; } }
++        Atomics.wait(M.i32, M.per(c, C.ack), Atomics.load(M.i32, M.per(c, C.ack)), 1);
++      }
++    }
++  };
++  const run = ({ entry, data, iters, code, alias, page, frames, budget, alone }) => {
++    M.u64.fill(0n, rq, rq + 112);
++    const set = (i, v) => { M.u64[rq + i] = BigInt(v); };
++    [id, data, iters, ncpus, code, alias, page].forEach((v, i) => set(i, v));
++    set(31, 0x7f0000 + 0x1000 * id); set(32, entry);
++    ex.kw_flush_tlb_all(BigInt(cpu));
++    Atomics.store(M.i32, M.per(id, C.ack), Atomics.load(M.i32, M.per(id, C.req)));
++    // start together
++    Atomics.add(M.i32, M.ctl(C.bar), 1); Atomics.notify(M.i32, M.ctl(C.bar));
++    while (!alone && Atomics.load(M.i32, M.ctl(C.bar)) < ncpus) Atomics.wait(M.i32, M.ctl(C.bar), Atomics.load(M.i32, M.ctl(C.bar)), 10);
++    const t0 = Date.now(), i0 = M.u64[cq + 4];
++    for (;;) {
++      if (Date.now() - t0 > opts.timeout) return { err: `timeout at pc 0x${M.u64[rq + 32].toString(16)}`, stats };
++      M.u64[cq + 3] = BigInt(1 + rand(budget));
++      Atomics.store(M.i32, M.per(id, C.user), 1);
++      answer(); // a request before `user` was set is seen here; one after it interrupts
++      const kind = ex.kw_run(BigInt(cpu), BigInt(regs));
++      Atomics.store(M.i32, M.per(id, C.user), 0);
++      Atomics.notify(M.i32, M.per(id, C.ack));
++      stats.events++;
++      if (Atomics.load(M.i32, irq)) answer();
++      if (kind === 0 || kind === 6) continue;
++      const x8 = Number(M.u64[rq + 8]), x0 = M.u64[rq];
++      if (kind === 1 && x8 === 0) return { x0: Number(x0), insns: Number(M.u64[cq + 4] - i0), ms: Date.now() - t0, stats, jit: { ...jitHost.stats, compileNs: 0, errors: jitHost.stats.errors.slice(0, 3) } };
++      if (kind === 1 && (x8 === 1 || x8 === 2)) { // remap: the frame holds k (data) or code that returns k
++        const pa = frames[Number(x0) % frames.length], u32 = M.pa(pa) / 4;
++        // the frame is not mapped now: write it, then map it, then the shootdown
++        if (x8 === 1) Atomics.store(M.u64, M.pa(pa) / 8, x0); else { M.u32[u32] = 0xd2800000 | Number(x0 & 0xffffn) << 5; M.u32[u32 + 1] = 0xd65f03c0; }
++        M.map(page, pa, x8 === 1 ? R | W : R | X);
++        shootdown(page);
++        continue;
++      }
++      return { err: `event ${kind} at pc 0x${M.u64[rq + 32].toString(16)} addr 0x${M.u64[cq + 6].toString(16)} insn 0x${M.u64[cq + 7].toString(16)}`, stats };
++    }
++  };
++  return { run, ex };
++}
+diff --git a/test/smp/link.sh b/test/smp/link.sh
+new file mode 100644
+index 0000000..be1f7cb
+--- /dev/null
++++ b/test/smp/link.sh
+@@ -0,0 +1,6 @@
++#!/bin/sh
++# SPDX-License-Identifier: MIT
++# link.sh KWEMU-JIT.o OUT.wasm: kwemu as the test machine's CPUs run it (an imported shared memory, its data at 2 MiB, written once).
++exec zig wasm-ld -mwasm64 --no-entry --import-memory --shared-memory --max-memory=8589934592 --initial-memory=218103808 --global-base=2097152 -z stack-size=65536 --export-table \
++  --export=__stack_pointer $(for f in kw_cpu_init kw_run kw_set_pgd kw_flush_tlb_all kw_flush_tlb_range kw_clear_reservation kw_abi_version kw_set_isa kw_isa_supported; do echo "--export=$f"; done) \
++  --export-if-defined=kw_set_shared --export-if-defined=kw_debug_check "$1" -o "$2"
+diff --git a/test/smp/litmus.S b/test/smp/litmus.S
+new file mode 100644
+index 0000000..a95cf48
+--- /dev/null
++++ b/test/smp/litmus.S
+@@ -0,0 +1,663 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Litmus tests for several CPUs (test/smp/smp.mjs runs them). Entry k is the k-th
++// branch of the table. x0: CPU, x1: shared data (one page per test run, zero), x2:
++// iterations, x3: CPUs, x4: exec page for code the test writes, x5: its writable
++// alias, x6: the page the kernel remaps. Ends with SVC, x8 = 0, x0 = errors seen.
++	.arch armv8.3-a+lse+rcpc
++	.text
++	.global _start
++_start:
++	b pair_x_16
++	b pair_w_8
++	b pair_w_4
++	b q_16
++	b ldp_strq
++	b ldrq_stp
++	b ldnp_stnp
++	b ldxp_stp
++	b x_unaligned
++	b lse_add
++	b lse_mix
++	b llsc_add
++	b casp_inc
++	b mp_stlr
++	b mp_dmb
++	b mp_ldapur
++	b sb_dmb
++	b lock_llsc
++	b lock_casa
++	b smc_ivau
++	b remap_data
++	b remap_code
++	b stxp_inc
++	b pair_x_x
++	b casp_ldp
++	b stxp_ldrq
++	b casp_casp
++	b smc_local
++	b smc_ctrl
++	b smc_storm
++	b half_mix
++	b simd_rev
++
++.macro finish reg
++	mov x0, \reg
++	mov x8, #0
++	svc #0
++.endm
++// CPU 0 writes (body in \wr, v in x10 = 0 or ~0), the others read (\rd: x11, x12) and compare.
++.macro tear name, wr, rd, reps=1
++\name:
++	mov x9, #0
++	mov x13, #0
++	cbnz x0, 2f
++1:	\wr
++	mvn x10, x10
++	\wr
++	mvn x10, x10
++	subs x2, x2, #1
++	b.ne 1b
++	add x7, x1, #2048
++	mov x10, #1
++	stlr x10, [x7]
++	finish x9
++2:	add x7, x1, #2048
++3:	\rd
++	cmp x11, x12
++	cinc x9, x9, ne
++	ldar x14, [x7]
++	cbz x14, 3b
++	finish x9
++.endm
++.macro wr_stp
++	stp x10, x10, [x1, #64]
++.endm
++.macro rd_ldp
++	ldp x11, x12, [x1, #64]
++.endm
++.macro wr_stpw8
++	stp w10, w10, [x1, #72]
++.endm
++.macro rd_ldpw8
++	ldp w11, w12, [x1, #72]
++.endm
++.macro wr_stpw4
++	stp w10, w10, [x1, #68]
++.endm
++.macro rd_ldpw4
++	ldp w11, w12, [x1, #68]
++.endm
++.macro wr_strq
++	dup v0.2d, x10
++	str q0, [x1, #64]
++.endm
++.macro rd_ldrq
++	ldr q1, [x1, #64]
++	umov x11, v1.d[0]
++	umov x12, v1.d[1]
++.endm
++.macro wr_stnp
++	stnp x10, x10, [x1, #64]
++.endm
++.macro rd_ldnp
++	ldnp x11, x12, [x1, #64]
++.endm
++.macro rd_ldxp
++	add x15, x1, #64
++	ldxp x11, x12, [x15]
++	clrex
++.endm
++.macro wr_str3
++	stur x10, [x1, #67]
++.endm
++.macro rd_ldr3
++	ldur x11, [x1, #67]
++	cmp x11, #0
++	csetm x12, ne
++.endm
++.macro wr_stpx
++	mov x15, #64
++	add x15, x15, x1
++	stp x10, x10, [x15], #16
++.endm
++.macro rd_ldpx
++	add x15, x1, #80
++	ldp x11, x12, [x15, #-16]!
++.endm
++	tear pair_x_16, wr_stp, rd_ldp
++	tear pair_w_8, wr_stpw8, rd_ldpw8
++	tear pair_w_4, wr_stpw4, rd_ldpw4
++	tear q_16, wr_strq, rd_ldrq
++	tear ldp_strq, wr_strq, rd_ldp
++	tear ldrq_stp, wr_stp, rd_ldrq
++	tear ldnp_stnp, wr_stnp, rd_ldnp
++	tear ldxp_stp, wr_stp, rd_ldxp
++	tear x_unaligned, wr_str3, rd_ldr3
++	tear pair_x_x, wr_stpx, rd_ldpx
++
++lse_add:	// each adds 1, x2 times; the host checks the sum
++	mov x10, #1
++1:	ldadd x10, x11, [x1]
++	add x12, x1, #128
++	ldaddal w10, w11, [x12]
++	subs x2, x2, #1
++	b.ne 1b
++	finish xzr
++
++lse_mix:	// CAS loop, LDEOR pairs (end at 0), SWP token passing (its sum stays 1)
++	mov x9, #0
++	add x12, x1, #256
++	add x13, x1, #384
++1:	ldr x10, [x1]
++2:	mov x11, x10
++	add x14, x10, #1
++	casal x11, x14, [x1]
++	cmp x11, x10
++	mov x10, x11
++	b.ne 2b
++	mov x15, #0x55
++	ldeoral x15, x16, [x12]
++	ldeoral x15, x16, [x12]
++	mov x15, #0
++	swpal x15, x16, [x13]		// take the token if it is there
++	cbz x16, 3f
++	ldaddal x16, x15, [x13]		// give it back
++3:	subs x2, x2, #1
++	b.ne 1b
++	finish x9
++
++llsc_add:
++1:	ldxr x10, [x1]
++	add x10, x10, #1
++	stxr w11, x10, [x1]
++	cbnz w11, 1b
++2:	add x12, x1, #128
++	ldaxr w10, [x12]
++	add w10, w10, #1
++	stlxr w11, w10, [x12]
++	cbnz w11, 2b
++	subs x2, x2, #1
++	b.ne 1b
++	finish xzr
++
++casp_inc:	// both halves go up by 1 together
++	mov x9, #0
++1:	ldp x10, x11, [x1]
++2:	mov x12, x10
++	mov x13, x11
++	add x14, x10, #1
++	add x15, x11, #1
++	caspal x12, x13, x14, x15, [x1]
++	cmp x12, x10
++	ccmp x13, x11, #0, eq
++	mov x10, x12
++	mov x11, x13
++	b.ne 2b
++	subs x2, x2, #1
++	b.ne 1b
++	finish x9
++
++stxp_inc:
++	mov x9, #0
++1:	ldaxp x10, x11, [x1]
++	add x12, x10, #1
++	add x13, x11, #1
++	stlxp w14, x12, x13, [x1]
++	cbnz w14, 1b
++	subs x2, x2, #1
++	b.ne 1b
++	finish x9
++
++// Every second CPU moves both halves on together; the others read them plainly: equal.
++.macro whole name, write, read
++\name:
++	mov x9, #0
++	add x7, x1, #256
++	tbnz x0, #0, 2f
++1:	ldp x10, x11, [x1]
++3:	\write
++	subs x2, x2, #1
++	b.ne 1b
++	mov x10, #1
++	ldaddal x10, x11, [x7]		// one writer less
++	finish x9
++2:	add x13, x3, #1
++	lsr x13, x13, #1		// writers
++4:	\read
++	cmp x11, x12
++	cinc x9, x9, ne
++	ldar x14, [x7]
++	cmp x14, x13
++	b.lo 4b
++	finish x9
++.endm
++.macro w_casp
++	mov x14, x10
++	mov x15, x11
++	add x16, x10, #1
++	add x17, x11, #1
++	mov x18, x10
++	caspal x14, x15, x16, x17, [x1]
++	cmp x14, x15			// what it returns is whole, too
++	cinc x9, x9, ne
++	mov x10, x14
++	mov x11, x15
++	cmp x14, x18
++	b.ne 3b
++.endm
++.macro w_stxp
++	ldxp x10, x11, [x1]
++	cmp x10, x11
++	cinc x9, x9, ne
++	add x16, x10, #1
++	add x17, x11, #1
++	stlxp w18, x16, x17, [x1]
++	cbnz w18, 3b
++.endm
++.macro r_ldp
++	ldp x11, x12, [x1]
++.endm
++.macro r_ldrq
++	ldr q1, [x1]
++	umov x11, v1.d[0]
++	umov x12, v1.d[1]
++.endm
++.macro r_casp
++	mov x11, #0
++	mov x12, #0
++	mov x16, #0
++	mov x17, #0
++	mov x14, x11
++	mov x15, x12
++	caspal x14, x15, x16, x17, [x1]	// (0, 0) to (0, 0): reads, writes nothing new
++	mov x11, x14
++	mov x12, x15
++.endm
++	whole casp_ldp, w_casp, r_ldp
++	whole stxp_ldrq, w_stxp, r_ldrq
++	whole casp_casp, w_casp, r_casp
++
++half_mix:	// CASP on the pair against LDADD on its low half: what kwemu does not cover (smp.mjs --known)
++	mov x9, #0
++	tbnz x0, #0, 2f
++1:	ldp x10, x11, [x1]
++3:	mov x14, x10
++	mov x15, x11
++	add x17, x11, #1
++	mov x16, x10
++	mov x18, x11
++	mov x19, x10
++	caspal x14, x15, x16, x17, [x1]
++	cmp x14, x19
++	ccmp x15, x18, #0, eq
++	mov x10, x14
++	mov x11, x15
++	b.ne 3b
++	subs x2, x2, #1
++	b.ne 1b
++	finish x9
++2:	mov x10, #1
++	ldaddal x10, x11, [x1]
++	subs x2, x2, #1
++	b.ne 2b
++	finish x9
++
++// Message passing: the reader must not see a flag without the data before it.
++.macro mp name, store_flag, load_flag
++\name:
++	mov x9, #0
++	add x7, x1, #256
++	cbnz x0, 2f
++	mov x10, #0
++1:	add x10, x10, #1
++	str x10, [x1]
++	\store_flag
++	cmp x10, x2
++	b.ne 1b
++	finish x9
++2:	\load_flag
++	ldr x12, [x1]
++	cmp x12, x11
++	cinc x9, x9, lo
++	cmp x11, x2
++	b.ne 2b
++	finish x9
++.endm
++.macro sf_stlr
++	stlr x10, [x7]
++.endm
++.macro lf_ldar
++	ldar x11, [x7]
++.endm
++#ifdef NO_DMB			// (a mutant: mp_dmb, sb_dmb may then fail)
++#define DMB nop
++#else
++#define DMB dmb ish
++#endif
++.macro sf_dmb
++	DMB
++	str x10, [x7]
++.endm
++.macro lf_dmb
++	ldr x11, [x7]
++	DMB
++.endm
++.macro sf_stlur
++	stlr x10, [x7]
++.endm
++.macro lf_ldapr
++	ldapr x11, [x7]
++.endm
++	mp mp_stlr, sf_stlr, lf_ldar
++	mp mp_dmb, sf_dmb, lf_dmb
++	mp mp_ldapur, sf_stlur, lf_ldapr
++
++sb_dmb:		// store buffering, two CPUs: not both may read 0 (the host checks x0's of the rounds)
++	mov x9, #0
++	cmp x0, #2
++	b.hs 9f
++	mov x13, #0			// round
++	add x14, x1, #512		// arrivals
++	add x15, x1, #1024		// per CPU results
++	eor x16, x0, #1
++	lsl x17, x0, #8
++	lsl x18, x16, #8
++	add x17, x1, x17		// mine
++	add x18, x1, x18		// theirs
++1:	add x13, x13, #1
++	str x13, [x17]			// my round number ("1")
++	DMB
++	ldr x11, [x18]			// theirs: an older round is "0"
++	add x12, x15, x0, lsl #3
++	str x11, [x12]
++	// meet
++	mov x10, #1
++	ldaddal x10, x11, [x14]
++2:	ldar x11, [x14]
++	lsl x12, x13, #1
++	cmp x11, x12
++	b.lo 2b
++	cbnz x0, 3f
++	ldr x10, [x15]
++	ldr x11, [x15, #8]
++	cmp x10, x13
++	ccmp x11, x13, #4, ne
++	cinc x9, x9, ne			// both older
++3:	add x10, x1, #640		// second meeting, after the check
++	mov x11, #1
++	ldaddal x11, x12, [x10]
++4:	ldar x11, [x10]
++	lsl x12, x13, #1
++	cmp x11, x12
++	b.lo 4b
++	cmp x13, x2
++	b.ne 1b
++9:	finish x9
++
++lock_llsc:	// a spin lock around two plain counters that must agree
++	mov x9, #0
++	add x12, x1, #256
++1:	ldaxr w10, [x1]
++	cbnz w10, 1b
++	mov w11, #1
++	stxr w13, w11, [x1]
++	cbnz w13, 1b
++	ldr x14, [x12]
++	ldr x15, [x12, #192]
++	cmp x14, x15
++	cinc x9, x9, ne
++	add x14, x14, #1
++	str x14, [x12]
++	str x14, [x12, #192]
++	stlr wzr, [x1]
++	subs x2, x2, #1
++	b.ne 1b
++	finish x9
++
++lock_casa:
++	mov x9, #0
++	add x12, x1, #256
++1:	mov w10, #0
++	mov w11, #1
++	casa w10, w11, [x1]
++	cbnz w10, 1b
++	ldr x14, [x12]
++	ldr x15, [x12, #192]
++	cmp x14, x15
++	cinc x9, x9, ne
++	add x14, x14, #1
++	str x14, [x12]
++	str x14, [x12, #192]
++	swpl wzr, w10, [x1]
++	subs x2, x2, #1
++	b.ne 1b
++	finish x9
++
++smc_ivau:	// CPU 0 writes "movz x0, #n; ret" and IC IVAU; a CPU that saw n must run n or later
++	mov x9, #0
++	add x7, x1, #256
++	cbnz x0, 2f
++	mov x10, #0
++	movz w11, #0xd280, lsl #16
++	movz w12, #0xd65f, lsl #16
++	movk w12, #0x03c0
++1:	add x10, x10, #1
++	orr w13, w11, w10, lsl #5
++	str w13, [x5]
++	str w12, [x5, #4]
++	dc cvau, x5
++	dsb ish
++#ifndef NO_IVAU			// (a mutant: smc_ivau must then fail)
++	ic ivau, x4
++#endif
++	dsb ish
++	isb
++	stlr x10, [x7]
++	cmp x10, x2
++	b.ne 1b
++	finish x9
++2:	ldar x11, [x7]
++	cbz x11, 2b
++	isb
++	mov x19, x1
++	blr x4
++	cmp x0, x11
++	cinc x9, x9, lo
++	cmp x11, x2
++	b.ne 2b
++	finish x9
++
++// As smc_ivau, from a routine in the same page as the code it calls (x4 + 2048, which CPU 0
++// copies there): a direct BL right after the flag and ISB.
++smc_local:
++	mov x9, #0
++	add x7, x1, #256
++	cbnz x0, 2f
++	adr x12, smc_local_code
++	add x13, x5, #2048
++	mov x14, #16
++0:	ldr w15, [x12], #4
++	str w15, [x13], #4
++	subs x14, x14, #1
++	b.ne 0b
++	add x13, x4, #2048
++	ic ivau, x13
++	dsb ish
++	isb
++	b smc_write
++2:	ldar x11, [x7]
++	cbz x11, 2b
++	isb
++	add x15, x4, #2048
++	blr x15
++	finish x9
++smc_local_code:		// 16 words; its BL goes back to the start of the page
++	mov x20, x30
++1:	ldar x11, [x7]
++	isb
++	bl smc_local_code - 2048
++	cmp x0, x11
++	cinc x9, x9, lo
++	cmp x11, x2
++	b.ne 1b
++	ret x20
++	nop
++	nop
++	nop
++	nop
++	nop
++	nop
++	nop
++
++smc_write:	// CPU 0's part of the smc tests
++	mov x10, #0
++	movz w11, #0xd280, lsl #16
++	movz w12, #0xd65f, lsl #16
++	movk w12, #0x03c0
++1:	add x10, x10, #1
++	orr w13, w11, w10, lsl #5
++	str w13, [x5]
++	str w12, [x5, #4]
++	dc cvau, x5
++	dsb ish
++#ifndef NO_IVAU
++	ic ivau, x4
++#endif
++	dsb ish
++	isb
++	stlr x10, [x7]
++	cmp x10, x2
++	b.ne 1b
++	finish x9
++
++smc_ctrl:	// the reader orders by a branch and ISB, not by an acquire
++	mov x9, #0
++	add x7, x1, #256
++	cbz x0, smc_write
++2:	ldr x11, [x7]
++	cbz x11, 2b
++	isb
++	blr x4
++	cmp x0, x11
++	cinc x9, x9, lo
++	cmp x11, x2
++	b.ne 2b
++	finish x9
++
++smc_storm:	// the same, while CPUs from 2 on execute IC IVAU of data pages all the time
++	mov x9, #0
++	add x7, x1, #256
++	cbz x0, smc_write
++	cmp x0, #2
++	b.hs 3f
++2:	ldar x11, [x7]
++	cbz x11, 2b
++	isb
++	blr x4
++	cmp x0, x11
++	cinc x9, x9, lo
++	cmp x11, x2
++	b.ne 2b
++	finish x9
++3:	add x12, x1, x0, lsl #6
++	ic ivau, x12
++	ldar x11, [x7]
++	cmp x11, x2
++	b.ne 3b
++	finish x9
++
++// CPU 0 asks the kernel (SVC, x8 = 1, x0 = k) to map page x6 to a frame that holds k;
++// a CPU that saw k must read k or later there (data), run k or later (code: 2).
++.macro remap name, call, read
++\name:
++	mov x9, #0
++	add x7, x1, #256
++	cbnz x0, 2f
++	mov x10, #0
++1:	add x10, x10, #1
++	mov x0, x10
++	mov x8, #\call
++	svc #0
++	stlr x10, [x7]
++	cmp x10, x2
++	b.ne 1b
++	finish x9
++2:	ldar x11, [x7]
++	cbz x11, 2b
++	\read
++	cmp x0, x11
++	cinc x9, x9, lo
++	cmp x11, x2
++	b.ne 2b
++	finish x9
++.endm
++.macro rd_data
++	ldr x0, [x6]
++.endm
++.macro rd_code
++	blr x6
++.endm
++	remap remap_data, 1, rd_data
++	remap remap_code, 2, rd_code
++
++// Every CPU on its own: vector REV16/REV32/REV64 against the scalar ones, LD1R (8B, 2D) against a scalar load. No
++// sharing; what it finds is a CPU that computes wrongly (kwemu's own data, stack or struct kw_cpu where an engine
++// mishandles it: V8 13.6 Liftoff truncated memory64 addresses of v128.load*_splat to 32 bits).
++simd_rev:
++	mov x9, #0
++	add x7, x1, x0, lsl #6
++	add x7, x7, #1024
++	movz x10, #0x0007
++	movk x10, #0x0100, lsl #16
++	movk x10, #0x0003, lsl #32
++	movk x10, #0x1234, lsl #48
++	movz x15, #0x4c95
++	movk x15, #0x5851, lsl #16
++	movk x15, #0x7f4a, lsl #32
++	movk x15, #0x5851, lsl #48
++1:	fmov d0, x10
++	rev64 v1.8b, v0.8b
++	fmov x11, d1
++	rev x12, x10
++	cmp x11, x12
++	cinc x9, x9, ne
++	rev32 v1.8b, v0.8b
++	fmov x11, d1
++	rev32 x12, x10
++	cmp x11, x12
++	cinc x9, x9, ne
++	rev16 v1.8b, v0.8b
++	fmov x11, d1
++	rev16 x12, x10
++	cmp x11, x12
++	cinc x9, x9, ne
++	rev64 v2.16b, v0.16b
++	mov x11, v2.d[0]
++	mov x12, v2.d[1]
++	rev x13, x10
++	cmp x11, x13
++	cinc x9, x9, ne
++	cmp x12, #0
++	cinc x9, x9, ne
++	str x10, [x7]
++	ld1r {v3.8b}, [x7]
++	fmov x11, d3
++	and x12, x10, #0xff
++	mov x13, #0x0101010101010101
++	mul x12, x12, x13
++	cmp x11, x12
++	cinc x9, x9, ne
++	ld1r {v4.2d}, [x7]
++	mov x11, v4.d[0]
++	mov x12, v4.d[1]
++	cmp x11, x10
++	cinc x9, x9, ne
++	cmp x12, x10
++	cinc x9, x9, ne
++	eor x10, x10, x10, lsl #13
++	eor x10, x10, x10, lsr #7
++	eor x10, x10, x10, lsl #17
++	add x10, x10, x15
++	subs x2, x2, #1
++	b.ne 1b
++	finish x9
+diff --git a/test/smp/main.mjs b/test/smp/main.mjs
+new file mode 100644
+index 0000000..f30d3cb
+--- /dev/null
++++ b/test/smp/main.mjs
+@@ -0,0 +1,59 @@
++// SPDX-License-Identifier: MIT
++// The machine and its tests, over Workers that `spawn` makes (smp.mjs: Node; a page: Chromium).
++import { L, C, Machine, setLayout } from './cpu.mjs';
++const IT = { tear: 400000, sum: 60000, mp: 200000, sb: 20000, lock: 20000, smc: 4000, remap: 600 };
++const n = (c) => c.ncpus;
++export const TESTS = ['pair_x_16', 'pair_w_8', 'pair_w_4', 'q_16', 'ldp_strq', 'ldrq_stp', 'ldnp_stnp', 'ldxp_stp', 'x_unaligned', 'lse_add', 'lse_mix', 'llsc_add', 'casp_inc',
++  'mp_stlr', 'mp_dmb', 'mp_ldapr', 'sb_dmb', 'lock_llsc', 'lock_casa', 'smc_ivau', 'remap_data', 'remap_code', 'stxp_inc', 'pair_x_x', 'casp_ldp', 'stxp_ldrq', 'casp_casp', 'smc_local', 'smc_ctrl', 'smc_storm', 'half_mix', 'simd_rev'].map((name, k) => ({
++  name, k,
++  iters: /^(pair|q_|ldp|ldrq|ldnp|ldxp|x_)/.test(name) ? IT.tear : /^(casp_|stxp_l)/.test(name) && name !== 'casp_inc' ? IT.sum : /^mp/.test(name) ? IT.mp : /^sb/.test(name) ? IT.sb : /^lock/.test(name) ? IT.lock : /^smc/.test(name) ? IT.smc : /^remap/.test(name) ? IT.remap : IT.sum,
++  // what the memory must hold afterwards (d: u64 at data)
++  check: { lse_add: (d, c) => [[d(0), c.sum], [d(16) & 0xffffffffn, c.sum & 0xffffffffn]], lse_mix: (d, c) => [[d(0), c.sum], [d(32), 0n], [d(48), 1n]], llsc_add: (d, c) => [[d(0), c.sum], [d(16) & 0xffffffffn, c.sum & 0xffffffffn]],
++    half_mix: (d, c) => [[d(0), c.iters * BigInt(Math.floor(c.ncpus / 2))], [d(1), c.iters * BigInt(Math.ceil(c.ncpus / 2))]], casp_inc: (d, c) => [[d(0), c.sum], [d(1), c.sum]], stxp_inc: (d, c) => [[d(0), c.sum], [d(1), c.sum]], lock_llsc: (d, c) => [[d(32), c.sum], [d(56), c.sum]], lock_casa: (d, c) => [[d(32), c.sum], [d(56), c.sum]] }[name] ?? (() => []),
++}));
++
++function loadElf(M, b) {
++  const v = new DataView(b.buffer, b.byteOffset, b.byteLength); const entry = Number(v.getBigUint64(24, true)), ph = Number(v.getBigUint64(32, true)), phn = v.getUint16(56, true);
++  for (let i = 0; i < phn; i++) {
++    const p = ph + 56 * i; if (v.getUint32(p, true) !== 1) continue;
++    const flags = v.getUint32(p + 4, true), off = Number(v.getBigUint64(p + 8, true)), va = Number(v.getBigUint64(p + 16, true)), fs = Number(v.getBigUint64(p + 32, true)), ms = Number(v.getBigUint64(p + 40, true));
++    for (let a = va & ~4095; a < va + ms; a += 4096) {
++      const pa = M.frame(); for (let q = 0; q < 4096; q++) { const o = a + q - va; if (o >= 0 && o < fs) M.u8[M.pa(pa) + q] = b[off + o]; }
++      M.map(a, pa, 2 | (flags & 2 ? 4 : 0) | (flags & 1 ? 8 : 0));
++    }
++  }
++  return entry;
++}
++
++export async function runAll({ kwemu, elf, spawn, ncpus, opts, only, log }) {
++  setLayout(opts.kernel);
++  let memory; const pages = BigInt(L.pages);
++  try { memory = new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true, address: 'i64' }); } catch { memory = new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true, index: 'i64' }); }
++  const M = new Machine(memory); Atomics.store(M.i32, M.ctl(C.frames), 2);
++  let bad = 0;
++  const entry = loadElf(M, elf), data = 0x500000, code = 0x600000, alias = 0x610000, page = 0x620000;
++  const dataPa = M.frame(), codePa = M.frame(), frames = [M.frame(), M.frame(), M.frame(), M.frame()];
++  M.map(data, dataPa, 2 | 4); M.map(code, codePa, 2 | 8); M.map(alias, codePa, 2 | 4);
++  for (let i = 0; i < ncpus; i++) M.map(0x7ef000 + 0x1000 * i, M.frame(), 2 | 4);
++  // As the kernel starts them: CPU 0 alone runs guest code first (simd_rev), then the others are made and kw_cpu_init'ed.
++  const ws = [await spawn(0, { id: 0, ncpus, kwemu, memory, opts })];
++  const solo = TESTS.find((t) => t.name === 'simd_rev'), first = await ws[0].ask({ entry: entry + 4 * solo.k, data, iters: 2000, code, alias, page, frames, budget: opts.budget, alone: true });
++  if (first.err || first.x0) { log(`FAIL cpu 0 alone (simd_rev) errors seen ${first.x0 ?? ''} ${first.err ?? ''}`); bad++; }
++  for (let i = 1; i < ncpus; i++) ws.push(await spawn(i, { id: i, ncpus, kwemu, memory, opts }));
++  const d = (i) => Atomics.load(M.u64, (M.pa(dataPa) / 8) + i);
++  for (let rep = 0; rep < opts.reps; rep++) for (const t of TESTS) {
++    if (only ? !only.test(t.name) : t.name === 'half_mix' && !opts.known) continue; // half_mix: not covered, expected to fail
++    M.u8.fill(0, M.pa(dataPa), M.pa(dataPa) + 4096); M.u8.fill(0, M.pa(codePa), M.pa(codePa) + 4096); M.map(page, 0, 0);
++    if (t.name === 'lse_mix') M.u64[(M.pa(dataPa) / 8) + 48] = 1n;
++    Atomics.store(M.i32, M.ctl(C.bar), 0);
++    const iters = Math.max(1, Math.round(t.iters * opts.scale));
++    const t0 = Date.now(); const r = await Promise.all(ws.map((w) => w.ask({ entry: entry + 4 * t.k, data, iters, code, alias, page, frames, budget: opts.budget })));
++    const active = t.name === 'sb_dmb' ? 2 : ncpus, sum = BigInt(iters) * BigInt(ncpus);
++    const wrong = t.check(d, { sum, ncpus, iters: BigInt(iters) }).filter(([a, b]) => a !== b), errs = r.filter((x) => x.err), seen = r.reduce((a, x) => a + (x.x0 ?? 0), 0);
++    const ok = !errs.length && !wrong.length && !seen; if (!ok) bad++;
++    log(`${ok ? 'ok  ' : 'FAIL'} ${t.name.padEnd(11)} cpus ${active} ${String(Date.now() - t0).padStart(5)} ms  errors seen ${seen}${wrong.length ? ` memory ${wrong.map(([a, b]) => `${a} want ${b}`)}` : ''}${errs.length ? ' ' + errs.map((x) => x.err).join('; ') : ''}  insns ${r.map((x) => x.insns)} compiles ${r.map((x) => x.jit?.compiles)} flushes ${r.map((x) => x.stats?.flushes)}${r.some((x) => x.stats?.skipped) ? ' skipped ' + r.map((x) => x.stats.skipped) : ''}${r.some((x) => x.jit?.errors?.length) ? ' JIT ' + JSON.stringify(r.map((x) => x.jit.errors)) : ''}`);
++    if (errs.length) { log('stopping: a CPU did not finish'); break; }
++  }
++  ws.forEach((w) => w.end());
++  return bad;
++}
+diff --git a/test/smp/smp.mjs b/test/smp/smp.mjs
+new file mode 100644
+index 0000000..efe0a18
+--- /dev/null
++++ b/test/smp/smp.mjs
+@@ -0,0 +1,22 @@
++#!/usr/bin/env node
++// SPDX-License-Identifier: MIT
++// node smp.mjs KWEMU.wasm LITMUS.elf [--cpus N] [--reps N] [--scale F] [--seed N] [--only RE] [--jit off] [--fail RATE:SEED] [--budget N] [--busy] [--share BYTES] [--nosimd] [--mutant noflush|nowait] [--low] [--tier liftoff|turbofan]
++// KWEMU.wasm: kwemu-jit.o (zig build -Dkwemu-atomics=true -Dkwemu-mib=16) linked by link.sh.
++// LITMUS.elf: zig cc -target aarch64-linux-none -nostdlib -static -Wl,-e,_start -o litmus.elf test/smp/litmus.S
++// The default layout is a kernel's (cpu.mjs setLayout): run it with --tier liftoff too (code that stays cold in a boot).
++import fs from 'node:fs'; import v8 from 'node:v8'; import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
++import { runAll } from './main.mjs'; import { makeCpu } from './cpu.mjs'; import { createJitHost } from '../kwemu-jit-host.mjs';
++if (!isMainThread) {
++  const c = await makeCpu({ ...workerData, createJitHost, jit: workerData.opts.jit });
++  parentPort.on('message', (j) => { let r; try { r = c.run(j); } catch (e) { r = { err: String(e.stack ?? e).split('\n').slice(0, 6).join(' | ') }; } parentPort.postMessage(r); });
++  parentPort.postMessage('ready');
++} else {
++  const a = process.argv.slice(2), o = (n, d) => { const i = a.indexOf('--' + n); return i < 0 ? d : a[i + 1]; };
++  const opts = { reps: +o('reps', 1), scale: +o('scale', 1), seed: +o('seed', 1), jit: o('jit', 'on'), fail: o('fail', ''), budget: +o('budget', 200000), busy: a.includes('--busy'), share: +o('share', 0), mutant: o('mutant', ''), simd: !a.includes('--nosimd'), known: a.includes('--known'), timeout: +o('timeout', 60000), kernel: !a.includes('--low') };
++  // --tier liftoff: no tier-up (code that stays cold in a kernel boot runs in Liftoff); turbofan: none in Liftoff
++  if (o('tier')) v8.setFlagsFromString(o('tier') === 'liftoff' ? '--liftoff --no-wasm-tier-up' : '--no-liftoff');
++  const kwemu = await WebAssembly.compile(fs.readFileSync(a[0]));
++  const spawn = (i, d) => new Promise((res, rej) => { const w = new Worker(new URL(import.meta.url), { workerData: d }); w.once('error', rej); w.once('message', () => res({ ask: (j) => new Promise((r) => { w.once('message', r); w.postMessage(j); }), end: () => w.terminate() })); });
++  const bad = await runAll({ kwemu, elf: new Uint8Array(fs.readFileSync(a[1])), spawn, ncpus: +o('cpus', 2), opts, only: o('only') && new RegExp(o('only')), log: console.log });
++  console.log(bad ? `${bad} FAILED` : 'all passed'); process.exit(bad ? 1 : 0);
++}
