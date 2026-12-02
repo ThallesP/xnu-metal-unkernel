@@ -533,7 +533,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       planes: planes?.save() ?? null,
     };
   }
-  // before boot(): writeMemory(u8) fills the fresh instance's memory (grown to
+  // before boot(): writeMemory(u8) (may return a Promise, then so does restore) fills the fresh instance's memory (grown to
   // the saved size, zeroed); jit: the saved [slot, module bytes] pairs, put back
   // in their slots (kwemu's block cache in memory still names them), else
   // kw_host_reset drops every compiled block
@@ -547,17 +547,21 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     }
     const u8 = new Uint8Array(mem.buffer);
     u8.fill(0, 0, have);
-    writeMemory(u8);
-    sysregs.load(meta.sysregs);
-    if (rng && meta.rng) rng.state.set(meta.rng);
-    interactive = env.XNU_INTERACTIVE === '0' ? false : meta.interactive;   // XNU_INTERACTIVE=0: virtual time while idle
-    resumeTo = BigInt(meta.to); resumeWork = !!ex.xnu_wasm_resumed && !env.XNU_SNAPSHOT_NOCLOCK;
-    if (jit && kwTable) {
-      for (const [slot, bytes] of jit) { jitInstall(slot, bytes); jitModules.set(slot, bytes); }
-    } else if (kw && ex.xnu_wasm_kw_cpu_for_host) {
-      const cpu = ex.xnu_wasm_kw_cpu_for_host();
-      if (cpu) kw.exports.kw_host_reset(cpu);
-    }
+    const rest = () => {
+      sysregs.load(meta.sysregs);
+      if (rng && meta.rng) rng.state.set(meta.rng);
+      interactive = env.XNU_INTERACTIVE === '0' ? false : meta.interactive;   // XNU_INTERACTIVE=0: virtual time while idle
+      resumeTo = BigInt(meta.to); resumeWork = !!ex.xnu_wasm_resumed && !env.XNU_SNAPSHOT_NOCLOCK;
+      if (jit && kwTable) {
+        for (const [slot, bytes] of jit) { jitInstall(slot, bytes); jitModules.set(slot, bytes); }
+      } else if (kw && ex.xnu_wasm_kw_cpu_for_host) {
+        const cpu = ex.xnu_wasm_kw_cpu_for_host();
+        if (cpu) kw.exports.kw_host_reset(cpu);
+      }
+    };
+    // writeMemory may return a Promise (the page's codec is asynchronous): restore() then returns one too
+    const written = writeMemory(u8);
+    return written && typeof written.then === 'function' ? written.then(rest) : rest();
   }
   function requestSnapshot(cb) { snapRequest = cb; }
 
@@ -646,7 +650,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     if (smp && !smp.cpu) {   // the other CPUs' Workers come up first (they wait for xnu_host.cpu_start)
       if (!smp.started) return smp.startOthers().then(() => boot());
     }
-    if ((net || gpu) && ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) {
+    if ((net || gpu || env.XNU_YIELD === '1') && ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) {
       return fiberLoopAsync().then((r) => { log(`xnu_wasm_start() [fibers] -> ${r}`); return done(r); },
         (e) => { log(`xnu_wasm_start() [fibers] -> ${e.message}`); log(String(e.stack).split('\n').slice(1, 14).join('\n')); return done(null); });
     }
