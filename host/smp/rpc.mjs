@@ -10,7 +10,8 @@ import { IRQ } from './layout.mjs';
 // States. A caller claims the slot (IDLE -> CLAIMED) before it writes anything, so a second caller can neither overwrite the
 // call in flight nor go unnoticed; CPU 0 takes an ASKED call (ASKED -> SERVING) before it makes it, so it is made once.
 const IDLE = 0, ASKED = 1, DONE = 2, THREW = 3, CLAIMED = 4, SERVING = 5;
-const ARGS = 8, WHO = 2048, BYTES = 16 + 8 * (ARGS + 1) + 1024 + 16 + WHO;
+const ARGS = 8, WHO = 2048, STATS = 16 * 8, BYTES = 16 + 8 * (ARGS + 1) + 1024 + 16 + WHO + 8 * STATS;
+const now = () => performance.timeOrigin + performance.now();   // the same clock in every Worker
 export const rpcBuffer = () => new SharedArrayBuffer(BYTES);
 const lockHolder = (area) => (area ? Atomics.load(area.i32, 0) - 1 : -2);   // xnu_smp_area.lock: 1 + the holder, 0 free
 
@@ -22,6 +23,9 @@ export class Rpc {
     this.msg = new Uint8Array(sab, 16 + 8 * (ARGS + 1), 1024);
     this.meta = new Int32Array(sab, 16 + 8 * (ARGS + 1) + 1024, 4);  // the caller in flight: cpu, the lock word it saw, calls, its stack length
     this.who = new Uint8Array(sab, 16 + 8 * (ARGS + 1) + 1024 + 16, WHO);  // ... and its stack (for the report below)
+    // per caller CPU: calls, ms waited, ms from asking until CPU 0 began the call, ms making it, calls waited over 1 ms, the
+    // longest wait, and (slot 6) when CPU 0 began the call in flight
+    this.stats = new Float64Array(sab, 16 + 8 * (ARGS + 1) + 1024 + 16 + WHO, STATS);
     this.names = names; this.calls = 0; this.log = log; this.unlocked = 0;
   }
   // a caller CPU's imports
@@ -48,19 +52,34 @@ export class Rpc {
     this.ctl[1] = id; this.ctl[2] = types;
     const st = new TextEncoder().encode(new Error().stack.split('\n').slice(2, 12).join('\n')).subarray(0, WHO);
     this.who.set(st); Atomics.store(this.meta, 3, st.length); Atomics.store(this.meta, 0, cpu); Atomics.store(this.meta, 1, holder + 1); Atomics.add(this.meta, 2, 1);
+    const t0 = now();
     Atomics.store(this.ctl, 0, ASKED);
     area.raise(0, IRQ.RPC);
     for (let s; (s = Atomics.load(this.ctl, 0)) === ASKED || s === SERVING;) Atomics.wait(this.ctl, 0, s);
     const st2 = Atomics.load(this.ctl, 0), r = this.val[ARGS], t = this.ctl[3];
     const text = st2 === THREW ? new TextDecoder().decode(this.msg.slice(4, 4 + new DataView(this.msg.buffer, this.msg.byteOffset).getUint32(0, true))) : null;
     if (st2 !== DONE && st2 !== THREW) throw new Error(`rpc ${this.names[id]}: state ${st2} after the call`);
+    if (cpu >= 0 && cpu < 16) {
+      const t1 = now(), w = t1 - t0, b = this.stats[cpu * 8 + 6], i = cpu * 8;
+      this.stats[i]++; this.stats[i + 1] += w; this.stats[i + 2] += b - t0; this.stats[i + 3] += t1 - b; if (w > 1) this.stats[i + 4]++; if (w > this.stats[i + 5]) this.stats[i + 5] = w;
+    }
     Atomics.store(this.ctl, 0, IDLE);
     if (text !== null) throw new Error(`rpc ${this.names[id]}: ${text}`);
     return t === 0 ? undefined : t === 1 ? r : Number(r);
   }
+  // per caller CPU, for a report line
+  report() {
+    const r = [];
+    for (let c = 1; c < 16; c++) {
+      const s = this.stats.subarray(c * 8, c * 8 + 8);
+      if (s[0]) r.push(`cpu ${c}: ${s[0]} calls, waited ${s[1].toFixed(0)} ms (until CPU 0 began ${s[2].toFixed(0)}, making them ${s[3].toFixed(0)}), ${s[4]} over 1 ms, longest ${s[5].toFixed(1)} ms`);
+    }
+    return r.join('; ');
+  }
   // CPU 0: make the call that is waiting, if one is
   serve(host) {
     if (Atomics.compareExchange(this.ctl, 0, ASKED, SERVING) !== ASKED) return false;
+    const caller = Atomics.load(this.meta, 0); if (caller >= 0 && caller < 16) this.stats[caller * 8 + 6] = now();
     const n = this.names[this.ctl[1]], types = this.ctl[2], a = [];
     for (let i = 0; i < types >>> 24; i++) a.push(types & (1 << i) ? this.val[i] : Number(this.val[i]));
     let st = DONE;

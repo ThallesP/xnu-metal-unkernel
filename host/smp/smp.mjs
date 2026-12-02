@@ -107,6 +107,7 @@ export class Smp {
     const f = this.kw?.exports.kw_debug_counts;     // a kwemu that counts (rows of 16 words per CPU)
     if (f) { const p = Number(f()); for (let c = 0; c < this.ncpus; c++) this.log(`[kwcounts] cpu ${c}: ${[...new BigUint64Array(this.memory.buffer, p + c * 128, 16)].map(Number).join(' ')}`); }
     for (let c = 0; c < this.ncpus; c++) this.log(`[smp] cpu ${c}: ${JSON.stringify(this.area.counters(c))}`);
+    const r = this.rpc.report(); if (r) this.log(`[rpc] ${r}`);
   }
   died(e) { Atomics.store(this.ctl, DEAD + this.cpu, 1); Atomics.notify(this.ctl, START + this.cpu); if (this.area) for (let c = 0; c < this.ncpus; c++) this.area.raise(c, IRQ.STOP); return e; }
   // a CPU that ended takes the machine with it

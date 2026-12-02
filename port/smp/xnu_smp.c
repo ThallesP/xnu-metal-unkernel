@@ -185,12 +185,12 @@ try_lock(void)
 }
 
 static void
-locked(void)
+locked(int waited)
 {
 #if XNU_SMP_HOLD
-	/* the time and the holder of each take; a take from another CPU: the gap since its release */
+	/* the time of each take; a take that had to wait for another CPU: the gap from its release to this take */
 	ME->t_acq = xnu_smp_now();
-	if (S->last_owner != 1 + self && (S->pad[0] | S->pad[1])) {
+	if (waited && S->last_owner != 1 + self && (S->pad[0] | S->pad[1])) {
 		ME->n_handoff++;
 		ME->t_gap += ME->t_acq - ((smp_u64)S->pad[0] | (smp_u64)S->pad[1] << 32);
 	}
@@ -235,14 +235,14 @@ xnu_smp_lock(void)
 	}
 	for (smp_u32 i = 0; i < 20; i++) {
 		if (load(&S->lock) == 0 && try_lock()) {
-			locked();
+			locked(0);
 			return;
 		}
 	}
 	smp_u64 t0 = xnu_smp_now();
 	for (smp_u32 i = 0; i < LOCK_SPINS; i++) {
 		if (load(&S->lock) == 0 && try_lock()) {
-			locked();
+			locked(1);
 			ME->t_lock += xnu_smp_now() - t0;
 			return;
 		}
@@ -266,7 +266,7 @@ xnu_smp_lock(void)
 	store(&ME->want_lock, 0);
 	add(&S->waiters, -1);
 	ME->n_lock_wait++;
-	locked();
+	locked(1);
 	ME->t_lock += xnu_smp_now() - t0;
 }
 

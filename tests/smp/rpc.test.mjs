@@ -41,7 +41,8 @@ if (!isMainThread) {
     const { res } = await run(6, 400, false);
     const errs = res.map((x) => x.err).filter(Boolean);
     assert.ok(errs.length > 0, 'no collision in 2400 unlocked calls');
-    assert.match(errs[0], /two callers.*from cpu \d.*while cpu \d \(lock word 0\) add, state [1-5]: .*rpc\.test\.mjs/s);
+    // (what is in flight is read without stopping its caller: it may be a moment old)
+    assert.match(errs[0], /two callers.*add from cpu \d \(lock holder -1\) while cpu -?\d+ \(lock word \d+\) \w+, state [0-5]: /s);
     assert.equal(res.reduce((a, x) => a + x.bad, 0), 0, 'a call got another caller\'s arguments');
   });
   test('serve() entered again from inside a call does not make the call twice', async () => {
