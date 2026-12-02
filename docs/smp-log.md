@@ -105,12 +105,38 @@ Run: XNU_CPUS=N node tools/xnu-node/run.mjs BUILD/shared/xnu.wasm (XNU_SMP_FUZZ=
   the arguments BEFORE its compare-exchange, so a second caller overwrites an in-flight call's arguments before it fails; serve() has no
   "being served" state. Never seen in the 1/2-CPU runs (7) nor in the 40 single-user perl boots.
 
+- 2026-12-02 01:05-03:55 (same agent; kernel d6b3199 + 0023 unless said; host ad hoc as committed).
+  RPC "two callers": tests/smp/rpc.test.mjs (Workers calling with and without a stand-in lock; serve() re-entered: the old rpc.mjs made a call
+  twice and left the slot DONE, so the next caller failed exactly so). New rpc.mjs (7992fd0): claim before writing arguments, SERVING, a report
+  of the call in flight, every call checked against the kernel lock's holder. After it: 6 + 8 more 4-CPU desktop boots (rb series, profile and
+  lock boots), none ended so and no call came without the lock. Before: 2 of 6. Not shown: which of the two holes (or what else) it was;
+  a single-user stress of disk and console calls on 4 CPUs never failed with the old code either (25 boots).
+  Why the Dock is later on 4 CPUs than on 2 (measured, not fixed):
+  | to ~330 s, 1 boot each | 2 CPUs | 4 CPUs |
+  |---|---|---|
+  | Dock (this boot) | 102 s | > 310 s (not seen); other boots 108-226 |
+  | kernel lock held (sum) | 96 s (29 % of the time) | 163 s (49 %) |
+  | waiting for it (sum of CPUs) | 35 s | 187 s |
+  | gap from a release to a waiting CPU's take | 3.3 s (avg ~10 us) | 15 s (avg 9.6 us) |
+  | rpc waits, all under the lock | 12.4 s (160k calls; making them 11.2 s) | 17.8 s (250k; making 14.5 s); 464 calls over 1 ms, longest 346 ms |
+  V8 CPU profiles (2 ms samples, 330 s): per CPU, xnu_smp_lock self 4-5 % on 2 CPUs, 12-16 % on 4; summed kernel self (without the lock
+  and idle) ~13 % of one CPU on 2, ~27 % on 4; interpreter (runOps) 22-25 % and decode 5.5-6.3 % per CPU on both (decoded and compiled code
+  is per CPU: 4 CPUs decode the same code 4 times). Reading: the one kernel lock is busy half the time with 4 CPUs and every kernel entry
+  queues behind it (blocking waits average 130 us on 4 CPUs, 80 us on 2); handoffs themselves are cheap. Spinning 10x longer before
+  blocking (XNU_SMP_LOCK_SPINS=40000): waits 156-169 s against 183-185, Dock 134/107/181 s against 165/144/134 (3 each, interleaved,
+  loads 4.8-8.8): within the noise, not adopted. The structural fix is less kernel time under one lock (finer locks, or the rpc and disk
+  reads not under it), and code shared between CPUs.
+  Chrome 158 (local preview, ?cpus=N, a598066): its V8 runs the load*_splat repro right. 2 CPUs: console prompt ~5.3 min after load, Dock and
+  Finder running 412 s after the prompt (Node: 75-82 s), but the screen stayed on the boot logo (GPU frames stopped at 168): no window seen,
+  so no app-open times. A first try had no shader translator (work/m2w not under work/smp-tree: WindowServer aborted "Metal failed to
+  specialize fragment function", twice). 1 CPU, same build: userspace panic "Failed to open /Search" (opendirectoryd) at ~10 min, before the
+  prompt. 4 CPUs not tried. Both are open; the display freeze is the first to look at (CPU 0 must turn its event loop for the canvas and GPU
+  completions; with several CPUs it blocks in lock and idle waits).
+
 ## Next steps (exact)
-1. The rpc "two callers" bug (above): log the in-flight call (function, caller CPU, state) when it happens; claim the slot before writing
-   arguments (IDLE -> CLAIMED -> ASKED) and mark SERVING in serve(); then find which CPU ran kernel code without the lock. 4-CPU desktop boots
-   until 10 clean in a row.
-2. Why the Dock comes later on 4 CPUs than on 2 (lock share, shootdowns: nFlushSent ~75,000 a CPU in a 285 s boot).
-3. One thread 9-11 % slower on the SMP kernel than bi-d19 (CLI, 12-01 22:22): split kernel atomics / kwemu atomics build / 16 MiB kw_cpu.
-4. bi-d19 timed desktop baseline in the same conditions; Chrome on 2 CPUs (local preview).
-5. Older list (done: fence (d6b3199), 0023 fixed and committed, the 4-CPU crash kinds of 0022 gone): series B with smprace needs smp-cli.img
-   remade; macos cases and fuzz on 0023.
+1. Chrome: why the display stays on the boot logo with several CPUs (presents chained on GPU completions; CPU 0's event loop); then app-open
+   times in Chrome on 2 and 4 CPUs, window seen in screenshots, first and second launch.
+2. Less time under the kernel lock: rpc calls (disk reads mostly) not under it, or each Worker reading the disk itself; then finer locks.
+3. Decoded and compiled code shared between CPUs (kwemu registry design in its notes).
+4. One thread 9-11 % slower than bi-d19: split kernel atomics / kwemu atomics / 16 MiB kw_cpu.
+5. The rpc two-callers end: if it comes back, the new report names the call in flight.
