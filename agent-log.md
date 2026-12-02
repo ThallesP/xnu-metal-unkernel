@@ -2976,3 +2976,31 @@ were paused (SIGSTOP) while another agent held the timing lock; saveV first held
   The 30 Hz run was slower at Dock already (before any VSync-dependent launch work differs much), so it was dominated by load/noise, not by
   the rate; no conclusion on lower rates. 20 Hz and the Reduce Motion/Transparency variants were not run: waiting for the timing lock took ~2 h.
 - Not measured: any speedup from lower rates; no default changed.
+
+## 2026-12-02 Whole-function compile (AOT) of macOS code: replay of recorded processes, run-time snapshots, compile Worker (AOT agent)
+- Traces of real guest processes (tools/kwemu-aot/trace.mjs, recording kwemu on bi-vs, Node desktop, TextEdit launch on a settled
+  desktop): every address space switched to after `TRACE name` is recorded (pages at first use, changes at each slice start, slice
+  registers and counts). Three bugs had to go before replays were exact: aliases (two VAs of one host page must stay one page),
+  pages changed while their accessed bit was clear (kwemu sets it itself: checked again at their first fill in a slice), and the
+  replay harness's PAC keys (the kernel's are zero; PACGA results differ). Now every checked trace replays equal slice by slice
+  (40 quick traces, WindowServer 240 M instructions, an AppKit app 927 M, a 201 M one), JIT and interpreter.
+- Node 24, replay of the same trace, ns per instruction (pass 1 = cold for the JIT; the AOT module compiled beforehand and every
+  function called once with cpu 0 so V8 compiled it: what a compile Worker does), quiet host:
+  | trace | JIT pass 1 / 3 | AOT from a recording of that run, 99 % cover, pass 1 / 3 | AOT from a run-time snapshot (second boot) pass 2 / 3 |
+  | q9 (201 M) | 5.29 / 4.38 | 4.79 / 2.75 (all: 4.69 / 2.48) | 5.35 / 3.15 |
+  Loaded host (load 7-10), WindowServer 187 M: JIT 8.12 / 6.72, AOT 7.88 / 4.94; app 927 M: JIT 7.82 / 7.03, AOT 4.95 / 3.61.
+  So warm whole functions are 1.4-1.95x the block JIT here; cold only 1.0-1.6x (Liftoff code, tier-up). Chrome: queued, see below.
+- What made the run-time version good (q9 warm 10.4 -> 3.15 ns): units are functions (call and indirect-jump targets), loop
+  heads only as alternative entries (return sites as entries split functions: 25 MB modules, 3.5 M entries), the BL closure of the
+  decoded code in the same module (direct calls), executed code only (F.full units were 25 % slower, 2.5x the words), and
+  recording decoded blocks as runs of consecutive pcs (a superblock follows jumps; taking [pc, pc + 4n) lost code: 575 k hand-backs).
+- Built (kwemu: tools/kwemu-aot/aot-0024.patch on 0001-0024, worktree work/kwemu-aotp branch aot): a registry per CPU in memory the
+  host gives (kw_aot_area), modules with no registry address in them (link table and table base as imported globals, lookups read
+  the table from the CPU), arrival counting and decoded-code recording in tier.run, kw_aot_snapshot (spec with words, read from
+  guest memory now), kw_aot_translate (translate only), kw_aot_reset/link/register. Host: host/aot.mjs + aot-worker.mjs (Node and
+  browser): a snapshot after a kw_run every 4 s doubling to 60 s, the Worker's own kwemu translates it and V8 compiles it there,
+  the module replaces the previous one. Live in a Node desktop (bi-vs + work/bi-aot2/kwemu.wasm): desktop drawn right, Dock 3.3 min
+  after start (nice 15, others' load), 3 modules (3.6 k / 6.7 k / 9.8 k functions, 13 / 27 / 35 MiB, translated 0.8-1.6 s and compiled
+  1.2-2.8 s in the Worker, installed in 5-15 ms), 4.4 G of 21.5 M entries ran compiled within minutes. Limits: later snapshots failed
+  (scratch too small: fixed in bi-aot3, not run yet); validates (~0.3 per entry) and hand-backs (~20 % of entries) are high; no app
+  launch time yet (TextEdit not visible in the time waited, no JIT baseline under the same conditions).
