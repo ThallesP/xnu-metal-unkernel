@@ -1,6 +1,6 @@
 // Dev server for the browser host, with COOP/COEP (cross-origin isolation:
 // SharedArrayBuffer, precise timers, measureUserAgentSpecificMemory).
-//   node web/serve.mjs [--port 8080] [--build DIR] [--disks DIR]
+//   node web/serve.mjs [--port 8080] [--host ADDR] [--build DIR] [--disks DIR]
 // Routes: / -> web/, /host/ -> host/, /build/ -> DIR (boot-iter.sh's output:
 // xnu.wasm, kwemu.wasm; default $XNU_BUILD or work/bi), /guests/ ->
 // tests/darwin/mac-built (our own test programs, built on the Mac), /vendor/ ->
@@ -69,4 +69,6 @@ server.on('upgrade', (req, socket) => {
   upgradeWebSocket(req, socket, (ws) => wispSession(ws, (m) => console.log(m)));
 });
 if (!fs.existsSync(path.join(ROOT, 'web', 'index.html'))) console.log('xnu-wasm: web/index.html is missing: build the page first (cd web && npm install && npm run build)');
-server.listen(port, () => console.log(`xnu-wasm: http://localhost:${port}/ (build ${build})`));
+// --host 127.0.0.1: this machine only (the default listens on every interface)
+const host = arg('--host');
+server.listen(port, host, () => console.log(`xnu-wasm: http://${host ?? 'localhost'}:${port}/ (build ${build})`));

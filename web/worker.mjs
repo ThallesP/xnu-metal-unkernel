@@ -302,6 +302,14 @@ self.onmessage = async ({ data: m }) => {
       [kernel, kwemu] = await Promise.all([fetchBytes(m.fallback.kernelUrl), fetchBytes(m.fallback.kwemuUrl)]);
       post({ type: 'build', build: m.fallback.build });
     }
+    // ?cpus=N (N >= 2): a kernel built for several CPUs (XNU_SMP=1; ?kernel= its shared/xnu.wasm): the other CPUs' instances,
+    // xnu-cpu.wasm and kwemu-cpu.wasm next to it, run in Workers of their own (host/smp/cpus.mjs)
+    let smp = null;
+    if (m.cpus >= 1) {
+      const sib = (u, a, b) => u.replace(new RegExp(a.replace('.', '\\.') + '$'), b);
+      const others = m.cpus < 2 ? null : await Promise.all([fetchBytes(sib(m.kernelUrl, 'xnu.wasm', 'xnu-cpu.wasm')), fetchBytes(sib(m.kwemuUrl, 'kwemu.wasm', 'kwemu-cpu.wasm'))]);
+      smp = { cpu: 0, ncpus: m.cpus, others: others && { kernel: others[0], kwemu: others[1], env: { ...m.env } } };
+    }
     const tFetch = performance.now();
     const mem64 = moduleMemory64(kernel);
     m.env.XNU_DRAM_MIB = String(pickDram(m.env, m.compat || {}, { desktop: mem64 && (!!m.gpu || fullBoot(m)) }).mib);
@@ -362,7 +370,7 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'status', text: `host GPU: WebGPU${aw ? '' : ' (no shader translator)'}` });
     }
     const k = await createKernel({
-      kernel, kwemu,
+      kernel, kwemu, smp,
       ramdisk: m.ramdisk ? new Uint8Array(m.ramdisk) : null,
       disk: raw ? hfsVolume(raw, m.diskFile?.name || m.diskName || 'disk.img', print) : null,
       env: m.env, print, input: ringInput(m.input), net,
