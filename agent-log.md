@@ -3068,3 +3068,35 @@ were paused (SIGSTOP) while another agent held the timing lock; saveV first held
   agent); shared compiled code (kwemu AOT agent).
 - Lock etiquette: from 09:50 one run per lock hold, FIFO queue (my lock script). 10:21-10:37 an accidental duplicate run held the lock
   (a bash script edited while it ran); stopped when seen.
+
+## 2026-12-02 smp-merge: smp merged into main's line, ?cpus=N opt-in, attribution of the 4-CPU app times in Chrome (SMP-merge agent)
+- Branch `smp-merge` (worktree work/smp-merge) = main e598bbd + merge of smp 188ca0c. Conflicts: host/kernel.mjs (snapshot request awaits GPU capture AND several-CPU enter),
+  port/osfmk-wasm/wasm_user.c (shootdown for all CPUs, then main's kw_flush_tlb_range_pgd behind XNU_WASM_KW_PGD_FLUSH, off), boot-iter.sh (exports of both),
+  web/lazydisk.mjs (main's seals + smp's disk request timing), web/main.mjs (resume and cpus both in the boot message), web/serve.mjs, web/worker.mjs.
+  Read cache: main's web/diskcache.mjs/opfsCache is the only one (smp's port was the same file; identical to main's after the merge, nothing to drop).
+  Snapshot's adapter facts moved from worker.mjs into web/gpu-host.mjs (watchLoss) since smp moved the GPU start there.
+- Page: no URL param = main as before (bi-d19 1 CPU; the plan() code path is unchanged). `?cpus=N` (N >= 1) now picks the kernel itself: build/shared/xnu.wasm and kwemu.wasm
+  (web/compat.mjs plan(); the other CPUs' xnu-cpu/kwemu-cpu next to them), served from `--smp-build DIR` / XNU_SMP_BUILD (default work/bi-smp, which holds
+  shared/ copied from work/spd-obj/smpc24: SMP kernel d6b3199 + kwemu p0024, built before the merge; the merged tree's kernel C differs only in a flag-guarded line, not rebuilt).
+  `?kernel=`/`?kwemu=` still override. serve.mjs finds build, m2w and vendor in the main checkout when run from a worktree under work/.
+  Snapshots with ?cpus=N: refused with a message (capture() already did); ?resume=1 with ?cpus=N says not resumed and boots normally.
+- Gates: Node 24: tests/diskcache.test.mjs ok; tests/smp/*.test.mjs 19/19; tests/snapshot format+memory 17/17 (the 18th line was my wrong directory argument);
+  tests/snapshot/boot.test.mjs on work/bi-d19 + macos-cli.img: all passed (3 cycles, resumes, fsck). 4-CPU single-user write/verify (6 parallel dd+md5 writers, halt, second boot
+  verifies; 2 pairs): all 12 files ok both times, no panic/rpc error; perl-fork race script on 4 CPUs x2: clean. Chrome (headed, local preview :8095): default page single-user
+  picked file, snapshot save 3.3 s + resume 1.1 s (tests/browser/snapshot-chrome.mjs single), the shell variable/file before the save back, the one after gone; default multi-user to Dock
+  148 s (as bi-d19: 146); `?cpus=4` multi-user to Dock 109 s (untimed, nice 15).
+- Attribution, Chrome, 4 CPUs, picked isa-warm18 clone, 4 GiB GPU multi-user, tests/browser/chrome-desk.mjs --apps --shutdown, each run alone under the timing lock, load 3.4-6.6.
+  Fresh profile for a and b; c = b's profile, second boot. TextEdit window seconds after `open -a` (5 s screenshots, hits checked by eye on 2 of them), first / second launch; Dock after the pick:
+  | run | config | Dock | TextEdit 1st / 2nd |
+  |---|---|---|---|
+  | a1 | fresh, ?cache=0 | 129 s | 25 / 20 |
+  | b1 | fresh, cache on, cold | 161 s | 45 / 25 |
+  | c1 | b1's profile, warm cache | 196 s | 20 / 10 |
+  | a2 | fresh, ?cache=0 | 211 s | 30 / 20 |
+  | b2 | fresh, cache on, cold | 228 s | 35 / 15 |
+  | c2 | b2's profile, warm cache | 154 s | 15 / 10 |
+  Reading: the 20-35 s first launch does not need the read cache or a warm profile: a fresh profile with the cache off opens TextEdit in 25-30 s, the second launch in 20 s. The cache (warm)
+  gives 15-20 / 10 s: 5-10 s on the first launch, 10 s on the second, and the cold cache costs nothing measurable (35-45 s, within the 25-30 s spread of a). The Dock time varies 109-228 s with
+  load and is not moved by the cache either way. So the SMP gain is the CPUs (1 CPU bi-d19: 235 / 235 s), the HOLD lock counters were not the cause; the cache is a smaller extra. 2 runs per cell,
+  1 s-level resolution is 5 s, load differs per run: differences under ~10 s are not shown.
+- Snapshots with several CPUs: not possible today; what it takes is in docs/smp-log.md (stop-the-world IPI, per-CPU Asyncify/sysreg/JIT state, GPU Worker save, N-CPU stamp, tests).
