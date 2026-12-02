@@ -44,11 +44,73 @@ Run: XNU_CPUS=N node tools/xnu-node/run.mjs BUILD/shared/xnu.wasm (XNU_SMP_FUZZ=
 - Also open, by reading: kernel stores page contents and then the page-table entry with plain stores and no barrier; another CPU's kwemu may see the entry before the data on ARM. A
   fence (atomic.fence) before entries are written in pmap_enter and pv_retarget is missing. This fits wrong data read once, not a page that stays wrong.
 
+- 2026-12-01 21:00-22:40 (next agent; kernel k8 = 9117eec + the page-table fence, d6b3199). Perl test = tools/smp/in-pl2.txt (16 perl -MPOSIX in parallel, then 24
+  mixed), 4 CPUs, macos-cli.img read-only, one boot ~8 s. Each number below is boots with dyld aborts / boots.
+  - Fence first (sv_make, port/smp xnu_smp_pte_fence): 0023 variant A still bad in 6 of 8, full 0023 (c1c88617) in 4 of 6; 0022 0 of 6. The fence did not make A good.
+  - A with the JIT off: 6 of 6 bad (so the interpreter); A on 1 CPU 0 of 3 (also with budget fuzz, 0 of 5); A on 2 CPUs 2 of 3.
+  - V8 tiers: A with --no-liftoff 0 of 8; full 0023 with --no-liftoff 0 of 8 (JIT on and off); A Liftoff only 2 of 3 on 4 CPUs, 0 of 3 on 1 CPU;
+    0022 Liftoff only 0 of 4.
+  - Ruled out on the way: per-CPU caches (TLB flush and decode-cache reset at every kw_run entry: still bad), the data-less kwemu instance
+    (CPUs 1.. with the full module: still bad), the file's pages (read and mmap'ed in fresh processes in parallel: always right),
+    V registers across interrupts and moves between CPUs (probe: right).
+  - Found: dyld builds mach_o::Architecture with LDR D, REV32.8B, STR D. A probe of vector REV16/32/64 gave the lowest byte 0 on some CPUs.
+    kwemu's REV (simd_arith.rev, built with simd128) gathers lanes from a stack copy with v128.load8_splat + load8_lane; V8 13.6's Liftoff
+    (Node 24.22, arm64) computes a load*_splat address as mem_start + uxtw(index): the low 32 bits only. CPUs 1..'s kwemu stacks come from
+    kmem_alloc: in failing boots at 0x148da0000 / 0x1e81c8000 (above 4 GiB), in good ones at 0x5afec000 / 0x68354000. Minimal repro in
+    plain wasm (load8_splat at 0x100777710: Liftoff wrong, TurboFan right; Node 26 / V8 14.6 right). All other v128, scalar, atomic and
+    bulk-memory accesses tested above 4 GiB were right. 0022's JIT emits load*_splat for LD1R, so it was exposed too for guest pages above 4 GiB.
+  - Fix: patches/kwemu/0023 (main 6b5016d): REV as constant shuffles, LD1R as a scalar load + splat, no load*_splat in the module, 16-byte
+    CASP/STXP in one access under the lock; test/smp starts CPUs in a kernel's layout (stacks, kw_cpu and guest RAM above 4 GiB, CPU 0 first)
+    with --tier liftoff; its simd_rev FAILS on c1c88617 and on 0022, passes on 0023. Object work/kwemu-smp/kwemu-jit-0023b-atomics-mib16.o.
+  - Gate: 0023 (kernel k8X) 20 boots 0 aborts, 0022 20 boots 0 aborts (interleaved); 0023 Liftoff only 4 boots, JIT off and Liftoff only 3: 0.
+    Limits: the perl test does not show tearing (0022 tears pairs in test/smp, never in these boots); 20 boots bound a rate, they do not prove 0.
+
+- 22:11-22:21 desktop in Node on 4 CPUs with 0023 (k8X), correctness run, not timed (load 4.3 at start, the snapshot agent's boots ran too; GPU shader cache
+  empty at start): Dock 133 s, TextEdit visible 8 s, Safari 32 s after opening; crash lines 3, all analyticsd signal 11 (same pc); none of the
+  0022 run's 58 (AccessibilityUIServer / ControlCenter / dock.extra / heard). One run each way: whether 0023 removed them is likely, not shown.
+- 22:22-22:26 interleaved CLI timings (timing.sh on macos-cli.img read-only, 5 rounds, under work/.timing-lock, host load 3.7-4.4 from the other
+  agent's work), kernel k8X + 0023, medians in s (bi-d19 / SMP kernel 1 / 2 / 4 CPUs): one shell of 18 programs 0.924 / 1.011 / 1.104 / 1.142;
+  4 of them in parallel 3.705 / 4.062 / 2.514 / 1.781; one awk 1.365 / 1.511 / 1.503 / 1.555; 4 awks 5.848 / 6.418 / 3.187 / 1.732.
+  One thread alone on the SMP kernel (1 CPU) is 9 % (shell) and 11 % (awk) slower than bi-d19; the same as with 0022 at 11:10 (8-20 %), so 0023
+  costs nothing visible here. Spread between rounds 1-8 %.
+
+- 2026-12-01 22:26 - 12-02 01:04 desktop timings, kernel k8X (d6b3199) + kwemu 0023, Node 24.22, isa-warm18 clone, 4 GiB, GPU, -disable_aslr, each boot under
+  work/.timing-lock (the snapshot agent ran its own boots between mine; host load at start 1.5-4.4). Seconds: Dock+Finder after the console prompt /
+  TextEdit in lsappinfo's visible list after `open` / Safari the same ("visible" is not a window seen). Apps opened 5 min after the Dock.
+  | CPUs | start, load (1 min) | Dock | TextEdit | Safari | crash lines |
+  |---|---|---|---|---|---|
+  | 1 | 22:26, 3.8 | 124 | 124 | 296 | 3 analyticsd |
+  | 1 | 23:16, 3.6 | 102 | 165 | not seen (the 1000 s run ended first) | 3 analyticsd |
+  | 1 | 00:31, 2.9 | 92 | 30 | 217 | 3 analyticsd |
+  | 2 | 22:43, 2.8 | 75 | 25 | 46 | 3 analyticsd |
+  | 2 | 23:06, 4.3 | 82 | 23 | 47 | 3 analyticsd |
+  | 2 | 23:33, 3.2 | 77 | 45 | 49 | 3 analyticsd |
+  | 4 | 22:53, 4.0 | 114 | 7 | 29 | 3 analyticsd |
+  | 4 | 23:01, 4.4 | 108 | - | - | ended at 285 s: rpc "two callers" (below) |
+  | 4 | 00:13, 2.0 | 109 | 5 | 23 | 3 analyticsd |
+  | 4 | 00:44, 2.7 | - | - | - | ended at 25 s: rpc "two callers"; 1 Installer Progress signal 11 |
+  | 4 | 00:53, 1.5 | 195 | 12 | 54 | 3 analyticsd |
+  Medians of the complete runs (3 each): 1 CPU 102 / 124 / 296 (one Safari missing: at least 296); 2 CPUs 77 / 25 / 47; 4 CPUs 114 / 7 / 29.
+  Limits: 3 runs, spread large (1 CPU TextEdit 30-165 s, 4 CPUs Dock 108-195 s); other agents' boots ran between (and maybe during their
+  correctness runs) mine. Reading: with 4 CPUs apps open 3-4x faster than with 2 and 10-20x faster than with 1, and the system settles within
+  5 min (load at Dock+300 s 25-43 on 4 CPUs, 180-240 on 1-2), but the Dock comes later on 4 than on 2 (114 against 77; kernel lock share
+  5-15 % on 4 CPUs).
+  Crashes: the 0022 4-CPU run's 58 lines (AccessibilityUIServer lazily named class, ControlCenter, dock.extra, heard) did not come back in 5 complete
+  4-CPU boots on 0023 (plus 1 untimed). analyticsd signal 11 (CFDictionaryGetValue on a NULL-ish dictionary right after "IOKit lookup
+  IOProviderClass=CoreAnalyticsHub (nothing matches)") happens in every boot on every kernel: bi-d19 3, SMP kernel + 0022 1 CPU 2, in 200 s boots
+  (00:46-00:53): not SMP, not kwemu; series A's runs (12-01, 0 lines) were a day earlier (a daily job is a guess).
+  NEW BUG, open: 2 of 6 4-CPU desktop boots ended with "rpc: two callers (a host call without the kernel lock)" (host/smp/rpc.mjs) on CPU 2:
+  once from serial_keyboard_poll -> uart_getc -> wasm_serial_receive_ready (285 s), once from hfs_vnop_strategy -> buf_strategy -> spec_strategy ->
+  wd_strategy (25 s). Either two CPUs ran kernel code at once or the RPC state was left non-idle. Read, not proven: Rpc.call writes ctl[1..2] and
+  the arguments BEFORE its compare-exchange, so a second caller overwrites an in-flight call's arguments before it fails; serve() has no
+  "being served" state. Never seen in the 1/2-CPU runs (7) nor in the 40 single-user perl boots.
+
 ## Next steps (exact)
-1. Fence before page-table entries become valid (wasm_pmap.c user_write_ptes, pv_retarget; a function in port/smp/xnu_smp.c, since the port has no atomics).
-2. Rebuild with tools/smp/build.sh OUT, KWEMU_O=0022's object (work/kwemu-smp/kwemu-jit-0022-atomics-mib16.o copied to a name ending in -jit.o); smp-cli.img must be made again
-   (cp -c work/macos-cli.img, boot bi-d19 with the injecting input, see the 09:41 entry: smprace in /usr/local/bin).
-3. The perl test (tools/smp/t.sh, in-pl2.txt) with A again after the fence: if A becomes good, the kernel was at fault; else B and C.
-4. The 4-CPU desktop again (tools/smp/desk.sh, q2.sh "4"), with no kernel preemption and the fence: do the lazily-named-class crashes stay? If so: checksum shared-cache data pages
-   (read in the guest through mmap against the file) when one appears.
-5. Series B (order 4 1 2 0), then macos cases, smprace and fuzz on the final kwemu; bi-d19's own list; 1-CPU slowdown split (0022 at 16 and 32 MiB, with and without atomics); Chrome.
+1. The rpc "two callers" bug (above): log the in-flight call (function, caller CPU, state) when it happens; claim the slot before writing
+   arguments (IDLE -> CLAIMED -> ASKED) and mark SERVING in serve(); then find which CPU ran kernel code without the lock. 4-CPU desktop boots
+   until 10 clean in a row.
+2. Why the Dock comes later on 4 CPUs than on 2 (lock share, shootdowns: nFlushSent ~75,000 a CPU in a 285 s boot).
+3. One thread 9-11 % slower on the SMP kernel than bi-d19 (CLI, 12-01 22:22): split kernel atomics / kwemu atomics build / 16 MiB kw_cpu.
+4. bi-d19 timed desktop baseline in the same conditions; Chrome on 2 CPUs (local preview).
+5. Older list (done: fence (d6b3199), 0023 fixed and committed, the 4-CPU crash kinds of 0022 gone): series B with smprace needs smp-cli.img
+   remade; macos cases and fuzz on 0023.
