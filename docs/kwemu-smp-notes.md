@@ -29,3 +29,12 @@ between CPUs) and FAIL with c1c88617; (2) bisect with three objects: A = simd128
 - Full flush every 437,000 instructions costs 7 % (25 functions) and 25 % (400), Chromium, one CPU.
 ## Open
 bi-d16's checker stop (0022 names its checks); 0022's Chromium cost; CASP against other writers of the same 16 bytes: which Apple code could mix them is not looked at.
+
+## 2026-12-01 22:40: 0023's failure explained, 0023 committed (patches/kwemu/0023)
+Cause: V8 13.6's Liftoff (Node 24.22, arm64) truncates memory64 addresses of v128.load{8,16,32,64}_splat to 32 bits (measured with a
+plain wasm repro; TurboFan and V8 14.6 / Node 26 are right). simd128 made LLVM build REV16/32/64 from a stack copy with load8_splat;
+CPUs 1.. of the SMP kernel have their kwemu stacks above 4 GiB in about half the boots, and REV is cold enough to stay in Liftoff: dyld's
+REV32.8B of the fat header went wrong ("unknown"). 0022's JIT emitted load*_splat for LD1R: wrong for guest pages above 4 GiB in Liftoff.
+0023 now: no load*_splat anywhere; pairs and Q in one access (host's single-copy atomicity, not wasm's promise); 16-byte CASP/STXP under the
+lock; test/smp starts CPUs in a kernel's layout with --tier liftoff and fails on the old object. Gates in the patch header.
+Open: thread moves between CPUs in test/smp; a check that the built module has no load*_splat (now: wasm-objdump by hand); Chromium Workers.
