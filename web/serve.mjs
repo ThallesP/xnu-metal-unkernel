@@ -16,7 +16,7 @@ import { upgradeWebSocket, wispSession } from './wisp-server.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
 const port = Number(arg('--port', process.env.PORT || 8080));
-const build = path.resolve(arg('--build', process.env.XNU_BUILD || path.join(ROOT, 'work', 'bi')));
+const build = path.resolve(arg('--build', process.env.XNU_BUILD || path.join(ROOT, 'work', 'bi-d19')));
 const routes = [
   ['/host/', path.join(ROOT, 'host')],
   ['/build/', build],
