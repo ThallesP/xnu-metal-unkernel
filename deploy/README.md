@@ -29,7 +29,8 @@ There are two pieces, both on Cloudflare:
 
 ## 1. Build the site
 
-Inputs: a kernel build (`work/bi`, or the CI `kernel` artifact), `work/vendor`
+Inputs: the one-CPU kernel build (`work/site-bi`, or the CI `kernel` artifact; `XNU_BUILD=DIR`), the several-CPU build (`work/site-smp`,
+`shared/{xnu,xnu-cpu,kwemu,kwemu-cpu}.wasm`; `XNU_SMP_BUILD=DIR`), `work/vendor`
 (`node tools/xnu-node/vendor-net.mjs`), `web/node_modules` (`cd web && npm ci --ignore-scripts`)
 and the upstream checkouts in `work/` (`scripts/setup.sh`, `scripts/xnu-prepare.sh`), which supply
 the license texts and unkernel's source.
@@ -48,7 +49,9 @@ kernel from the commit you deploy. For example, take the `kernel` artifact of th
 gh run download <run-id> -n kernel -D /tmp/kernel && XNU_BUILD=/tmp/kernel deploy/build-site.sh
 ```
 
-The script cannot tell which commit `work/bi` was built from.
+The script cannot tell which commit the kernel builds came from. The 2026-12-02 pair was built from a `git archive` of the commit
+recorded in `work/site-build/HEAD` (one-CPU: tools/xnu-node/boot-iter.sh as for bi-d19, kwemu patches 0001-0024, `-Dkwemu-mib=32`; several CPUs:
+`XNU_SMP=1 XNU_SHARED_MIB=8192`, kwemu `-Dkwemu-atomics -Dkwemu-mib=16`, XNU 6023558 + `patches/xnu-smp/`).
 
 What lands where (these are the URLs `main.mjs` and `worker.mjs` already use):
 
@@ -57,15 +60,16 @@ What lands where (these are the URLs `main.mjs` and `worker.mjs` already use):
 | `/`, `/main.mjs`, `/worker.mjs`, `/multiuser-prep.sh` | `web/` |
 | `/host/*.mjs` | `host/` (`worker.mjs` imports `../host/kernel.mjs`) |
 | `/build/xnu.wasm`, `/build/kwemu.wasm` | the kernel build, each with a `license` custom section appended |
+| `/build/shared/{xnu,xnu-cpu,kwemu,kwemu-cpu}.wasm`, `/host/smp/` | the several-CPU kernel (`?cpus=N`; the default of a desktop boot, `web/compat.mjs` `defaultCpus`), same notices |
 | `/vendor/*.mjs` | `work/vendor`, unkernel's MIT network stack (`/vendor/net.mjs`, `/vendor/net-wisp.mjs`) |
 | `/assets/…` | the Svelte build (`web/ui`, `npm run build` in `web/`), xterm.js and Svelte bundled in |
 | `/make-disk.sh` | `scripts/make-disk.sh`; with `XNU_SITE_URL`, its default site name becomes the site's host (`Upload me to <host>.dmg`) |
 | `/THIRD_PARTY_NOTICES.md` | the repo's file, plus a generated "Sources for this deployment" section |
 | `/licenses/`, `/source/` | license texts; `unkernel-<rev>.tar.gz`, `xnu-wasm-<commit>.tar.gz` |
 
-Cloudflare Pages rejects files over 25 MiB, and `xnu.wasm` is about 45 MiB. `build-site.sh` splits it
-into `build/xnu.wasm.part000…` plus `build/xnu.wasm.parts.json`. `_routes.json` routes only
-`/build/xnu.wasm` to the Function, which streams the parts back as one response (Content-Length,
+Cloudflare Pages rejects files over 25 MiB, and `xnu.wasm` is about 28 MiB (`build/shared/xnu-cpu.wasm` 26 MB too). `build-site.sh` splits each
+into `build/xnu.wasm.part000…` plus `build/xnu.wasm.parts.json` (in `build/shared/` for the several-CPU ones). `_routes.json` routes only
+`/build/xnu.wasm` and its like to the Functions (`functions/build/[name].js`, `functions/build/shared/[name].js`), which streams the parts back as one response (Content-Length,
 an ETag from the SHA-256, 304 on revalidation). If a future kernel fits under 25 MiB, it is copied
 whole and the Function passes through. `_headers` sets COOP `same-origin` and COEP `require-corp`
 (plus CORP and nosniff) on every path, `application/wasm` on the modules, and `text/plain` on the

@@ -158,11 +158,26 @@ export const gpuLostNotice = (why) => `The graphics device was lost${why ? ` (${
 // has no xnu32.wasm or, with fallback.full, when the boot is a Full one.
 const small = (p) => !!p.deviceMemoryGiB && p.deviceMemoryGiB <= 2;
 const has64 = (p) => !!p.memory64 && !!p.table64;
+// How many CPUs the guest gets when the address has no ?cpus=. Only a desktop boot (?gpu=1) takes more than one: several CPUs
+// open an app in 25-30 s instead of ~235 s. And only where the browser can run the several-CPU kernel (memory64, shared memory
+// from the page's isolation headers) and the machine has the cores for the CPU Workers beside the kernel's others:
+// 4 CPUs on 8 or more logical cores, 2 on 4 or more, else 1. A machine snapshot (?snapshot=1, ?resume=1) is taken from one CPU
+// only, so those stay on one. ?cpus=N overrides all of this.
+export function defaultCpus(q, p) {
+  if (q.get('gpu') !== '1' || q.has('snapshot') || q.get('resume') === '1') return 1;
+  if (q.get('kernel') || q.get('kwemu')) return 1;
+  if (!has64(p) || !p.crossOriginIsolated || !p.sharedArrayBuffer) return 1;
+  const cores = p.cores || 0;
+  return cores >= 8 ? 4 : cores >= 4 ? 2 : 1;
+}
 export function plan(q, env, p) {
   const bigRam = Number(env.XNU_DRAM_MIB || 0) > 2048;
   const want64 = has64(p) && (bigRam || (q.get('gpu') === '1' && !small(p)));
-  // ?cpus=N: the kernel built for several CPUs (build/shared/, the server's --smp-build): memory64 only
-  const smp = Number(q.get('cpus') || 0) >= 1;
+  // ?cpus=N, N >= 2: the kernel built for several CPUs (build/shared/, the server's --smp-build): memory64 only.
+  // ?cpus=1 is the one-CPU kernel (the only one with machine snapshots), unless ?kernel= names another kernel.
+  const customKernel = !!(q.get('kernel') || q.get('kwemu'));
+  const asked = q.has('cpus') ? Number(q.get('cpus')) || 0 : defaultCpus(q, p);
+  const smp = asked >= 2 || (q.has('cpus') && asked >= 1 && customKernel);
   const w32 = !smp && (q.get('w32') === '1' || (q.get('w32') !== '0' && p.wasm && !want64));
   const custom = !!(q.get('kernel') || q.get('kwemu'));
   const out = {
@@ -171,6 +186,7 @@ export function plan(q, env, p) {
     kwemuUrl: q.get('kwemu') || (smp ? 'build/shared/kwemu.wasm' : w32 ? 'build/kwemu32.wasm' : 'build/kwemu.wasm'),
     fallback: w32 && has64(p) && !custom
       ? { build: 'w64', kernelUrl: 'build/xnu.wasm', kwemuUrl: 'build/kwemu.wasm', full: q.get('w32') !== '1' && !small(p) } : null,
+    cpus: smp ? asked : 0,   // what the Worker is told: 0 = the one-CPU kernel
     env: { ...env },
     blockers: [],
   };

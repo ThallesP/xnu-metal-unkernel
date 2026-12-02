@@ -8,6 +8,8 @@
 #   /host/*.mjs                                            host/ (worker.mjs: ../host/kernel.mjs)
 #   /build/xnu.wasm /build/kwemu.wasm                      $XNU_BUILD (web/compat.mjs plan: build/xnu.wasm,
 #   /build/xnu32.wasm /build/kwemu32.wasm                  or the 32-bit-memory ones, tools/xnu-link/lower32.sh)
+#   /build/shared/{xnu,xnu-cpu,kwemu,kwemu-cpu}.wasm       $XNU_SMP_BUILD/shared: the several-CPU kernel ?cpus=N (and a desktop
+#                                                          boot's default, web/compat.mjs defaultCpus) loads
 #   /vendor/*.mjs                                          work/vendor (worker.mjs: /vendor/net.mjs)
 #   /index.html /compat.html /assets/                      the Svelte build of web/ui, made here (Vite writes
 #                                                          into the output), xterm.js and Svelte bundled in
@@ -22,13 +24,14 @@
 #   /THIRD_PARTY_NOTICES.md                                the repo's, plus "Sources for this deployment"
 #   /licenses/ /source/                                    license texts; corresponding source
 #   _headers _routes.json                       Pages: COOP/COEP everywhere, wasm type, ...
-# Pages caps a file at 25 MiB: larger ones (xnu.wasm, ~45 MiB) are split into
-# parts and served whole by the Pages Function deploy/functions/build/[name].js.
+# Pages caps a file at 25 MiB: larger ones (xnu.wasm, xnu-cpu.wasm: 26-29 MB) are split into
+# parts and served whole by the Pages Functions deploy/functions/build/[name].js and build/shared/[name].js.
 # The served xnu.wasm and kwemu.wasm get a "license" custom section saying
 # where their source is (APSL-2.0 section 2.3: "in the code itself").
 #
 # Environment:
-#   XNU_BUILD=DIR             kernel build with xnu.wasm and kwemu.wasm (default work/bi)
+#   XNU_BUILD=DIR             one-CPU kernel build with xnu.wasm and kwemu.wasm (default work/site-bi)
+#   XNU_SMP_BUILD=DIR         several-CPU kernel build, DIR/shared/{xnu,xnu-cpu,kwemu,kwemu-cpu}.wasm (default work/site-smp)
 #   XNU_SITE_URL=https://...  the site's public URL: absolute links in the notices, and its
 #                             host becomes make-disk.sh's default site name
 #   XNU_SITE_SOURCE=link      do not bundle this repository's source; only if the GitHub repo
@@ -40,7 +43,8 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$ROOT/deploy/site}
 case "$OUT" in /*) ;; *) OUT=$PWD/$OUT ;; esac
-BUILD=${XNU_BUILD:-$ROOT/work/bi}
+BUILD=${XNU_BUILD:-$ROOT/work/site-bi}
+SMPBUILD=${XNU_SMP_BUILD:-$ROOT/work/site-smp}
 W=${W:-$ROOT/work}
 XT=$ROOT/web/node_modules/@xterm/xterm
 PART=$((24 * 1024 * 1024))                 # parts stay under Pages' 25 MiB per file
@@ -55,6 +59,7 @@ HINT="vendored" need third_party/AirWgsl/upstream/LICENSE third_party/AirWgsl/in
 command -v cargo >/dev/null || die "needs cargo with wasm32-unknown-unknown (airwgsl_js.wasm)"
 HINT="node tools/xnu-node/vendor-net.mjs" need "$W/vendor/net.mjs" "$W/vendor/net-wisp.mjs" "$W/vendor/output.mjs"
 HINT="tools/xnu-node/boot-iter.sh, or the CI 'kernel' artifact; XNU_BUILD=DIR" need "$BUILD/xnu.wasm" "$BUILD/kwemu.wasm"
+HINT="tools/smp/build.sh (XNU_SMP=1 XNU_SHARED_MIB=8192); XNU_SMP_BUILD=DIR" need "$SMPBUILD/shared/xnu.wasm" "$SMPBUILD/shared/xnu-cpu.wasm" "$SMPBUILD/shared/kwemu.wasm" "$SMPBUILD/shared/kwemu-cpu.wasm"
 HINT="scripts/setup.sh, scripts/xnu-prepare.sh" need "$W/xnu/APPLE_LICENSE" "$W/unkernel/LICENSE" "$W/unkernel/LICENSE-MIT" "$W/libdispatch/LICENSE"
 command -v node >/dev/null || die "needs node"
 HINT="gpu/metal2webgpu/tools/build-bundle.sh needs clang, python3 and work/xnulinux (rev b180a6a)" need gpu/metal2webgpu/tools/build-bundle.sh work/xnulinux
@@ -104,20 +109,24 @@ if [ -e "$OUT" ]; then
   fi
   rm -rf "$OUT"
 fi
-mkdir -p "$OUT"/{host,build,gpu,gpu-bundle,vendor,licenses,source}
+mkdir -p "$OUT"/{host/smp,build/shared,gpu,gpu-bundle,vendor,licenses,source}
 TMPW=$(mktemp -d "${TMPDIR:-/tmp}/build-site.XXXXXX"); trap 'rm -rf "$TMPW"' EXIT
 
 # ---- the page, host, network stack, terminal ----
 # index.html, compat.html, assets/ (emptyOutDir is off; the runner config loader writes no temp file next to the config)
 (cd web && ./node_modules/.bin/vite build --config ui/vite.config.mjs --configLoader runner --outDir "$OUT" --logLevel warn)
-cp web/main.mjs web/worker.mjs web/keymap.mjs web/compat.mjs web/compat-worker.mjs web/lazydisk.mjs web/planes.mjs web/multiuser-prep.sh "$OUT/"
+# every browser module of web/ (the dev server's and the Wisp server's are Node only), and web/multiuser-prep.sh
+for f in web/*.mjs; do case "$f" in web/serve.mjs|web/wisp-server.mjs) ;; *) cp "$f" "$OUT/" ;; esac; done
+cp web/multiuser-prep.sh "$OUT/"
 mkdir -p "$OUT/lib" && cp web/lib/*.mjs "$OUT/lib/"
 mkdir -p "$OUT/guest"
 # opendirectoryd's NULL-lock interposer (HFS+ root: no SecureToken context; local logins crashed it)
-xcrun clang -arch arm64e -dynamiclib -O2 -o "$OUT/guest/od-nullsafe-lock.dylib" tools/guest/od-nullsafe-lock.c
+# -install_name: the default is the output path, which would carry this machine's home directory into the served file
+xcrun clang -arch arm64e -dynamiclib -O2 -install_name @rpath/od-nullsafe-lock.dylib -o "$OUT/guest/od-nullsafe-lock.dylib" tools/guest/od-nullsafe-lock.c
 # the full profile's desktop user (make-disk.sh fetches it when run from curl | bash)
 mkdir -p "$OUT/tools/xnu-gui" && cp tools/xnu-gui/desktop-user.sh "$OUT/tools/xnu-gui/"
 cp host/*.mjs "$OUT/host/"
+cp host/smp/*.mjs "$OUT/host/smp/"   # the several-CPU kernel's CPU Workers, lock and RPC (?cpus=N)
 cp "$W"/vendor/*.mjs "$OUT/vendor/"
 
 # ---- make-disk.sh: with XNU_SITE_URL, its default site name is this site's host ----
@@ -133,17 +142,18 @@ fi
 
 # ---- kernel: a notice section in each module; split what Pages cannot hold ----
 NOTE_XNU="xnu.wasm: XNU, HFS+ and libpthread (Apple Public Source License 2.0) and libdispatch's firehose buffer (Apache-2.0), with modifications by xnu-wasm. Source Code of the Covered Code is available under the terms of the APSL-2.0. How and where: $AT/THIRD_PARTY_NOTICES.md$ONSITE; the modified source: $OWN_SRC; the upstreams at the revisions listed there."
+NOTE_XNU_SMP="xnu.wasm and xnu-cpu.wasm (the kernel for several CPUs): XNU, HFS+ and libpthread (Apple Public Source License 2.0) and libdispatch's firehose buffer (Apache-2.0), with modifications by xnu-wasm, including patches/xnu-smp/. Source Code of the Covered Code is available under the terms of the APSL-2.0. How and where: $AT/THIRD_PARTY_NOTICES.md$ONSITE; the modified source: $OWN_SRC; the upstreams at the revisions listed there."
 NOTE_AIRWGSL="airwgsl_js.wasm: AirWgsl (https://github.com/BrowserPorts/AirWgsl at $AIRWGSL_REV), AGPL-3.0-only, modified by xnu-wasm. Corresponding source: $AT/source/airwgsl-js-$AWSHORT.tar.gz$ONSITE. See $AT/THIRD_PARTY_NOTICES.md."
 NOTE_KWEMU="kwemu.wasm: kwemu from unkernel (https://github.com/pithings/unkernel at $UNKERNEL_REV), GPL-2.0-or-later, with xnu-wasm's patches/kwemu/. Corresponding source: $AT/source/unkernel-$USHORT.tar.gz$ONSITE, with the patches and build scripts in $OWN_SRC. See $AT/THIRD_PARTY_NOTICES.md."
 # AirWgsl: the module is built from the very tree that is offered as its source, with this machine's paths remapped
 gpu/metal2webgpu/airwgsl-js/source.sh "$TMPW/airwgsl-js-$AWSHORT"
 tar -C "$TMPW" -czf "$OUT/source/airwgsl-js-$AWSHORT.tar.gz" "airwgsl-js-$AWSHORT"
 "$TMPW/airwgsl-js-$AWSHORT/build.sh"
-node --input-type=module - "$BUILD" "$OUT" "$PART" "$NOTE_XNU" "$NOTE_KWEMU" "$TMPW/airwgsl-js-$AWSHORT/airwgsl_js.wasm" "$NOTE_AIRWGSL" <<'EOF'
+node --input-type=module - "$BUILD" "$OUT" "$PART" "$NOTE_XNU" "$NOTE_KWEMU" "$TMPW/airwgsl-js-$AWSHORT/airwgsl_js.wasm" "$NOTE_AIRWGSL" "$SMPBUILD/shared" "$NOTE_XNU_SMP" <<'EOF'
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-const [, build, out, partMax, noteXnu, noteKwemu, airwgsl, noteAirwgsl] = process.argv.slice(1);
+const [, build, out, partMax, noteXnu, noteKwemu, airwgsl, noteAirwgsl, smpShared, noteXnuSmp] = process.argv.slice(1);
 const leb = (n) => { const b = []; do { let x = n % 128; n = Math.floor(n / 128); if (n) x |= 0x80; b.push(x); } while (n); return Buffer.from(b); };
 const custom = (name, text) => {
   const nm = Buffer.from(name), body = Buffer.concat([leb(nm.length), nm, Buffer.from(text)]);
@@ -165,10 +175,16 @@ fs.writeFileSync(path.join(out, 'gpu', 'airwgsl_js.wasm'), Buffer.concat([fs.rea
 if (lastSection(fs.readFileSync(path.join(out, 'gpu', 'airwgsl_js.wasm'))) !== 'license') throw new Error('airwgsl_js.wasm: the license section did not land last');
 const split = [];
 // xnu32.wasm/kwemu32.wasm (tools/xnu-link/lower32.sh): the 32-bit-memory kernel web/compat.mjs prefers, when built
+// build/shared/*.wasm: the several-CPU kernel's four modules (the page's ?cpus=N, web/compat.mjs plan()); xnu.wasm and
+// xnu-cpu.wasm are over Pages' limit, so they are split like build/xnu.wasm
 const files = [['xnu.wasm', noteXnu], ['kwemu.wasm', noteKwemu], ['xnu32.wasm', noteXnu], ['kwemu32.wasm', noteKwemu]]
-  .filter(([f], i) => i < 2 || fs.existsSync(path.join(build, f)));
-for (const [file, note] of files) {
-  let b = fs.readFileSync(path.join(build, file));
+  .filter(([f], i) => i < 2 || fs.existsSync(path.join(build, f)))
+  .map(([f, n]) => [f, n, build, '']);
+for (const [f, n] of [['xnu.wasm', noteXnuSmp], ['xnu-cpu.wasm', noteXnuSmp], ['kwemu.wasm', noteKwemu], ['kwemu-cpu.wasm', noteKwemu]]) files.push([f, n, smpShared, 'shared/']);
+fs.mkdirSync(path.join(out, 'build', 'shared'), { recursive: true });
+for (const [file0, note, dir, sub] of files) {
+  const file = sub + file0;
+  let b = fs.readFileSync(path.join(dir, file0));
   if (b.readUInt32LE(0) !== 0x6d736100) throw new Error(`${file}: not a wasm module`);
   b = Buffer.concat([b, custom('license', note)]);
   if (lastSection(b) !== 'license') throw new Error(`${file}: the license section did not land last`);
@@ -176,13 +192,13 @@ for (const [file, note] of files) {
   if (b.length <= Number(partMax)) { fs.writeFileSync(path.join(out, 'build', file), b); continue; }
   const parts = [];
   for (let at = 0, i = 0; at < b.length; at += Number(partMax), i++) {
-    const name = `${file}.part${String(i).padStart(3, '0')}`;
+    const name = `${file0}.part${String(i).padStart(3, '0')}`;   // next to the manifest (the Function reads both from its own directory)
     const chunk = b.subarray(at, at + Number(partMax));
-    fs.writeFileSync(path.join(out, 'build', name), chunk);
+    fs.writeFileSync(path.join(out, 'build', sub, name), chunk);
     parts.push({ name, size: chunk.length });
   }
   fs.writeFileSync(path.join(out, 'build', `${file}.parts.json`),
-    JSON.stringify({ name: file, type: 'application/wasm', size: b.length, sha256, parts }, null, 1) + '\n');
+    JSON.stringify({ name: file0, type: 'application/wasm', size: b.length, sha256, parts }, null, 1) + '\n');
   split.push(`/build/${file}`);
   console.log(`build-site: ${file} (${(b.length / 2 ** 20).toFixed(1)} MiB) split into ${parts.length} parts`);
 }
@@ -289,11 +305,12 @@ License texts: [APSL-2.0]($AT/licenses/APSL-2.0.txt), [GPL-2.0]($AT/licenses/GPL
 
 **xnu.wasm (APSL-2.0, sections 2.2 and 2.3).** The Source Code of the Covered Code in
 \`build/xnu.wasm\` (XNU, HFS+, libpthread and IOHIDFamily at the revisions above, with this project's
-modifications in \`patches/xnu/\`, \`patches/libpthread/\` and \`port/\`) is available under the
+modifications in \`patches/xnu/\`, \`patches/libpthread/\` and \`port/\`; for \`build/shared/xnu.wasm\` and \`xnu-cpu.wasm\`, the kernel for several CPUs, also \`patches/xnu-smp/\`) is available under the
 terms of the APSL-2.0 at the links above. The module says so itself, in its \`license\` custom
 section.
 
-**kwemu.wasm (GPL-2.0-or-later).** \`build/kwemu.wasm\` is kwemu from unkernel at
+**kwemu.wasm (GPL-2.0-or-later).** \`build/kwemu.wasm\`, \`build/kwemu32.wasm\` and, built with \`-Dkwemu-atomics\` for shared memory,
+\`build/shared/kwemu.wasm\` and \`kwemu-cpu.wasm\` are kwemu from unkernel at
 \`$UNKERNEL_REV\` with \`patches/kwemu/\` applied (\`scripts/setup.sh\` builds it,
 \`tools/xnu-node/boot-iter.sh\` links it). Its complete corresponding source is offered here, from
 the same place as the module, for as long as the module is served: unkernel's tarball above and
@@ -343,7 +360,7 @@ EOF
 /README.md
   Content-Type: text/plain; charset=utf-8
 EOF
-  for f in "$OUT"/build/*.wasm "$OUT"/gpu/*.wasm; do
+  for f in "$OUT"/build/*.wasm "$OUT"/build/shared/*.wasm "$OUT"/gpu/*.wasm; do
     [ -e "$f" ] || continue
     printf '\n%s\n  Content-Type: application/wasm\n' "${f#"$OUT"}"
   done
@@ -353,7 +370,7 @@ xnu-wasm: the public site, generated by deploy/build-site.sh from $REPO at $COMM
 
   /                     the page (web/): drop a disk image made by /make-disk.sh
   /make-disk.sh         curl -fsSL ${SITE_URL:-https://<this site>}/make-disk.sh | bash  (on an Apple silicon Mac)
-  /build/               the kernel (xnu.wasm) and the CPU emulator (kwemu.wasm)
+  /build/               the kernel (xnu.wasm) and the CPU emulator (kwemu.wasm); /build/shared/: the same for several CPUs
   /host/ /vendor/       the host (kernel imports, disk, UDIF, HFS+) and unkernel's network stack
   /THIRD_PARTY_NOTICES.md   licenses, and where every source is
   /gpu-bundle/          the host-GPU Metal bundle (make-disk.sh, full profile), apart from the rest
@@ -364,7 +381,7 @@ in their browser's storage.
 EOF
 
 # ---- nothing of this machine in what is served ----
-leaks=$(for f in "$OUT"/build/*.wasm* "$OUT"/gpu/*.wasm "$OUT"/guest/* $(find "$TMPW/gb-bundle" "$TMPW/gb-src" -type f); do
+leaks=$(for f in "$OUT"/build/*.wasm* "$OUT"/build/shared/*.wasm* "$OUT"/gpu/*.wasm "$OUT"/guest/* $(find "$TMPW/gb-bundle" "$TMPW/gb-src" -type f); do
   c=$(LC_ALL=C grep -aoF "$HOME/" "$f" | wc -l | tr -d ' '); [ "$c" = 0 ] || echo "  ${f#"$OUT"}: $c"; done)
 if [ -n "$leaks" ]; then
   [ -n "${XNU_SITE_ALLOW_PATHS:-}" ] || die "this machine's home path is in served modules (rebuild them with -ffile-prefix-map / --remap-path-prefix; XNU_SITE_ALLOW_PATHS=1 for a local test):

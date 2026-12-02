@@ -318,7 +318,7 @@ export function startXnu(ui) {
       type: 'boot',
       kernelUrl: new URL(pl.kernelUrl, location.href).href,
       kwemuUrl: new URL(pl.kwemuUrl, location.href).href,
-      env, mode, resume: resumeWanted, cpus: Number(q.get('cpus') || 0), cache: q.get('cache') !== '0', input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas, cacheUrl: q.get('gpucache') } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
+      env, mode, resume: resumeWanted, cpus: pl.cpus, cache: q.get('cache') !== '0', input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas, cacheUrl: q.get('gpucache') } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
     }, gpuCanvas ? [gpuCanvas] : []);
   }
 

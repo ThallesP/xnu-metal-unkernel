@@ -1,4 +1,4 @@
-// Pages Function for /build/<name>: serves a file that build-site.sh split
+// Pages Function for /build/<name> and (shared/[name].js re-exports it) /build/shared/<name>: serves a file that build-site.sh split
 // into parts because Cloudflare Pages caps each static file at 25 MiB
 // (xnu.wasm is ~45 MiB). It reads build/<name>.parts.json and streams the
 // parts, in order, as one response. site/_routes.json sends only the split
@@ -25,7 +25,8 @@ export async function onRequest(context) {
     return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', ...ISOLATION } });
   }
   const name = String(params.name);
-  const manifestRes = await env.ASSETS.fetch(new URL(`/build/${encodeURIComponent(name)}.parts.json`, request.url));
+  const dir = new URL(request.url).pathname.replace(/[^/]*$/, '');   // /build/ or /build/shared/: the manifest and the parts are beside the file
+  const manifestRes = await env.ASSETS.fetch(new URL(`${dir}${encodeURIComponent(name)}.parts.json`, request.url));
   if (!manifestRes.ok) return withIsolation(await context.next());   // not split: the static file
   const manifest = await manifestRes.json();
 
@@ -51,7 +52,7 @@ export async function onRequest(context) {
   }
   const done = (async () => {
     for (const part of manifest.parts) {
-      const r = await env.ASSETS.fetch(new URL(`/build/${encodeURIComponent(part.name)}`, request.url));
+      const r = await env.ASSETS.fetch(new URL(`${dir}${encodeURIComponent(part.name)}`, request.url));
       if (!r.ok || !r.body) throw new Error(`${part.name}: HTTP ${r.status}`);
       await r.body.pipeTo(pipe.writable, { preventClose: true });
     }
