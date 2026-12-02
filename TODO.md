@@ -62,6 +62,12 @@ The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New Yo
        loop was measured NOT blocked, so that was not the cause); on 2 CPUs the menu bar and desktop icon appear ~13 min after load, then
        presents stall while the guest crawls (date 25-56 s, ps > 80 s): no app window seen yet, so no Chrome app times. Next: why Chrome is
        ~5x slower than Node (disk via XHR on CPU 0, pipeline compiles: 663 s summed), less time under the lock, shared code, the 9-11 %.
+       2026-12-02, Chrome as the owner boots (picked image, OPFS overlay, real Chrome via Playwright; smp-log 05:15-16:35): Dock 2-2.5 min
+       on every kernel (bi-d19 1 CPU 138-149 s, SMP 1/2/4 CPUs 115-165 s): the slowness of 09:20 was the HTTP-range disk, not SMP.
+       TextEdit window (screenshots): bi-d19 1 CPU 235 / 235 s (first / second launch); SMP 1 CPU > 300 s / 215 s; 2 CPUs 125 / 45 s;
+       4 CPUs 100 / 20 s without the read cache, 20-35 / 10-20 s with main's OPFS read cache warm (4 runs; cache, warm profile and HOLD
+       build not separated). Disk calls outside the kernel lock (smp a7426fb, per-CPU RPC slots): lock held 28-39 % either way, no app-time
+       change: kept, no gain. Next: profile what holds the lock in Chrome on 4 CPUs, then finer locks there; separate the cache's share.
 2. [x] kwemu pairs single-copy atomic: patches/kwemu/0023 (6b5016d). The first 0023 (c1c88617) failed because V8 13.6's Liftoff (Node 24.22) truncates
        memory64 addresses of v128.load*_splat to 32 bits; simd128 made LLVM use one in REV16/32/64, wrong when a CPU's kwemu stack is above 4 GiB
        (CPUs 1.., half the boots); 0022's JIT LD1R had the same exposure for guest pages above 4 GiB. Now no load*_splat; test/smp in a kernel's

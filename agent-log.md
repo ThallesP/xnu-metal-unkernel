@@ -3052,3 +3052,19 @@ were paused (SIGSTOP) while another agent held the timing lock; saveV first held
   kernel side behind -DXNU_WASM_KW_PGD_FLUSH (port/osfmk-wasm/wasm_user.c, uncommitted). Unit tests added; mutants (host ignored, no epoch bump on code store/mark eviction) fail them. Node net-apps: page walks r 983k -> 495k, hand-backs 1.03M -> 0.41M. Not measured in Chrome (no lock time).
 - Lever 1: kernels for thresholds 2^10..2^16 on p0024 (bi-spd-t10..t16) and on up24 (bi-spd-u10..u16) built, Node screen on p0024 all pass (jit compiles in net-apps: 2^18 388, 2^16 938); not measured in Chrome.
 - Bench: tests/browser/kwemu-speed-bench.mjs (copy of vsync-launch-bench with 1500 s window cap), work/spd-run2.sh (fair lock). A launch takes 5-16 min under load; the old 400 s cap cut a run.
+
+## 2026-12-02 05:15-16:35 SMP agent: the owner's Chrome baseline, TextEdit times, disk calls outside the kernel lock
+- Harness: smp tests/browser/chrome-desk.mjs (real Chrome, Playwright channel chrome, headed, image picked by setInputFiles, persistent
+  profile = OPFS overlay kept) and desk-window.py (TextEdit window in the screenshots; every hit checked by eye). Bugs found in it on the way:
+  osascript's quit did not end TextEdit (second launches of round 1 void), macOS reopened TextEdit at login on reused profiles (first
+  launches of round 2 void), the reopen check matched its own echoed command; all fixed (38de030).
+- Dock after the pick: bi-d19 1 CPU 146 / 138.5 / 149 s; SMP 1 CPU 165 / 125 / 115; 2 CPUs 121 / 136 / 128; 4 CPUs 151 (load 2-7). The
+  owner's ~2 min reproduces on all kernels; cold vs warm overlay hardly matters. Numbers and limits: smp docs/smp-log.md (188ca0c).
+- TextEdit window, first / second launch: bi-d19 1 CPU 235 / 235 s; SMP 1 CPU > 300 / 215; 2 CPUs 125 / 45; 4 CPUs 100 / 20 (no read cache);
+  4 CPUs with main's read cache ported (smp 1e509a1) and warm: 20-35 / 10-20 s in 4 runs. 4 CPUs is where apps open fast.
+- Disk calls without the kernel lock (smp a7426fb): measured neutral in Chrome (lock held 39/28 % before, 30/29 % after; app times equal);
+  kept. Lock held ~45 % in the first 5 min of a 4-CPU boot, ~20-35 % later.
+- Dropped by the owner and handed over: the URL-disk read-ahead draft (work/readahead-draft.patch, .test.mjs; uncommitted, for the disk
+  agent); shared compiled code (kwemu AOT agent).
+- Lock etiquette: from 09:50 one run per lock hold, FIFO queue (my lock script). 10:21-10:37 an accidental duplicate run held the lock
+  (a bash script edited while it ran); stopped when seen.
