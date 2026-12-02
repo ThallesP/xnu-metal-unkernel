@@ -69,6 +69,8 @@ The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New Yo
 7. [ ] tests/desktop/smoke.mjs end to end (its last steps have never passed); what the 12 minutes of the Safari page load are.
 7a. [ ] (seen in the owner's Chrome boot, 2026-12-01 12:22, and in all four desktop boots of series A) "hfs: set VeryLowDisk": the 24 GiB full image leaves ~2.8 GiB free
        under HFS's 3 GiB limit. Give the full profile a larger (sparse) size in make-disk and compare a boot: whether the low-disk notice costs time is NOT known.
+       2026-12-01 21:10: make-disk full now 40g (no new image made); work/isa-warm18-40g.img = isa-warm18 grown to 42.6 GB on the host (truncate,
+       diskutil repairDisk + resizeVolume; fsck clean). Not booted yet: one boot to confirm the notice is gone, then a timed pair against isa-warm18.
 7b. [ ] Same boot's unimpl lines: sort by answer. "nothing matches" = hardware a VM lacks (mostly fine); "(0, nothing done)" = Sandbox/Quarantine calls told
        they succeeded: check each number for one that changes behaviour; AMFI 95/96 ENOTSUP (secinitd, authd, many); launchd "assertion failed 358468: 0x1".
 8. [ ] Live site: full new build (bi-d17 or later + HEAD host) after local checks; then the desktop there.
