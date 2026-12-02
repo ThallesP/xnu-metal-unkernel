@@ -3069,6 +3069,24 @@ were paused (SIGSTOP) while another agent held the timing lock; saveV first held
 - Lock etiquette: from 09:50 one run per lock hold, FIFO queue (my lock script). 10:21-10:37 an accidental duplicate run held the lock
   (a bash script edited while it ran); stopped when seen.
 
+## 2026-12-02 Does a whole-disk OPFS copy beat the picked file + read cache? Multi-user desktop in Chrome (disk agent)
+- Setup: installed Chrome (headed, GPU, Playwright channel chrome), build bi-d19, `cp -c` clone of isa-warm18.img picked through #file, multiuser=1&gpu=1, 4 GiB,
+  page load -> console prompt -> Dock+Finder (pgrep in the guest) -> `launchctl asuser 501 open -a TextEdit` -> window (>5% of the screen changed in a screenshot, then
+  looked at). Counters from xnu.diskStats(). Script: tests/browser/desktop-disk-bench.mjs. Machine load 3-7 from other agents' work: one run per cell unless noted.
+  | | prompt | Dock | TextEdit open -> window | disk read time at prompt / Dock / window | OPFS |
+  | A ?cache=0 (run A2) | 54.6 s | 125 s | 311 s | 12.1 / 18.8 / 34.8 s (0.21 ms per read, 163k reads, 2.4 GiB) | 62 MB overlay |
+  | B cold cache (B1, Bc) | 49.1, 44.1 | 111, 119 | 227, 301 | 5.9 / 9.0 / 17.1 s | 4.7 GB cache (4.4 GiB: read-ahead fetches ~2x what was read) + 64 MB overlay |
+  | B warm (Bw, after Bc) | 44.6 | 144 (load 7 from another agent's Chrome) | n/a: TextEdit was relaunched by state restore after the fast close, window already there | 3.1 / 5.3 / 7.2 s | same 4.7 GB |
+  | C ?import=1&raw=1 (C1, the boot that imported) | 74.7 = 29 s import + 45 s boot | 158 | 238 | not counted on this path (sync handle) | 24,587 MiB |
+  A1 under load 11: prompt 89, Dock 308, no window in 412 s, disk 21 / 43 / 61 s. B2b (killed B2 before it, cache found empty, unexplained): 64 / 163 / 404, disk 7 / 11 / 19.
+- Reading: disk was 22 % of the time to the prompt, 15 % to the Dock and ~7 % of the whole run to the window with ?cache=0; the cache cuts that to 3.1 / 5.3 / 7.2 s warm.
+  The import (C) boots like warm B (45 s vs 44.6 s to the prompt) but costs 24.6 GB of OPFS, a 29 s first import, and 5x the cache's space; it is not clearly faster than
+  B, so no case for making it mandatory. TextEdit's launch (227-404 s here, same configuration) varies more than all disk effects together: guest CPU, not disk, sets it.
+- Limits: one run per cell, load varied 3-11 (window times spread 227-404 inside the same config), the clone sits on a local SSD (HTTP ranges not covered), no CPU profile of the
+  Workers was taken (the ~2.5x profiler cost and the time held on the lock), C counts only the importing boot (second boot of the stored disk skipped to give back 24 GB),
+  window times from screenshots 2-3 s apart. Not measured: a smaller cap or prefetch of only the used blocks; the bound is the warm disk time left (7 s of ~500).
+- Open: the cache was cold again in B2b after B2 was killed mid-run (hung screenshot loop; the bench now has timeouts) - whether a killed tab loses the cache is untested;
+  after a clean close (Bc -> Bw, with `sync` only) it survived.
 ## 2026-12-02 smp-merge: smp merged into main's line, ?cpus=N opt-in, attribution of the 4-CPU app times in Chrome (SMP-merge agent)
 - Branch `smp-merge` (worktree work/smp-merge) = main e598bbd + merge of smp 188ca0c. Conflicts: host/kernel.mjs (snapshot request awaits GPU capture AND several-CPU enter),
   port/osfmk-wasm/wasm_user.c (shootdown for all CPUs, then main's kw_flush_tlb_range_pgd behind XNU_WASM_KW_PGD_FLUSH, off), boot-iter.sh (exports of both),
