@@ -3087,3 +3087,21 @@ were paused (SIGSTOP) while another agent held the timing lock; saveV first held
   window times from screenshots 2-3 s apart. Not measured: a smaller cap or prefetch of only the used blocks; the bound is the warm disk time left (7 s of ~500).
 - Open: the cache was cold again in B2b after B2 was killed mid-run (hung screenshot loop; the bench now has timeouts) - whether a killed tab loses the cache is untested;
   after a clean close (Bc -> Bw, with `sync` only) it survived.
+
+## 2026-12-02 kwemu: why the rebase (up24) measured slower than p0024: exact replays say it is not slower (kwfix agent; EXPERIMENT, nothing deployed, patches/kwemu unchanged)
+- Method: the replay harness (kwh_r* exports of the aot branch, without the AOT code) committed onto BOTH trees as one measurement commit: branch `kwfix-p` (= 0024 tip e09dc54 + it, 0bf4115, in clone work/kwemu-jit) and `kwfix-u` (= up24 + it, c47ab3a); build `zig build aot -Doptimize=ReleaseFast`; replays of work/aot/t2/ws.trace (WindowServer, 241 M insns), t1/q9.trace (201 M), t2/l3.trace (an AppKit app, 927 M) in Node 24 (nice 10, REPEAT=2, pass 1 cold / pass 2 warm) and in Chrome 158 headed, one job per lock hold (tools/kwemu-aot/ab/: rep.sh, jobs.sh, chrome1.sh = fair-queue lock, sum.mjs; results chrome-2026-12-02.out). All replays "equal" slice by slice. Fix found in tools/kwemu-aot/replay-chrome.mjs: the route for /jithost.mjs was swallowed by a `//` comment (every Chrome replay failed on an unserved import: run-q9.sh would have too); now also per-job `host` and `jit` options (up24's host has chain off unless asked: {"chain":true}) and the node:fs import is stripped.
+- Node, ns per guest instruction, pass 1 / pass 2, two alternating rounds (prod caps: tail on, chain on for up24):
+  | trace | p0024 | up24 chain | up24 CHAIN=0 | up24 TAIL=0 |
+  | ws | 5.26/4.58, 5.42/4.43 | 5.40/4.56, 5.29/4.39 | 5.54/4.83, 5.34/4.44 | 5.60/4.85, 5.47/4.70 |
+  | q9 | 5.34/4.62, 5.41/4.55 | 5.47/4.46, 5.50/4.75 | 5.53/4.61, 5.44/4.62 | |
+  | l3 | 5.20/4.67, 5.09/4.74 | 5.25/4.99, 5.34/5.09 | 5.74/5.23, 5.36/4.80 | |
+  Interpreter only (NOJIT=1): ws 6.62/6.61 vs 6.84/6.61, l3 6.98/6.60 vs 6.80/6.52: the interpreters are the same. Threshold 2^13 instead of 2^18: both worse (l3 6.2-7.1), still equal; up24 compiles fewer blocks (l3 328 vs 421 per pass at 2^18) as chaining joins them.
+  So in Node up24 is within about +-3 % of p0024 on WindowServer and q9, 0-7 % slower on the AppKit trace (chain on is 5-10 % better than chain off there).
+- Chrome 158 headed, same replays (ns per instruction, pass 1 / pass 2; machine load 1-7 from other agents, shown in the .out):
+  | trace | p0024 | rebased (up24, chain+tail+FMA) |
+  | ws | 3.03/2.72, 2.98/2.71, 3.10/2.73 | 3.01/2.75, 3.02/2.77 |
+  | q9 | 3.20/2.93, 3.70/3.11 (load 3-6), 3.12/2.83, 3.07/2.79 (load 1.2) | 4.01/3.01, 4.07/3.04 (load 3-6), 3.11/2.81, 3.12/2.82 (load 1.2) |
+  | l3 | 3.12/2.89, 3.31/2.87 | 3.18/2.87, 3.41/3.00 |
+  Quiet machine: identical (q9 3.07-3.12 vs 3.11-3.12). Loaded: rebased pass 1 (cold: includes V8 compile of bigger chained modules, 1.8 vs 1.6 MB for q9) is 0-10 % slower, pass 2 equal to +4 %. Chrome is about 1.7x faster than Node 24 per instruction here.
+- Cause: none found in the code. At threshold 2^18 a launch is dominated by the interpreter (same in both: 6.6 ns) and cold code; the JIT'd share runs at the same speed in both kernels, so upstream's 10-20 % does not show on these traces, and our dropped inline FP/NEON (0013-0015) is not visible in them (no gap to close, so nothing was ported). The Chrome desktop pairs differ more between two runs of the SAME kernel (p0024 702 s vs 318 s for TextEdit) than between kernels; the Node 67.3 G vs 49.7 G was a load difference. What may remain is cold-compile cost under CPU contention (pass 1 under load above), not measurable without desktop boots at equal load.
+- Not done: step 4 (new series into patches/kwemu, setup.sh pin, gates): the rebased kernel is not faster, so patches/kwemu and scripts/setup.sh are unchanged. up24 unchanged; the harness commits are on kwfix-p/kwfix-u only. Clean-up: worktrees work/kwfix/* removed (the commits stay in work/kwemu-jit).
