@@ -17,13 +17,23 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
 const port = Number(arg('--port', process.env.PORT || 8080));
 const build = path.resolve(arg('--build', process.env.XNU_BUILD || path.join(ROOT, 'work', 'bi')));
+function airwgslDir() {
+  const f = arg('--airwgsl', process.env.XNU_AIRWGSL);
+  if (f) return path.dirname(path.resolve(f));
+  const own = path.join(ROOT, 'work', 'm2w', 'target-js', 'wasm32-unknown-unknown', 'release');
+  if (fs.existsSync(own)) return own;
+  // a git worktree (work/smp-tree): the main checkout's build
+  const main = path.resolve(ROOT, '..', '..', 'work', 'm2w', 'target-js', 'wasm32-unknown-unknown', 'release');
+  return fs.existsSync(main) ? main : own;
+}
 const routes = [
   ['/host/', path.join(ROOT, 'host')],
   ['/build/', build],
   ['/guests/', path.join(ROOT, 'tests', 'darwin', 'mac-built')],
   ['/vendor/', path.join(ROOT, 'work', 'vendor')],
   // the optional AIR -> WGSL translator for ?gpu=1 (gpu/metal2webgpu/airwgsl-js, AGPL: built locally, not committed)
-  ['/gpu/', path.join(ROOT, 'work', 'm2w', 'target-js', 'wasm32-unknown-unknown', 'release')],
+  // (--airwgsl FILE or XNU_AIRWGSL, as tools/xnu-node/run.mjs: its directory; a worktree has no work/m2w of its own)
+  ['/gpu/', airwgslDir()],
   ['/THIRD_PARTY_NOTICES.md', path.join(ROOT, 'THIRD_PARTY_NOTICES.md')],
   // disk images for ?disk=/disks/NAME (read on demand with Range requests, web/lazydisk.mjs): only with --disks DIR
   ...(arg('--disks') ? [['/disks/', path.resolve(arg('--disks'))]] : []),

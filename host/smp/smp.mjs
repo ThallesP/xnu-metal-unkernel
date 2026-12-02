@@ -13,7 +13,7 @@ const START = 0, READY = 16, DEAD = 32;             // words of shared.ctl, one 
 export class Smp {
   constructor(o, exports, log) {
     this.cpu = o.cpu; this.ncpus = o.ncpus; this.ex = exports; this.log = log; this.others = o.others ?? null; this.fuzz = Number(o.fuzz ?? 0) | 0; this.fault = Number(o.fault ?? 0) | 0;
-    this.shared = o.shared ?? { rpc: rpcBuffer(), clock: new SharedArrayBuffer(8), ctl: new SharedArrayBuffer(256), base: clockBase() };
+    this.shared = o.shared ?? { rpc: rpcBuffer(), clock: new SharedArrayBuffer(8), ctl: new SharedArrayBuffer(256), base: clockBase(), gpu: o.gpuChannel ?? null };
     this.ctl = new Int32Array(this.shared.ctl);
     this.rpc = new Rpc(this.shared.rpc, CPU0_CALLS, (t) => this.log(t));
     this.imports = o.memory ? { env: { memory: o.memory } } : {};
@@ -49,7 +49,9 @@ export class Smp {
       if (this.cpu === 0) return ns === null || ns > 20000000n ? 20000000n : ns;
       return ns === null ? -1n : ns;
     };
-    if (this.cpu !== 0) this.rpc.names.forEach((n, id) => { host[n] = (...a) => this.rpc.call(this.area, id, a, this.cpu); });
+    // (with a GPU Worker, host/smp/gpu-channel.mjs, the GPU's calls go there directly: this CPU's createKernel got its channel)
+    const direct = this.shared.gpu ? ['gpu_present', 'gpu_submit', 'fb_present_surface', 'surface_cpu'] : [];
+    if (this.cpu !== 0) this.rpc.names.forEach((n, id) => { if (!direct.includes(n)) host[n] = (...a) => this.rpc.call(this.area, id, a, this.cpu); });
   }
   attach(memory) {
     const ex = this.ex();

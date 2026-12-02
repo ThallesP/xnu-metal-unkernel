@@ -17,7 +17,10 @@ const lockHolder = (area) => (area ? Atomics.load(area.i32, 0) - 1 : -2);   // x
 
 export class Rpc {
   // names: the calls, in the same order everywhere
-  constructor(sab, names, log = (s) => console.error(s)) {
+  // wake: how a caller tells the server (default: XNU_SMP_RPC in CPU 0's pending word); a server that waits in its event loop
+  // (host/smp/gpu-channel.mjs) is woken by Atomics.notify on the state word instead
+  constructor(sab, names, log = (s) => console.error(s), wake = null) {
+    this.wake = wake;
     this.ctl = new Int32Array(sab, 0, 4);          // state, function, argument types (bit set: BigInt; bits 24..27 the count), result type
     this.val = new BigInt64Array(sab, 16, ARGS + 1);
     this.msg = new Uint8Array(sab, 16 + 8 * (ARGS + 1), 1024);
@@ -54,7 +57,7 @@ export class Rpc {
     this.who.set(st); Atomics.store(this.meta, 3, st.length); Atomics.store(this.meta, 0, cpu); Atomics.store(this.meta, 1, holder + 1); Atomics.add(this.meta, 2, 1);
     const t0 = now();
     Atomics.store(this.ctl, 0, ASKED);
-    area.raise(0, IRQ.RPC);
+    if (this.wake) this.wake(); else area.raise(0, IRQ.RPC);
     for (let s; (s = Atomics.load(this.ctl, 0)) === ASKED || s === SERVING;) Atomics.wait(this.ctl, 0, s);
     const st2 = Atomics.load(this.ctl, 0), r = this.val[ARGS], t = this.ctl[3];
     const text = st2 === THREW ? new TextDecoder().decode(this.msg.slice(4, 4 + new DataView(this.msg.buffer, this.msg.byteOffset).getUint32(0, true))) : null;
@@ -95,7 +98,7 @@ export class Rpc {
       st = THREW; this.error = e;                 // CPU 0 also ends (a halt, an error): its host decides
     }
     Atomics.store(this.ctl, 0, st);
-    Atomics.notify(this.ctl, 0, 1);
+    Atomics.notify(this.ctl, 0);
     return true;
   }
 }
