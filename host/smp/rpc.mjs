@@ -7,41 +7,60 @@
 // (serve() after each yield).
 import { IRQ } from './layout.mjs';
 
-const IDLE = 0, ASKED = 1, DONE = 2, THREW = 3;
-const ARGS = 8, BYTES = 16 + 8 * (ARGS + 1) + 1024;
+// States. A caller claims the slot (IDLE -> CLAIMED) before it writes anything, so a second caller can neither overwrite the
+// call in flight nor go unnoticed; CPU 0 takes an ASKED call (ASKED -> SERVING) before it makes it, so it is made once.
+const IDLE = 0, ASKED = 1, DONE = 2, THREW = 3, CLAIMED = 4, SERVING = 5;
+const ARGS = 8, WHO = 2048, BYTES = 16 + 8 * (ARGS + 1) + 1024 + 16 + WHO;
 export const rpcBuffer = () => new SharedArrayBuffer(BYTES);
+const lockHolder = (area) => (area ? Atomics.load(area.i32, 0) - 1 : -2);   // xnu_smp_area.lock: 1 + the holder, 0 free
 
 export class Rpc {
   // names: the calls, in the same order everywhere
-  constructor(sab, names) {
+  constructor(sab, names, log = (s) => console.error(s)) {
     this.ctl = new Int32Array(sab, 0, 4);          // state, function, argument types (bit set: BigInt; bits 24..27 the count), result type
     this.val = new BigInt64Array(sab, 16, ARGS + 1);
     this.msg = new Uint8Array(sab, 16 + 8 * (ARGS + 1), 1024);
-    this.names = names; this.calls = 0;
+    this.meta = new Int32Array(sab, 16 + 8 * (ARGS + 1) + 1024, 4);  // the caller in flight: cpu, the lock word it saw, calls, its stack length
+    this.who = new Uint8Array(sab, 16 + 8 * (ARGS + 1) + 1024 + 16, WHO);  // ... and its stack (for the report below)
+    this.names = names; this.calls = 0; this.log = log; this.unlocked = 0;
   }
   // a caller CPU's imports
-  proxies(area) {
-    return Object.fromEntries(this.names.map((n, id) => [n, (...a) => this.call(area, id, a)]));
+  proxies(area, cpu = -1) {
+    return Object.fromEntries(this.names.map((n, id) => [n, (...a) => this.call(area, id, a, cpu)]));
   }
-  call(area, id, a) {
+  inFlight() {
+    const n = Math.min(Atomics.load(this.meta, 3), WHO);
+    return `cpu ${Atomics.load(this.meta, 0)} (lock word ${Atomics.load(this.meta, 1)}) ${this.names[this.ctl[1]] ?? '?'}, state ${Atomics.load(this.ctl, 0)}: ${new TextDecoder().decode(this.who.slice(0, n))}`;
+  }
+  call(area, id, a, cpu = -1) {
     if (a.length > ARGS) throw new Error(`rpc ${this.names[id]}: ${a.length} arguments`);
+    const holder = lockHolder(area);
+    if (area && holder !== cpu && this.unlocked++ < 5) {
+      this.log(`rpc ${this.names[id]} from cpu ${cpu} without the kernel lock (holder ${holder}):\n${new Error().stack.split('\n').slice(2, 14).join('\n')}\n`);
+    }
+    if (Atomics.compareExchange(this.ctl, 0, IDLE, CLAIMED) !== IDLE) {
+      throw new Error(`rpc: two callers (a host call without the kernel lock): ${this.names[id]} from cpu ${cpu} (lock holder ${holder}) while ${this.inFlight()}`);
+    }
     let types = a.length << 24;
     a.forEach((x, i) => {
-      if (typeof x === 'bigint') { types |= 1 << i; this.val[i] = x; } else if (Number.isSafeInteger(x)) this.val[i] = BigInt(x); else throw new Error(`rpc ${this.names[id]}: argument ${x}`);
+      if (typeof x === 'bigint') { types |= 1 << i; this.val[i] = x; } else if (Number.isSafeInteger(x)) this.val[i] = BigInt(x); else { Atomics.store(this.ctl, 0, IDLE); throw new Error(`rpc ${this.names[id]}: argument ${x}`); }
     });
     this.ctl[1] = id; this.ctl[2] = types;
-    if (Atomics.compareExchange(this.ctl, 0, IDLE, ASKED) !== IDLE) throw new Error('rpc: two callers (a host call without the kernel lock)');
+    const st = new TextEncoder().encode(new Error().stack.split('\n').slice(2, 12).join('\n')).subarray(0, WHO);
+    this.who.set(st); Atomics.store(this.meta, 3, st.length); Atomics.store(this.meta, 0, cpu); Atomics.store(this.meta, 1, holder + 1); Atomics.add(this.meta, 2, 1);
+    Atomics.store(this.ctl, 0, ASKED);
     area.raise(0, IRQ.RPC);
-    Atomics.wait(this.ctl, 0, ASKED);
-    const st = Atomics.load(this.ctl, 0), r = this.val[ARGS], t = this.ctl[3];
-    const text = st === THREW ? new TextDecoder().decode(this.msg.slice(4, 4 + new DataView(this.msg.buffer, this.msg.byteOffset).getUint32(0, true))) : null;
+    for (let s; (s = Atomics.load(this.ctl, 0)) === ASKED || s === SERVING;) Atomics.wait(this.ctl, 0, s);
+    const st2 = Atomics.load(this.ctl, 0), r = this.val[ARGS], t = this.ctl[3];
+    const text = st2 === THREW ? new TextDecoder().decode(this.msg.slice(4, 4 + new DataView(this.msg.buffer, this.msg.byteOffset).getUint32(0, true))) : null;
+    if (st2 !== DONE && st2 !== THREW) throw new Error(`rpc ${this.names[id]}: state ${st2} after the call`);
     Atomics.store(this.ctl, 0, IDLE);
     if (text !== null) throw new Error(`rpc ${this.names[id]}: ${text}`);
     return t === 0 ? undefined : t === 1 ? r : Number(r);
   }
   // CPU 0: make the call that is waiting, if one is
   serve(host) {
-    if (Atomics.load(this.ctl, 0) !== ASKED) return false;
+    if (Atomics.compareExchange(this.ctl, 0, ASKED, SERVING) !== ASKED) return false;
     const n = this.names[this.ctl[1]], types = this.ctl[2], a = [];
     for (let i = 0; i < types >>> 24; i++) a.push(types & (1 << i) ? this.val[i] : Number(this.val[i]));
     let st = DONE;

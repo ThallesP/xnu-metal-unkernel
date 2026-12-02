@@ -15,7 +15,7 @@ export class Smp {
     this.cpu = o.cpu; this.ncpus = o.ncpus; this.ex = exports; this.log = log; this.others = o.others ?? null; this.fuzz = Number(o.fuzz ?? 0) | 0; this.fault = Number(o.fault ?? 0) | 0;
     this.shared = o.shared ?? { rpc: rpcBuffer(), clock: new SharedArrayBuffer(8), ctl: new SharedArrayBuffer(256), base: clockBase() };
     this.ctl = new Int32Array(this.shared.ctl);
-    this.rpc = new Rpc(this.shared.rpc, CPU0_CALLS);
+    this.rpc = new Rpc(this.shared.rpc, CPU0_CALLS, (t) => this.log(t));
     this.imports = o.memory ? { env: { memory: o.memory } } : {};
     this.area = null; this.started = false; this.pool = null;
     const clock = makeClock({ shared: new BigInt64Array(this.shared.clock), base: this.shared.base, skew: () => this.area?.skew ?? 0n });
@@ -49,7 +49,7 @@ export class Smp {
       if (this.cpu === 0) return ns === null || ns > 20000000n ? 20000000n : ns;
       return ns === null ? -1n : ns;
     };
-    if (this.cpu !== 0) this.rpc.names.forEach((n, id) => { host[n] = (...a) => this.rpc.call(this.area, id, a); });
+    if (this.cpu !== 0) this.rpc.names.forEach((n, id) => { host[n] = (...a) => this.rpc.call(this.area, id, a, this.cpu); });
   }
   attach(memory) {
     const ex = this.ex();
