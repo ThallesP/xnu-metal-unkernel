@@ -3030,3 +3030,10 @@ were paused (SIGSTOP) while another agent held the timing lock; saveV first held
     no crashes. That TextEdit time is slow, one run, load average 3-5: not a result about warm apps; Node's resumes saw 32-58 s on a quiet machine.
 - Left: TextEdit-on-resume needs a quiet-machine repeat; save time is dominated by gzip (CompressionStream ~60 MB/s per stream; a wasm zstd or fewer
   bytes via a kernel-side free-page list would cut it); a second resume of the desktop and the multiple-resume case on the desktop were not run; no UI button.
+- 2026-12-02 13:55 (AOT agent), continued: gates with -Dkwemu-aot on aot-0024.patch: unit tests 147 + 147 pass, the AOT block fuzz
+  32,463 programs 0 bugs; new test "a64 jit aot: a guest store into a compiled function takes effect" passes and FAILS (expected 4,
+  found 2) with the word check in validate removed. Snapshots made compact (runs, not a word map: the 4th snapshot of a desktop had
+  run out of scratch), not yet run on a desktop (work/bi-aot3/kwemu.wasm on bi-vs). The Chrome replay comparison (q9, WindowServer,
+  an AppKit app: JIT vs AOT from a recording vs AOT from a run-time snapshot, headed Chrome 158) is written and queued
+  (work/aot/run-q9.sh, jobs-q9.jsonl -> work/aot/q9-chrome.out, `node work/aot/sum.mjs work/aot/q9-chrome.out`) but never got the
+  lock in ~3 h of queueing (a first try failed on an unserved import, fixed). So the deciding measurement is Node-only so far.
