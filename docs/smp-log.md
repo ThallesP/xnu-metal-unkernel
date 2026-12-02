@@ -158,8 +158,44 @@ Run: XNU_CPUS=N node tools/xnu-node/run.mjs BUILD/shared/xnu.wasm (XNU_SMP_FUZZ=
   overlay 19,000 blocks written in the first 30 s), and the host's load. Not separated. The display stalls on bi-d19 too (frames stopped at
   758, Apple logo at 950 s): not an SMP problem either.
 
+- 2026-12-02 05:15-16:35 Chrome 158 as the owner boots: real Chrome (Playwright channel chrome, headed), work/isa-warm18.img picked with
+  setInputFiles (lazy disk, OPFS overlay), 4 GiB, ?gpu=1 multiuser, timing lock held per run (one run per hold after 09:50), times from the
+  pick. Harness tests/browser/chrome-desk.mjs (5ba5b75, 38de030), TextEdit window found in screenshots every 5 s by desk-window.py and checked
+  by eye. Kernel d6b3199 + kwemu 0023; page and host: smp at 4cdf99b (no read cache) unless said.
+  | config | Dock+Finder after the pick (s), cold overlay / warm | load |
+  |---|---|---|
+  | bi-d19, 1 CPU | 146 / 138.5 (a third boot: 149) | 4-7 |
+  | SMP kernel, 1 CPU | 165 / 125 (app runs: 115) | 2-3 |
+  | SMP kernel, 2 CPUs | 121 / 136 (app runs: 128) | 3 |
+  | SMP kernel, 4 CPUs | 151 (app run) | 3 |
+  So the owner's ~2 min reproduces on every kernel once the image is picked (the 446 s of 09:20 was the HTTP-range disk); cold vs warm
+  overlay hardly matters. Prompt 37-84 s; /bin/date after settling 4-12 s everywhere.
+  TextEdit window after `open -a` (first launch after boot / second, after a kill), one run each unless said:
+  | config | first | second |
+  |---|---|---|
+  | bi-d19, 1 CPU | 235 s | 235 s |
+  | SMP, 1 CPU | > 300 s (up by ~345); another boot: none by 480 s | 215 s |
+  | SMP, 2 CPUs | 125 s | 45 s (load 10) |
+  | SMP, 4 CPUs, no read cache | 100 s | 20 s (load 10) |
+  | SMP, 4 CPUs, read cache warm (dev host, XNU_SMP_HOLD kernel), 4 runs | 20-35 s | 10-20 s |
+  Invalid and not counted: round 1's second launches (osascript's quit left TextEdit open) and round 2's first launches on reused profiles
+  (macOS reopened TextEdit at login); the harness now ends TextEdit with pkill, flags a reopened one and clears saved state at shutdown.
+  The last row differs from the one above in three ways at once (main's OPFS read cache ported, a profile already warm, the HOLD build):
+  not separated.
+  Disk calls outside the kernel lock (a7426fb; XNU_SMP_HOST_UNLOCKED, default disk_read,disk_write; RpcSet: a slot per CPU), 4 CPUs,
+  warm read cache, alternated before/after/after/before on one profile:
+  | run | lock held (mean of 30 s samples; first 5 min / after) | Dock | TextEdit first / second |
+  |---|---|---|---|
+  | before 1 | 39 % (50 / 35) | 177 s | 35 / 20 s |
+  | after 1 | 30 % (43 / 24) | 228 s | 20 / 10 s |
+  | after 2 | 29 % (43 / 22) | 142 s | 30 / 10 s |
+  | before 2 | 28 % (46 / 19) | 127 s | 30 / 10 s |
+  No effect measured: the disk-call waits are 13-19 s per ~15 min run summed over CPUs, a small part of ~4 min of lock holding. Kept on
+  (correct in 5 pairs of 4-CPU write/verify boots and these 4 runs; no panic, no two-caller error). GPU channel waits are 1-5 s per run.
+  Where the held time goes is not measured yet (next: a Chrome profile of the CPU Workers during the TextEdit launch).
+
 ## Next steps (exact)
-1. Chrome baseline that matches the owner's: a persisted overlay (OPFS) boot twice, warm vs pristine, on bi-d19, SMP 1 and 2 CPUs; a disk
-   source without per-4K synchronous XHR (larger ranges with read-ahead, or a picked file in a test profile); a quiet host.
-2. Then app-open times in Chrome on 1/2/4 CPUs (window seen), first and second launch.
-3. Less time under the kernel lock (rpc/disk out of it), shared code between CPUs, the 9-11 % one-thread cost.
+1. Profile where the kernel lock is held in Chrome on 4 CPUs (Chrome's profiler on the CPU Workers, kernel functions by self time while
+   holding), during boot and during an app launch; then finer locks there, measured as lock-held share and TextEdit times in Chrome.
+2. Separate the read cache, a warm profile and the HOLD build in the 4-CPU app times (one change at a time).
+3. The 9-11 % one-thread cost (Chrome, 1 CPU: SMP kernel vs bi-d19). Shared compiled code: the kwemu AOT/compile-cache agent's.
