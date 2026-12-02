@@ -145,10 +145,21 @@ Run: XNU_CPUS=N node tools/xnu-node/run.mjs BUILD/shared/xnu.wasm (XNU_SMP_FUZZ=
   - Not measured: app-open times (no window seen), 1 and 4 CPUs in Chrome, second launches. What makes the guest this slow in Chrome
     (5x Node to the Dock) is not known; candidates: disk reads (synchronous XHR on CPU 0, via the rpc for the others), pipeline compiles.
 
+- 2026-12-02 09:20-10:20 Chrome 158, where the slowness enters (lock held, other agent's Node at 100 % of a core, load 4-10). Same image
+  (isa-warm18 over HTTP ranges, pristine each boot: writes kept in memory only), 4 GiB, ?gpu=1, multiuser. One boot each:
+  | page / kernel | console prompt after load | Dock+Finder after the prompt | /bin/date after Dock+180 s |
+  |---|---|---|---|
+  | this tree's page, bi-d19 (no SMP), 1 CPU | 229 s | 446 s | 18.5 s, then 7.5 s |
+  | this tree's page, SMP kernel, 2 CPUs (earlier today, two boots) | 220-240 s | 260 s, 422 s | 25-56 s (one try) |
+  | try17 site as served to the owner (bi-d17), 1 CPU | 177 s | not reached by 711 s | - |
+  The owner's "Dock ~2 min" control (12-01) does not reproduce here even with its own site and kernel: so the gap is not SMP and not this
+  tree's host. Differences left: that boot read a picked file whose changes persisted (OPFS overlay: the later boots were warm, the agent-log
+  counts 5 of them), these read a pristine image over synchronous XHR (bi-d19 boot: 105,000 requests, 1.6 GB, 124 s of XHR in 720 s, avg 1.2 ms;
+  overlay 19,000 blocks written in the first 30 s), and the host's load. Not separated. The display stalls on bi-d19 too (frames stopped at
+  758, Apple logo at 950 s): not an SMP problem either.
+
 ## Next steps (exact)
-1. Chrome: why the guest is ~5x slower than in Node (disk reads over XHR through CPU 0, WebGPU pipeline compiles, timers): measure each
-   ([rpc] line per stat interval, disk counters live, GPU stats); then app-open times (window seen), 1/2/4 CPUs, first and second launch.
-2. Less time under the kernel lock: rpc calls (disk reads mostly) not under it, or each Worker reading the disk itself; then finer locks.
-3. Decoded and compiled code shared between CPUs.
-4. One thread 9-11 % slower than bi-d19: split kernel atomics / kwemu atomics / 16 MiB kw_cpu.
-5. The rpc two-callers end: if it comes back, the new report names the call in flight.
+1. Chrome baseline that matches the owner's: a persisted overlay (OPFS) boot twice, warm vs pristine, on bi-d19, SMP 1 and 2 CPUs; a disk
+   source without per-4K synchronous XHR (larger ranges with read-ahead, or a picked file in a test profile); a quiet host.
+2. Then app-open times in Chrome on 1/2/4 CPUs (window seen), first and second launch.
+3. Less time under the kernel lock (rpc/disk out of it), shared code between CPUs, the 9-11 % one-thread cost.
