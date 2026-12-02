@@ -52,15 +52,17 @@ The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New Yo
        TextEdit / Safari visible after `open` (5 min after the Dock): 1 CPU 102 / 124 / >=296; 2 CPUs 77 / 25 / 47; 4 CPUs 114 / 7 / 29. Spread large
        (1 CPU TextEdit 30-165, 4 CPUs Dock 108-195). "Visible" = lsappinfo's list, not a window seen. The 0022 run's 58 crash lines (lazily named class
        etc.) did not come back in 5 complete 4-CPU boots; analyticsd signal 11 (3 a boot) happens on bi-d19 and 1 CPU too: not SMP.
-       OPEN BUG: 2 of 6 4-CPU boots ended with "rpc: two callers (a host call without the kernel lock)" (host/smp/rpc.mjs; serial poll and disk
-       paths): first thing to fix (smp-log next step 1). Then: why the Dock is later on 4 CPUs than on 2; one thread 9-11 % slower than bi-d19 (CLI,
-       0023 adds nothing visible); bi-d19 desktop baseline; Chrome on 2 CPUs. A page-table fence is in (d6b3199; it did not fix 0023's failure).
+       rpc "two callers" (2 of 6 4-CPU boots): rpc.mjs claims before writing, serves once, reports the call in flight (smp 7992fd0, test
+       tests/smp/rpc.test.mjs); since then 15 4-CPU boots without it, cause not shown. Dock later on 4 CPUs: the one kernel lock is held 49 % of
+       the time (29 % on 2), CPUs wait 187 s for it per 330 s (35 s on 2), rpc waits under it 18 s; handoffs cheap; longer spinning within noise
+       (smp-log 12-02). Chrome (?cpus=N, a598066; V8 158 runs the splat repro right): 2 CPUs reach Dock+Finder but the screen stays on the boot
+       logo (GPU frames stop): no app times yet. Next: that freeze, less time under the lock (rpc/disk), code shared between CPUs, the 9-11 %.
 2. [x] kwemu pairs single-copy atomic: patches/kwemu/0023 (6b5016d). The first 0023 (c1c88617) failed because V8 13.6's Liftoff (Node 24.22) truncates
        memory64 addresses of v128.load*_splat to 32 bits; simd128 made LLVM use one in REV16/32/64, wrong when a CPU's kwemu stack is above 4 GiB
        (CPUs 1.., half the boots); 0022's JIT LD1R had the same exposure for guest pages above 4 GiB. Now no load*_splat; test/smp in a kernel's
        layout with --tier liftoff fails on c1c88617 and 0022, passes on 0023; 20 4-CPU perl boots 0 aborts (0022: 20, 0). Object
-       work/kwemu-smp/kwemu-jit-0023b-atomics-mib16.o. Not done: thread moves between CPUs in test/smp; an automatic no-load*_splat check; Chrome's
-       V8 (158) not tested with the repro. After: IC IVAU epochs (count first; branch ring is on the old pair branch), shared compiled code between
+       work/kwemu-smp/kwemu-jit-0023b-atomics-mib16.o. 0024 (74eacb9): the build's tests reject any load*_splat (objects and every JIT module); test/smp "migrate" moves
+       threads between CPUs. Chrome 158's V8 runs the repro right. After: IC IVAU epochs (count first; branch ring is on the old pair branch), shared compiled code between
        CPUs, Chromium Workers, large ranges (large2), ASID.
 3. [ ] Ahead-of-time / background whole-function compile (tools/kwemu-aot): must cover arbitrary and downloaded code (a recording only orders the work; one
        session's functions cover 77 % of another's instructions; the cache slides per boot). Synthetic: 1.3x / 2.8x / 4.2-4.7x over the JIT; jitbench 0.85

@@ -2847,3 +2847,15 @@ S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB
   Safari s: 1 CPU 102 / 124 / >=296; 2 CPUs 77 / 25 / 47; 4 CPUs 114 / 7 / 29. 0022's 4-CPU crash kinds gone in 5 boots. analyticsd signal 11
   in every boot on every kernel incl. bi-d19 (not SMP). NEW open bug: 2 of 6 4-CPU boots ended with "rpc: two callers" (host/smp/rpc.mjs).
   CLI: one thread on the SMP kernel 9-11 % slower than bi-d19 (0023 adds nothing visible).
+
+## 2026-12-02 01:05 to 03:55 (SMP agent; experiments and local preview only)
+- rpc "two callers": a test (tests/smp/rpc.test.mjs) shows two holes of the old host/smp/rpc.mjs (arguments written before the claim; a
+  re-entered serve() made the call twice and left the slot DONE); fixed with a claim, a SERVING state and a report of the call in flight
+  (smp 7992fd0). 15 4-CPU desktop boots since, none ended so; which hole the two failures were is not shown.
+- Why the Dock is later on 4 CPUs (profiles and lock counters, smp-log): the one kernel lock is held 49 % of the time on 4 CPUs (29 % on 2),
+  CPUs wait 187 s for it per 330 s (35 s on 2); rpc waits (disk reads mostly) run under it, 18 s; handoffs are cheap; 10x longer spinning
+  changed nothing measurable. Not fixed: needs less kernel time under one lock and code shared between CPUs.
+- kwemu 0024 (main 74eacb9): tests reject any v128.load*_splat in kwemu's objects and in every module the JIT emits; test/smp moves threads
+  between CPUs. Chrome 158's V8 runs the splat repro right.
+- Chrome on 2 CPUs (?cpus=N in the browser host, smp a598066, local preview): Dock and Finder run 412 s after the console prompt, but the
+  screen stays on the boot logo (GPU frames stop): no app-open times. 1 CPU same build: userspace panic "Failed to open /Search". Open.
