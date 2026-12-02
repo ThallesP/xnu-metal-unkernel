@@ -133,10 +133,22 @@ Run: XNU_CPUS=N node tools/xnu-node/run.mjs BUILD/shared/xnu.wasm (XNU_SMP_FUZZ=
   prompt. 4 CPUs not tried. Both are open; the display freeze is the first to look at (CPU 0 must turn its event loop for the canvas and GPU
   completions; with several CPUs it blocks in lock and idle waits).
 
+- 2026-12-02 04:00-04:50 Chrome 158, local preview, kernel d6b3199 + 0023, 2 CPUs, isa-warm18 over HTTP ranges (writes in memory), 4 GiB, one
+  boot each way (lock held; another agent's Node run at 100 % of a core the whole time):
+  - Old host (GPU on CPU 0's Worker), XNU_LOOP_WATCH=1: CPU 0's event loop had 6 gaps over 1 s (longest 4.6 s) in the first 3 min, none
+    after; ~70 turns a second; the guest never polled a GPU read-back (surface_cpu op 2: 0). So "CPU 0 blocked, completions never run" is
+    NOT what stopped the display. Prompt ~220 s after load, Dock+Finder 260 s after the prompt; frames stopped at ~190, screen grey to 700 s.
+  - New host (dc9395b: the GPU in its own Worker, every CPU calls it directly): prompt 240 s, Dock+Finder 422 s after it, 4388 frames by
+    ~11 min (busy cursor animating), menu bar, disk icon and later the clock seen at ~13-14 min after load. Then presents stall for minutes
+    while the guest crawls: /bin/date took 25-56 s, ps never answered in 80 s (twice), `open -a TextEdit` returned after < 256 s but no
+    window was seen by 417 s. GPU stats: 193 WebGPU pipelines compiled, 663 s summed, longest 8.0 s; 40 batches waited for one (5.2 s).
+  - Not measured: app-open times (no window seen), 1 and 4 CPUs in Chrome, second launches. What makes the guest this slow in Chrome
+    (5x Node to the Dock) is not known; candidates: disk reads (synchronous XHR on CPU 0, via the rpc for the others), pipeline compiles.
+
 ## Next steps (exact)
-1. Chrome: why the display stays on the boot logo with several CPUs (presents chained on GPU completions; CPU 0's event loop); then app-open
-   times in Chrome on 2 and 4 CPUs, window seen in screenshots, first and second launch.
+1. Chrome: why the guest is ~5x slower than in Node (disk reads over XHR through CPU 0, WebGPU pipeline compiles, timers): measure each
+   ([rpc] line per stat interval, disk counters live, GPU stats); then app-open times (window seen), 1/2/4 CPUs, first and second launch.
 2. Less time under the kernel lock: rpc calls (disk reads mostly) not under it, or each Worker reading the disk itself; then finer locks.
-3. Decoded and compiled code shared between CPUs (kwemu registry design in its notes).
+3. Decoded and compiled code shared between CPUs.
 4. One thread 9-11 % slower than bi-d19: split kernel atomics / kwemu atomics / 16 MiB kw_cpu.
 5. The rpc two-callers end: if it comes back, the new report names the call in flight.
