@@ -2777,3 +2777,50 @@ S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB
   Limits of these numbers: "visible" is lsappinfo's list, not a window seen; host load at the start ~4.3 for bi-d19 and 1 CPU, 1.5 and 2.0 for 2 and 4 CPUs (flatters them).
   35 of the 4-CPU aborts name one lazily named class, 19 are ControlCenter without a reason, the rest heard: not explained. kwemu 0023 variant A (only the simd128 flag)
   fails in 4 of 6 boots with several CPUs. Process note: the SMP agent killed its own scripts by name match at 09:37 (hit its own shell) and 12:17; by pid only from now on.
+
+## 2026-12-01 evening to 12-02: snapshots, stage 2: pages in use; the desktop saved and resumed in Node (snapshot agent)
+
+- Committed 0c79ae5: the save looks only at 16 KiB pages that were ever touched (tools/xnu-node/touched.c, a Node addon over
+  mach_vm_page_range_query) and writes the file as it is made (XNUWSNP2: 8 MiB zstd parts, textures read back one at a time, header at the end).
+  Single-user bi-d18 (tests/snapshot/boot.test.mjs --cycles 1, all passed): 382-408 MiB in ~2600 runs -> 131 MiB, saved in 0.66-0.85 s
+  (was 3-4 s), resumed in 0.37-0.57 s. tests/snapshot/memory.test.mjs: 8 GiB memory, 256 MiB used: the save makes 84 MiB more resident;
+  its control (XNU_SNAPSHOT_SCAN=1, everything read) makes 4715 MiB resident and fails, so the test can tell.
+- Bug found in the uncommitted change and fixed before the commit: single-user without network or GPU runs the kernel's synchronous fiber
+  loop, which does not wait for a Promise; run.mjs awaited the (now async) save, so the file was written but run.mjs never exited and the guest
+  ran on. The save core is a generator now: saveSnapshotSync (no GPU) or saveSnapshot (awaits texture read-backs). boot.test's tar line gets
+  a fixed file time (its gzip size followed the clock: 109/110/111 bytes, a false FAIL).
+- The desktop (work/snapdesk/run.sh save|resume|fresh NAME; bi-d18, Node 24, 1 CPU, 4 GiB, host GPU, cp -c clone of isa-warm18, XNU_FB every
+  500 ms; every run under work/.timing-lock; console lines stamped with host time, frames copied as fb.png changes):
+  - save1: Dock 117 s after start; then 20 min (guest 1-min load 100 -> 262 -> 5.9); save 10.8 s: 3776 MiB of memory in 34376 runs + 420
+    textures (199 MiB) -> 939 MiB file (zstd -1) + an APFS clone of the disk. Snapshot kept: work/snapdesk/snap (+ snap.b92000aea247.disk).
+  - resume (two runs): "resumed" 7.7 / 6.5 s after the process started (restore 5.2 / 4.3 s, of it GPU state 0.43 / 0.31 s; the rest is
+    reading and checking the 939 MiB file and instantiating), first command's output 13.8 / 11.7 s. First frame after the resume against the
+    saved one: 72 px differ, all in the clock's minute (res1); 2111 px in res2 (the clock, the date and the Dock's calendar: it crossed midnight).
+  - input: HID events (XNU_INPUT_EVENTS, pointer path + 12 keys) typed "hello resume" into TextEdit's new document in both resumes (res2:
+    window up first, then keys, title "Edited"; res1: the keys went out during the launch because the marker matched the echoed command line;
+    still all 12 arrived). osascript answers "can't open default scripting component" (all runs), so the check is the picture.
+  - TextEdit (`open -a`, then the first frame with its window; lsappinfo "visible" in brackets): res1 57.6 s (42), res2 32.3 s (51);
+    fresh boot after the same 20 min (fresh1) 84.1 s (29). Calculator: fresh 182 s (lsappinfo); resumes: not seen (res1 and res2 were both
+    stopped by the 2 GiB disk floor, res2 after 290 s without a Calculator; frames capped at 400).
+  - From process start to a TextEdit window: resume 44-71 s; fresh boot 1429 s (Dock 126 s, the 20 min, then 84 s).
+  Limits: one fresh run, two resumes; host load 3-6 (another agent's desktop boot overlapped res1 and save1); fresh1 crossed midnight
+  (widgets and a beachball right before the open), so its 84 s is not a clean comparison; lsappinfo's "visible" disagrees with the window
+  by up to 50 s and is not usable as the measure. Calculator not measured on a resume.
+  - Not the GPU: a resumed host GPU warms the 534 pipelines the save run's shader cache recorded (all started at once: their creation
+    times sum to 2.2-3.2 million ms, the longest 7-11 s), but draws waited on pipelines only 3.3-3.5 s in all (fresh boot: 13.2 s, 198
+    warmed from pack-login15). The 32-58 s of a TextEdit launch on a settled desktop is the guest's own work at 1-CPU emulation speed: a
+    resume removes the 20+ minutes before it, not the launch itself (that is items 1-3 of TODO 0).
+- Chrome path (plan; nothing built yet). What Node has that the page lacks, and what replaces it:
+  1. Which pages to save: no mach_vm_page_range_query in a page, and reading untouched pages makes them resident there too (the control above:
+     +4.7 GiB). Structural answer: the kernel knows; an export listing DRAM's free pages and the kernel VA nothing maps (vm_page free queues,
+     the pmap), so both hosts save what the guest uses rather than what the host touched. Needs a kernel build (port/), then one test in Node
+     comparing it with touched.c's answer (every page in use must be in the kernel's list).
+  2. Where the file goes: OPFS through the Worker's FileSystemSyncAccessHandle (web/worker.mjs already has one for disks); the container
+     format moves from tools/xnu-node/snapshot.mjs into host/ with the fs and compression passed in (zstd in Node; in Chrome
+     CompressionStream gzip, or a wasm zstd), so the parts, header and checks stay one code.
+  3. The disk: lazydisk.mjs's OPFS overlay (index + appended blocks): a save records the overlay's length and index hash ("inplace", once)
+     or copies the index (blocks are append-only, so a copy of the index plus the length is a clone).
+  4. Request and resume: a { type: 'snapshot' } message to the Worker -> k.requestSnapshot (the page's kernel loop always yields: GPU or net);
+     ?resume=1 restores before boot(), gpu.load() on navigator.gpu, showAgain() on the canvas; the stamp adds the site's build id and
+     the adapter's facts (another GPU or browser is refused, as in Node).
+  5. Test: tests/browser (Playwright, local preview only): single-user page, save, reload, resume, the same answers; then the desktop.
