@@ -37,9 +37,9 @@ try {
     // launch. Say so, and end it before the launches.
     {
       const m = (await out_()).length;
-      await page.evaluate(() => xnu.type('if pgrep -x TextEdit >/dev/null; then echo PRE-RUNNING; pkill -x TextEdit; sleep 8; pkill -9 -x TextEdit; fi; echo PRE-$((60+1))\n'));
+      await page.evaluate(() => xnu.type('if pgrep -x TextEdit >/dev/null; then echo PRE-RUN$((1+1)); pkill -x TextEdit; sleep 8; pkill -9 -x TextEdit; fi; echo PRE-$((60+1))\n'));
       await page.waitForFunction((m) => /PRE-61/.test((window.xnu?.output || '').slice(m)), m, { timeout: 300000, polling: 1000 }).catch(() => {});
-      R.teRelaunchedAtLogin = /PRE-RUNNING/.test((await out_()).slice(m));
+      R.teRelaunchedAtLogin = /PRE-RUN2/.test((await out_()).slice(m));
       if (R.teRelaunchedAtLogin) await page.waitForTimeout(10000);
     }
     for (const k of [1, 2]) {
