@@ -2859,3 +2859,7 @@ S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB
   between CPUs. Chrome 158's V8 runs the splat repro right.
 - Chrome on 2 CPUs (?cpus=N in the browser host, smp a598066, local preview): Dock and Finder run 412 s after the console prompt, but the
   screen stays on the boot logo (GPU frames stop): no app-open times. 1 CPU same build: userspace panic "Failed to open /Search". Open.
+- 2026-12-02 04:00-04:50 (SMP agent): Chrome display "freeze" on 2 CPUs: CPU 0's event loop measured (XNU_LOOP_WATCH) turning ~70 times a
+  second after the first 3 min and no GPU read-back polled, so a blocked loop was not the cause. The host GPU moved to a Worker of its own
+  anyway (smp dc9395b; every CPU calls it directly): 4388 frames by ~11 min against 192, menu bar and disk icon seen at ~13 min; then the
+  guest crawls (date 25-56 s, ps > 80 s) and no app window was seen. Chrome app-open times: not measured. Kernel-lock work (item 3): not started.

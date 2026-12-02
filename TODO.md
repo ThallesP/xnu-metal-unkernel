@@ -55,8 +55,10 @@ The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New Yo
        rpc "two callers" (2 of 6 4-CPU boots): rpc.mjs claims before writing, serves once, reports the call in flight (smp 7992fd0, test
        tests/smp/rpc.test.mjs); since then 15 4-CPU boots without it, cause not shown. Dock later on 4 CPUs: the one kernel lock is held 49 % of
        the time (29 % on 2), CPUs wait 187 s for it per 330 s (35 s on 2), rpc waits under it 18 s; handoffs cheap; longer spinning within noise
-       (smp-log 12-02). Chrome (?cpus=N, a598066; V8 158 runs the splat repro right): 2 CPUs reach Dock+Finder but the screen stays on the boot
-       logo (GPU frames stop): no app times yet. Next: that freeze, less time under the lock (rpc/disk), code shared between CPUs, the 9-11 %.
+       (smp-log 12-02). Chrome (?cpus=N; V8 158 runs the splat repro right): the GPU now has its own Worker (smp dc9395b; CPU 0's event
+       loop was measured NOT blocked, so that was not the cause); on 2 CPUs the menu bar and desktop icon appear ~13 min after load, then
+       presents stall while the guest crawls (date 25-56 s, ps > 80 s): no app window seen yet, so no Chrome app times. Next: why Chrome is
+       ~5x slower than Node (disk via XHR on CPU 0, pipeline compiles: 663 s summed), less time under the lock, shared code, the 9-11 %.
 2. [x] kwemu pairs single-copy atomic: patches/kwemu/0023 (6b5016d). The first 0023 (c1c88617) failed because V8 13.6's Liftoff (Node 24.22) truncates
        memory64 addresses of v128.load*_splat to 32 bits; simd128 made LLVM use one in REV16/32/64, wrong when a CPU's kwemu stack is above 4 GiB
        (CPUs 1.., half the boots); 0022's JIT LD1R had the same exposure for guest pages above 4 GiB. Now no load*_splat; test/smp in a kernel's
