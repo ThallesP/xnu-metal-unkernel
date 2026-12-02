@@ -108,7 +108,7 @@ Run: XNU_CPUS=N node tools/xnu-node/run.mjs BUILD/shared/xnu.wasm (XNU_SMP_FUZZ=
 - 2026-12-02 01:05-03:55 (same agent; kernel d6b3199 + 0023 unless said; host ad hoc as committed).
   RPC "two callers": tests/smp/rpc.test.mjs (Workers calling with and without a stand-in lock; serve() re-entered: the old rpc.mjs made a call
   twice and left the slot DONE, so the next caller failed exactly so). New rpc.mjs (7992fd0): claim before writing arguments, SERVING, a report
-  of the call in flight, every call checked against the kernel lock's holder. After it: 6 + 8 more 4-CPU desktop boots (rb series, profile and
+  of the call in flight, every call checked against the kernel lock's holder. After it: 15 4-CPU desktop boots (6 of ~700 s, 9 of ~330 s) and 3 on 2 CPUs (rb series, profile and
   lock boots), none ended so and no call came without the lock. Before: 2 of 6. Not shown: which of the two holes (or what else) it was;
   a single-user stress of disk and console calls on 4 CPUs never failed with the old code either (25 boots).
   Why the Dock is later on 4 CPUs than on 2 (measured, not fixed):
