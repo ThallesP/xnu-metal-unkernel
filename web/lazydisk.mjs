@@ -9,9 +9,13 @@
 // (overlay-NAME: block data appended, plus an index file), so a device never
 // imports the whole 4-24 GB image before booting and keeps its changes.
 //
-//   const dev = lazyDisk(source, { name, ro, persist })   // source: File | URL string
+// A read cache (web/diskcache.mjs, `cache`: an OPFS data/index pair) sits between the guest and the source:
+// granules are fetched once (with read-ahead), then read locally, also on the next boot.
+//
+//   const dev = lazyDisk(source, { name, ro, persist, cache })   // source: File | URL string
 //   dev.read(u8, pos) / dev.write(u8, pos) / dev.size / dev.stats() / dev.close()
 import { unzlibSync } from './lib/fflate.mjs';
+import { diskCache, sampleHash } from './diskcache.mjs';
 
 const SECTOR = 512, BLOCK = 4096;
 const T_ZERO = 0x00000000, T_RAW = 0x00000001, T_FREE = 0x00000002, T_ZLIB = 0x80000005, T_COMMENT = 0x7ffffffe, T_END = 0xffffffff;
@@ -83,11 +87,11 @@ function udifRuns(src) {
   return { runs, sectors };
 }
 
-export function lazyDisk(source, { name = null, ro = false, persist = null, cacheMiB = 64 } = {}) {
+export function lazyDisk(source, { name = null, ro = false, persist = null, cache: cacheHandles = null, cacheCap = 8 * 2 ** 30, cacheGran = 256 * 1024, cacheMiB = 64 } = {}) {
   const src = typeof source === 'string' ? urlSource(source) : fileSource(source);
   const udif = udifRuns(src);
   const size = udif ? udif.sectors * SECTOR : src.size;
-  const st = { reads: 0, inflates: 0, inflatedBytes: 0, cacheHits: 0, overlayBlocks: 0 };
+  const st = { reads: 0, inflates: 0, inflatedBytes: 0, cacheHits: 0, overlayBlocks: 0, readMs: 0, readBytes: 0, writes: 0, writeMs: 0, baseReads: 0, baseMs: 0 };
 
   // inflated chunks, least recently used first (Map keeps insertion order)
   const cache = new Map();
@@ -123,6 +127,15 @@ export function lazyDisk(source, { name = null, ro = false, persist = null, cach
     }
   }
 
+  // the read cache in OPFS (web/diskcache.mjs) over readBase; without handles (or if they fail), readBase itself
+  let rc = null;
+  if (cacheHandles) {
+    try { rc = diskCache(cacheHandles, { size, gran: cacheGran, capBytes: Math.min(cacheCap, cacheHandles.room ?? Infinity), sample: sampleHash(src) }); }
+    catch (e) { st.cacheOpenError = String(e); try { cacheHandles.data.close(); cacheHandles.index.close(); } catch {} }
+  }
+  const fetchBase = (u8, pos) => { const t = performance.now(); st.baseReads++; readBase(u8, pos); st.baseMs += performance.now() - t; };
+  const readBaseC = rc ? (u8, pos) => rc.read(u8, pos, fetchBase) : fetchBase;
+
   // the write overlay: block number -> 4 KiB; persist: an OPFS sync handle pair { data, index }
   const over = new Map();
   let slots = 0;
@@ -156,27 +169,35 @@ export function lazyDisk(source, { name = null, ro = false, persist = null, cach
     size, ro, name: name || src.name, udif: !!udif,
     read(u8, pos) {
       st.reads++;
-      readBase(u8, pos);
+      const t0 = performance.now();
+      // blocks all in the overlay need no base read
+      let all = over.size > 0;
+      if (all) for (let b = Math.floor(pos / BLOCK); b * BLOCK < pos + u8.length; b++) if (!over.has(b)) { all = false; break; }
+      if (!all) readBaseC(u8, pos);
       if (over.size) for (let b = Math.floor(pos / BLOCK); b * BLOCK < pos + u8.length; b++) {
         const o = overlayGet(b); if (!o) continue;
         const s = Math.max(pos, b * BLOCK), e = Math.min(pos + u8.length, (b + 1) * BLOCK);
         u8.set(o.subarray(s - b * BLOCK, e - b * BLOCK), s - pos);
       }
+      st.readMs += performance.now() - t0; st.readBytes += u8.length;
       return u8.length;
     },
     write(u8, pos) {
+      st.writes++;
+      const t0 = performance.now();
       for (let b = Math.floor(pos / BLOCK); b * BLOCK < pos + u8.length; b++) {
         let o = overlayGet(b);
         const s = Math.max(pos, b * BLOCK), e = Math.min(pos + u8.length, (b + 1) * BLOCK);
-        if (!o) { o = new Uint8Array(BLOCK); if (e - s < BLOCK) readBase(o, b * BLOCK); }
+        if (!o) { o = new Uint8Array(BLOCK); if (e - s < BLOCK) readBaseC(o, b * BLOCK); }
         o.set(u8.subarray(s - pos, e - pos), s - b * BLOCK);
         overlayPut(b, o);
       }
+      st.writeMs += performance.now() - t0;
       return u8.length;
     },
-    flush() { persist?.data.flush(); persist?.index.flush(); },
-    stats: () => ({ ...st, overlayBlocks: over.size, fetchedBytes: src.fetched?.() ?? null, ...(src.timing?.() ?? {}) }),
-    close() { persist?.data.close(); persist?.index.close(); },
+    flush() { persist?.data.flush(); persist?.index.flush(); rc?.flush(); },
+    stats: () => ({ ...st, ...(rc?.stats() ?? {}), overlayBlocks: over.size, fetchedBytes: src.fetched?.() ?? null, ...(src.timing?.() ?? {}) }),
+    close() { persist?.data.close(); persist?.index.close(); rc?.close(); },
   };
   return dev;
 }

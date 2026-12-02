@@ -106,11 +106,12 @@ export function startXnu(ui) {
   // presents, drawn, overwritten }, host/framerate.mjs), or null
   const gpuWaiters = [];
   // the disk's counters when read on demand (web/lazydisk.mjs) and kwemu's JIT (compiles, ms); the Worker updates them when the kernel idles
-  const diskStats = self.crossOriginIsolated ? new SharedArrayBuffer(64) : null;
+  const diskStats = self.crossOriginIsolated ? new SharedArrayBuffer(128) : null;
+  const DISK_STATS2 = ['readMs', 'readBytes', 'baseReads', 'baseMs', 'cacheFills', 'cacheGranHits', 'cacheFillBytes', 'writeMs'];   // slots 8-15 (web/worker.mjs)
   xnu.diskStats = () => {
     if (!diskStats) return null;
     const v = new Float64Array(diskStats);
-    return Object.fromEntries(['reads', 'inflates', 'inflatedBytes', 'cacheHits', 'overlayBlocks', 'fetchedBytes', 'jitCompiles', 'jitMs'].map((k, i) => [k, v[i]]));
+    return Object.fromEntries(['reads', 'inflates', 'inflatedBytes', 'cacheHits', 'overlayBlocks', 'fetchedBytes', 'jitCompiles', 'jitMs', ...DISK_STATS2].map((k, i) => [k, v[i]]));
   };
   // the frame rate over the screen: ?fps=1 or xnu.showFps(); off by default
   let fpsBox = null, fpsTimer = null;
@@ -300,7 +301,7 @@ export function startXnu(ui) {
       type: 'boot',
       kernelUrl: new URL(pl.kernelUrl, location.href).href,
       kwemuUrl: new URL(pl.kwemuUrl, location.href).href,
-      env, mode, cpus: Number(q.get('cpus') || 0), input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas, cacheUrl: q.get('gpucache') } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
+      env, mode, cpus: Number(q.get('cpus') || 0), cache: q.get('cache') !== '0', input: ring, events: evRing, gpu: q.get('gpu') === '1' ? { airwgslUrl: q.get('airwgsl') || '/gpu/airwgsl_js.wasm', canvas: gpuCanvas, cacheUrl: q.get('gpucache') } : null, wisp: q.get('net') === '1' ? new URL(q.get('wisp') || '/wisp/', location.href).href.replace(/^http/, 'ws') : (q.get('wisp') || null), ...msg,
     }, gpuCanvas ? [gpuCanvas] : []);
   }
 

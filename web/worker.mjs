@@ -147,17 +147,19 @@ function fileDisk(file, ro) {
 
 // A disk read on demand (web/lazydisk.mjs): a picked file (raw or UDIF .dmg) or a URL; writes in an OPFS overlay
 // (persist, keyed by the file's name, size and date or the URL) or in memory
-async function lazyDev(source, ro, persist = true) {
+async function lazyDev(source, ro, persist = true, useCache = true) {
   const { lazyDisk, opfsOverlay } = await import('./lazydisk.mjs');
+  const { opfsCache } = await import('./diskcache.mjs');
   const key = typeof source === 'string' ? source : `${source.name}-${source.size}-${source.lastModified}`;
   const ov = persist && !ro ? await opfsOverlay(key) : null;
-  const dev = lazyDisk(source, { ro, persist: ov });
+  const cache = useCache ? await opfsCache(key) : null;
+  const dev = lazyDisk(source, { ro, persist: ov, cache });
   try {
     const r = checkDisk(dev, dev.name);
     dev.multiUserReady = r.found;
     if (r.changed) post({ type: 'status', text: `${dev.name}: files of uid ${r.uid} made root:wheel (${r.changed})` });
   } catch (e) { post({ type: 'status', text: `${dev.name}: not HFS+ (${e.message})` }); }
-  post({ type: 'status', text: `${dev.name}: ${(dev.size / 2 ** 30).toFixed(1)} GB ${dev.udif ? 'disk image' : 'raw image'} read on demand${ov ? ', changes kept in browser storage' : ', changes kept in memory'}` });
+  post({ type: 'status', text: `${dev.name}: ${(dev.size / 2 ** 30).toFixed(1)} GB ${dev.udif ? 'disk image' : 'raw image'} read on demand${ov ? ', changes kept in browser storage' : ', changes kept in memory'}${cache ? ', reads cached in browser storage' : ''}` });
   return dev;
 }
 
@@ -223,15 +225,17 @@ function ringEvents(sab) {
   };
 }
 
-// the disk's counters (web/lazydisk.mjs stats()) into the page's SharedArrayBuffer (m.diskStats: Float64 x 8),
+// the disk's counters (web/lazydisk.mjs stats()) into the page's SharedArrayBuffer (m.diskStats: Float64 x 16),
 // whenever the kernel goes idle: the page reads them at any time (the Worker answers no messages while it runs)
 let diskDev = null, diskStatsView = null;
 const DISK_STATS = ['reads', 'inflates', 'inflatedBytes', 'cacheHits', 'overlayBlocks', 'fetchedBytes'];
+const DISK_STATS2 = ['readMs', 'readBytes', 'baseReads', 'baseMs', 'cacheFills', 'cacheGranHits', 'cacheFillBytes', 'writeMs'];   // slots 8-15
 let kStats = null;   // the kernel's counters (host/kernel.mjs stats): kwemu's JIT, in slots 6 and 7
 function diskStatsSave() {
   if (!diskStatsView) return;
   const st = diskDev?.stats?.() ?? {};
   DISK_STATS.forEach((k, i) => { diskStatsView[i] = st[k] ?? -1; });
+  DISK_STATS2.forEach((k, i) => { diskStatsView[8 + i] = st[k] ?? -1; });
   if (kStats) { diskStatsView[6] = kStats.jitCompiles ?? 0; diskStatsView[7] = kStats.jitMs ?? 0; }
 }
 let gpuStats = null;   // () => the host GPU's counters (host/gpu.mjs stats, frameRate), for { type: 'gpuStats' }
@@ -286,7 +290,7 @@ self.onmessage = async ({ data: m }) => {
     const ro = !!m.env.XNU_DISK_RO;
     if (m.diskFile || m.diskName || m.diskUrl) post({ type: 'status', text: 'opening the disk', progress: { phase: 'disk' } });
     if (m.diskFile && m.direct) raw = fileDisk(m.diskFile, ro);
-    else if (m.diskUrl || (m.diskFile && m.lazy)) raw = await lazyDev(m.diskUrl || m.diskFile, ro);
+    else if (m.diskUrl || (m.diskFile && m.lazy)) raw = await lazyDev(m.diskUrl || m.diskFile, ro, true, m.cache !== false);
     else if (m.diskFile || m.diskName) {
       try { raw = await opfsDisk(m.diskFile, m.diskName || 'disk.img', ro); }
       catch (e) {   // no OPFS here (a private window, WebKit's ephemeral storage, the quota): read the image in place
@@ -297,6 +301,10 @@ self.onmessage = async ({ data: m }) => {
     }
     const tDisk = performance.now();
     diskDev = raw; diskStatsView = m.diskStats ? new Float64Array(m.diskStats) : null;
+    if (raw && diskStatsView) {   // counters out to the page every ~250 ms of disk activity, not only when the kernel idles
+      const rd = raw.read.bind(raw); let last = 0;
+      raw.read = (u8, pos) => { const r = rd(u8, pos); const t = performance.now(); if (t - last > 250) { last = t; diskStatsSave(); } return r; };
+    }
     if (raw) {   // single- or multi-user (web/main.mjs `mode`)
       const ready = !!raw.multiUserReady;
       const multi = m.mode === 'multi' || (m.mode === 'auto' && ready);
