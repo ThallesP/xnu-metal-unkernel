@@ -325,6 +325,10 @@ self.onmessage = async ({ data: m }) => {
     }
     const tDisk = performance.now();
     diskDev = raw; diskStatsView = m.diskStats ? new Float64Array(m.diskStats) : null;
+    if (raw && diskStatsView) {   // counters out to the page every ~250 ms of disk activity, not only when the kernel idles
+      const rd = raw.read.bind(raw); let last = 0;
+      raw.read = (u8, pos) => { const r = rd(u8, pos); const t = performance.now(); if (t - last > 250) { last = t; diskStatsSave(); } return r; };
+    }
     if (raw) {   // single- or multi-user (web/main.mjs `mode`)
       const ready = !!raw.multiUserReady;
       const multi = m.mode === 'multi' || (m.mode === 'auto' && ready);
