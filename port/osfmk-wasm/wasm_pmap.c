@@ -380,9 +380,23 @@ sv_next(uint64_t pte)
 	return (uint64_t *)(uintptr_t)((pte >> SV_PPN_SHIFT) << 12);
 }
 
+#if XNU_WASM_SMP
+extern void xnu_smp_pte_fence(void);
+#endif
+
+/*
+ * Every entry that points somewhere (a leaf or a table) is made here, just before it is stored. With several CPUs a fence
+ * comes first: another CPU's kwemu walks the tables without the kernel lock, and wasm's plain stores (ARM's on the host)
+ * may become visible out of order, so it could see the entry before the page's bytes or the new table's zeros. With the
+ * fence, everything this CPU wrote before (and everything it saw under the lock) is visible before the entry; the reader
+ * needs no fence of its own because its data address comes from the entry it loaded (an address dependency).
+ */
 static inline uint64_t
 sv_make(uint64_t addr, uint64_t bits)
 {
+#if XNU_WASM_SMP
+	xnu_smp_pte_fence();
+#endif
 	return ((addr >> 12) << SV_PPN_SHIFT) | bits;
 }
 

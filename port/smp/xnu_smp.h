@@ -83,6 +83,7 @@ extern struct xnu_smp xnu_smp_area;
 void xnu_smp_init(smp_u32 ncpus);               /* CPU 0, once, before any other instance runs */
 void xnu_smp_attach(smp_u32 cpu);               /* every CPU, in its own instance */
 smp_u32 xnu_smp_self(void);
+void xnu_smp_pte_fence(void);
 void xnu_smp_ctx_add(smp_u64 *word);            /* before the first other CPU is attached */
 
 /* the kernel lock */

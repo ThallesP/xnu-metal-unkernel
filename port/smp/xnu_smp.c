@@ -80,6 +80,13 @@ xnu_smp_self(void)
 	return self;
 }
 
+/* before a page-table entry becomes valid (wasm_pmap.c sv_make): the bytes it leads to first, as every CPU sees them */
+void
+xnu_smp_pte_fence(void)
+{
+	fence();
+}
+
 EXPORT void
 xnu_smp_ctx_add(smp_u64 *word)
 {
