@@ -3004,3 +3004,29 @@ were paused (SIGSTOP) while another agent held the timing lock; saveV first held
   1.2-2.8 s in the Worker, installed in 5-15 ms), 4.4 G of 21.5 M entries ran compiled within minutes. Limits: later snapshots failed
   (scratch too small: fixed in bi-aot3, not run yet); validates (~0.3 per entry) and hand-backs (~20 % of entries) are high; no app
   launch time yet (TextEdit not visible in the time waited, no JIT baseline under the same conditions).
+
+## 2026-12-02 Chrome snapshots: save and resume in the page (snapshot agent; EXPERIMENT, local preview only, not deployed)
+- Committed 26658ec (container format moved to host/snapfile.mjs + host/fasthash.mjs; Node and the page share one path for parts, header, checks;
+  boot.test.mjs bi-d19 --cycles 1 passes under Node 24, format.test.mjs passes; note boot.test must run with Node 24: Node 22 cannot compile the kernel)
+  and a0769ee (web/snapshot.mjs, OPFS save, lazydisk seals, `{type:'snapshot'}` / xnu.saveMachine(), ?snapshot=1 / ?resume=1, tests/browser/snapshot-chrome.mjs).
+- Design as built: pages = every non-zero 16 KiB page of the whole wasm memory (no kernel-side list; the scan of 8 GiB took 4-9 s, so the
+  step-1 plan's export was not needed); parts gzip by CompressionStream, 4 in flight (one at a time: 66 s, 4 at a time: 46 s total for the save);
+  checksum host/fasthash.mjs (no incremental SHA-256 in WebCrypto); the file machine.snap in OPFS, written as machine.snap.<id>.part then moved over.
+  Disk stamp: lazydisk's overlay is NOT append-only (a block written again is rewritten in place), so a length is not a stamp. Instead the overlay
+  is sealed at the save (token + index and data lengths in an `epoch` file); after a seal a rewritten block gets a new slot, so the sealed prefix
+  stays intact; a resume checks the token and lengths, cuts the overlay back to the seal, and the snapshot stays reusable. The stamp also has the
+  kernel and kwemu content hashes, a hash of the host/web code, boot options, mode, adapter (vendor/architecture/device) and the GPU's features
+  and limits; any difference: "not resumed: why" and a normal boot (checked: another XNU_DRAM_MIB is refused). The kernel needs the yielding fiber loop to
+  take a request: ?snapshot=1 / ?resume=1 set XNU_YIELD=1 (GPU or net boots yield anyway). The cursor, console tail, last framebuffer and network
+  flows are in the file; the page's xnu.saveMachine() / xnu.resume carry the answers. No button: main.mjs has no DOM.
+  A resume needs the same disk file picked again (the base is read from it; its name/size/date key the overlay).
+- Chrome numbers (installed Chrome, headed, GPU, picked file, isa-warm18 clone, load average 3-10 from other agents; resume run under the timing lock):
+  - single-user (?single=1): save 8.4 s (252 MiB of memory -> 85 MiB file); resume 0.93-1.04 s; same answers (shell variable, file written before the save
+    present, file written after it absent), 3 resumes of one snapshot.
+  - desktop (multi-user, 1 CPU, 4 GiB DRAM = 8 GiB wasm memory): boot to Dock 354 s (loaded machine), TextEdit opened once (836 s under load 10), quit, 60 s
+    settle, save 46 s with the guest stopped (3.8 GiB of memory in 31046 runs -> machine.snap 846,012,253 bytes = 807 MiB; scan 4.2 s, GPU state 3.1 s; overlay
+    65 MB beside it). Resume: file picked -> "resumed" 7.7 s (restore 7.2 s, memory 6.8 s of it), first GPU frame 7.8 s, the saved desktop on screen
+    (screenshot matches the one taken at the save) 7.8 s. `open -a TextEdit` on the resumed machine: window 192 s after the command (open returned at 99 s),
+    no crashes. That TextEdit time is slow, one run, load average 3-5: not a result about warm apps; Node's resumes saw 32-58 s on a quiet machine.
+- Left: TextEdit-on-resume needs a quiet-machine repeat; save time is dominated by gzip (CompressionStream ~60 MB/s per stream; a wasm zstd or fewer
+  bytes via a kernel-side free-page list would cut it); a second resume of the desktop and the multiple-resume case on the desktop were not run; no UI button.
