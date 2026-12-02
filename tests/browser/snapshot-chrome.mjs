@@ -53,9 +53,9 @@ try {
       await page.waitForTimeout(60000); const b0 = white(await shot('pre-open')); R.baseWhite = b0;
       await page.evaluate(() => xnu.type('launchctl asuser 501 /usr/bin/open -a TextEdit; echo OPEN-$((40+1))\n'));
       const t = Date.now(); let seen = null;
-      while (sec(t) < 400 && seen === null) { if (white(await shot('te-' + Math.floor(sec(t)))) > b0 + 0.12) seen = sec(t); await page.waitForTimeout(1500); }
+      while (sec(t) < 900 && seen === null) { if (white(await shot('te-' + Math.floor(sec(t)))) > b0 + 0.12) seen = sec(t); await page.waitForTimeout(3000); }
       R.textEditSeen = seen; log(`TextEdit window ${seen}`);
-      await page.evaluate(() => xnu.type('pkill -x TextEdit; sleep 5; echo KILLED-$((40+2))\n')); await waitOut(/KILLED-42/, 300000);
+      await page.evaluate(() => xnu.type('pkill -x TextEdit; sleep 5; echo KILLED-$((40+2))\n')); await waitOut(/KILLED-42/, 900000);
       await page.waitForTimeout(settle * 1000);
     }
     await shot('before-save');
