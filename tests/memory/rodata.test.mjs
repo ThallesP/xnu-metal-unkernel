@@ -37,9 +37,13 @@ while (i < w.length) {
   i = end;
 }
 const [base, off, len] = segs.find(([a]) => a === 0x4000) ?? done(2, 'no data segment at 0x4000');   // .rodata: the linker puts it first
-const b = fs.readFileSync(snap), hl = b.readUInt32LE(8), h = JSON.parse(b.subarray(12, 12 + hl)), mem = Buffer.alloc(base + len);
-let p = 12 + hl;
-for (const [o, l, z] of h.runs) { if (o < mem.length) zlib.zstdDecompressSync(b.subarray(p, p + z)).copy(mem, o, 0, Math.min(l, mem.length - o)); p += z; }
+const b = fs.readFileSync(snap), hl = b.readUInt32LE(b.length - 36), h = JSON.parse(b.subarray(b.length - 36 - hl, b.length - 36)), mem = Buffer.alloc(base + len);   // (tools/xnu-node/snapshot.mjs's format)
+let p = 8;
+for (const [z, ...runs] of h.mem) {
+  const d = runs.some((o, k) => k % 2 === 0 && o < mem.length) ? zlib.zstdDecompressSync(b.subarray(p, p + z)) : null;
+  for (let k = 0, at = 0; d && k < runs.length; at += runs[k + 1], k += 2) if (runs[k] < mem.length) d.copy(mem, runs[k], at, at + Math.min(runs[k + 1], mem.length - runs[k]));
+  p += z;
+}
 const ranges = [];
 for (let k = 0; k < len; k++) if (mem[base + k] !== w[off + k]) { const l = ranges.at(-1); if (l && base + k - l[1] <= 32) l[1] = base + k; else ranges.push([base + k, base + k]); }
 for (const [s, e] of ranges.slice(0, 20)) console.log(`  changed 0x${s.toString(16)}..0x${(e + 1).toString(16)}  was ${JSON.stringify(w.subarray(off + s - base, off + s - base + 40).toString('latin1'))}`);

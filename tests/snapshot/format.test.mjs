@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { saveSnapshot, openSnapshot, takeSnapshot, readSnapshotJit, readSnapshotGpu, readSnapshotPlanes, snapshotWriter, memoryHash } from '../../tools/xnu-node/snapshot.mjs';
+import { saveSnapshot, saveSnapshotSync, openSnapshot, takeSnapshot, readSnapshotJit, readSnapshotGpu, readSnapshotPlanes, snapshotWriter, memoryHash } from '../../tools/xnu-node/snapshot.mjs';
 import { flowsOf, resetFlows, resumeWaitMs } from '../../host/snapshot.mjs';
 
 const self = fileURLToPath(import.meta.url);
@@ -20,7 +20,7 @@ function machine(n) {   // memory and disk that name the save they belong to
   for (let i = 0; i < 40; i++) crypto.createHash('sha512').update(`${n}/${i}`).digest().copy(memory, ((i * 7919) % (MEM >> 16)) * 65536 + 100);
   new DataView(memory.buffer).setUint32(0, n); memory.fill(n & 255, 5 << 20, 9 << 20);
   return { meta: { version: 2, to: '1', memBytes: MEM }, memory, jit: [[7, new Uint8Array([1, 2, 3])], [9, new Uint8Array([n & 255])]],
-    gpu: { json: JSON.stringify({ n }), blobs: [new Uint8Array(1000).fill(n & 255), new Uint8Array(0), new Uint8Array(70000).fill(3)] }, planes: [null, { layer: 1, image: { rgba: new Uint8Array([n & 255, 2, 3, 4]) }, seq: 5n }] };
+    gpu: { json: JSON.stringify({ n }), blobs: [new Uint8Array(1000).fill(n & 255), new Uint8Array(0)], textures: async function* () { yield new Uint8Array(70000).fill(3); } }, planes: [null, { layer: 1, image: { rgba: new Uint8Array([n & 255, 2, 3, 4]) }, seq: 5n }] };
 }
 function writeDisk(file, n) {
   const fd = fs.openSync(file, fs.existsSync(file) ? 'r+' : 'w+'), b = Buffer.alloc(1 << 20, n & 255);
@@ -33,7 +33,7 @@ if (process.argv[2] === 'saver') {   // saves machines 1, 2, 3... until killed
   const [, , , dir, mode] = process.argv;
   for (let n = 1; ; n++) {
     writeDisk(path.join(dir, 'd.img'), n);
-    saveSnapshot(path.join(dir, 's'), machine(n), { diskFile: path.join(dir, 'd.img'), diskMode: mode, stamp });
+    await saveSnapshot(path.join(dir, 's'), machine(n), { diskFile: path.join(dir, 'd.img'), diskMode: mode, stamp });
     process.stdout.write('.');
   }
 } else if (process.argv[2] === 'loader') {   // loads one, then "runs the guest": writes the disk
@@ -47,54 +47,64 @@ if (process.argv[2] === 'saver') {   // saves machines 1, 2, 3... until killed
   process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
   const fresh = (n) => { const dir = fs.mkdtempSync(path.join(tmp, 'c')); writeDisk(path.join(dir, 'd.img'), n); return { dir, s: path.join(dir, 's'), d: path.join(dir, 'd.img') }; };
 
-  for (const diskMode of ['clone', 'inplace', 'none']) test(`round trip, ${diskMode}`, () => {
+  for (const diskMode of ['clone', 'inplace', 'none']) test(`round trip, ${diskMode}`, async () => {
     const c = fresh(5), m = machine(5), diskFile = diskMode === 'none' ? null : c.d;
-    saveSnapshot(c.s, m, { diskFile, diskMode, stamp, extra: { tail: 'x' } });
+    await saveSnapshot(c.s, m, { diskFile, diskMode, stamp, extra: { tail: 'x' } });
     const s = openSnapshot(c.s, { stamp, diskFile });
     assert.equal(s.refused, undefined);
     assert.equal(memoryHash(load(s)), memoryHash(m.memory));
     assert.deepEqual(readSnapshotJit(s).map(([k, b]) => [k, [...b]]), [[7, [1, 2, 3]], [9, [5]]]);
-    const g = readSnapshotGpu(s); assert.equal(g.json, '{"n":5}'); assert.deepEqual(g.blobs.map((b) => [b.length, b[0]]), [[1000, 5], [0, undefined], [70000, 3]]); assert.deepEqual(readSnapshotPlanes(s), m.planes);
+    const g = readSnapshotGpu(s); assert.equal(g.json, '{"n":5}'); assert.deepEqual([0, 1, 2].map((i) => g.blob(i)).map((b) => [b.length, b[0]]), [[1000, 5], [0, undefined], [70000, 3]]); g.close(); assert.deepEqual(readSnapshotPlanes(s), m.planes);
     if (diskMode === 'clone') writeDisk(c.d, 6);
     takeSnapshot(s, diskFile);
     if (diskFile) assert.equal(diskId(c.d), 5);
     assert.equal(fs.existsSync(c.s), diskMode !== 'inplace');
     assert.deepEqual(fs.readdirSync(c.dir).filter((f) => f.endsWith('.part')), []);
   });
-  test('a stamp that differs, or has one field more or less, is refused', () => {
+  test('saved synchronously (the kernel\'s synchronous loop waits for no Promise); with GPU textures refused, nothing left', () => {
+    const c = fresh(4), { gpu, ...m } = machine(4);
+    const r = saveSnapshotSync(c.s, m, { diskFile: c.d, stamp });
+    assert.ok(!(r instanceof Promise) && r.raw > 0);
+    const s = openSnapshot(c.s, { stamp, diskFile: c.d });
+    assert.equal(s.refused, undefined); assert.equal(memoryHash(load(s)), memoryHash(m.memory)); assert.equal(readSnapshotGpu(s), null);
+    const before = fs.readdirSync(c.dir).sort();
+    assert.throws(() => saveSnapshotSync(c.s, machine(5), { diskFile: c.d, stamp }), /asynchronously/);
+    assert.deepEqual(fs.readdirSync(c.dir).sort(), before);
+  });
+  test('a stamp that differs, or has one field more or less, is refused', async () => {
     const c = fresh(1);
-    saveSnapshot(c.s, machine(1), { diskFile: c.d, stamp });
+    await saveSnapshot(c.s, machine(1), { diskFile: c.d, stamp });
     for (const st of [{ ...stamp, kernel: 'k2' }, { ...stamp, dramMiB: 2048 }, { ...stamp, gpu: 'x' }, { kernel: 'k1' }, undefined]) assert.match(openSnapshot(c.s, { stamp: st, diskFile: c.d }).refused, /another machine/);
     assert.match(openSnapshot(c.s, { stamp, diskFile: null }).refused, /disk/);
   });
-  test('inplace: a disk used, replaced or restored with its old times is refused', () => {
+  test('inplace: a disk used, replaced or restored with its old times is refused', async () => {
     const c = fresh(1);
-    saveSnapshot(c.s, machine(1), { diskFile: c.d, diskMode: 'inplace', stamp });
+    await saveSnapshot(c.s, machine(1), { diskFile: c.d, diskMode: 'inplace', stamp });
     const st = fs.statSync(c.d), keep = fs.readFileSync(c.d);
     writeDisk(c.d, 2); fs.utimesSync(c.d, st.atime, st.mtime);
     assert.match(openSnapshot(c.s, { stamp, diskFile: c.d }).refused, /disk changed/);
     fs.writeFileSync(c.d + '2', keep);
     assert.match(openSnapshot(c.s, { stamp, diskFile: c.d + '2' }).refused, /disk changed/);
   });
-  test('clone: a saved disk that was written or is gone is refused', () => {
+  test('clone: a saved disk that was written or is gone is refused', async () => {
     const c = fresh(1);
-    saveSnapshot(c.s, machine(1), { diskFile: c.d, stamp });
+    await saveSnapshot(c.s, machine(1), { diskFile: c.d, stamp });
     const own = path.join(c.dir, fs.readdirSync(c.dir).find((f) => f.endsWith('.disk')));
     writeDisk(own, 3);
     assert.match(openSnapshot(c.s, { stamp, diskFile: c.d }).refused, /disk changed/);
     fs.rmSync(own);
     assert.match(openSnapshot(c.s, { stamp, diskFile: c.d }).refused, /gone/);
   });
-  test('inplace: one snapshot is resumed once', () => {
+  test('inplace: one snapshot is resumed once', async () => {
     const c = fresh(1);
-    saveSnapshot(c.s, machine(1), { diskFile: c.d, diskMode: 'inplace', stamp });
+    await saveSnapshot(c.s, machine(1), { diskFile: c.d, diskMode: 'inplace', stamp });
     const a = openSnapshot(c.s, { stamp, diskFile: c.d }), b = openSnapshot(c.s, { stamp, diskFile: c.d });
     takeSnapshot(a, c.d);
     assert.throws(() => takeSnapshot(b, c.d));
   });
-  test('damage: any flipped byte and any truncation is refused', () => {
+  test('damage: any flipped byte and any truncation is refused', async () => {
     const c = fresh(1);
-    saveSnapshot(c.s, machine(1), { stamp });
+    await saveSnapshot(c.s, machine(1), { stamp });
     const good = fs.readFileSync(c.s);
     const at = [0, 8, 9, 12, 13, good.length - 1, good.length - 33, ...Array.from({ length: 60 }, () => crypto.randomInt(good.length))];
     for (const i of at) { const b = Buffer.from(good); b[i] ^= 1 << crypto.randomInt(8); fs.writeFileSync(c.s, b); assert.ok(openSnapshot(c.s, { stamp }).refused, `byte ${i}`); }
@@ -127,7 +137,7 @@ if (process.argv[2] === 'saver') {   // saves machines 1, 2, 3... until killed
     let again = 0, gone = 0;
     for (let i = 0; i < KILLS; i++) {
       const c = fresh(7);
-      saveSnapshot(c.s, machine(7), { diskFile: c.d, diskMode: 'inplace', stamp });
+      await saveSnapshot(c.s, machine(7), { diskFile: c.d, diskMode: 'inplace', stamp });
       await child(c.dir, ['loader', c.dir], crypto.randomInt(120));
       const s = openSnapshot(c.s, { stamp, diskFile: c.d });
       if (s.refused) gone++;

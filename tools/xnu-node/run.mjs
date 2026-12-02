@@ -30,7 +30,7 @@ import { Planes } from '../../host/planes.mjs';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { createKernel, hfsVolume } from '../../host/kernel.mjs';
-import { saveSnapshot, openSnapshot, takeSnapshot, readSnapshotJit, readSnapshotGpu, readSnapshotPlanes, snapshotWriter, hostHash, fileHash, memoryHash } from './snapshot.mjs';
+import { saveSnapshot, saveSnapshotSync, openSnapshot, takeSnapshot, readSnapshotJit, readSnapshotGpu, readSnapshotPlanes, snapshotWriter, savedBytes, hostHash, fileHash, memoryHash } from './snapshot.mjs';
 import { flowsOf, resetFlows, resumeWaitMs } from '../../host/snapshot.mjs';
 Error.stackTraceLimit = 64;
 
@@ -96,14 +96,17 @@ if (opt('--input')) {
         // the host GPU's last frame on the display is read back for XNU_FB first (an async GPU read)
         if (!snapSave && gpu?.flushPixels?.()) { gpu.flushPixels().then(() => process.exit(0)); resetTail(); return -1; }
         if (!snapSave) process.exit(0);
-        kRef.requestSnapshot(async (state) => {   // (the kernel's loop waits for it: the guest stands still)
+        kRef.requestSnapshot((state) => {   // the guest stands still until it returns (a Promise: until that resolves; only the yielding loop waits for one)
           if (state.refused) { print(`[run.mjs] no snapshot: ${state.refused}\n`); process.exit(3); }
-          if (state.gpu) print(`[run.mjs] host GPU: ${state.gpu.textures} textures, ${(state.gpu.textureBytes / 2 ** 20).toFixed(1)} MiB of them, saved in ${state.gpu.ms.toFixed(0)} ms; ${JSON.stringify(gpu.census())}\n`);
-          if (gpu?.showAgain()) { await gpu.flushPixels(); await gpu.idle(); }   // XNU_FB: the frame it is saved with
-          const r = saveSnapshot(snapSave, state, { diskFile,
-            diskMode: argv.includes('--snapshot-inplace') ? 'inplace' : 'clone', stamp: snapStamp, extra: { flows: flowsOf(net) } });
-          print(`[run.mjs] snapshot ${snapSave}: ${(r.raw / 2 ** 20).toFixed(0)} MiB of memory in ${r.runs} runs -> ${(r.packed / 2 ** 20).toFixed(0)} MiB, ${r.ms.toFixed(0)} ms\n`);
-          process.exit(0);
+          const opts = { diskFile, diskMode: argv.includes('--snapshot-inplace') ? 'inplace' : 'clone', stamp: snapStamp, extra: { flows: flowsOf(net) } };
+          const saved = (r) => { print(`[run.mjs] snapshot ${snapSave}: ${(r.raw / 2 ** 20).toFixed(0)} MiB of memory in ${r.runs} runs -> ${(r.packed / 2 ** 20).toFixed(0)} MiB, ${r.ms.toFixed(0)} ms\n`); process.exit(0); };
+          const failed = (e) => { print(`[run.mjs] no snapshot: ${e.message}\n`); process.exit(3); };
+          if (!state.gpu) { try { saved(saveSnapshotSync(snapSave, state, opts)); } catch (e) { failed(e); } return; }   // (no GPU: the loop may be the synchronous one)
+          print(`[run.mjs] host GPU: ${state.gpu.textureCount} textures, ${(state.gpu.textureBytes / 2 ** 20).toFixed(1)} MiB of them; ${JSON.stringify(gpu.census())}\n`);
+          return (async () => {
+            if (gpu?.showAgain()) { await gpu.flushPixels(); await gpu.idle(); }   // XNU_FB: the frame it is saved with
+            saved(await saveSnapshot(snapSave, state, opts));
+          })().catch(failed);
         });
         resetTail();   // no further lines: wait for the snapshot at the next fiber switch
         return -1;
@@ -280,7 +283,7 @@ if (snap) {
       print(`[run.mjs] frozen again: ${diff.length ? `DIFFERS: ${diff.join(', ')}` : `identical (${snap.meta.memSha.slice(0, 16)})`}\n`);
     }
     const g = readSnapshotGpu(snap);
-    if (g) { const t1 = performance.now(); await gpu.load(g); snap.gpuMs = performance.now() - t1; }
+    if (g) { const t1 = performance.now(); try { await gpu.load(g); } finally { g.close(); } snap.gpuMs = performance.now() - t1; }
     const pl = readSnapshotPlanes(snap);
     if (pl) planes?.load(pl);
     snap.took = performance.now() - t0; snap.blocks = jit?.length ?? 0;
@@ -305,7 +308,7 @@ if (snap) {
   if (wait && !process.env.XNU_SEED) await new Promise((r) => setTimeout(r, wait));
   if (meta.disk?.mode !== 'clone' && meta.disk) takeSnapshot(snap, diskFile);   // from here on this machine runs: the snapshot is used up
   const flows = net ? resetFlows(net, meta.extra.flows ?? []) : 0;
-  print(`[run.mjs] resumed ${snapLoad} (${(meta.runs.reduce((a, r) => a + r[1], 0) / 2 ** 20).toFixed(0)} MiB, ${snap.blocks} JIT blocks) in ${snap.took.toFixed(0)} ms` +
+  print(`[run.mjs] resumed ${snapLoad} (${(savedBytes(meta) / 2 ** 20).toFixed(0)} MiB, ${snap.blocks} JIT blocks) in ${snap.took.toFixed(0)} ms` +
     `${wait ? `, waited ${wait} ms` : ''}${flows ? `, ${flows} connections reset` : ''}\n`);
   atPrompt = true;   // it was saved at one
   kMem = k.memory;

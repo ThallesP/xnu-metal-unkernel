@@ -69,7 +69,9 @@ execFileSync('cc', ['-arch', 'arm64e', '-O1', '-o', at('p/usr/local/bin/snapprob
 execFileSync('codesign', ['-s', '-', '-f', at('p/usr/local/bin/snapprobe')], { stdio: 'ignore' });
 const b64 = execFileSync('tar', ['-czf', '-', '--no-mac-metadata', '-C', at('p'), 'usr']).toString('base64').match(/.{1,72}/g);
 const suite = (f) => fs.readFileSync(path.join(root, 'tests/macos', f), 'utf8').split('\n').filter(Boolean);
-const tools = suite('tools.txt').filter((l) => !/^(mount|mkdir|python3|echo 'puts|uptime|ps aux|vm_stat|df)/.test(l)), shell = suite('shell-basics.txt'), cut = Math.floor(tools.length / 2);
+const tools = suite('tools.txt').filter((l) => !/^(mount|mkdir|python3|echo 'puts|uptime|ps aux|vm_stat|df)/.test(l))
+  .map((l) => l.replace('&& tar czf', '&& touch -t 202001010000 a.txt && tar czf'));   // (a tar holds the file's time: its gzip size would follow the clock)
+const shell = suite('shell-basics.txt'), cut = Math.floor(tools.length / 2);
 const say = (l) => `echo ${l} > /tmp/sp.fifo; for i in 1 2 3 4 5 6 7 8 9 10; do grep -q 'snapprobe: ${l} ' /tmp/sp.out && break; sleep 1; done; grep 'snapprobe: ${l} ' /tmp/sp.out`;
 const tree = (d) => `cd ${d} && find . -type f | sort | xargs shasum | shasum; cd /`;
 let hostPort = 0, conns = 0, ended = 0;

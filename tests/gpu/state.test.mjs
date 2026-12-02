@@ -78,8 +78,9 @@ async function after(M) {
   for (const id of [20, 21, 23, 24, 25, 50, 53, 52, 10, 30, 40]) await M.run([2, id]);
   return R;
 }
-// the state as a file would hold it
-const bytesAndBack = (s) => ({ json: String(Buffer.from(s.json)), blobs: s.blobs.map((b) => new Uint8Array(zlib.zstdDecompressSync(zlib.zstdCompressSync(b)))) });
+// the state as a file would hold it: every blob in order, compressed
+const collect = async (s) => { const all = [...s.blobs]; for await (const b of s.textures()) all.push(b); return all; };
+const asLoaded = (s, all) => ({ json: String(Buffer.from(s.json)), blob: (i) => new Uint8Array(zlib.zstdDecompressSync(zlib.zstdCompressSync(all[i]))) });
 
 test('saved, loaded on a new device, continued: the same pictures and bytes', async () => {
   const A = await machine(), B = await machine();
@@ -87,8 +88,9 @@ test('saved, loaded on a new device, continued: the same pictures and bytes', as
   const pic = (await B.show(64, 64))[2];
   const s = await B.g.save();
   assert.equal(s.refused, undefined);
-  console.log(`  ${s.textures} textures, ${s.textureBytes} bytes of them, json ${s.json.length}, blobs ${s.blobs.length} (${s.blobs.reduce((a, b) => a + b.length, 0)} bytes), ${s.ms.toFixed(0)} ms; census ${JSON.stringify(B.g.census())}`);
-  const old = B.g, kept = bytesAndBack(s);
+  const all = await collect(s);
+  console.log(`  ${s.textureCount} textures, ${s.textureBytes} bytes of them, json ${s.json.length}, blobs ${all.length} (${all.reduce((a, b) => a + b.length, 0)} bytes), ${s.ms.toFixed(0)} ms; census ${JSON.stringify(B.g.census())}`);
+  const old = B.g, kept = asLoaded(s, all);
   await A.show(64, 64);
   await B.open();
   await B.g.load(kept);
@@ -96,7 +98,8 @@ test('saved, loaded on a new device, continued: the same pictures and bytes', as
   const again = await B.g.save();
   { const x = JSON.parse(again.json), y = JSON.parse(s.json); for (let i = 0; i < Math.max(x.graph.nodes.length, y.graph.nodes.length); i++) assert.deepEqual(x.graph.nodes[i], y.graph.nodes[i], `node ${i}`); }
   assert.equal(again.json, s.json, 'saved again: the same graph');
-  assert.ok(again.blobs.length === s.blobs.length && again.blobs.every((b, i) => Buffer.from(b).equals(Buffer.from(s.blobs[i]))), 'and the same bytes');
+  const all2 = await collect(again);
+  assert.ok(all2.length === all.length && all2.every((b, i) => Buffer.from(b).equals(Buffer.from(all[i]))), 'and the same bytes');
   assert.equal((await B.show(64, 64))[2], pic, 'the picture right after the load');
   await A.show(64, 64);
   const a = await after(A), b = await after(B);
@@ -116,15 +119,15 @@ test('what cannot be saved is refused', async () => {
 });
 test('another GPU is refused', async () => {
   const M = await machine(); await before(M);
-  const s = await M.g.save(), N = await machine();
+  const s = await M.g.save(), all = await collect(s), N = await machine();
   const j = JSON.parse(s.json); j.facts = { ...j.facts, other: 1 };
-  await assert.rejects(N.g.load({ ...s, json: JSON.stringify(j) }), /another GPU/);
+  await assert.rejects(N.g.load({ ...asLoaded(s, all), json: JSON.stringify(j) }), /another GPU/);
 });
 if (process.env.XNU_GPU_STATE_MIB) test('size and time', async () => {
   const M = await machine(); M.start(); const n = Math.ceil(Number(process.env.XNU_GPU_STATE_MIB) / 4), src = M.alloc(4 << 20); for (let i = 0; i < 4 << 20; i++) M.u8[src + i] = (i >> 6) * 37 + (Math.random() < 0.05 ? i : 0);
   for (let i = 0; i < n; i += 32) await M.run(...Array.from({ length: Math.min(32, n - i) }, (_, k) => [tex(100 + i + k, 2, 80, 1024, 1024), [6, 100 + i + k, 0, 0, 0, 1024, 1024, 1, 0, 0, 4096, 0, src]]).flat());
-  const s = await M.g.save(); let t = performance.now(); const z = s.blobs.map((b) => zlib.zstdCompressSync(b, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 1 } })); const tz = performance.now() - t;
-  const N = await machine(M.mem); const l = await N.g.load(bytesAndBack(s));
-  console.log(`  ${n * 4} MiB of textures: read back in ${s.ms.toFixed(0)} ms, zstd -1 ${tz.toFixed(0)} ms -> ${(z.reduce((a, b) => a + b.length, 0) / 2 ** 20).toFixed(0)} MiB, made again in ${l.ms.toFixed(0)} ms`);
+  let t = performance.now(); const s = await M.g.save(), all = await collect(s), tr = performance.now() - t; t = performance.now(); const z = all.map((b) => zlib.zstdCompressSync(b, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 1 } })); const tz = performance.now() - t;
+  const N = await machine(M.mem); const l = await N.g.load({ json: s.json, blob: (i) => new Uint8Array(zlib.zstdDecompressSync(z[i])) });
+  console.log(`  ${n * 4} MiB of textures: read back in ${tr.toFixed(0)} ms, zstd -1 ${tz.toFixed(0)} ms -> ${(z.reduce((a, b) => a + b.length, 0) / 2 ** 20).toFixed(0)} MiB, made again in ${l.ms.toFixed(0)} ms`);
 });
 done(test);

@@ -2,7 +2,8 @@
 // Not a replay of the commands that made them (o.raw): those name objects the guest has freed since (a view's parent, a pipeline's
 // functions) and library bytes that lay in an arena. Buffers have no contents of their own (guest memory has them: useBuffer); WebGPU
 // objects that are caches (pipelines, samplers, filter copies, upload shadows) are made again at their next use.
-//   saveGpu(ctx) -> { json, blobs: [Uint8Array], bytes... } or { refused: why }; loadGpu(ctx, saved) on a new device
+//   saveGpu(ctx) -> { json, blobs: [Uint8Array] (the graph's), textures(): async generator of the rest, in order, read back as it goes } or
+//   { refused: why }; loadGpu(ctx, { json, blob(i) }) on a new device
 // ctx: gpu.mjs's own maps (gpu.mjs stateContext). Both want nothing under way (g.idle()).
 const CACHES = new Set(['gpu', 'filt', 'plain', 'comparing', 'variants', 'arguments', 'sh', 'raw']);
 const align = (n, a) => Math.ceil(n / a) * a;
@@ -91,8 +92,9 @@ function decode({ top, nodes }, blobs, formatOf) {
 }
 
 const MAP_MAX = 64 << 20;
-async function readBack(device, jobs) {   // jobs: { t, p } -> fills p.data (tight rows); several copies to a mapped buffer
+async function* readBack(device, jobs) {   // jobs: { t, p }, in order: yields each part's bytes (tight rows); several copies to a mapped buffer
   const GU = globalThis.GPUBufferUsage;
+  device.pushErrorScope('validation');
   for (let i = 0; i < jobs.length;) {
     const group = []; let size = 0;
     while (i < jobs.length && (!group.length || size + jobs[i].p.row * jobs[i].p.rows * jobs[i].p.layers <= MAP_MAX)) { const j = jobs[i++]; j.at = size; size += align(j.p.row * j.p.rows * j.p.layers, 256); group.push(j); }
@@ -102,11 +104,14 @@ async function readBack(device, jobs) {   // jobs: { t, p } -> fills p.data (tig
     await sb.mapAsync(globalThis.GPUMapMode.READ);
     const src = new Uint8Array(sb.getMappedRange());
     for (const { p, at } of group) {
-      const n = p.rows * p.layers; p.data = new Uint8Array(p.tight * n);
-      for (let r = 0; r < n; r++) p.data.set(src.subarray(at + r * p.row, at + r * p.row + p.tight), r * p.tight);
+      const n = p.rows * p.layers, data = new Uint8Array(p.tight * n);
+      for (let r = 0; r < n; r++) data.set(src.subarray(at + r * p.row, at + r * p.row + p.tight), r * p.tight);
+      yield data;
     }
     sb.unmap(); sb.destroy();
   }
+  const err = await device.popErrorScope();
+  if (err) throw new Error(`reading textures back: ${err.message.split('\n')[0]}`);
 }
 
 export async function saveGpu(ctx) {
@@ -125,16 +130,11 @@ export async function saveGpu(ctx) {
     textures.push(d);
     if (o.refused || !written(o)) continue;
     if (cannot(o)) { lost.push(`${o.what} (${cannot(o)})`); continue; }
-    for (const p of parts(o)) { jobs.push({ t: o, p, d }); }
+    for (const p of parts(o)) { jobs.push({ t: o, p }); d.parts.push({ aspect: p.aspect, level: p.level, w: p.w, h: p.h, layers: p.layers, rows: p.rows, tight: p.tight, d: g.blobs.length + jobs.length - 1 }); }
   }
   if (lost.length) return { refused: `${lost.length} textures cannot be read back: ${lost.slice(0, 4).join(', ')}` };
-  ctx.device.pushErrorScope('validation');
-  await readBack(ctx.device, jobs);
-  const err = await ctx.device.popErrorScope();
-  if (err) return { refused: `reading back: ${err.message.split('\n')[0]}` };
-  let textureBytes = 0;
-  for (const { p, d } of jobs) { d.parts.push({ aspect: p.aspect, level: p.level, w: p.w, h: p.h, layers: p.layers, rows: p.rows, tight: p.tight, d: g.blobs.length }); g.blobs.push(p.data); textureBytes += p.data.length; }
-  return { json: JSON.stringify({ graph: g.json, textures, facts: ctx.facts }), blobs: g.blobs, textureBytes, textures: textures.length, ms: performance.now() - t0 };
+  return { json: JSON.stringify({ graph: g.json, graphBlobs: g.blobs.length, textures, facts: ctx.facts }), blobs: g.blobs, textures: () => readBack(ctx.device, jobs),
+    textureBytes: jobs.reduce((a, { p }) => a + p.tight * p.rows * p.layers, 0), textureCount: textures.length, ms: performance.now() - t0 };
 }
 
 // depth32float takes no copy: each level and layer is drawn, its depth from a buffer
@@ -144,11 +144,11 @@ const DEPTH = `struct P { w: u32, at: u32 }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
 @fragment fn fs(@builtin(position) q: vec4<f32>) -> @builtin(frag_depth) f32 { return d[p.at + u32(q.y) * p.w + u32(q.x)]; }`;
 
-export async function loadGpu(ctx, { json, blobs }) {
-  const t0 = performance.now(), { graph, textures, facts } = JSON.parse(json), { device } = ctx, q = device.queue, GU = globalThis.GPUBufferUsage;
+export async function loadGpu(ctx, { json, blob }) {
+  const t0 = performance.now(), { graph, graphBlobs, textures, facts } = JSON.parse(json), { device } = ctx, q = device.queue, GU = globalThis.GPUBufferUsage;
   if (JSON.stringify(facts) !== JSON.stringify(ctx.facts)) throw new Error('another GPU (features or limits)');
   if (ctx.arenas.size) throw new Error('this GPU is in use');
-  const { top, made } = decode(graph, blobs, ctx.formatOf);
+  const { top, made } = decode(graph, Array.from({ length: graphBlobs }, (_, i) => blob(i)), ctx.formatOf);
   device.pushErrorScope('validation');
   let depthPipes = null;
   const gone = [];
@@ -158,7 +158,7 @@ export async function loadGpu(ctx, { json, blobs }) {
     const { size, format, mipLevelCount, sampleCount, dimension, usage, viewFormats } = d;
     t.gpu = device.createTexture({ size, format, mipLevelCount, sampleCount, dimension, usage, viewFormats });
     for (const p of d.parts) {
-      const data = blobs[p.d];
+      const data = blob(p.d);
       if (!/^depth32float/.test(format) || p.aspect === 'stencil-only') {
         q.writeTexture({ texture: t.gpu, mipLevel: p.level, aspect: p.aspect }, data, { bytesPerRow: p.tight, rowsPerImage: p.rows }, [p.w, p.h, p.layers]);
         continue;
