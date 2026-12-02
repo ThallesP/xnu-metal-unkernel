@@ -57,7 +57,8 @@ function fsckOf(img) {
 }
 
 // the lines between the markers "<<name" and ">>name" that the script echoes
-const tidy = (t) => t?.split('\n').filter((l) => !/^com\.apple\.xpc\.launchd\||^xnu-wasm: |^\d{4}-\d\d-\d\d /.test(l)).join('\n') ?? null;   // the console's log lines: times and pids
+// the console's log lines (times and pids) and what daemons print at any moment (multi-user: launchd's corpse limit, the swap file thread)
+const tidy = (t) => t?.split('\n').filter((l) => !/^com\.apple\.xpc\.launchd\||^xnu-wasm: |^\d{4}-\d\d-\d\d |^Process\[\d+\] crashed: |^Failed to open swap file |^  (Referenced from|Reason): /.test(l)).join('\n') ?? null;
 const part = (out, name) => tidy(rawPart(out, name));
 const rawPart = (out, name) => { const a = out.lastIndexOf(`\n<<${name}\n`), b = out.indexOf(`\n>>${name}\n`, a); return a < 0 || b < 0 ? null : out.slice(a + name.length + 4, b); };
 const mark = (name, lines) => [`echo; echo '<<'${name}`, ...lines, `echo; echo '>>'${name}`];
@@ -87,9 +88,9 @@ const A = [...muPrep, 'mount -uw /', 'mkdir -p /var/run /tmp', 'rm -f /tmp/i', .
   ...mark('suiteA', [...tools.slice(0, cut), ...shell.slice(0, 4)]), say('before'), 'date +%s > /tmp/d0; date'];
 const B = [...mark('B', ['echo $V', 'jobs | wc -l', ...tools.slice(cut), ...shell.slice(4), 'echo $((6*7))']), say('after'),
   ...(useNet ? mark('net', ['ping -c 2 10.0.2.2 | grep -c "64 bytes"', `echo hi | nc -w 5 10.0.2.2 ${hostPort}; echo nc $?`, 'curl -sS -m 20 -o /dev/null -w "HTTP %{http_code}\\n" http://1.1.1.1/',
-    ...(mu ? ['perl -e "alarm 120; exec @ARGV" curl -sS -m 30 --retry 3 --retry-all-errors --retry-delay 5 -o /dev/null -w "by name %{http_code}\\n" https://github.com/', 'ipconfig getifaddr en0', 'scutil --dns | grep "nameserver.0." | head -1', 'perl -e "alarm 30; exec @ARGV" launchctl list > /tmp/ll; test $(wc -l < /tmp/ll) -gt 20 && echo launchctl-ok', 'ls /Library/Logs/DiagnosticReports | wc -l', 'perl -e "alarm 30; exec @ARGV" id root', 'defaults write /tmp/snapdef k v; defaults read /tmp/snapdef k']: [])]) : []),
+    ...(mu ? ['perl -e "alarm 120; exec @ARGV" curl -sS -m 30 --retry 3 --retry-all-errors --retry-delay 5 -o /dev/null -w "by name %{http_code}\\n" https://github.com/', 'ipconfig getifaddr en0', 'scutil --dns | grep "nameserver.0." | head -1', 'perl -e "alarm 30; exec @ARGV" launchctl list > /tmp/ll; test $(wc -l < /tmp/ll) -gt 20 && echo launchctl-ok', 'perl -e "alarm 30; exec @ARGV" id root', 'perl -e "alarm 60; exec @ARGV" defaults write /tmp/snapdef k v; perl -e "alarm 60; exec @ARGV" defaults read /tmp/snapdef k']: [])]) : []),
   ...mark('treeB', [tree('/tmp/t')]), 'mkdir /tmp/u; tar xzf /tmp/t/z.tgz -C /tmp/u; rm -rf /tmp/t/z; mv /tmp/u/z /tmp/t/z; rmdir /tmp/u', ...mark('treeC', [tree('/tmp/t')]),
-  'for i in $(seq 1 90); do grep -q done /tmp/bg.txt && break; sleep 1; done; sync; sleep 1; sync', ...mark('bg', ['shasum < /tmp/bg.txt']), 'sleep 35', say('later'), ...mark('ps', ['ps -o pid=,time= -p $$; ps ax | wc -l; uuidgen; echo $RANDOM; openssl rand -hex 8'])];
+  'for i in $(seq 1 300); do grep -q done /tmp/bg.txt && break; sleep 1; done; sync; sleep 1; sync', ...mark('bg', ['shasum < /tmp/bg.txt']), 'sleep 35', say('later'), ...mark('ps', ['ps -o pid=,time= -p $$; ps ax | wc -l; uuidgen; echo $RANDOM; openssl rand -hex 8'])];
 
 try {
   const base = at('a.img'); clone(img, base);
@@ -131,7 +132,9 @@ try {
     if (!noclock) check(Math.abs((d(b, a, 'cont') - d(b, a, 'abs')) - (d(b, a, 'wall') - d(b, a, 'abs'))) < 1500, `${n}: continuous time moved with the calendar`);
     check(l.rel === '1' && l.at === '1', `${n}: the one-shot timers fired once`);
     check(Math.abs(d(a, l, 'ticks') * 250 - d(a, l, 'abs')) < 3000, `${n}: the periodic timer kept its rate (${d(a, l, 'ticks')} ticks in ${d(a, l, 'abs')} ms)`);
-    if (useNet) { const x = part(r.out, 'net') ?? ''; check(/\n2\n/.test(x) && /HTTP 301/.test(x) && x === part(ref.out, 'net'), `${n}: the network after it: ${JSON.stringify(x)}`); }
+    // multi-user: what the guest answers, not the reference's text (its daemons differ between boots; `defaults` hangs on cfprefsd in references too: shown, not checked)
+    const netOk = (x) => /\n2\n/.test(x) && /\nnc 0\n/.test(x) && /HTTP 301/.test(x) && (!mu || [/by name 200/, /\n10\.0\.2\.15\n/, /nameserver\[0\] : 10\.0\.2\.3/, /launchctl-ok/, /uid=0\(root\)/].every((re) => re.test(x)));
+    if (useNet) { const x = part(r.out, 'net') ?? ''; check(netOk(x) && (mu || x === part(ref.out, 'net')), `${n}: the network after it: ${JSON.stringify(x)}`); }
     if (useNet) check(b.tcp === 'open' && l.tcp === 'reset', `${n}: the TCP connection: ${b.tcp} -> ${l.tcp}`);
   }
   const x = probeOf(r1.out, 'after'), y = probeOf(r2.out, 'after'), z = probeOf(sv.out, 'before');

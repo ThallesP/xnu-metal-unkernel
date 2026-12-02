@@ -68,7 +68,8 @@ The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New Yo
 4. [ ] Snapshots: Node only. Pages in use only (0c79ae5). The settled desktop (bi-d18, 4 GiB, host GPU) saved in 10.8 s (3776 MiB -> 939 MiB),
        resumed in 6.5-7.7 s from process start, first frame = the saved one but the clock, HID keys reach TextEdit; TextEdit window 32-58 s
        after `open` on two resumes, 84 s on one fresh boot (crossed midnight: not clean). Snapshot: work/snapdesk/snap (valid only while
-       host/ and tools/xnu-node/snapshot.mjs are unchanged: hostHash). Next: multi-user test (boot.test --mu), Calculator/Safari on a resume
+       host/ and tools/xnu-node/snapshot.mjs are unchanged: hostHash). Multi-user: clocks, timers, TCP reset, randomness pass; re-run boot.test --mu
+       once with the noise filters (bg.txt in resume 2 open). Next: Calculator/Safari on a resume
        (the disk floor stopped both tries), repeat the comparison >= 3 each; Chrome: the kernel lists pages in use (export), format into host/,
        OPFS file, lazydisk overlay, ?resume=1 (plan in agent-log 2026-12-01 evening).
 5. [ ] bi-d19 (one clock reading per crossing, flush counters): built, never booted alone or through the full list; bi-d18's null syscall is 1.27x bi-d17's.

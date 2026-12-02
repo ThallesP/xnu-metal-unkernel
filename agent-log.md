@@ -2810,6 +2810,16 @@ S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB
     times sum to 2.2-3.2 million ms, the longest 7-11 s), but draws waited on pipelines only 3.3-3.5 s in all (fresh boot: 13.2 s, 198
     warmed from pack-login15). The 32-58 s of a TextEdit launch on a settled desktop is the guest's own work at 1-CPU emulation speed: a
     resume removes the 20+ minutes before it, not the launch itself (that is items 1-3 of TODO 0).
+- Multi-user (tests/snapshot/boot.test.mjs bi-d18 --mu --cycles 1, macos-cli clone, 1 GiB, --net; 02:27): save 988 MiB in 6690 runs ->
+  286 MiB in 3.8 s; resumes 1.06-1.59 s, "1 connections reset". Passed: frozen-again identical, files, the probe's memory, no clock back,
+  mach_absolute_time stood still and continuous time/calendar moved by the gap (2297 / 2972 s), one-shot timers once, the periodic timer's
+  rate, TCP open -> reset, random numbers and uuids differ between resumes, other RAM refused, power cut, a cycle, fsck clean, used up.
+  5 FAILs, none a snapshot fault as far as the logs show: B and net (both resumes) differed from the reference only by daemon noise
+  ("Process[N] crashed: cryptexd/cfprefsd/mds. Too many corpses", "Failed to open swap file 2", also in the reference) and by `defaults`,
+  which hung on cfprefsd in the reference and in resume 1 alike; resume 2's /tmp/bg.txt hash differed (a background writer of 1000 lines
+  that B waited for 90 s at most; not shown whether it had finished). The test now drops those noise lines, checks the network by its
+  answers (ping, nc, HTTP 301, by name 200, address, DNS server, launchctl, id) instead of the reference's text, and waits 300 s for bg.txt;
+  re-checked against the same logs (B and net pass), not re-run (another agent's series held the machine; each run waited ~10 min).
 - Chrome path (plan; nothing built yet). What Node has that the page lacks, and what replaces it:
   1. Which pages to save: no mach_vm_page_range_query in a page, and reading untouched pages makes them resident there too (the control above:
      +4.7 GiB). Structural answer: the kernel knows; an export listing DRAM's free pages and the kernel VA nothing maps (vm_page free queues,
