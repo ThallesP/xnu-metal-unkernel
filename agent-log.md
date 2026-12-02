@@ -2863,3 +2863,7 @@ S2 reading: host/gpu.mjs keeps each object's creating command (`o.raw`, < 64 KiB
   second after the first 3 min and no GPU read-back polled, so a blocked loop was not the cause. The host GPU moved to a Worker of its own
   anyway (smp dc9395b; every CPU calls it directly): 4388 frames by ~11 min against 192, menu bar and disk icon seen at ~13 min; then the
   guest crawls (date 25-56 s, ps > 80 s) and no app window was seen. Chrome app-open times: not measured. Kernel-lock work (item 3): not started.
+- 2026-12-02 09:20-10:20 (SMP agent): Chrome, same pristine image over HTTP ranges: bi-d19 1 CPU prompt 229 s, Dock 446 s after it; SMP 2 CPUs
+  220-240 s / 260-422 s; the owner's try17 site (bi-d17) 177 s / not reached by 711 s. The slowness is not SMP and not this tree's host; the 12-01
+  "Dock ~2 min" was a picked file with a persisted overlay (warm boots) and is not reproduced here. Disk over synchronous XHR: ~1.2 ms a request,
+  17 % of the time. No fix made yet; Chrome app times still not measured.
