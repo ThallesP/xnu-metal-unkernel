@@ -10,7 +10,7 @@ import { IRQ } from './layout.mjs';
 // States. A caller claims the slot (IDLE -> CLAIMED) before it writes anything, so a second caller can neither overwrite the
 // call in flight nor go unnoticed; CPU 0 takes an ASKED call (ASKED -> SERVING) before it makes it, so it is made once.
 const IDLE = 0, ASKED = 1, DONE = 2, THREW = 3, CLAIMED = 4, SERVING = 5;
-const ARGS = 8, WHO = 2048, STATS = 16 * 8, BYTES = 16 + 8 * (ARGS + 1) + 1024 + 16 + WHO + 8 * STATS;
+const ARGS = 8, WHO = 2048, STATS = 16 * 8, KINDS = 32 * 2, BYTES = 16 + 8 * (ARGS + 1) + 1024 + 16 + WHO + 8 * STATS + 8 * KINDS;
 const now = () => performance.timeOrigin + performance.now();   // the same clock in every Worker
 export const rpcBuffer = () => new SharedArrayBuffer(BYTES);
 const lockHolder = (area) => (area ? Atomics.load(area.i32, 0) - 1 : -2);   // xnu_smp_area.lock: 1 + the holder, 0 free
@@ -29,6 +29,7 @@ export class Rpc {
     // per caller CPU: calls, ms waited, ms from asking until CPU 0 began the call, ms making it, calls waited over 1 ms, the
     // longest wait, and (slot 6) when CPU 0 began the call in flight
     this.stats = new Float64Array(sab, 16 + 8 * (ARGS + 1) + 1024 + 16 + WHO, STATS);
+    this.kinds = new Float64Array(sab, 16 + 8 * (ARGS + 1) + 1024 + 16 + WHO + 8 * STATS, KINDS);   // per call: count, ms waited (all CPUs)
     this.names = names; this.calls = 0; this.log = log; this.unlocked = 0;
   }
   // a caller CPU's imports
@@ -64,6 +65,7 @@ export class Rpc {
     if (st2 !== DONE && st2 !== THREW) throw new Error(`rpc ${this.names[id]}: state ${st2} after the call`);
     if (cpu >= 0 && cpu < 16) {
       const t1 = now(), w = t1 - t0, b = this.stats[cpu * 8 + 6], i = cpu * 8;
+      if (id < 32) { this.kinds[2 * id]++; this.kinds[2 * id + 1] += w; }
       this.stats[i]++; this.stats[i + 1] += w; this.stats[i + 2] += b - t0; this.stats[i + 3] += t1 - b; if (w > 1) this.stats[i + 4]++; if (w > this.stats[i + 5]) this.stats[i + 5] = w;
     }
     Atomics.store(this.ctl, 0, IDLE);
@@ -77,6 +79,8 @@ export class Rpc {
       const s = this.stats.subarray(c * 8, c * 8 + 8);
       if (s[0]) r.push(`cpu ${c}: ${s[0]} calls, waited ${s[1].toFixed(0)} ms (until CPU 0 began ${s[2].toFixed(0)}, making them ${s[3].toFixed(0)}), ${s[4]} over 1 ms, longest ${s[5].toFixed(1)} ms`);
     }
+    const k = []; for (let id = 0; id < Math.min(32, this.names.length); id++) if (this.kinds[2 * id]) k.push(`${this.names[id]} ${this.kinds[2 * id]}/${this.kinds[2 * id + 1].toFixed(0)} ms`);
+    if (k.length) r.push(`by call: ${k.join(', ')}`);
     return r.join('; ');
   }
   // CPU 0: make the call that is waiting, if one is

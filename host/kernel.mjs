@@ -121,7 +121,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       if (g > loopWatch.max) loopWatch.max = g;
       if (g > 1000) { loopWatch.long++; loopWatch.longMs += g; if (loopWatch.long <= 30) log(`[loop] no turn of the event loop for ${g.toFixed(0)} ms (gpu busy ${!!gpu?.busy?.()}, read-back polls ${loopWatch.polls}, busy ${loopWatch.pollsBusy}, yields ${loopWatch.yields})`); }
     }, 100);
-    setInterval(() => log(`[loop] ${(performance.now() / 1000).toFixed(0)} s: longest gap ${loopWatch.max.toFixed(0)} ms, gaps over 1 s ${loopWatch.long} (${(loopWatch.longMs / 1000).toFixed(1)} s), read-back polls ${loopWatch.polls} (busy ${loopWatch.pollsBusy}), yields ${loopWatch.yields}`), 30000);
+    setInterval(() => log(`[loop] ${(performance.now() / 1000).toFixed(0)} s: longest gap ${loopWatch.max.toFixed(0)} ms, gaps over 1 s ${loopWatch.long} (${(loopWatch.longMs / 1000).toFixed(1)} s), read-back polls ${loopWatch.polls} (busy ${loopWatch.pollsBusy}), yields ${loopWatch.yields}${smp?.rpc ? `; rpc ${smp.rpc.report() || 'none'}` : ''}`), 30000);
   }
   const now24MHz = smp ? smp.now24MHz : () => performance.now() * 24000;
   let lastNet = -1e9;

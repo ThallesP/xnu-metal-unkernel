@@ -338,6 +338,8 @@ self.onmessage = async ({ data: m }) => {
       const h = await startHostGpu({ opts: m.gpu, env: m.env, post, print, flush, memory: () => gpuMem.buffer });
       gpu = h.gpu; gpuStats = h.stats;
     }
+    // XNU_LOOP_WATCH=1 (measurements): the disk's counters every 30 s (reads, bytes, HTTP requests and their time)
+    if (m.env.XNU_LOOP_WATCH) setInterval(() => { const st = diskDev?.stats?.(); if (st) print(`[disk] ${(performance.now() / 1000).toFixed(0)} s: ${JSON.stringify(st)}\n`); }, 30000);
     const k = await createKernel({
       kernel, kwemu, smp,
       ramdisk: m.ramdisk ? new Uint8Array(m.ramdisk) : null,
