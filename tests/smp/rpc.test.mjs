@@ -3,18 +3,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
-import { Rpc, rpcBuffer } from '../../host/smp/rpc.mjs';
+import { Rpc, RpcSet, rpcBuffer } from '../../host/smp/rpc.mjs';
 
 const NAMES = ['add', 'echo'];
 const fakeArea = (sab) => ({ i32: new Int32Array(sab, 0, 64), raise(c, bits) { Atomics.or(this.i32, 16 + c, bits); Atomics.notify(this.i32, 16 + c); } });
 
 if (!isMainThread) {
-  const { rpc, area, cpu, n, locked } = workerData, A = fakeArea(area), r = new Rpc(rpc, NAMES, () => {});
+  const { rpc, area, cpu, n, locked, set } = workerData, A = fakeArea(area), r = set ? new RpcSet(rpc, NAMES, () => {}) : new Rpc(rpc, NAMES, () => {});
   let bad = 0, err = null;
   try {
     for (let i = 0; i < n; i++) {
       if (locked) while (Atomics.compareExchange(A.i32, 0, 0, 1 + cpu) !== 0);
-      const v = r.call(A, 0, [cpu * 1000000 + i, 7n], cpu);
+      const v = r.call(A, 0, [cpu * 1000000 + i, 7n], cpu, !!set);
       if (v !== BigInt(cpu * 1000000 + i + 7)) bad++;
       if (locked) Atomics.store(A.i32, 0, 0);
     }
@@ -22,9 +22,9 @@ if (!isMainThread) {
   parentPort.postMessage({ bad, err });
 } else {
   // CPU 0: serve until every Worker has reported
-  async function run(cpus, n, locked, host = { add: (a, b) => BigInt(a) + b, echo: (x) => x }) {
-    const rpc = rpcBuffer(), area = new SharedArrayBuffer(256), r = new Rpc(rpc, NAMES, () => {});
-    const ws = [...Array(cpus)].map((_, i) => new Worker(new URL(import.meta.url), { workerData: { rpc, area, cpu: i + 1, n, locked } }));
+  async function run(cpus, n, locked, host = { add: (a, b) => BigInt(a) + b, echo: (x) => x }, set = false) {
+    const rpc = rpcBuffer(set ? cpus + 1 : 1), area = new SharedArrayBuffer(256), r = set ? new RpcSet(rpc, NAMES, () => {}) : new Rpc(rpc, NAMES, () => {});
+    const ws = [...Array(cpus)].map((_, i) => new Worker(new URL(import.meta.url), { workerData: { rpc, area, cpu: i + 1, n, locked, set } }));
     const res = []; let left = cpus;
     ws.forEach((w) => w.once('message', (m) => { res.push(m); left--; }));
     while (left > 0) { if (!r.serve(host)) await new Promise((ok) => setImmediate(ok)); }
@@ -44,6 +44,12 @@ if (!isMainThread) {
     // (what is in flight is read without stopping its caller: it may be a moment old)
     assert.match(errs[0], /two callers.*add from cpu \d \(lock holder -1\) while cpu -?\d+ \(lock word \d+\) \w+, state [0-5]: /s);
     assert.equal(res.reduce((a, x) => a + x.bad, 0), 0, 'a call got another caller\'s arguments');
+  });
+  test('a slot per caller (RpcSet): callers without the lock all get their own answers, every call made once', async () => {
+    const { res, served } = await run(6, 400, false, undefined, true);
+    assert.deepEqual(res.map((x) => x.err), Array(6).fill(null));
+    assert.equal(res.reduce((a, x) => a + x.bad, 0), 0);
+    assert.equal(served, 6 * 400);
   });
   test('serve() entered again from inside a call does not make the call twice', async () => {
     let r2 = null, made = 0;

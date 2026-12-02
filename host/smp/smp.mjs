@@ -2,20 +2,25 @@
 //   CPU 0:  { cpu: 0, ncpus, others: { kernel, kwemu, env } }   the bytes of xnu-cpu.wasm and kwemu-cpu.wasm (boot-iter.sh)
 //   others: { cpu, ncpus, memory, shared }                      made by startOthers(), in host/smp/kernel-cpu.mjs
 // and nothing of this is made without `smp`.
-import { SmpArea, G, IRQ, CPU0, CPU_SIZE, C } from './layout.mjs';
+import { SmpArea, G, IRQ, CPU0, CPU_SIZE, C, MAX_CPUS } from './layout.mjs';
 import { makeClock, clockBase } from './clock.mjs';
-import { Rpc, rpcBuffer, CPU0_CALLS } from './rpc.mjs';
+import { RpcSet, rpcBuffer, CPU0_CALLS } from './rpc.mjs';
 import { CpuPool } from './cpus.mjs';
 
+// a host call in XNU_SMP_HOST_UNLOCKED made without the lock only when this says so: gpu_submit only as XNUWasmGPU's doorbell
+// (externalMethod: a user client's thread; an arena), not for its range calls (arena 0), which come with IOKit locks held
+const UNLOCKED_WHEN = { gpu_submit: (a) => BigInt(a[2]) !== 0n };
 const NONE = -1n;                                   // a deadline of all ones: no timer
 const START = 0, READY = 16, DEAD = 32;             // words of shared.ctl, one per CPU each
 
 export class Smp {
   constructor(o, exports, log) {
     this.cpu = o.cpu; this.ncpus = o.ncpus; this.ex = exports; this.log = log; this.others = o.others ?? null; this.fuzz = Number(o.fuzz ?? 0) | 0; this.fault = Number(o.fault ?? 0) | 0;
-    this.shared = o.shared ?? { rpc: rpcBuffer(), clock: new SharedArrayBuffer(8), ctl: new SharedArrayBuffer(256), base: clockBase(), gpu: o.gpuChannel ?? null };
+    this.shared = o.shared ?? { rpc: rpcBuffer(MAX_CPUS), clock: new SharedArrayBuffer(8), ctl: new SharedArrayBuffer(256), base: clockBase(), gpu: o.gpuChannel ?? null };
     this.ctl = new Int32Array(this.shared.ctl);
-    this.rpc = new Rpc(this.shared.rpc, CPU0_CALLS, (t) => this.log(t));
+    this.rpc = new RpcSet(this.shared.rpc, CPU0_CALLS, (t) => this.log(t));
+    // host calls made without the kernel lock (XNU_SMP_HOST_UNLOCKED: a comma list, '' for none); see hook()
+    this.unlockedCalls = new Set((o.env?.XNU_SMP_HOST_UNLOCKED ?? 'disk_read,disk_write').split(',').filter(Boolean));
     this.imports = o.memory ? { env: { memory: o.memory } } : {};
     this.area = null; this.started = false; this.pool = null;
     const clock = makeClock({ shared: new BigInt64Array(this.shared.clock), base: this.shared.base, skew: () => this.area?.skew ?? 0n });
@@ -28,7 +33,8 @@ export class Smp {
   }
   // the kernel's imports: calls for CPU 0 from the others; the few that only a kernel for several CPUs has
   hook(host, { sysregs, realtime, GuestHalt }) {
-    const own = host;
+    // CPU 0 serves the others' calls with its host's own functions (not the wrappers below), and without the lock
+    const own = Object.create(host);
     host.rpc_serve = () => {
       this.rpc.serve(own);
       const e = this.rpc.error;
@@ -51,7 +57,27 @@ export class Smp {
     };
     // (with a GPU Worker, host/smp/gpu-channel.mjs, the GPU's calls go there directly: this CPU's createKernel got its channel)
     const direct = this.shared.gpu ? ['gpu_present', 'gpu_submit', 'fb_present_surface', 'surface_cpu'] : [];
-    if (this.cpu !== 0) this.rpc.names.forEach((n, id) => { if (!direct.includes(n)) host[n] = (...a) => this.rpc.call(this.area, id, a, this.cpu); });
+    if (this.cpu !== 0) this.rpc.names.forEach((n, id) => { if (!direct.includes(n)) host[n] = this.unlockedCalls.has(n) ? (...a) => this.rpc.call(this.area, id, a, this.cpu, true) : (...a) => this.rpc.call(this.area, id, a, this.cpu); });
+    // Slow host calls without the kernel lock (disk reads and writes: the kernel waited for them holding it, so with 4 CPUs every
+    // other CPU's kernel entry queued behind a disk read). Safe where XNU may block: wd_strategy and wd_rw (port/bsd-wasm/wasm_disk.c)
+    // run in a thread that holds no spin lock; the buffer is busy (B_BUSY / the UPL's pages) for this I/O, so no other CPU maps,
+    // moves or reads it meanwhile, and the driver's own state is read-only after attach. The kernel's per-CPU words go with the
+    // lock (xnu_smp_unlock saves them, xnu_smp_lock restores them). A call made without holding the lock (CPU 0 serving, boot)
+    // is made as it is.
+    if (this.ncpus > 1) for (const n of this.unlockedCalls) {
+      const f = host[n];
+      if (typeof f !== 'function') continue;
+      if (this.cpu === 0) Object.defineProperty(own, n, { value: f, configurable: true });
+      const only = UNLOCKED_WHEN[n];
+      host[n] = (...a) => {
+        if (Atomics.load(this.area.i32, G.lock / 4) !== 1 + this.cpu || (only && !only(a))) return f(...a);
+        const ex = this.ex();
+        ex.xnu_smp_unlock();
+        const r = f(...a);
+        ex.xnu_smp_lock();
+        return r;
+      };
+    }
   }
   attach(memory) {
     const ex = this.ex();
@@ -71,10 +97,12 @@ export class Smp {
   }
   // since the last call: share of each CPU's time in user code, waiting for the kernel lock, idle, and the rest (kernel and host)
   shares() {
-    const now = performance.now(), l = this.last, cur = { now, c: [...Array(this.ncpus).keys()].map((c) => [C.tUser, C.tLock, C.tIdle].map((f) => Number(this.area.i64[(CPU0 + c * CPU_SIZE + f) / 8]))) };
+    const now = performance.now(), l = this.last, cur = { now, c: [...Array(this.ncpus).keys()].map((c) => [C.tUser, C.tLock, C.tIdle, C.tHold].map((f) => Number(this.area.i64[(CPU0 + c * CPU_SIZE + f) / 8]))) };
     this.last = cur;
     const dt = (now - (l?.now ?? 0)) * 24000;
-    return cur.c.map((v, c) => { const p = v.map((x, i) => (100 * (x - (l?.c[c][i] ?? 0))) / dt); return `cpu${c} user ${p[0].toFixed(0)} lock ${p[1].toFixed(0)} idle ${p[2].toFixed(0)} kernel ${(100 - p[0] - p[1] - p[2]).toFixed(0)}`; }).join(' | ');
+    // held: the share of the time that some CPU held the kernel lock (XNU_SMP_HOLD kernels; 0 otherwise)
+    const held = cur.c.reduce((a, v, c) => a + v[3] - (l?.c[c][3] ?? 0), 0);
+    return `held ${(100 * held / dt).toFixed(0)} % | ` + cur.c.map((v, c) => { const p = v.map((x, i) => (100 * (x - (l?.c[c][i] ?? 0))) / dt); return `cpu${c} user ${p[0].toFixed(0)} lock ${p[1].toFixed(0)} idle ${p[2].toFixed(0)} kernel ${(100 - p[0] - p[1] - p[2]).toFixed(0)}`; }).join(' | ');
   }
   // CPU 0, before boot(): a Worker for each other CPU, instantiated and waiting. (Not from cpu_start(): CPU 0 is in the kernel then, and its
   // event loop does not turn.)

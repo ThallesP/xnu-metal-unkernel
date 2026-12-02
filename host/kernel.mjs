@@ -111,7 +111,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   if (env.XNU_SEED && !Number.isFinite(Number(env.XNU_SEED))) throw new Error(`XNU_SEED=${env.XNU_SEED}: not a number`);
   const rng = env.XNU_SEED === undefined || env.XNU_SEED === '' ? null : seededRng(Number(env.XNU_SEED));
   // several CPUs (host/smp/smp.mjs; a kernel built with XNU_SMP=1): null with one
-  const smp = smpOpt ? new (await import('./smp/smp.mjs')).Smp(smpOpt, () => ex, log) : null;
+  const smp = smpOpt ? new (await import('./smp/smp.mjs')).Smp({ env, ...smpOpt }, () => ex, log) : null;
   // XNU_LOOP_WATCH=1: how long this thread's event loop goes without a turn (a heartbeat every 100 ms; a gap over 1 s is
   // logged), and the guest's polls of a GPU read-back (surface_cpu op 2), which finish only in this thread's event loop
   const loopWatch = env.XNU_LOOP_WATCH ? { last: performance.now(), max: 0, long: 0, longMs: 0, polls: 0, pollsBusy: 0, yields: 0 } : null;
@@ -121,7 +121,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       if (g > loopWatch.max) loopWatch.max = g;
       if (g > 1000) { loopWatch.long++; loopWatch.longMs += g; if (loopWatch.long <= 30) log(`[loop] no turn of the event loop for ${g.toFixed(0)} ms (gpu busy ${!!gpu?.busy?.()}, read-back polls ${loopWatch.polls}, busy ${loopWatch.pollsBusy}, yields ${loopWatch.yields})`); }
     }, 100);
-    setInterval(() => log(`[loop] ${(performance.now() / 1000).toFixed(0)} s: longest gap ${loopWatch.max.toFixed(0)} ms, gaps over 1 s ${loopWatch.long} (${(loopWatch.longMs / 1000).toFixed(1)} s), read-back polls ${loopWatch.polls} (busy ${loopWatch.pollsBusy}), yields ${loopWatch.yields}${smp?.rpc ? `; rpc ${smp.rpc.report() || 'none'}` : ''}`), 30000);
+    setInterval(() => log(`[loop] ${(performance.now() / 1000).toFixed(0)} s: longest gap ${loopWatch.max.toFixed(0)} ms, gaps over 1 s ${loopWatch.long} (${(loopWatch.longMs / 1000).toFixed(1)} s), read-back polls ${loopWatch.polls} (busy ${loopWatch.pollsBusy}), yields ${loopWatch.yields}${smp?.rpc ? `; rpc ${smp.rpc.report() || 'none'}` : ''}${gpu?.rpc ? `; gpu calls ${gpu.rpc.report() || 'none'}` : ''}`), 30000);
   }
   const now24MHz = smp ? smp.now24MHz : () => performance.now() * 24000;
   let lastNet = -1e9;
