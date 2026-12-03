@@ -113,6 +113,10 @@ Owner target: 5-10x native per core, then profile further; app open about 1 s (k
       user's own disk at image pick. We ship a list of offsets only, never Apple bytes.
 - [ ] Fewer repeated checks: exec-generation memo (branch memo, daad2c6). Land it after AOT's 0025, then measure in Chrome.
 - [ ] WindowServer per-frame work: wasm_vsync_hz; Reduce Motion and Reduce Transparency; skip unchanged frames.
+- [ ] WindowServer partial updates: check whether our display (XNUWasmDisplay) makes WindowServer redraw the whole screen each frame
+      (no dirty-region or partial swap support) where a real Mac redraws only the changed region. If so, advertise and support it.
+- [ ] Objective-C preoptimization: TextEdit spent 55 % of its instructions in getMethodNoSuper_nolock. Are the shared cache's ObjC tables
+      disabled here? (agent on it, 2026-12-03)
 - [ ] Native versions of hot library functions (memcpy, memset, bzero, strlen, objc_msgSend lookup), if the per-symbol profile says they are worth it.
 
 ## 1. Desktop on screen (critical path)
