@@ -469,6 +469,12 @@ xnu_wasm_user_loop(void)
 #endif
 	bool pfz = false;       /* the kernel was entered by an interrupt: check the preemption-free zone before taking ASTs (locore's x28) */
 	for (;;) {
+#if XNU_WASM_SMP
+		extern void xnu_wasm_snap_park(void);
+		if (__improbable(xnu_smp_area.snap_req != 0)) {
+			xnu_wasm_snap_park();   /* a snapshot: this CPU stops here (the thread's state is all in memory) */
+		}
+#endif
 		thread_t th = current_thread();
 
 		th->iotier_override = THROTTLE_LEVEL_NONE;

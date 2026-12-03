@@ -76,7 +76,8 @@ struct xnu_smp {
 	smp_u32 in_a_row;       /* 104  times it took it while others wanted it */
 	smp_u32 fuzz;           /* 108  not 0: random delays, lock drops and raises (the host sets it: XNU_SMP_FUZZ) */
 	smp_u32 fault;          /* 112  a fault put in to see that the tests find it (XNU_SMP_FAULT): 1 no shootdown, 2 not waited for, 3 no flush on entry */
-	smp_u32 pad[35];
+	smp_u32 pad[34];
+	smp_u32 snap_req;       /* 252  not 0: a snapshot is being taken, every CPU parks at its next safe point (host/smp/smp.mjs; wasm_cswitch.c xnu_wasm_snap_park) */
 	struct xnu_smp_cpu cpu[XNU_SMP_MAX_CPUS];   /* 256 */
 };
 

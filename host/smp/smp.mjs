@@ -12,17 +12,21 @@ import { CpuPool } from './cpus.mjs';
 const UNLOCKED_WHEN = { gpu_submit: (a) => BigInt(a[2]) !== 0n };
 const NONE = -1n;                                   // a deadline of all ones: no timer
 const START = 0, READY = 16, DEAD = 32;             // words of shared.ctl, one per CPU each
+// shared.snap (snapshots, below): control words, then a slot of SLOT bytes for each CPU (a length and JSON)
+const WANT = 0, DONE = 1, RESUME = 2, PARKED = 16, SLOT = 64 * 1024, SNAP_BYTES = 256 + MAX_CPUS * SLOT;
 
 export class Smp {
   constructor(o, exports, log) {
     this.cpu = o.cpu; this.ncpus = o.ncpus; this.ex = exports; this.log = log; this.others = o.others ?? null; this.fuzz = Number(o.fuzz ?? 0) | 0; this.fault = Number(o.fault ?? 0) | 0;
-    this.shared = o.shared ?? { rpc: rpcBuffer(MAX_CPUS), clock: new SharedArrayBuffer(8), ctl: new SharedArrayBuffer(256), base: clockBase(), gpu: o.gpuChannel ?? null };
+    this.shared = o.shared ?? { rpc: rpcBuffer(MAX_CPUS), clock: new SharedArrayBuffer(8), ctl: new SharedArrayBuffer(256), base: clockBase(), gpu: o.gpuChannel ?? null, snap: new SharedArrayBuffer(SNAP_BYTES) };
     this.ctl = new Int32Array(this.shared.ctl);
+    this.snap = new Int32Array(this.shared.snap, 0, 64);
+    this.epoch = 0;
     this.rpc = new RpcSet(this.shared.rpc, CPU0_CALLS, (t) => this.log(t));
     // host calls made without the kernel lock (XNU_SMP_HOST_UNLOCKED: a comma list, '' for none); see hook()
     this.unlockedCalls = new Set((o.env?.XNU_SMP_HOST_UNLOCKED ?? 'disk_read,disk_write').split(',').filter(Boolean));
     this.imports = o.memory ? { env: { memory: o.memory } } : {};
-    this.area = null; this.started = false; this.pool = null;
+    this.area = null; this.started = false; this.pool = null; this.stopped = null;
     const clock = makeClock({ shared: new BigInt64Array(this.shared.clock), base: this.shared.base, skew: () => this.area?.skew ?? 0n });
     this.now24MHz = () => Number(clock());
     this.sysregOptions = {
@@ -40,12 +44,13 @@ export class Smp {
       const e = this.rpc.error;
       if (e) { this.rpc.error = null; if (e instanceof GuestHalt) throw e; this.log(`smp: host call for another CPU failed: ${e.message}`); }
     };
+    this.serveRpc = host.rpc_serve;
     host.now_ticks = () => BigInt(Math.floor(performance.now() * 24000));
     host.cpu_stop = () => { throw new GuestHalt('another CPU ended'); };
     host.cpu_start = (cpu) => { Atomics.store(this.ctl, START + cpu, 1); Atomics.notify(this.ctl, START + cpu); };
     host.idle_timeout = (allIdle) => {
       if (allIdle && !realtime()) {
-        const ex = this.ex(), min = BigInt.asUintN(64, ex.xnu_smp_min_deadline()), now = BigInt(Math.floor(this.now24MHz()));
+        const ex = this.ex(), min = BigInt.asUintN(64, ex.xnu_smp_min_deadline()), now = sysregs.counter();   // (the deadlines are in this CPU's counter's terms: after a resume that is the clock plus the sysregs' own offset)
         if (min !== 0xffffffffffffffffn && min > now) ex.xnu_smp_clock_jump(min - now);
       }
       const t = sysregs.untilTimer();
@@ -129,6 +134,84 @@ export class Smp {
     this.kw.exports.__stack_pointer.value = ex.xnu_wasm_kwemu_stack_top(this.cpu);
     ex.__stack_pointer.value = ex.xnu_wasm_boot_stack_top(this.cpu);
     return ex.xnu_wasm_secondary_start(this.cpu);
+  }
+  // ---- Snapshots of several CPUs (docs/smp-log.md "Snapshots with several CPUs").
+  // A snapshot needs every CPU at a point where its whole state is in linear memory: at a fiber switch (a suspended kernel thread). CPU 0
+  // (which takes the snapshot) calls requestStop(): it sets xnu_smp_area.snap_req, which the kernel looks at where a CPU would otherwise
+  // run user code or idle (xnu_wasm_snap_park: a switch of the thread to itself), and sends every CPU an IPI so that it gets there. Each
+  // further CPU's fiber loop then calls park(): it drops the kernel lock, leaves its host-side state (its fiber, its system registers)
+  // in its slot of shared.snap, and waits. stopWorld() (CPU 0, at its own switch) waits until all of them have, serving their host calls.
+  // After the snapshot resumeWorld() lets them go. A resume starts the same Workers: stageResume() (CPU 0) fills the slots,
+  // startResumed() starts them, and each one's fiber loop calls takeResume().
+  stopWanted() { return Atomics.load(this.snap, WANT) !== Atomics.load(this.snap, DONE); }
+  requestStop() {
+    if (this.ncpus < 2) return;
+    this.epoch = Atomics.add(this.snap, WANT, 1) + 1;
+    Atomics.store(this.area.i32, G.snap / 4, 1);
+    for (let c = 0; c < this.ncpus; c++) this.area.raise(c, IRQ.IPI);
+  }
+  slotWrite(cpu, obj) {
+    const u = new TextEncoder().encode(JSON.stringify(obj));
+    if (u.length > SLOT - 8) throw new Error(`smp: the state of cpu ${cpu} is ${u.length} bytes`);
+    const o = 256 + cpu * SLOT;
+    new Uint8Array(this.shared.snap, o + 4, u.length).set(u);
+    new Int32Array(this.shared.snap, o, 1)[0] = u.length;
+  }
+  slotRead(cpu) {
+    const o = 256 + cpu * SLOT, n = new Int32Array(this.shared.snap, o, 1)[0];
+    return JSON.parse(new TextDecoder().decode(new Uint8Array(this.shared.snap, o + 4, n).slice()));
+  }
+  // CPU 0, at a fiber switch: until every other CPU has parked (the kernel lock is free meanwhile, so that they can get to a switch). -> their states
+  stopWorld(limitMs = 120000) {
+    const ex = this.ex(), held = Atomics.load(this.area.i32, 0) === 1 + this.cpu, irq = this.area.cpu32(0, C.irq), t0 = performance.now();
+    if (held) ex.xnu_smp_unlock();
+    try {
+      for (;;) {
+        Atomics.and(this.area.i32, irq, ~(IRQ.RPC | IRQ.KICK));
+        this.serveRpc();
+        this.check();
+        let n = 0;
+        for (let c = 1; c < this.ncpus; c++) if (Atomics.load(this.snap, PARKED + c) === this.epoch) n++;
+        if (n === this.ncpus - 1) break;
+        if (performance.now() - t0 > limitMs) throw new Error(`smp: ${this.ncpus - 1 - n} of the other CPUs did not stop in ${limitMs / 1000} s (parked: ${[...Array(this.ncpus).keys()].map((c) => Atomics.load(this.snap, PARKED + c)).join(',')})`);
+        Atomics.wait(this.area.i32, irq, Atomics.load(this.area.i32, irq) & ~(IRQ.RPC | IRQ.KICK), 1);
+      }
+    } finally { if (held) ex.xnu_smp_lock(); }
+    this.stopped = [null, ...[...Array(this.ncpus).keys()].slice(1).map((c) => this.slotRead(c))];
+    return this.stopped;
+  }
+  // CPU 0: the snapshot is taken (or not): let the others go on
+  resumeWorld() {
+    if (this.ncpus < 2) return;
+    this.stopped = null;
+    Atomics.store(this.area.i32, G.snap / 4, 0);
+    Atomics.store(this.snap, DONE, Atomics.load(this.snap, WANT));
+    Atomics.notify(this.snap, DONE);
+  }
+  // another CPU, at a fiber switch with the lock: stops until resumeWorld(). state(): what the host holds for this CPU
+  park(to, state) {
+    const ex = this.ex(), epoch = Atomics.load(this.snap, WANT), held = Atomics.load(this.area.i32, 0) === 1 + this.cpu;
+    if (held) ex.xnu_smp_unlock();
+    this.slotWrite(this.cpu, { to: to.toString(), ...state() });
+    Atomics.store(this.snap, PARKED + this.cpu, epoch);
+    for (let d; (d = Atomics.load(this.snap, DONE)) < epoch;) Atomics.wait(this.snap, DONE, d, 100);
+    if (held) ex.xnu_smp_lock();
+  }
+  // CPU 0, restore(): what each further CPU is to start with (their saved states, CPU 0's clock offset)
+  stageResume(cpus, skew) {
+    for (let c = 1; c < this.ncpus; c++) this.slotWrite(c, { ...cpus[c], skew });
+    Atomics.store(this.snap, RESUME, 1);
+  }
+  startResumed() {
+    for (let c = 1; c < this.ncpus; c++) { Atomics.store(this.ctl, START + c, 1); Atomics.notify(this.ctl, START + c); }
+  }
+  // a further CPU after waitForStart(): the state to resume with, or null (a normal boot); it also attaches this instance as the CPU
+  takeResume() {
+    if (!Atomics.load(this.snap, RESUME)) return null;
+    const ex = this.ex(), st = this.slotRead(this.cpu);
+    ex.xnu_smp_attach(this.cpu);
+    this.kw.exports.__stack_pointer.value = ex.xnu_wasm_kwemu_stack_top(this.cpu);
+    return st;
   }
   // the machine has ended (CPU 0): the other Workers with it
   stop() { for (let c = 1; c < this.ncpus; c++) this.area?.raise(c, IRQ.STOP); return this.pool?.stop(); }

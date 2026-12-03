@@ -47,7 +47,7 @@ const diskName = (file, id) => `${file}.${id}.disk`;
 // the host code a fiber's saved state and the meta depend on
 export function hostHash() {
   const h = crypto.createHash('sha256');
-  for (const f of ['../../host/kernel.mjs', '../../host/sysregs.mjs', '../../host/wasmsig.mjs', '../../host/gpu.mjs', '../../host/gpustate.mjs', '../../host/formats.mjs', '../../host/planes.mjs', '../../host/snapshot.mjs', '../../host/snapfile.mjs', './snapshot.mjs', './touched.mjs', './touched.c']) h.update(fs.readFileSync(new URL(f, import.meta.url)));
+  for (const f of ['../../host/kernel.mjs', '../../host/sysregs.mjs', '../../host/wasmsig.mjs', '../../host/gpu.mjs', '../../host/gpustate.mjs', '../../host/formats.mjs', '../../host/planes.mjs', '../../host/snapshot.mjs', '../../host/snapfile.mjs', '../../host/smp/smp.mjs', '../../host/smp/layout.mjs', '../../host/smp/clock.mjs', '../../host/smp/kernel-cpu.mjs', './snapshot.mjs', './touched.mjs', './touched.c']) h.update(fs.readFileSync(new URL(f, import.meta.url)));
   return h.digest('hex').slice(0, 16);
 }
 

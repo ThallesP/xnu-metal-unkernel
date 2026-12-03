@@ -104,13 +104,16 @@ export function makeSysregs({ now24MHz, trace = false, log = console.log, realti
       return { regs: [...regs].map(([k, v]) => [k, v.toString()]), counter: counter().toString(),
         deadline: deadline === null ? null : deadline.toString(), irq };
     },
-    load(s) {
+    // skewOf: several CPUs resume with one clock offset (CPU 0's), not one computed at each Worker's own moment
+    load(s, skewOf = null) {
       regs.clear();
       for (const [k, v] of s.regs) regs.set(k, BigInt(v));
-      skew = Number(BigInt(s.counter) - BigInt(Math.floor(now24MHz())));
+      skew = skewOf ?? Number(BigInt(s.counter) - BigInt(Math.floor(now24MHz())));
       deadline = s.deadline === null ? null : BigInt(s.deadline);
       irq = !!s.irq;
+      publish();
     },
+    skewTicks() { return skew; },
     bindDaif(get, set) { daifGet = get; daifSet = set; },
     skipped() { return skew; },   // ticks the clock jumped while idle (virtual time)
     debug() { return `daif 0x${daifGet().toString(16)} ctl 0x${regs.get('CNTV_CTL_EL0').toString(16)} deadline ${deadline === null ? 'none' : (deadline - counter()).toString() + ' ticks away'} irq ${irq}`; },

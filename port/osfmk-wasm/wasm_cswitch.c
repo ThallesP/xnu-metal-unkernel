@@ -26,6 +26,9 @@
 #include <machine/machine_routines.h>
 #include <arm/cpu_data_internal.h>
 #include <arm/thread.h>
+#if XNU_WASM_SMP
+#include "../smp/xnu_smp.h"
+#endif
 
 extern void xnu_wasm_log(const char *fmt, ...) __printflike(1, 2);
 extern void machine_set_current_thread(thread_t thread);
@@ -150,6 +153,27 @@ xnu_wasm_call_handler4(void *fn, void *a, void *b, void *c, int d)
 	}
 }
 
+#if XNU_WASM_SMP
+/*
+ * A snapshot of several CPUs (host/smp/smp.mjs): every CPU stops at a point where its whole state is in linear memory. A CPU gets
+ * there by suspending its current thread into its own fiber and "switching" to it: the host's fiber loop of this CPU sees the
+ * switch, parks (it drops the kernel lock meanwhile, and saves what the host holds for this CPU), and goes on with the same
+ * fiber when the snapshot is taken. Called with the kernel lock held, at the top of the user-mode loop (wasm_user.c) and of an
+ * idle wait (Idle_context); a CPU at any other point reaches a real switch soon.
+ */
+void
+xnu_wasm_snap_park(void)
+{
+	struct wasm_fiber *f = fiber_of(current_thread());
+
+	f->state = FIBER_SUSPENDED;
+	f->as_cur = (uint64_t)(uintptr_t)(f + 1);
+	f->as_end = f->as_cur + FIBER_SAVE_AREA;
+	xnu_host_fiber_switch(f, f);
+	f->state = FIBER_RUNNING;
+}
+#endif
+
 /*
  * machine_idle(): arm64 saves the idle thread's registers, runs cpu_idle()
  * on the interrupt stack and comes back through Idle_load_context(). Here
@@ -159,6 +183,11 @@ thread_t
 Idle_context(void)
 {
 	extern void cpu_idle(void);
+#if XNU_WASM_SMP
+	if (__improbable(xnu_smp_area.snap_req != 0)) {
+		xnu_wasm_snap_park();
+	}
+#endif
 	cpu_idle();
 	return current_thread();
 }

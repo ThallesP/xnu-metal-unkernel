@@ -18,6 +18,7 @@
 // driver, pexpert/arm/pe_serial.c wasm_serial_*).
 import { makeSysregs } from './sysregs.mjs';
 import { funcSigs, SIG_CODES } from './wasmsig.mjs';
+import { CPU0, CPU_SIZE, C } from './smp/layout.mjs';
 
 class Unimplemented extends Error {}
 // the guest halted (xnu_host.halt): ends the run cleanly, not an error
@@ -537,13 +538,16 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     const saved = await gpu.save();
     return saved.refused ? saved : { ...capture(to, true), gpu: saved };
   }
-  function capture(to, drained = false) {
+  // unstarted: the machine was just restored and has not run (tests: it is frozen again and compared); several CPUs need not be stopped then
+  function capture(to, drained = false, unstarted = false) {
     if (gpu && !drained) return { refused: 'the host GPU is not drained' };
-    if (smp) return { refused: 'several CPUs' };
+    if (smp && smp.ncpus > 1 && !unstarted && (smp.cpu !== 0 || !smp.stopped)) return { refused: 'several CPUs: not all stopped' };
     if (ex.asyncify_get_state() !== 0) return { refused: 'a fiber switch is not finished' };
     return {
       meta: { version: 2, utcNs: String(host.utc_ns()), to: to.toString(), memBytes: mem.buffer.byteLength, sysregs: sysregs.save(), rng: rng && [...rng.state], interactive,
-        switches: stats.switches },
+        switches: stats.switches,
+        // several CPUs: each further CPU's fiber and registers, and the count the file is for
+        ...(smp ? { smp: { ncpus: smp.ncpus, cpus: smp.stopped ?? [null] } } : {}) },
       memory: new Uint8Array(mem.buffer),
       jit: [...jitModules],
       planes: planes?.save() ?? null,
@@ -568,6 +572,11 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
       if (rng && meta.rng) rng.state.set(meta.rng);
       interactive = env.XNU_INTERACTIVE === '0' ? false : meta.interactive;   // XNU_INTERACTIVE=0: virtual time while idle
       resumeTo = BigInt(meta.to); resumeWork = !!ex.xnu_wasm_resumed && !env.XNU_SNAPSHOT_NOCLOCK;
+      if (smp) {
+        if (meta.smp?.ncpus !== smp.ncpus) throw new Error(`the snapshot is of ${meta.smp?.ncpus ?? 1} CPUs, this machine has ${smp.ncpus}`);
+        ex.xnu_smp_attach(0);   // (xnu_wasm_smp_init() did it in the boot that was saved)
+        smp.stageResume(meta.smp.cpus, sysregs.skewTicks());
+      }
       if (jit && kwTable) {
         for (const [slot, bytes] of jit) { jitInstall(slot, bytes); jitModules.set(slot, bytes); }
       } else if (kw && ex.xnu_wasm_kw_cpu_for_host) {
@@ -579,7 +588,35 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     const written = writeMemory(u8);
     return written && typeof written.then === 'function' ? written.then(rest) : rest();
   }
-  function requestSnapshot(cb) { snapRequest = cb; }
+  function requestSnapshot(cb) { snapRequest = cb; snapRetryAt = 0; smp?.requestStop(); }
+  // several CPUs: CPU 0, at a fiber switch, takes the snapshot (cb) once the others have stopped, or tries again a little later: another
+  // CPU may be waiting for an answer from CPU 0 (a TLB or timer cross call) and so cannot reach its stopping point while CPU 0 waits for it
+  let snapRetryAt = 0, snapTries = 0;
+  function snapshotNow() { return snapRequest && performance.now() >= snapRetryAt; }
+  function smpStop() {   // -> true: stopped (and resumeWorld() to follow), false: not now
+    if (!smp || smp.ncpus < 2) return true;
+    if (snapTries++) smp.requestStop();
+    try { smp.stopWorld(snapTries > 20 ? 120000 : 1500); snapTries = 0; return true; } catch (e) {
+      if (snapTries > 20 || !/did not stop/.test(e.message)) throw e;
+      smp.resumeWorld(); snapRetryAt = performance.now() + 100 * snapTries;
+      return false;
+    }
+  }
+  // a further CPU at a fiber switch while a snapshot is taken: it waits there (its registers go in the snapshot)
+  const smpPark = (to) => smp.park(to, () => ({ sysregs: sysregs.save() }));
+  // a resumed machine: CPU 0 starts the others, which take their saved states (host/smp/smp.mjs)
+  function smpResumeBegin() {
+    if (!smp) return;
+    if (smp.cpu === 0) { if (resumeTo !== null) smp.startResumed(); return; }
+    const st = smp.takeResume();
+    if (!st) return;
+    sysregs.load(st.sysregs, st.skew);
+    const c = ex.xnu_wasm_kw_cpu_for_host?.();
+    if (c) kw?.exports.kw_host_reset(c);
+    resumeTo = BigInt(st.to);
+    if (env.XNU_TRACE_SNAP) log(`[snap] cpu ${smp.cpu} resumes at fiber 0x${st.to}: ${sysregs.debug()}; area deadline ${smp.area.i64[(CPU0 + smp.cpu * CPU_SIZE + C.deadline) / 8]}`);
+    ex.xnu_smp_lock();
+  }
 
   // XNU_STATS_MS=N: a line every N ms with what the last interval cost (Node): CPU of the process and of
   // this thread (the guest's), kwemu modules compiled and the time that took here, thread switches and,
@@ -608,6 +645,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   async function fiberLoopAsync() { return fiberLoop(true); }
   function fiberLoop(yielding = false) {
     if (yielding) return fiberLoopYielding();
+    smpResumeBegin();
     let next = resumeTo !== null ? enter(resumeTo) : () => (smp?.cpu ? smp.secondaryStart() : ex.xnu_wasm_start());
     resumeTo = null;
     const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();   // XNU_TIMEOUT=0: no limit
@@ -627,12 +665,14 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
         to = e.to;
       }
       stats.switches++;
-      if (snapRequest) { const cb = snapRequest; snapRequest = null; cb(capture(to)); }
+      if (smp?.cpu && smp.stopWanted()) smpPark(to);
+      if (snapshotNow() && smpStop()) { const cb = snapRequest; snapRequest = null; try { cb(capture(to)); } finally { smp?.resumeWorld(); } }
       next = enter(to);
     }
   }
 
   async function fiberLoopYielding() {
+    smpResumeBegin();
     let next = resumeTo !== null ? enter(resumeTo) : () => (smp?.cpu ? smp.secondaryStart() : ex.xnu_wasm_start());
     resumeTo = null;
     const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();   // XNU_TIMEOUT=0: no limit
@@ -664,7 +704,8 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
         to = e.to;
       }
       stats.switches++;
-      if (snapRequest) { const cb = snapRequest; snapRequest = null; await cb(gpu ? await captureGpu(to) : capture(to)); }
+      if (smp?.cpu && smp.stopWanted()) smpPark(to);
+      if (snapshotNow() && smpStop()) { const cb = snapRequest; snapRequest = null; try { await cb(gpu ? await captureGpu(to) : capture(to)); } finally { smp?.resumeWorld(); } }
       next = smp ? () => enter(to)() : enter(to);   // (several CPUs: enter after the yield, which calls the kernel)
     }
   }

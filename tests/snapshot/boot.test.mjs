@@ -1,5 +1,6 @@
 // A booted macOS saved and resumed (run.mjs --snapshot-save/--snapshot-load), against the same boot left running.
-//   node tests/snapshot/boot.test.mjs BUILD_DIR [--cycles N] [--net] [--mu] [--noclock] [--kills N] [--img IMG] [--keep]
+//   node tests/snapshot/boot.test.mjs BUILD_DIR [--cycles N] [--net] [--mu] [--noclock] [--kills N] [--img IMG] [--keep] [--cpus N]
+// --cpus N: the SMP kernel (BUILD_DIR/shared/xnu.wasm, XNU_CPUS=N): every CPU stops for the save and starts again at the resume.
 // --mu: multi-user (launchd's daemons, configd's DHCP, names resolved), prepared as tests/macos/run.py net-multi-user is; implies --net.
 // Single-user on a clone of work/macos-cli.img (macOS, Node 24, 4 GB free). Part A (half of the shell and tools suites, a file workload,
 // the probe tests/darwin/probes/snapprobe.c started) runs; then
@@ -20,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2), has = (n) => args.includes(n), opt = (n, d) => (has(n) ? args[args.indexOf(n) + 1] : d);
 const noclock = has('--noclock');   // a kernel without xnu_wasm_resumed: its clock and random numbers are not checked
-const build = path.resolve(args[0]), img = path.resolve(opt('--img', path.join(root, 'work/macos-cli.img'))), cycles = Number(opt('--cycles', 3)), kills = Number(opt('--kills', 0)), mu = has('--mu'), useNet = mu || has('--net');
+const cpus = Number(opt('--cpus', 0)), build0 = path.resolve(args[0]), build = cpus && fs.existsSync(path.join(build0, 'shared/xnu.wasm')) ? path.join(build0, 'shared') : build0, img = path.resolve(opt('--img', path.join(root, 'work/macos-cli.img'))), cycles = Number(opt('--cycles', 3)), kills = Number(opt('--kills', 0)), mu = has('--mu'), useNet = mu || has('--net');
 const tmp = fs.mkdtempSync(path.join(root, 'work', 'snap-')), at = (f) => path.join(tmp, f);
 process.on('exit', () => { if (!has('--keep')) fs.rmSync(tmp, { recursive: true, force: true }); });
 process.on('SIGINT', () => process.exit(130)); process.on('SIGTERM', () => process.exit(143));
@@ -36,7 +37,7 @@ async function run(name, lines, disk, flags = [], env = {}, killAfter = 0) {
   if (free() < 4) throw new Error(`${free().toFixed(1)} GiB free: 4 needed`);
   fs.writeFileSync(at('in'), lines.join('\n') + '\n');
   const t = Date.now(), p = spawn('nice', [process.execPath, path.join(root, 'tools/xnu-node/run.mjs'), path.join(build, 'xnu.wasm'), '--disk', disk, '--input', at('in'), ...(useNet ? ['--net'] : []), ...flags],
-    { env: { ...process.env, ...(noclock ? { XNU_SNAPSHOT_NOCLOCK: '1' } : {}), XNU_BOOTARGS: '-s', XNU_TIMEOUT: mu ? '1800' : '900', ...env } });
+    { env: { ...process.env, ...(noclock ? { XNU_SNAPSHOT_NOCLOCK: '1' } : {}), ...(cpus ? { XNU_CPUS: String(cpus) } : {}), XNU_BOOTARGS: '-s', XNU_TIMEOUT: mu ? '1800' : '900', ...env } });
   let out = '';
   const add = (d) => { out += d.toString('latin1'); fs.appendFileSync(at(name + '.log'), d); };
   fs.rmSync(at(name + '.log'), { force: true }); p.stdout.on('data', add); p.stderr.on('data', add);
@@ -145,6 +146,10 @@ try {
   // --- refusals
   const bad = await run('refused', ['true'], at('c1.img'), ['--snapshot-load', at('s')], { XNU_DRAM_MIB: '2048' });
   check(bad.code === 2 && /refused: another machine \(dramMiB/.test(bad.out), 'other RAM: refused');
+  if (cpus > 1) {
+    const other = await run('refused-cpus', ['true'], at('c1.img'), ['--snapshot-load', at('s')], { XNU_CPUS: String(cpus === 2 ? 4 : 2) });
+    check(other.code === 2 && /refused: .*cpus: saved/.test(other.out), `${cpus === 2 ? 4 : 2} CPUs instead of ${cpus}: refused`);
+  }
   // --- a resumed machine that just stopped: its disk is as after a power cut
   const pc = await run('power-cut', ['tail -1 /tmp/bg.txt; ls /tmp/t/z | wc -l; fsck_hfs -n -f /dev/rwd0 2>&1 | tail -5; echo booted-after'], at('c1.img'), ['--boot']);
   check(/\nbooted-after/.test(pc.out) && /\ndone\n/.test(pc.out) && /appears to be OK/.test(pc.out), 'the disk of a stopped resumed machine boots (journal replayed), the files are there');

@@ -63,6 +63,8 @@ const kernelBytes = fs.readFileSync(path), kwemuBytes = fs.existsSync(kwPath) ? 
 const snapStamp = {
   kernel: fileHash(kernelBytes), kwemu: kwemuBytes ? fileHash(kwemuBytes) : null, host: hostHash(), dramMiB: Number(process.env.XNU_DRAM_MIB || 1024),
   jit: process.env.XNU_JIT !== '0', net: argv.includes('--net') || !!opt('--wisp'), fb: !!process.env.XNU_FB, gpu: !!process.env.XNU_GPU, cpus: Number(process.env.XNU_CPUS ?? 0),
+  // several CPUs: the other CPUs' modules too (a machine saved with another build of them is another machine)
+  smpBuild: Number(process.env.XNU_CPUS ?? 0) > 1 ? ['xnu-cpu.wasm', 'kwemu-cpu.wasm'].map((n) => fileHash(fs.readFileSync(path.replace(/[^/]*$/, n)))).join('+') : null,
   ro: !!process.env.XNU_DISK_RO, seed: process.env.XNU_SEED ?? null,
 };
 let snap = null;   // a snapshot to resume (openSnapshot)
@@ -276,7 +278,7 @@ if (snap) {
     k.restore(snap.meta, snapshotWriter(snap), jit);
     // XNU_SNAPSHOT_CHECK=1 (tests): frozen again before it runs, all of it: memory (every page, also the zero ones), registers, JIT modules
     if (process.env.XNU_SNAPSHOT_CHECK) {
-      const a = k.capture(BigInt(snap.meta.to)), was = snap.meta.sysregs, is = a.meta.sysregs;
+      const a = k.capture(BigInt(snap.meta.to), false, true), was = snap.meta.sysregs, is = a.meta.sysregs;
       const diff = [memoryHash(a.memory) !== snap.meta.memSha && 'memory', a.meta.memBytes !== snap.meta.memBytes && 'size', a.meta.to !== snap.meta.to && 'fiber',
         JSON.stringify([was.regs, was.deadline, was.irq]) !== JSON.stringify([is.regs, is.deadline, is.irq]) && 'registers', BigInt(is.counter) < BigInt(was.counter) && 'counter',
         jit && JSON.stringify(a.jit.map(([s, b]) => [s, fileHash(b)])) !== JSON.stringify(jit.map(([s, b]) => [s, fileHash(b)])) && 'JIT modules'].filter(Boolean);
