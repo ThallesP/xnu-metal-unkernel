@@ -48,7 +48,7 @@ export function createAot({ env = {}, log, worker: makeWorker, kwemuBytes, caps,
     const bytes = Number(env.XNU_AOT_MIB ?? 128) << 20;
     bytesArea = bytes;
     let page;
-    try { page = mem.grow(B(bytes / 65536)); } catch { try { page = mem.grow(bytes / 65536); } catch (e) { log(`${tag} off: memory does not grow (${e.message})`); return; } }
+    let e1 = null; try { page = mem.grow(B(bytes / 65536)); } catch (x) { e1 = x; try { page = mem.grow(bytes / 65536); } catch (e) { log(`${tag} off: memory does not grow (${e1?.message}; ${e.message}; now ${mem.buffer.byteLength / 1048576} MiB, ${bytes >> 20} MiB wanted)`); return; } }
     area = B(page) * 65536n;
     word = area + B(bytes) - 8n; // the last 64 bytes stay out of the registry: kw_aot_snapshot's *at, kw_aot_peek's buffer
     if (!kw.exports.kw_aot_area(cpu, area, B(bytes - 64))) { log(`${tag} off: registry area refused`); return; }
