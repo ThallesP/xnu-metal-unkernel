@@ -3158,3 +3158,23 @@ Interpreter 4.36. Warm AOT 1.4-2.6x the block JIT in Chrome; cold WindowServer l
   (a) default page (chrome-desk.mjs, plan smp cpus 4, isolated): prompt 141 s, Dock 254 s, TextEdit window seen (screenshot looked at) 40 s after open, 2nd launch ok; analyticsd crash lines only.
   (b) ?cpus=1 (snapshot-chrome.mjs desk --q cpus=1): plan w64 cpus 0; Dock 149 s, TextEdit 802 s (load 10), save 84 s (800 MB), resume 17.2 s, saved desktop on screen 18.8 s; TextEdit after the resume: no window in 400 s (open did not return; load 9, one CPU, not investigated).
 - Harness: chrome-desk.mjs records the plan; snapshot-chrome.mjs takes --q and records the plan.
+
+## 2026-12-02 AOT agent: 0025-aot.patch, persistent cache by shared-cache UUID, several CPUs (STATE: Chrome numbers NOT measured)
+- patches/kwemu/0025-aot.patch (on 0001-0024, applies; aot default ON in kwemu-jit.o, inert without kw_aot_area). New in it vs aot-0024.patch: shared-memory import variant
+  (cap_shared: shared env.memory, atomic irq poll), kw_aot_peek, no registry-less block-decode recording, harness exports guarded when aot is off, a64-test allows kw_host_aot* imports.
+  GATES NOT COMPLETE: unit tests (zig build test, Node 24, ReleaseFast): all wasm unit steps passed in the first full run (203/214, 11 skipped) before the last small edits;
+  a64-test.mjs failed on (1) pactest.elf missing (as before) and (2) the imports check, fixed in the patch. The final-source full rerun, the atomics config, test/smp 4 CPUs, the 32 k block fuzz,
+  were NOT rerun: runs were killed by the lead after two kwemu-unit-wasm.mjs processes reached 17-20 GB at 0 % CPU (swap 41 GB, disk 0.6 GB). A single run alone stays ~1 GB RSS (max-old-space 3 GB):
+  the blow-up was two concurrent runs under load 15 plus the machine's disk/swap pressure, not a measured leak. Run one at a time.
+- Persistent cache design (host/aot.mjs, aot-worker.mjs, aot-spec.mjs, aot-store.mjs; tests/aot/*.test.mjs): modules are NOT cacheable (they embed guest VAs; the cache slide is drawn by read_random
+  at each boot, vm_unix.c). What is kept is the spec (entries + runs of words, host/aot-spec.mjs), part inside the shared region, as offsets from the cache start, gzip, one file per cache UUID
+  (OPFS dir xnu-aot; Node XNU_AOT_DIR). The host finds slide and UUID by reading the dyld header (kw_aot_peek, 1-2 ms), the Worker moves the kept spec to this boot's addresses, merges with
+  the CPUs' snapshots and translates at once; kwemu still validates every function against the guest's words. Cap XNU_AOT_CACHE_MIB (8, gzip); code per module XNU_AOT_MAX_WORDS (400 k words);
+  descriptor must fit the registry (a 533 k-word module overflowed it and crashed kw_aot_register: now checked, the CPUs raise their threshold). Cache size seen: 0.85 MB gzip for 360 k words (7.7 k entries).
+- Node (multi-user isa-warm18, heat loop): cold boot module 1 after 8 s with 3.7 k functions, grew to 13 k over 9 modules; second boot, different slide (0x5968000 vs earlier): kept spec read in 60 ms,
+  module 1 = 12.5 k functions installed 8 s after boot. Several CPUs: one Worker, one MessageChannel per CPU (port to the others through the pool's Worker object; BroadcastChannel cannot carry a
+  WebAssembly.Module, tested in Chrome), each CPU registers the module; CPUs 1.. now use the yielding fiber loop when aot is on (messages need their event loop; lock dropped around the yield). NOT run on
+  2+ CPUs yet, not in Chrome. Registry memory grows past the DRAM end (memory is DRAM-sized, max 8 GiB), should be fine.
+- ?aot=1 (web/main.mjs sets XNU_AOT); default OFF. chrome-run.sh/lock2.sh in work/aot are ready. No Chrome TextEdit table: no run was made (lock queue, then the resource incident). Default stays off.
+- Pre-warm idea: the key (cache UUID + offsets + words) allows it: a Worker could read the user's dyld cache, translate a shipped list of hot entry OFFSETS (no Apple bytes) and write the same spec file; the words
+  come from the user's own disk. Needs the image bytes visible to a Worker before boot and a hot list built from specs of our runs (offsets only). Not built, not measured.

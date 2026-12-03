@@ -2,6 +2,7 @@
 const NODE = typeof process !== 'undefined' && !!process.versions?.node;
 const port = NODE ? (await import('node:worker_threads')).parentPort : globalThis;
 const run = async (m) => {
+  if (m.type !== 'run') return;   // (other messages are for the host's own parts: host/aot.mjs's channel port)
   try {
     const { run } = await import(m.entry);
     const result = await run({ ...m.ctx, log: (text) => port.postMessage({ type: 'log', text: String(text) }) });
