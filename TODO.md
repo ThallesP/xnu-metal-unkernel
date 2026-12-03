@@ -197,6 +197,8 @@ Owner target: 5-10x native per core, then profile further; app open about 1 s (k
 - [x] DHCP/DNS/HTTPS by name in multi-user (tests/macos net-multi-user).
 
 ## 5. Apps ("any Mac program")
+- [ ] osascript fails in the guest: "osascript: can't open default scripting component" (2026-12-03, vsync bench). Is AppleScript.component
+      missing from the disk (/System/Library/Components), or does the OSA component lookup fail? Needed for automation and for hiding apps.
 - [ ] Terminal.app and Safari open (local preview, 2026-12-01). Ghostty (Metal), Chrome (GPU process, sandbox).
 - [ ] Docker: QEMU TCG first (colima/lima), then Hypervisor.framework's kernel side
       (docs/hypervisor-plan.md: vCPU = kwemu at EL1 + stage 2).
