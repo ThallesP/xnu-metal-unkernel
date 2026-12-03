@@ -3337,3 +3337,19 @@ page chose build smp, 4 CPUs (10 cores), crossOriginIsolated. Prompt 65.2 s, Doc
   Host IPC 3.7 (q9, ws) and 4.3-4.5 (l3), as before; oracle executes 117 host insn/guest vs 148 for base on the prefix (-21 %) but the time falls only 2 %.
 - Spread between passes under 2 % for every arm except ws epoch (pass 1 and the warm-up pass 0 had ws epoch 1.52 / 1.58 against 1.37-1.39 in passes 2-3; the first ws epoch run in a fresh Chrome is slow, cause not found).
 - Verdict: the replays are tight on a quiet machine. The zero-translation oracle gains about 2 % (the old figure under load was 3-5 %): address-translation tricks are not worth building. The validation epoch gains 6-14 % (ws 7 % in the clean passes), confirming it as the first step in the build order of docs/kwemu-ceiling.md. Base numbers here (q9 1.51, ws 1.48, l3 1.07) are 7-13 % lower than the loaded ones in the doc (1.63 / 1.70 / 1.15).
+
+## 2026-12-03 Clean rerun, step 3: WindowServer on its own CPU (wasm_ws_cpu=3), work/bi-ws1-smp, 4 CPUs, quiet machine (rerun agent)
+- Setup as step 1 (headed Chrome, JPEG-polling bench copy, isa-warm18 clone as picked file, `?multiuser=1&gpu=1&cache=0&cpus=4`, 4 GiB, 60 s settle), kernel work/bi-ws1-smp, arm A no boot-arg, arm B `wasm_ws_cpu=3`. Discarded warm-up (A), then A B A B A B. Each run under the lock after quiet.sh (rc 0; load at start 1.25-1.47; at end 4.5-6.3, the run's own load). Results work/rerun/results.txt, raw work/rerun/step3/. Earlier results (work/ws1/chrome/runs.txt) untouched.
+  | run | arm | load start | prompt | Dock | window 1 | window 2 |
+  |---|---|---|---|---|---|---|
+  | warmup | A | 1.31 | 75.2 | 108.3 | 41.4 | 18.3 | (discarded)
+  | r1 | A | 1.34 | 61.6 | 113.9 | 19.3 | 14.4 |
+  | r2 | B | 1.37 | 78.7 | 157.5 | 27.1 | 17.1 |
+  | r3 | A | 1.47 | 70.2 | 124.4 | 19.4 | 15.7 |
+  | r4 | B | 1.28 | 57.1 | 133.4 | failed | failed |
+  | r5 | A | 1.25 | 102.3 | 175.5 | 23.3 | 10.4 |
+  | r6 | B | 1.36 | 85.7 | 164.0 | 28.7 | 18.4 |
+  Means A (3): prompt 78.0, Dock 137.9, window 1 20.7, window 2 13.5. B (2 complete): prompt 82.2, Dock 160.8, window 1 27.9, window 2 17.8.
+- CPU check: all three B boot logs contain "xnu-wasm: wasm_ws_cpu: WindowServer thread ... bound to cpu 3" (the kernel binds every WindowServer thread at thread_setrun); the A logs do not. That the binding keeps WindowServer off the other CPUs was not measured separately (no cheap guest tool reports a per-process CPU).
+- r4-B: bench error "page.waitForFunction: Timeout 120000ms exceeded" after Dock (133 s). It was waiting for the guest shell's reply (KS-44, the `pkill Safari/TextEdit` command typed right after Dock); the guest console did not answer within 120 s (output.txt ends in xpcproxy/IOHID noise, nothing from the shell). Same failure as the earlier D2 run. It is a harness fixed-timeout problem with a busy guest, not a crash; the copy vsync-bench-jpg.mjs now waits 600 s there and in the prefs step (the old script is unchanged).
+- Verdict: binding WindowServer to its own CPU makes TextEdit about 35 % slower to its first window (27.9 vs 20.7 s) and 30 % to the second (17.8 vs 13.5), and the Dock later (161 vs 138). Direction is the same in every pair; it reverses the earlier noisy hint (21.9 vs 25.7). Keep wasm_ws_cpu off. n is 3 vs 2.

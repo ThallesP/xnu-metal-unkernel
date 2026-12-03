@@ -78,3 +78,28 @@ step2 pass3 ws epoch       ws.trace  ns/insn per pass: 2.37 | 1.45 | 1.39; host 
 step2 pass3 l3 base        l3.trace  ns/insn per pass: 1.44 | 1.07 | 1.06; host insn/guest (all passes) 47.0; ipc 4.46
 step2 pass3 l3 epoch       l3.trace  ns/insn per pass: 1.31 | 0.93 | 0.92; host insn/guest (all passes) 42.7; ipc 4.29
 step2 DONE 17:20:52
+step3 warmup-A quiet.sh rc=0: quiet 17:22:09 load 1.25 swapMB 2807.62 freeGiB 38 
+step3 warmup-A start 17:22:09 load 1.31 1.82 2.57 (E-core threads: not recorded, powermetrics needs sudo)
+step3 warmup-A end 17:28:22 load-at-end 4.49 3.79 3.27 {"marks":{},"prompt":75.2,"dock":108.3,"baseWhite":0.14598958333333334,"open1":2.7,"window1":41.4,"open2":1.4,"window2":18.3,"ds":{"reads":212202,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":39329,"fetchedBytes":-1,"jitCompiles":3661,"jitMs":1145.1149997115135,"readMs":46066.85500732064,"readBytes":3291091456,"ba
+step3 r1-A quiet.sh rc=0: quiet 17:31:39 load 1.36 swapMB 2807.62 freeGiB 38 
+step3 r1-A start 17:31:39 load 1.34 2.57 2.85 (E-core threads: not recorded, powermetrics needs sudo)
+step3 r1-A end 17:37:33 load-at-end 4.76 4.25 3.57 {"marks":{},"prompt":61.6,"dock":113.9,"baseWhite":0.14598958333333334,"open1":2.7,"window1":19.3,"open2":2.7,"window2":14.4,"ds":{"reads":207013,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":38326,"fetchedBytes":-1,"jitCompiles":3408,"jitMs":1012.8699997961521,"readMs":48553.50999939442,"readBytes":3208484864,"ba
+step3 r2-B quiet.sh rc=0: quiet 17:40:18 load 1.37 swapMB 2807.62 freeGiB 38 
+step3 r2-B start 17:40:18 load 1.37 2.96 3.15 (E-core threads: not recorded, powermetrics needs sudo)
+step3 r2-B end 17:47:43 load-at-end 4.72 4.63 3.94 {"marks":{},"prompt":78.7,"dock":157.5,"baseWhite":0.06875,"open1":9.2,"window1":27.1,"open2":1.4,"window2":17.1,"ds":{"reads":213116,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":81326,"fetchedBytes":-1,"jitCompiles":3409,"jitMs":1073.5949993729591,"readMs":53403.515004605055,"readBytes":3301274112,"baseReads":21
+step3 r2-B kernel log: xnu-wasm: wasm_ws_cpu: WindowServer thread 0x16ecec238 bound to cpu 3
+step3 r3-A quiet.sh rc=0: quiet 17:51:32 load 1.47 swapMB 2735.62 freeGiB 36 
+step3 r3-A start 17:51:32 load 1.47 3.17 3.48 (E-core threads: not recorded, powermetrics needs sudo)
+step3 r3-A end 17:57:57 load-at-end 5.37 4.83 4.18 {"marks":{},"prompt":70.2,"dock":124.4,"baseWhite":0,"open1":2.7,"window1":19.4,"open2":5.4,"window2":15.7,"ds":{"reads":210612,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":83711,"fetchedBytes":-1,"jitCompiles":3490,"jitMs":1039.5850005149841,"readMs":51585.685002446175,"readBytes":3262859264,"baseReads":210450,"
+step3 r4-B quiet.sh rc=0: quiet 18:00:42 load 1.30 swapMB 2727.62 freeGiB 36 
+step3 r4-B start 18:00:42 load 1.28 3.23 3.62 (E-core threads: not recorded, powermetrics needs sudo)
+step3 r4-B end 18:04:57 load-at-end 5.11 4.27 3.97 {"marks":{},"prompt":57.1,"dock":133.4,"error":"page.waitForFunction: Timeout 120000ms exceeded."}
+step3 r4-B kernel log: xnu-wasm: wasm_ws_cpu: WindowServer thread 0x12e026b68 bound to cpu 3
+step3 r5-A quiet.sh rc=0: quiet 18:08:13 load 1.25 swapMB 2727.62 freeGiB 36 
+step3 r5-A start 18:08:13 load 1.25 2.78 3.39 (E-core threads: not recorded, powermetrics needs sudo)
+step3 r5-A end 18:15:26 load-at-end 4.93 4.61 4.10 {"marks":{},"prompt":102.3,"dock":175.5,"baseWhite":0.0028125,"open1":2.7,"window1":23.3,"open2":1.4,"window2":10.4,"ds":{"reads":225692,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":103909,"fetchedBytes":-1,"jitCompiles":4185,"jitMs":1306.2549997270107,"readMs":58394.20999509096,"readBytes":3505565184,"baseReads"
+step3 r6-B quiet.sh rc=0: quiet 18:17:38 load 1.48 swapMB 2719.62 freeGiB 36 
+step3 r6-B start 18:17:38 load 1.36 3.31 3.65 (E-core threads: not recorded, powermetrics needs sudo)
+step3 r6-B end 18:25:13 load-at-end 6.27 5.27 4.45 {"marks":{},"prompt":85.7,"dock":164,"baseWhite":0,"open1":5.3,"window1":28.7,"open2":1.5,"window2":18.4,"ds":{"reads":217461,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":89559,"fetchedBytes":-1,"jitCompiles":3994,"jitMs":1215.93499943614,"readMs":54856.74998939037,"readBytes":3373520896,"baseReads":217413,"baseM
+step3 r6-B kernel log: xnu-wasm: wasm_ws_cpu: WindowServer thread 0x12efd96d0 bound to cpu 3
+step3 DONE 18:25:13

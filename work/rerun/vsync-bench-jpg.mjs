@@ -30,11 +30,11 @@ try {
   if (prefs) {
     const P = '/Users/xnu/Library/Preferences/com.apple.universalaccess';
     await page.evaluate((P) => xnu.type(`defaults write ${P} reduceMotion -bool true; defaults write ${P} reduceTransparency -bool true; chown 501:20 ${P}.plist; defaults read ${P}; echo UA-RM=$(launchctl asuser 501 /usr/bin/defaults read com.apple.universalaccess reduceMotion) UA-RT=$(launchctl asuser 501 /usr/bin/defaults read com.apple.universalaccess reduceTransparency); echo PREFS-$((40+3))\n`), P);
-    await waitOut(/PREFS-43/, 120000); log('prefs written'); R.prefsRead = ((await outp()).match(/UA-RM=\S* UA-RT=\S*/g) || []).slice(-1)[0];
+    await waitOut(/PREFS-43/, 600000); log('prefs written'); R.prefsRead = ((await outp()).match(/UA-RM=\S* UA-RT=\S*/g) || []).slice(-1)[0];
   }
   await page.evaluate(() => xnu.type('set +H; n=0; while [ $n -lt 1500 ]; do n=$((n+1)); pgrep -x Dock >/dev/null && pgrep -x Finder >/dev/null && break; sleep 1; done; echo gi-dock-$((40+2))\n'));
   await waitOut(/gi-dock-42/, 2400000); R.dock = sec(t0); await shot('dock'); log(`dock ${R.dock}`);
-  await page.evaluate(() => xnu.type('pkill -x Safari; pkill -x TextEdit; sleep 5; pkill -9 -x Safari; echo KS-$((40+4))\n')); await waitOut(/KS-44/, 120000);
+  await page.evaluate(() => xnu.type('pkill -x Safari; pkill -x TextEdit; sleep 5; pkill -9 -x Safari; echo KS-$((40+4))\n')); await waitOut(/KS-44/, 600000);
   await page.waitForTimeout(settle * 1000); await shot('settled');
   const base0 = white(path.join(out, 'settled.png')); R.baseWhite = base0;
   for (const round of [1, 2]) {
