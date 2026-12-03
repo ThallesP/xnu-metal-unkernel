@@ -3181,3 +3181,23 @@ Interpreter 4.36. Warm AOT 1.4-2.6x the block JIT in Chrome; cold WindowServer l
 
 ## 2026-12-03 display tearing/garbage hunt (detector, no fix needed)
 Owner's photo showed a harness Chrome window (console pane with typed base64 echo lines), so the "garbage" is most likely that console text. Added XNU_GPU_DETECT=1 (host/gpu.mjs, off by default): at show(), counts presents whose scanout texture needed a CPU upload (detCpuSyncs) and whether guest memory changed during that upload (detCpuTorn); read with xnu.gpuStats(). Real headed Chrome, ?gpu=1&multiuser=1&cache=0, no harness screenshots, TextEdit open/close x3, mouse moves: 1 CPU 781 presents, 4 CPUs 852 presents, detCpuSyncs 0 and detCpuTorn 0 in both (every shown frame is GPU-drawn; copy is queued in order behind the batches, so no CPU-vs-GPU race). With a Playwright screenshot every 2.5 s (1 CPU): 18 screenshots, none blank or scrambled (identical mean/stddev), 786 presents, 0 torn.
+
+- 2026-12-03 Objective-C shared-cache preoptimizations: in use in the guest, same as the host (Node, bi-d19 1 CPU, single-user, isa-warm18 clone;
+  no code or make-disk change). The finding "TextEdit 55 % in getMethodNoSuper_nolock" is not a disabled-optimization problem.
+  - OBJC_PRINT_PREOPTIMIZATION=YES on /usr/bin/plutil in the guest: "is ENABLED (version 16)", "using dyld selector opt", "honoring preoptimized
+    header info ... (preoptimized)" for all 207 images, "honoring preoptimized selectors" per image. Libobjc's own early processes: 0 selector
+    references not pre-optimized, 62/62 method lists pre-sorted, 84/84 classes pre-registered. The host prints the same set (13794/13799 method
+    lists, 9616/9616 classes, 0 selectors) and the same "IGNORING preoptimized categories" lines (206 on the host: normal for the initial
+    category attach, not a fault of ours). No "is DISABLED" line, no "IGNORING preoptimized selectors". So no root/UUID/slide/version problem:
+    dyld hands libobjc a valid objc_opt table.
+  - A/B in guest instructions (boot-arg wasm_prof=1, P records, differences of the cumulative counter): plutil -p SystemVersion.plist
+    25.77 M; with OBJC_DISABLE_PREOPTIMIZATION=YES 73.1 M (2.8x); with OBJC_DISABLE_PREOPTIMIZED_CACHES=YES 25.77 M (no change).
+    tests/darwin/probes/objcheavy.m (class-list walk of NS* classes, collections, JSON, dates; arm64 build, relabel-arm64e.py + ad-hoc
+    codesign for the guest): guest 89.5 M, 89.9 M with preopt caches off, 137.0 M with all preoptimization off (+53 %). Host (time -l,
+    instructions retired, arm64): 119 M, 119 M with preopt caches off. So the host shows no preopt-cache effect on these probes either: they cannot
+    tell whether the per-class preoptimized caches are used (those need the real app's hot (class, selector) pairs). Both sides agree on every
+    check I could make.
+  - Conclusion: the 55 % is the cold first-run cost of AppKit's launch (each first message of a (class, selector) pair misses the empty cache and
+    walks method lists, in the guest as on a Mac), seen as a share of TextEdit's own instructions. No structural fix to propose in make-disk,
+    kernel or host. Not measured: TextEdit's getMethodNoSuper_nolock share natively (would need a sampling profile of a host launch).
+  - Boot note: the tools need Node 24 (/opt/homebrew/Cellar/node@24/...); the default node here is 22 and fails with a wasm table-limits error.
