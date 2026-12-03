@@ -23,6 +23,8 @@ const t0 = Date.now();
 if (img) await page.setInputFiles('#file', img);
 try {
   await waitOut(/xnu-wasm# /, 1800000); R.prompt = sec(t0); log(`prompt ${R.prompt}`);
+  // what the page chose: kernel build and CPUs from the plan, isolation, the host's cores
+  R.plan = await page.evaluate(() => ({ build: xnu.compat?.plan?.build, cpus: xnu.compat?.plan?.cpus, kernel: xnu.compat?.plan?.kernelUrl, isolated: crossOriginIsolated, cores: navigator.hardwareConcurrency }));
   await page.evaluate(() => xnu.type('set +H; s0=$(date +%s); e() { echo "gi-t $(( $(date +%s) - s0 )) $*"; }; n=0; while [ $n -lt 1500 ]; do n=$((n+1)); pgrep -x Dock >/dev/null && pgrep -x Finder >/dev/null && break; sleep 1; done; e dock\n'));
   await waitOut(/gi-t \d+ dock/, 1800000); R.dock = sec(t0); log(`dock ${R.dock}`); await shot('dock');
   for (let i = 0; i < settle / 30; i++) { await page.waitForTimeout(30000); await shot(`settle-${(i + 1) * 30}`); }

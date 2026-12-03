@@ -36,7 +36,7 @@ async function sh(cmd, ms = 120000) {
 }
 const stats = (s) => JSON.stringify(s);
 const single = kind === 'single';
-const url = base + (single ? '?single=1&snapshot=1' : `?multiuser=1&gpu=1&fps=1&w32=0&XNU_DRAM_MIB=4096&snapshot=1`) + (phase === 'resume' ? '&resume=1' : '') + '&XNU_TIMEOUT=0';
+const url = base + (single ? '?single=1&snapshot=1' : `?multiuser=1&gpu=1&fps=1&w32=0&XNU_DRAM_MIB=4096&snapshot=1`) + (phase === 'resume' ? '&resume=1' : '') + '&XNU_TIMEOUT=0' + (o('q') ? '&' + o('q') : '');   // --q 'cpus=1': more query
 const prompt = single ? /root# $/ : /xnu-wasm# $/;
 try {
   const tGoto = Date.now();
@@ -58,6 +58,7 @@ try {
       await page.evaluate(() => xnu.type('pkill -x TextEdit; sleep 5; echo KILLED-$((40+2))\n')); await waitOut(/KILLED-42/, 900000);
       await page.waitForTimeout(settle * 1000);
     }
+    R.plan = await page.evaluate(() => ({ build: xnu.compat?.plan?.build, cpus: xnu.compat?.plan?.cpus, isolated: crossOriginIsolated, cores: navigator.hardwareConcurrency }));
     await shot('before-save');
     const t1 = Date.now();
     R.save = await page.evaluate(() => xnu.saveMachine());

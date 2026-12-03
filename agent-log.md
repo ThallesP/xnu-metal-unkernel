@@ -3144,3 +3144,17 @@ headed Chrome 158, load ~2, tools/kwemu-aot/replay-chrome.mjs (run-q9.sh, after 
 | WindowServer 241 M | 3.06 / 2.76 | 3.36 / 1.93 | 4.45 / 2.79 |
 | AppKit app l3 927 M | 3.48 / 2.99 | 2.13 / 1.17 | 2.30 / 1.32 |
 Interpreter 4.36. Warm AOT 1.4-2.6x the block JIT in Chrome; cold WindowServer loses (module build/validate). Raw: tools/kwemu-aot/ab/aot-chrome-2026-12-02.out.
+
+## 2026-12-02 site prep: the several-CPU kernel on the production site, default CPUs by cores (site-prep agent; NOT deployed)
+- Kernels rebuilt from `git archive` of 50b62f9 (work/site-build/HEAD; port/, patches/, tools/, host/ unchanged to the commit below): work/site-bi (+ -kva4, xnu32) by the d19.sh recipe with kwemu patches 0001-0024
+  (clone of unkernel c4a2fb0, `zig build -Doptimize=ReleaseFast -Dkwemu-mib=32`, 4d930c27); work/site-smp by tools/smp/build.sh's recipe (XNU_SMP=1 XNU_SHARED_MIB=8192, `-Dkwemu-atomics -Dkwemu-mib=16`, XNU 6023558 +
+  patches/xnu-smp/0001 = work/xnu-smp e33c1b2; the kwemu object 6b1c74d9 is byte-identical to spd-obj/c24a's). site-bi xnu.wasm is 190 bytes larger than bi-d19's, site-smp xnu.wasm 189 larger than bi-smp's. Builds take ~2 min each here.
+- build-site.sh: ships build/shared/{xnu,xnu-cpu,kwemu,kwemu-cpu}.wasm with license sections (xnu*.wasm 28.3 and 25.8 MiB, so split; deploy/functions/build/shared/[name].js re-exports the build one, which now reads the
+  manifest from the request's directory), host/smp/, and every browser module of web/ (diskcache, snapshot, gpu-host, gpu-worker were not copied before: the old list was explicit). Defaults XNU_BUILD=work/site-bi, XNU_SMP_BUILD=work/site-smp.
+  Fixed: guest/od-nullsafe-lock.dylib carried the output path (home dir) as install name: the home-path check refused every build under ~; now -install_name @rpath/....
+- Page: web/compat.mjs defaultCpus(): only a desktop boot (?gpu=1) without ?snapshot/?resume/?kernel, on memory64 + isolated + SAB, takes 4 CPUs at >= 8 cores, 2 at >= 4, else 1; ?cpus=1 now means the one-CPU kernel
+  (was: the SMP kernel on 1 CPU); ?cpus=N (N>=2) the SMP kernel. plan().cpus is what the Worker gets. Pages' headers (COOP/COEP) give crossOriginIsolated = true and SAB in Chrome (seen in the run).
+- Chrome (installed, headed, GPU), preview of deploy/site on :8095, cp -c clone of isa-warm18, picked file, host load 8-12 from other agents (so times are slower than the 4-CPU table above):
+  (a) default page (chrome-desk.mjs, plan smp cpus 4, isolated): prompt 141 s, Dock 254 s, TextEdit window seen (screenshot looked at) 40 s after open, 2nd launch ok; analyticsd crash lines only.
+  (b) ?cpus=1 (snapshot-chrome.mjs desk --q cpus=1): plan w64 cpus 0; Dock 149 s, TextEdit 802 s (load 10), save 84 s (800 MB), resume 17.2 s, saved desktop on screen 18.8 s; TextEdit after the resume: no window in 400 s (open did not return; load 9, one CPU, not investigated).
+- Harness: chrome-desk.mjs records the plan; snapshot-chrome.mjs takes --q and records the plan.
