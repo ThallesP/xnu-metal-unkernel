@@ -1,0 +1,70 @@
+diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
+index b2aae03..4a13858 100644
+--- a/osfmk/kern/sched_prim.c
++++ b/osfmk/kern/sched_prim.c
+@@ -339,6 +339,15 @@ uint64_t sysctl_sched_recommended_cores = ALL_CORES_RECOMMENDED;
+ 
+ static int sched_last_resort_cpu(void);
+ 
++#if defined(__XNU_WASM__)
++/*
++ * boot-arg wasm_ws_cpu=N (1..): CPU N is kept for WindowServer. Its threads are bound to it (thread_setrun) and the CPU is not recommended
++ * (sched_update_recommended_cores_locked), so unbound threads never run on it: a bound thread is all it dispatches (thread_select).
++ * -1: off (the default).
++ */
++int wasm_ws_cpu = -1;
++#endif
++
+ static void
+ sched_update_recommended_cores_locked(
+ 	processor_reason_t reason,
+@@ -450,6 +459,14 @@ __startup_func
+ static void
+ sched_init(void)
+ {
++#if defined(__XNU_WASM__)
++	{
++		int v;
++		if (PE_parse_boot_argn("wasm_ws_cpu", &v, sizeof(v)) && v > 0 && v < 64) {
++			wasm_ws_cpu = v;
++		}
++	}
++#endif
+ 	SCHED(init)();
+ 	SCHED(pset_init)(sched_boot_pset);
+ 	SCHED(rt_init_pset)(sched_boot_pset);
+@@ -5527,6 +5544,22 @@ thread_setrun(
+ 	}
+ 	thread->sfi_class = sfi_thread_classify(thread);
+ 
++#if defined(__XNU_WASM__)
++	if (__improbable(wasm_ws_cpu > 0) && thread->bound_processor == PROCESSOR_NULL) {
++		/* a user thread of WindowServer: its CPU's (the thread is not running: it is being enqueued) */
++		void *bsd = get_bsdthreadtask_info(thread);
++		processor_t ws = (wasm_ws_cpu < MAX_CPUS) ? processor_array[wasm_ws_cpu] : PROCESSOR_NULL;
++		if (bsd != NULL && ws != PROCESSOR_NULL && ws->state != PROCESSOR_OFF_LINE && ws->state != PROCESSOR_START &&
++		    ((const char *)proc_name_address((struct proc *)bsd))[0] == 'W' && strncmp((const char *)proc_name_address((struct proc *)bsd), "WindowServer", 12) == 0) {
++			thread->bound_processor = ws;
++			static int wasm_ws_said;
++			if (!wasm_ws_said) {
++				wasm_ws_said = 1;
++				kprintf("xnu-wasm: wasm_ws_cpu: WindowServer thread %p bound to cpu %d\n", (void *)thread, wasm_ws_cpu);
++			}
++		}
++	}
++#endif
+ 	if (thread->bound_processor == PROCESSOR_NULL) {
+ 		/*
+ 		 * Unbound case.
+@@ -8897,6 +8930,11 @@ sched_update_recommended_cores_locked(
+ 	simple_lock_assert(&sched_available_cores_lock, LCK_ASSERT_OWNED);
+ 
+ 	cpumap_t recommended_cores = pcs.pcs_requested_recommended_clpc;
++#if defined(__XNU_WASM__)
++	if (wasm_ws_cpu > 0) {
++		recommended_cores &= ~(1ULL << wasm_ws_cpu);
++	}
++#endif
+ 
+ 	if (pcs.pcs_init_completed) {
+ 		recommended_cores &= pcs.pcs_effective.pcs_powerdown_recommended_cores;

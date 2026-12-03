@@ -677,6 +677,14 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     });
 
     // ---- passes: a render pass can be left for copies and entered again
+    const regionDraw = (prim, count, inst, ib) => {   // env XNU_GPU_REGION=1: the area drawn into the first target of the pass, by scissor (else the whole target)
+      const a0 = rs.at?.[0]; if (!regionLog || !a0?.t.rg) return;
+      const g = a0.t.rg, [x, y, w, h] = rs.scissor ?? [0, 0, a0.w, a0.h];
+      const x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(a0.w, x + w), y1 = Math.min(a0.h, y + h);
+      if (regionLog > 1) (g.list ??= []).push(`p${g.passes}:${prim}/${count}x${inst || 1}${ib ? 'i' : ''} vp ${rs.viewport ? rs.viewport.slice(0, 4).map(Math.round).join(',') : '-'} sc ${rs.scissor ? rs.scissor.join(',') : '-'}`);
+      if (x1 <= x0 || y1 <= y0) return;
+      g.draws++; g.area += (x1 - x0) * (y1 - y0); g.x0 = Math.min(g.x0, x0); g.y0 = Math.min(g.y0, y0); g.x1 = Math.max(g.x1, x1); g.y1 = Math.max(g.y1, y1);
+    };
     const resume = () => {
       const d = rs.desc;
       pass = E().beginRenderPass({ colorAttachments: d.colorAttachments.map((c) => c && { ...c, loadOp: 'load' }),
@@ -1200,6 +1208,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             markWritten(dsv);
           }
           pass = E().beginRenderPass({ colorAttachments, depthStencilAttachment }); passKind = 'render';
+          if (regionLog && at[0]) { const g = at[0].t.rg ??= { passes: 0, clears: 0, draws: 0, area: 0, x0: 1e9, y0: 1e9, x1: 0, y1: 0 }; g.passes++; if (colorAttachments[0]?.loadOp === 'clear') g.clears++; }
           rs = { targets, desc: { colorAttachments, depthStencilAttachment }, at, scope: new Map(),
             parts: [...at.filter(Boolean), ...(at.depth ? [at.depth] : [])].map((x) => ({ base: texOf(x.t), l0: x.level, l1: x.level + 1, s0: x.slice, s1: x.slice + 1 })),
             depth: dsv ? texOf(dsv) : null, stencilRef: 0, bind: [{}, {}, {}].map(() => ({ buffers: new Map(), textures: new Map(), samplers: new Map() })),
@@ -1258,7 +1267,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           if (v.fetched.length) {
             const odd = prim === 4 ? renderVariant({ ...rs, front: rs.front === 'cw' ? 'ccw' : 'cw' }, prim, format, bind) : v;   // a strip's odd triangle alone has the other winding
             if (odd.state.pending) yield* wait(odd.state);
-            drawFetching(v, odd, bind, prim, vstart, count, inst || 1, binst, ib, itype, ioff, bvertex); stats.draws++; st.n.draws++; break;
+            drawFetching(v, odd, bind, prim, vstart, count, inst || 1, binst, ib, itype, ioff, bvertex); regionDraw(prim, count, inst, ib); stats.draws++; st.n.draws++; break;
           }
           st.drawing = rs.pipeline.what;
           const sub = hazards(v, bind, false);
@@ -1266,7 +1275,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
           bindGroups(pass, v, bind, { base_vertex: bvertex || vstart, base_instance: binst }, null, sub);
           if (ib) { useBuffer(ib, ioff, ioff + count * (itype === 0 ? 2 : 4)); pass.setIndexBuffer(ib.gpu, itype === 0 ? 'uint16' : 'uint32', ioff); pass.drawIndexed(count, inst || 1, 0, bvertex, binst); }
           else pass.draw(count, inst || 1, vstart, binst);
-          stats.draws++; st.n.draws++;
+          regionDraw(prim, count, inst, ib); stats.draws++; st.n.draws++;
           break;
         }
         case OP.RENDER_END: endPass(); rs = null; break;
@@ -1696,6 +1705,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   };
   const surfaceHas = (h, n) => owned(null, h, n);
   // a texture whose memory the CPU wrote: the GPU's copy is replaced before its next use
+  const regionLog = +env.XNU_GPU_REGION || 0;
   const detect = !!env.XNU_GPU_DETECT; let lastUp = null;
   function syncFromMemory(t) {
     t.memNewer = false; t.gpuNewer = false; t.drawn = true; t.ver++;
@@ -1885,6 +1895,7 @@ fn q(x: f32) -> f32 {
         queue.submit([e.finish()]);
       }
       rate.present(!!t.drawn, same); t.drawn = false;
+      if (regionLog && t.rg) { const g = t.rg; log(`[gpu] region: ${w}x${hh} passes ${g.passes} clears ${g.clears} draws ${g.draws} area ${(100 * g.area / (w * hh)).toFixed(1)}% bbox ${g.x1 > g.x0 ? ((g.x1 - g.x0) * (g.y1 - g.y0) * 100 / (w * hh)).toFixed(1) : 0}% [${g.x0},${g.y0} ${g.x1},${g.y1}]${g.list ? ' ' + g.list.join(' | ') : ''}`); t.rg = null; }
       latest = t;
       if (onPixels && !pixelsTimer) {
         const wait = Math.max(0, pixelsMs - (performance.now() - pixelsLast));
