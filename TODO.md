@@ -100,6 +100,21 @@ The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New Yo
        Three home-directory paths were in tests/stack-switching (42de94e, fixed in 175a437). At the very end: recount tokens from the JSONL logs.
 Dropped: stack switching instead of Asyncify (docs/stack-switching.md: 0.5-3 %, breaks snapshots and fiber migration).
 
+## 0b. Emulator toward 5-10x native (owner, 2026-12-02)
+Measured in Chrome: TextEdit first launch 25-30 s on 4 CPUs (235 s on 1). Ns/insn warm: block JIT ~2.8, AOT ~1.2-1.9, Apple core ~0.04.
+Owner target: 5-10x native per core, then profile further; app open about 1 s (keep common apps open in the snapshot).
+- [ ] Ceiling study (docs/kwemu-ceiling.md): ops per guest instruction by cause; a bound per cause from replays in Chrome.
+  Levers to measure:
+  - memory: direct-mapped shared cache, stack and heap; 32-bit memory guard pages vs memory64 checks;
+  - jumps: return-address cache; inline caches on BR/BLR; direct calls and return_call in AOT modules;
+  - flags: compare+branch fusion; lazy NZCV;
+  - registers: in locals across functions; x0-x7, sp, lr, fp as params and multi-value returns.
+- [ ] AOT: patches/kwemu/0025, OPFS cache across visits, shared across CPUs. Then pre-warm: compile WindowServer and the hot frameworks from the
+      user's own disk at image pick. We ship a list of offsets only, never Apple bytes.
+- [ ] Fewer repeated checks: exec-generation memo (branch memo, daad2c6). Land it after AOT's 0025, then measure in Chrome.
+- [ ] WindowServer per-frame work: wasm_vsync_hz; Reduce Motion and Reduce Transparency; skip unchanged frames.
+- [ ] Native versions of hot library functions (memcpy, memset, bzero, strlen, objc_msgSend lookup), if the per-symbol profile says they are worth it.
+
 ## 1. Desktop on screen (critical path)
 - [x] WindowServer past user/temp dir, work intervals (privilege grant), HID shmem.
 - [x] WindowServer through WSInitialize: privileges, IOHIDSystem on IOResources +
