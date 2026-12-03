@@ -1,3 +1,4 @@
+// --cpus N (default 4) added 12-03 (rerun agent)
 // App launch vs guest VSync rate in installed Chrome (headed, GPU, picked file, multi-user, 4 GiB, 1 CPU): one boot per run.
 //   node vsync-launch-bench.mjs --base http://127.0.0.1:8092/ --profile DIR --out DIR --img IMG --hz 30 [--settle 60]
 // Dock+Finder seen -> settle -> `open -a TextEdit` -> window seen -> kill TextEdit -> open again -> window seen.
@@ -17,7 +18,7 @@ const page = ctx.pages()[0] ?? await ctx.newPage();
 const R = { hz, marks: {} }, outp = () => page.evaluate(() => window.xnu?.output || '');
 const waitOut = (re, ms) => page.waitForFunction((s) => new RegExp(s).test(window.xnu?.output || '') || window.xnu?.state === 'error', re.source, { timeout: ms, polling: 500 });
 const bootargs = '-disable_aslr' + (o('ba', '') ? ' ' + o('ba') : '') + (hz && hz !== '60' ? ` wasm_vsync_hz=${hz}` : hz === '60' ? ' wasm_vsync_hz=60' : '');
-await page.goto(base + `?multiuser=1&gpu=1&fps=1&w32=0&cache=0&cpus=4&XNU_DRAM_MIB=4096&XNU_BOOTARGS=${encodeURIComponent(bootargs)}&XNU_TIMEOUT=0&XNU_STATS_MS=30000`);
+await page.goto(base + `?multiuser=1&gpu=1&fps=1&w32=0&cache=0&cpus=${o('cpus','4')}&XNU_DRAM_MIB=4096&XNU_BOOTARGS=${encodeURIComponent(bootargs)}&XNU_TIMEOUT=0&XNU_STATS_MS=30000`);
 const t0 = Date.now(); await page.setInputFiles('#file', img);
 const shot = async (n) => { const f = path.join(out, n + '.png'); await page.screenshot({ path: f }).catch(() => {}); return f; };
 try {

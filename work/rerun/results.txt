@@ -1,0 +1,31 @@
+step1 warmup-c4 quiet.sh rc=0: quiet 15:20:25 load 1.34 swapMB 3119.69 freeGiB 38 
+step1 warmup-c4 start 15:20:25 load 1.34 3.64 4.70 (E-core threads: not recorded, powermetrics needs sudo)
+step1 warmup-c4 end 15:27:30 load-at-end 5.62 5.10 5.02 {"marks":{},"prompt":51.6,"dock":108.9,"baseWhite":0.14598958333333334,"open1":8.1,"old1":32.5,"window1":32.5,"open2":1.9,"old2":15.8,"window2":15.8,"ds":{"reads":208461,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":24826,"fetchedBytes":-1,"jitCompiles":3009,"jitMs":948.7949995994568,"readMs":55456.11500862241,"re
+step1 r1-c4 quiet.sh rc=0: quiet 15:31:19 load 1.42 swapMB 3111.69 freeGiB 38 
+step1 r1-c4 start 15:31:19 load 1.42 3.10 4.15 (E-core threads: not recorded, powermetrics needs sudo)
+step1 r1-c4 end 15:37:52 load-at-end 7.80 5.40 4.83 {"marks":{},"prompt":64.2,"dock":129.9,"baseWhite":0.14598958333333334,"open1":2.7,"window1":24.6,"open2":4,"window2":15.7,"ds":{"reads":207367,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":78466,"fetchedBytes":-1,"jitCompiles":3571,"jitMs":1128.4350010752678,"readMs":52385.104997217655,"readBytes":3208436224,"bas
+step1 r2-c3 quiet.sh rc=0: quiet 15:41:41 load 1.13 swapMB 3103.69 freeGiB 38 
+step1 r2-c3 start 15:41:41 load 1.12 3.10 3.95 (E-core threads: not recorded, powermetrics needs sudo)
+step1 r2-c3 end 15:49:01 load-at-end 5.67 4.54 4.32 {"marks":{},"prompt":87.2,"dock":163,"baseWhite":0,"open1":16.8,"window1":23.1,"open2":1.4,"window2":14.2,"ds":{"reads":201433,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":39082,"fetchedBytes":-1,"jitCompiles":4519,"jitMs":1458.2250009179115,"readMs":43630.24500584602,"readBytes":3119645696,"baseReads":201333,"ba
+step1 r3-c2 quiet.sh rc=0: quiet 15:51:45 load 1.38 swapMB 3063.69 freeGiB 38 
+step1 r3-c2 start 15:51:45 load 1.43 3.15 3.78 (E-core threads: not recorded, powermetrics needs sudo)
+step1 r3-c2 end 15:59:32 load-at-end 2.99 3.37 3.61 {"marks":{},"prompt":64.7,"dock":94.8,"baseWhite":0,"window1":102.6,"open2":11.5,"window2":20.4,"ds":{"reads":182462,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":16586,"fetchedBytes":-1,"jitCompiles":5512,"jitMs":1474.9350004196167,"readMs":37329.76500535011,"readBytes":2828028416,"baseReads":182598,"baseMs":3735
+step1 r4-c1 quiet.sh rc=0: quiet 16:01:44 load 1.32 swapMB 3063.69 freeGiB 38 
+step1 r4-c1 start 16:01:44 load 1.32 2.58 3.26 (E-core threads: not recorded, powermetrics needs sudo)
+step1 r4-c1 end 16:15:38 load-at-end 2.77 3.05 3.13 {"marks":{},"prompt":50.6,"dock":129.5,"baseWhite":0,"open1":223.4,"window1":272.7,"open2":88.4,"window2":125,"ds":{"reads":181081,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":17560,"fetchedBytes":-1,"jitCompiles":8554,"jitMs":1754.6650004386902,"readMs":38736.77500158548,"readBytes":2805757440,"baseReads":180996
+step1 r5-c4 quiet.sh rc=0: quiet 16:17:49 load 1.28 swapMB 2911.69 freeGiB 38 
+step1 r5-c4 start 16:17:49 load 1.28 2.37 2.84 (E-core threads: not recorded, powermetrics needs sudo)
+step1 r5-c4 end 16:24:24 load-at-end 4.88 4.83 3.94 {"marks":{},"prompt":62.7,"dock":115.9,"baseWhite":0,"open1":6.6,"window1":28.7,"open2":1.4,"window2":15.7,"ds":{"reads":200966,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":33443,"fetchedBytes":-1,"jitCompiles":3325,"jitMs":1194.3899998664856,"readMs":55834.47999486327,"readBytes":3114274816,"baseReads":200836,"b
+step1 r6-c3 quiet.sh rc=0: quiet 16:27:08 load 1.32 swapMB 2847.62 freeGiB 38 
+step1 r6-c3 start 16:27:08 load 1.32 3.27 3.44 (E-core threads: not recorded, powermetrics needs sudo)
+step1 r6-c3 end 16:34:13 load-at-end 4.20 4.26 3.90 {"marks":{},"prompt":110.3,"dock":171,"baseWhite":0,"open1":4,"window1":21.8,"open2":3.9,"window2":12.9,"ds":{"reads":203142,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":29791,"fetchedBytes":-1,"jitCompiles":3596,"jitMs":928.5150008797646,"readMs":47047.674995183945,"readBytes":3141523456,"baseReads":203093,"base
+step1 r7-c2 quiet.sh rc=0: quiet 16:37:30 load 1.46 swapMB 2839.62 freeGiB 38 
+step1 r7-c2 start 16:37:30 load 1.46 2.92 3.40 (E-core threads: not recorded, powermetrics needs sudo)
+step1 r7-c2 end 16:45:36 load-at-end 4.00 3.52 3.46 {"marks":{},"prompt":56.7,"dock":81.8,"baseWhite":0,"window1":98.7,"open2":65,"window2":65,"ds":{"reads":191102,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":22145,"fetchedBytes":-1,"jitCompiles":5261,"jitMs":1261.1149984896183,"readMs":37837.114998579025,"readBytes":2960739328,"baseReads":191591,"baseMs":37899.79
+step1 r8-c1 quiet.sh rc=0: quiet 16:47:48 load 1.32 swapMB 2815.62 freeGiB 38 
+step1 r8-c1 start 16:47:48 load 1.32 2.63 3.11 (E-core threads: not recorded, powermetrics needs sudo)
+step1 r8-c1 end 17:02:02 load-at-end 3.63 3.08 3.03 {"marks":{},"prompt":56.1,"dock":146.5,"baseWhite":0,"window1":255.3,"open2":93.7,"window2":140.5,"ds":{"reads":180812,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":17843,"fetchedBytes":-1,"jitCompiles":8887,"jitMs":1962.3999994695187,"readMs":37719.9550023973,"readBytes":2800685056,"baseReads":180609,"baseMs":377
+step1 r9-c4 quiet.sh rc=0: quiet 17:04:14 load 1.48 swapMB 2815.62 freeGiB 38 
+step1 r9-c4 start 17:04:14 load 1.48 2.41 2.76 (E-core threads: not recorded, powermetrics needs sudo)
+step1 r9-c4 end 17:11:41 load-at-end 4.51 4.65 3.81 {"marks":{},"prompt":68.2,"dock":159.5,"baseWhite":0,"open1":6.6,"window1":27.5,"open2":5.4,"window2":18.4,"ds":{"reads":216645,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":86923,"fetchedBytes":-1,"jitCompiles":3220,"jitMs":964.4750009477139,"readMs":55732.094991892576,"readBytes":3352966656,"baseReads":216158,"b
+step1 DONE 17:11:41

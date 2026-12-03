@@ -3297,3 +3297,25 @@ page chose build smp, 4 CPUs (10 cores), crossOriginIsolated. Prompt 65.2 s, Doc
   Reading: 1 CPU, AOT cold is 20 % faster to the Dock (108/113 vs 139/141) and the TextEdit windows come earlier in 3 of 4 pairs, but the arms are noisy (off 1st 295 vs none, warm Dock 97 vs 152; several pairs differ > 15 %, a third run of each was not made: the machine was needed). Warm did not beat cold (the kept spec only changes what the first module has). 4 CPUs: AOT does NOT win (Dock 226/224 vs 201/218, prompt +10 %, TextEdit equal); the extra Worker + 4 module installs cost more than they return at this length. AOT cache in OPFS xnu-aot: 0.52 MB (1 CPU, 5.1k entries) to 0.64 MB gzip (11.6k runs) per shared-cache UUID.
 - Decision: AOT stays opt-in (?aot=1), default off (does not win at 4 CPUs, the default plan's CPU count on this host, and the production shared kernel lacks the memory headroom). build-site.sh already ships host/*.mjs (aot*.mjs, aot-spec, aot-store); nothing new to add, and AOT off changes nothing (the exports are inert).
 - Not done: the "compute early" pre-warm (not started, on the lead's instruction). Needs a reader for the dyld cache file inside the picked image (the host has no filesystem reader: host/hfs-rootown.mjs only writes), a static function discoverer for the hot list (offsets only), and writing the xnu-aot spec before boot.
+
+## 2026-12-03 Clean rerun, step 1: production kernel (work/site-smp) by CPU count, quiet machine (rerun agent)
+- Setup: headed Chrome, `tests/browser/ws-lever-bench.mjs`-style bench (JPEG-polling copy work/rerun/ws-bench-jpg.mjs, `--cpus N`), site-smp served by web/serve.mjs --smp-build, `?multiuser=1&gpu=1&cache=0`, 4 GiB, isa-warm18 `cp -c` clone picked as file, 60 s settle, no boot-arg. One boot per run under work/.timing-lock, after tools/bench/quiet.sh (all runs started quiet: load 1.1-1.5, swap 2.8-3.1 GB, 38 GiB free). One discarded warm-up (4 CPUs) first. Driver work/rerun/run.sh, results work/rerun/results.txt, guest output + screenshots + JSON per run in work/rerun/step1/<run>/ (output.txt = boot log). Order 4,3,2,1,4,3,2,1,4. E-core threads not recorded (powermetrics needs sudo).
+- Detection check (warm-up run): clipped JPEG poll vs old full PNG poll agree exactly: window1 32.5 / 32.5 s, window2 15.8 / 15.8 s.
+- Seconds, per run (load = 1-min at start / at end of previous-run-end reading in results.txt):
+  | run | CPUs | load start | prompt | Dock | window 1 | window 2 |
+  |---|---|---|---|---|---|---|
+  | warmup | 4 | 1.34 | 51.6 | 108.9 | 32.5 | 15.8 | (discarded)
+  | r1 | 4 | 1.42 | 64.2 | 129.9 | 24.6 | 15.7 |
+  | r2 | 3 | 1.12 | 87.2 | 163.0 | 23.1 | 14.2 |
+  | r3 | 2 | 1.43 | 64.7 | 94.8 | 102.6 | 20.4 |
+  | r4 | 1 | 1.32 | 50.6 | 129.5 | 272.7 | 125.0 |
+  | r5 | 4 | 1.28 | 62.7 | 115.9 | 28.7 | 15.7 |
+  | r6 | 3 | 1.32 | 110.3 | 171.0 | 21.8 | 12.9 |
+  | r7 | 2 | 1.46 | 56.7 | 81.8 | 98.7 | 65.0 |
+  | r8 | 1 | 1.32 | 56.1 | 146.5 | 255.3 | 140.5 |
+  | r9 | 4 | 1.48 | 68.2 | 159.5 | 27.5 | 18.4 |
+  Means (n): 4 CPUs (3) prompt 65.0, Dock 135.1, window1 26.9, window2 16.6; 3 CPUs (2) 98.8, 167.0, 22.5, 13.6; 2 CPUs (2) 60.7, 88.3, 100.7, 42.7 (20.4 and 65.0); 1 CPU (2) 53.4, 138.0, 264.0, 132.8.
+- 4-CPU prompt on site-smp: 62.7-68.2 s on this quiet machine (warm-up 51.6), so near the earlier ~50 s, and well under the AOT agent's 108-171 s on bi-aot4f. The 3-CPU boots were the slow ones (87, 110 s).
+- Spread: 4-CPU Dock 116-160 s on a quiet machine, so the variance is inside the guest/boot, not host load. Two runs of an arm differ by more than 15 % in several columns (Dock 4 CPUs, window2 on 2 CPUs); per the lead no extra runs.
+- 2 CPUs: window 1 about 100 s, no open1. output.txt (r3, r7): the `open -a TextEdit` command echo OPEN-41 appears only after the window was seen (about 106 s after the command), i.e. `open` itself returned late; no dialog blocked it. The white window seen is the open/save panel (`[gpu] ... com.apple.appkit.xpc.openAndSavePanelService` logged just before). So on 2 CPUs the launch is slow to the panel and `open` returns even later; on 1 CPU the same pattern at 255-273 s with open1 at 223 s in r4. Window 2 on 2 CPUs: 20.4 vs 65.0 s.
+- Verdict: window 1 and 2 are best at 3 CPUs (22.5, 13.6), then 4 CPUs (26.9, 16.6): 3 CPUs is not slower than 4 for TextEdit, in line with the performance-core hypothesis (4 P-cores), but it boots to the prompt slower (87-110 s, n=2). 2 and 1 CPUs are 4x and 10x slower for the first window. 4-vs-3 differences are about the size of the run-to-run spread (n=2-3); not settled.
