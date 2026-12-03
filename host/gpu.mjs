@@ -212,7 +212,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   const arenas = new Map();   // arena haddr -> { objects, who, counts }
   let cur = null;             // the batch being replayed: { useBuffer, useTexture, markWritten, written, destroyLater }
   let chain = Promise.resolve();
-  const stats = { librariesShared: 0, refusals: 0, memoHits: 0, cacheHits: 0, cacheMisses: 0, translateMs: 0, pipelineMs: 0, pipelines: 0, pipelineMax: 0, pipelineErrors: 0, pipelineWaits: 0, pipelineWaitMs: 0, warmed: 0, batches: 0, readbackBatches: 0, commands: 0, draws: 0, dispatches: 0, compiles: 0, ms: 0, upBytes: 0, downBytes: 0, waitMs: 0 };
+  const stats = { librariesShared: 0, refusals: 0, memoHits: 0, cacheHits: 0, cacheMisses: 0, translateMs: 0, pipelineMs: 0, pipelines: 0, pipelineMax: 0, pipelineErrors: 0, pipelineWaits: 0, pipelineWaitMs: 0, warmed: 0, batches: 0, readbackBatches: 0, commands: 0, draws: 0, dispatches: 0, compiles: 0, ms: 0, upBytes: 0, downBytes: 0, waitMs: 0, detCpuSyncs: 0, detCpuTorn: 0 };
   let inflight = 0;   // batches queued or waiting on a readback
   let mirrorSeq = 0;  // order of whole-texture copies back into surfaces (scanoutTexture)
   const keepScanout = !!env.XNU_GPU_SCANOUT_READBACK;
@@ -1696,6 +1696,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
   };
   const surfaceHas = (h, n) => owned(null, h, n);
   // a texture whose memory the CPU wrote: the GPU's copy is replaced before its next use
+  const detect = !!env.XNU_GPU_DETECT; let lastUp = null;
   function syncFromMemory(t) {
     t.memNewer = false; t.gpuNewer = false; t.drawn = true; t.ver++;
     if (t.held?.h === t.mirror?.h) t.held.data.set(u8().subarray(t.held.h, t.held.h + t.held.data.length));
@@ -1705,7 +1706,8 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
     if (t.sh) t.sh.ver = t.sh.ver === t.ver - 1 ? t.ver : t.sh.ver;   // (the version this call has just made is of what comes now)
     if (!shadowed(null, t, 0, 0, t.w, t.h, m.h, m.bpr)) {
       const data0 = new Uint8Array(m.bpr * t.h);
-      data0.set(new Uint8Array(memory(), m.h, m.bpr * (t.h - 1) + rowBytes)); stats.upBytes += data0.length; stats.upTexture += data0.length;
+      data0.set(new Uint8Array(memory(), m.h, m.bpr * (t.h - 1) + rowBytes));
+      if (detect) lastUp = new Uint32Array(data0.buffer, 0, data0.length >> 2); stats.upBytes += data0.length; stats.upTexture += data0.length;
       let data = data0;
       if (t.F.up) data = t.F.up(data);
       queue.writeTexture({ texture: t.gpu }, data, { bytesPerRow: m.bpr, rowsPerImage: t.h }, [t.w, t.h, 1]);
@@ -1865,7 +1867,14 @@ fn q(x: f32) -> f32 {
     const t0 = performance.now();
     if (!t.scanout) { t.scanout = true; log(`[gpu] display: scanout from the GPU (texture ${w}x${hh} ${t.format})`); }
     const show = () => {
-      if (t.memNewer) syncFromMemory(t);   // the CPU drew into it after the GPU
+      if (t.memNewer) {   // the CPU drew into it after the GPU
+        syncFromMemory(t);
+        if (detect) {   // env XNU_GPU_DETECT=1: a CPU still writing the surface while it is shown (memory read again after the upload's copy)
+          const m = t.mirror ?? t.backing, n = m.bpr * t.h, a = new Uint32Array(memory(), m.h, n >> 2), b = lastUp;
+          stats.detCpuSyncs++;
+          if (b && b.length === a.length) { for (let i = 0; i < a.length; i += 7) if (a[i] !== b[i]) { stats.detCpuTorn++; break; } }
+        }
+      }
       let same = false;
       if (ctx) {
         if (canvas.width !== w || canvas.height !== hh) { canvas.width = w; canvas.height = hh; }
