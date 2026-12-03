@@ -10,7 +10,13 @@ kwemu 0025: whole-function ahead-of-time compile of guest code (src/a64/jit/aot.
 - kw_aot_peek(cpu, va, dst, n<=64): a plain read in the current address space; the host finds the shared cache's slide and UUID with it.
 - Tests: "a64 jit aot: a guest store into a compiled function takes effect", the AOT block fuzz in the tier-vs-reference tests; test/a64-test.mjs allows the
   kw_host_aot* imports in kwemu-jit.o. Replay harness exports (kwh_r*) behind the aot option.
-Gates: see agent-log.md 2026-12-02 (AOT agent, "0025").
+- Unit-test host (test/kwemu-jit-host.mjs): aotRecycle (set by kwemu-unit-wasm.mjs): each install starts at the AOT table's start and drops the previous install's
+  entries; without it the table kept ~1 MB of module per install (about 2600 in the block fuzz) and the unit process grew past 20 GB.
+Gates, 2026-12-03, on this source (patches 0001-0025 on unkernel c4a2fb0, ReleaseFast, Node 24, one test process at a time, -j1, footprint watchdog 3 GB; unit process peak 0.63 GB):
+  zig build test: 56/56 steps, 203/214 tests (11 skipped), a64 unit 148 passed (+ nosimd 148), a64-test.mjs all guests incl. pactest.elf (built as scripts/setup.sh does; it is not in zig-out otherwise);
+  AOT block fuzz inside it: 32463 programs, 804635 functions, 0 bugs; the same with -Dkwemu-atomics=true: 56/56, 203/214;
+  test/smp 4 CPUs (-Dkwemu-atomics=true -Dkwemu-mib=16): all 32 tests + migrate pass at the default tier, liftoff and turbofan (incl. smc_ivau/smc_ctrl/smc_storm, remap_code, simd_rev);
+  no-splat check (test/no-splat.mjs, part of zig build test): 0 v128.load*_splat in kwemu.o and kwemu-jit.o.
 diff --git a/build.zig b/build.zig
 index 73768ff..7c665ec 100644
 --- a/build.zig
@@ -4021,7 +4027,7 @@ index 13caffb..df471cc 100644
      failed++;
      console.log(`FAIL a64 ${name} imports functions: ${bad.map((i) => i.name).join(", ")} (u128 shifts/multiplies, struct copies of 64 bytes or more? see src/a64/common.zig)`);
 diff --git a/test/kwemu-jit-host.mjs b/test/kwemu-jit-host.mjs
-index 2d6e113..7905009 100644
+index 2d6e113..a90bdf9 100644
 --- a/test/kwemu-jit-host.mjs
 +++ b/test/kwemu-jit-host.mjs
 @@ -27,14 +27,15 @@
@@ -4029,12 +4035,12 @@ index 2d6e113..7905009 100644
  import { forEachOp, isLoadSplat } from "./wasm-ops.mjs";
  
 -export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fail = process.env.KWEMU_JIT_FAIL } = {}) {
-+export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fail = process.env.KWEMU_JIT_FAIL, aotPre = false, onWant = null, splatCheck = true } = {}) {
++export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fail = process.env.KWEMU_JIT_FAIL, aotPre = false, aotRecycle = false, onWant = null, splatCheck = true } = {}) {
    const [failRate, failSeed, failSlots] = fail ? [Number(fail.split(":")[0]), Number(fail.split(":")[1] ?? 1) >>> 0, (fail.split(":")[2] ?? "").split(",").filter(Boolean).map(Number)] : [0, 1, []];
    let seed = failSeed || 1;
    const rnd = () => ((seed ^= seed << 13), (seed ^= seed >>> 17), (seed = (seed ^ (seed << 5)) >>> 0) / 2 ** 32);
 -  let mem, table, hook, big = true;
-+  let mem, table, hook, big = true, aot;
++  let mem, table, hook, big = true, aot, aotUsed = 1;
 +  const aotTable = () => (aot ??= mem32 ? new WebAssembly.Table({ element: "anyfunc", initial: 1 }) : new WebAssembly.Table({ element: "anyfunc", initial: 1n, address: "i64" }));
    const saved = new Map();
    const stats = { compiles: 0, frees: 0, failures: 0, injected: 0, bytes: 0, compileNs: 0n, errors: [] };
@@ -4052,7 +4058,7 @@ index 2d6e113..7905009 100644
          const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { memory: mem, table } });
          if (saved.has(slot)) {
            if (strict) stats.errors.push(`compile into installed slot ${slot}`);
-@@ -77,6 +78,37 @@ export function createJitHost({ available = true, eager = false, mem32 = false,
+@@ -77,6 +78,47 @@ export function createJitHost({ available = true, eager = false, mem32 = false,
          stats.compileNs += process.hrtime.bigint() - t0;
        }
      },
@@ -4062,12 +4068,22 @@ index 2d6e113..7905009 100644
 +      stats.wants = (stats.wants ?? 0) + 1;
 +      if (onWant) onWant(pc, new BigUint64Array(mem.buffer, Number(spec), Number(len)).slice());
 +    },
-+    kw_host_aot_base: () => Number(aotTable().length),
++    // aotRecycle (the unit tests: each fuzz program installs afresh over the last): an install starts at the table's start again, the
++    // previous install's entries are dropped so V8 frees their instances (else the table keeps ~1 MB of module per install, GBs in the fuzz)
++    kw_host_aot_base: () => {
++      if (!aotRecycle) return Number(aotTable().length);
++      const t = aotTable();
++      for (let k = 1; k < Number(t.length); k++) t.set(idx(k), null);
++      aotUsed = 1;
++      return 1;
++    },
 +    kw_host_aot(ptr, len, slots, enter, link) {
 +      try {
 +        const bytes = new Uint8Array(mem.buffer, Number(ptr), Number(len)).slice();
 +        stats.aot = { bytes };
-+        const base = Number(aotTable().grow(idx(slots)));
++        let base;
++        if (aotRecycle) { const t = aotTable(); base = aotUsed; const need = base + Number(slots) - Number(t.length); if (need > 0) t.grow(idx(need)); aotUsed = base + Number(slots); }
++        else base = Number(aotTable().grow(idx(slots)));
 +        const t0 = performance.now();
 +        const m = new WebAssembly.Module(bytes);
 +        stats.aot.moduleMs = performance.now() - t0;
@@ -4091,9 +4107,18 @@ index 2d6e113..7905009 100644
        if (!saved.has(slot)) {
          stats.errors.push(`free of slot ${slot} that is not installed`);
 diff --git a/test/kwemu-unit-wasm.mjs b/test/kwemu-unit-wasm.mjs
-index 92f1be2..f1cfbb0 100644
+index 92f1be2..355b146 100644
 --- a/test/kwemu-unit-wasm.mjs
 +++ b/test/kwemu-unit-wasm.mjs
+@@ -12,7 +12,7 @@ import { readFile } from "node:fs/promises";
+ import { createJitHost } from "./kwemu-jit-host.mjs";
+ 
+ const dec = new TextDecoder();
+-const jit = createJitHost({ eager: true, strict: true });
++const jit = createJitHost({ eager: true, strict: true, aotRecycle: true });
+ const name = process.argv.includes("--name") ? process.argv[process.argv.indexOf("--name") + 1] : "a64";
+ let mem, out = "";
+ const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2]), {
 @@ -32,7 +32,7 @@ try {
    failed = instance.exports.run_tests();
  } catch (e) {
