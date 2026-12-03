@@ -29,3 +29,52 @@ step1 r9-c4 quiet.sh rc=0: quiet 17:04:14 load 1.48 swapMB 2815.62 freeGiB 38
 step1 r9-c4 start 17:04:14 load 1.48 2.41 2.76 (E-core threads: not recorded, powermetrics needs sudo)
 step1 r9-c4 end 17:11:41 load-at-end 4.51 4.65 3.81 {"marks":{},"prompt":68.2,"dock":159.5,"baseWhite":0,"open1":6.6,"window1":27.5,"open2":5.4,"window2":18.4,"ds":{"reads":216645,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":86923,"fetchedBytes":-1,"jitCompiles":3220,"jitMs":964.4750009477139,"readMs":55732.094991892576,"readBytes":3352966656,"baseReads":216158,"b
 step1 DONE 17:11:41
+step2 pass0 quiet.sh rc=0: quiet 17:15:35 load 1.19 swapMB 2815.62 freeGiB 38 
+step2 pass0 start 17:15:35 load 1.17 2.80 3.19
+step2 pass0 end 17:15:57 load-at-end 2.00 2.88 3.21
+step2 pass0 q9prefix base  q9.trace  ns/insn per pass: 3.98 | 2.62 | 2.23; host insn/guest (all passes) 148.1; ipc 3.69
+step2 pass0 q9prefix oracle q9.trace  ns/insn per pass: 3.99 | 2.54 | 2.17; host insn/guest (all passes) 117.3; ipc 3.64
+step2 pass0 q9prefix epoch q9.trace  ns/insn per pass: 3.77 | 2.42 | 2.03; host insn/guest (all passes) 143.0; ipc 3.65
+step2 pass0 q9 base        q9.trace  ns/insn per pass: 2.54 | 1.72 | 1.53; host insn/guest (all passes) 79.4; ipc 3.92
+step2 pass0 q9 epoch       q9.trace  ns/insn per pass: 2.47 | 1.63 | 1.42; host insn/guest (all passes) 76.5; ipc 3.85
+step2 pass0 ws base        ws.trace  ns/insn per pass: 2.45 | 1.52 | 1.50; host insn/guest (all passes) 103.3; ipc 3.88
+step2 pass0 ws epoch       ws.trace  ns/insn per pass: 2.85 | 1.68 | 1.58; host insn/guest (all passes) 100.7; ipc 3.84
+step2 pass0 l3 base        l3.trace  ns/insn per pass: 1.94 | 1.16 | 1.14; host insn/guest (all passes) 47.0; ipc 4.51
+step2 pass0 l3 epoch       l3.trace  ns/insn per pass: 1.87 | 1.01 | 0.97; host insn/guest (all passes) 42.6; ipc 4.33
+step2 pass1 quiet.sh rc=0: quiet 17:17:04 load 1.45 swapMB 2815.62 freeGiB 38 
+step2 pass1 start 17:17:04 load 1.45 2.54 3.06
+step2 pass1 end 17:17:26 load-at-end 1.87 2.57 3.05
+step2 pass1 q9prefix base  q9.trace  ns/insn per pass: 3.96 | 2.62 | 2.22; host insn/guest (all passes) 147.9; ipc 3.71
+step2 pass1 q9prefix oracle q9.trace  ns/insn per pass: 3.74 | 2.53 | 2.17; host insn/guest (all passes) 117.2; ipc 3.67
+step2 pass1 q9prefix epoch q9.trace  ns/insn per pass: 3.82 | 2.42 | 2.04; host insn/guest (all passes) 142.8; ipc 3.66
+step2 pass1 q9 base        q9.trace  ns/insn per pass: 2.54 | 1.72 | 1.51; host insn/guest (all passes) 79.3; ipc 3.92
+step2 pass1 q9 epoch       q9.trace  ns/insn per pass: 2.47 | 1.62 | 1.43; host insn/guest (all passes) 76.5; ipc 3.86
+step2 pass1 ws base        ws.trace  ns/insn per pass: 2.46 | 1.53 | 1.48; host insn/guest (all passes) 103.3; ipc 3.87
+step2 pass1 ws epoch       ws.trace  ns/insn per pass: 2.71 | 1.63 | 1.52; host insn/guest (all passes) 100.7; ipc 3.85
+step2 pass1 l3 base        l3.trace  ns/insn per pass: 1.84 | 1.12 | 1.09; host insn/guest (all passes) 47.0; ipc 4.49
+step2 pass1 l3 epoch       l3.trace  ns/insn per pass: 1.75 | 0.98 | 0.93; host insn/guest (all passes) 42.7; ipc 4.32
+step2 pass2 quiet.sh rc=0: quiet 17:19:38 load 1.36 swapMB 2807.62 freeGiB 38 
+step2 pass2 start 17:19:38 load 1.34 2.16 2.82
+step2 pass2 end 17:19:57 load-at-end 1.56 2.16 2.81
+step2 pass2 q9prefix base  q9.trace  ns/insn per pass: 3.92 | 2.57 | 2.17; host insn/guest (all passes) 147.9; ipc 3.72
+step2 pass2 q9prefix oracle q9.trace  ns/insn per pass: 3.72 | 2.51 | 2.14; host insn/guest (all passes) 117.3; ipc 3.68
+step2 pass2 q9prefix epoch q9.trace  ns/insn per pass: 3.76 | 2.41 | 2.02; host insn/guest (all passes) 142.9; ipc 3.66
+step2 pass2 q9 base        q9.trace  ns/insn per pass: 2.52 | 1.70 | 1.50; host insn/guest (all passes) 79.4; ipc 3.92
+step2 pass2 q9 epoch       q9.trace  ns/insn per pass: 2.44 | 1.62 | 1.41; host insn/guest (all passes) 76.5; ipc 3.87
+step2 pass2 ws base        ws.trace  ns/insn per pass: 2.44 | 1.53 | 1.47; host insn/guest (all passes) 103.3; ipc 3.86
+step2 pass2 ws epoch       ws.trace  ns/insn per pass: 2.38 | 1.44 | 1.37; host insn/guest (all passes) 100.7; ipc 3.82
+step2 pass2 l3 base        l3.trace  ns/insn per pass: 1.44 | 1.06 | 1.06; host insn/guest (all passes) 47.1; ipc 4.47
+step2 pass2 l3 epoch       l3.trace  ns/insn per pass: 1.30 | 0.92 | 0.91; host insn/guest (all passes) 42.7; ipc 4.28
+step2 pass3 quiet.sh rc=0: quiet 17:20:32 load 1.27 swapMB 2807.62 freeGiB 38 
+step2 pass3 start 17:20:32 load 1.27 2.03 2.74
+step2 pass3 end 17:20:52 load-at-end 1.26 1.98 2.70
+step2 pass3 q9prefix base  q9.trace  ns/insn per pass: 4.00 | 2.62 | 2.23; host insn/guest (all passes) 148.1; ipc 3.72
+step2 pass3 q9prefix oracle q9.trace  ns/insn per pass: 3.80 | 2.56 | 2.17; host insn/guest (all passes) 117.3; ipc 3.66
+step2 pass3 q9prefix epoch q9.trace  ns/insn per pass: 3.81 | 2.45 | 2.03; host insn/guest (all passes) 143.0; ipc 3.65
+step2 pass3 q9 base        q9.trace  ns/insn per pass: 2.56 | 1.73 | 1.53; host insn/guest (all passes) 79.4; ipc 3.92
+step2 pass3 q9 epoch       q9.trace  ns/insn per pass: 2.46 | 1.64 | 1.43; host insn/guest (all passes) 76.5; ipc 3.86
+step2 pass3 ws base        ws.trace  ns/insn per pass: 2.44 | 1.53 | 1.49; host insn/guest (all passes) 103.4; ipc 3.86
+step2 pass3 ws epoch       ws.trace  ns/insn per pass: 2.37 | 1.45 | 1.39; host insn/guest (all passes) 100.7; ipc 3.82
+step2 pass3 l3 base        l3.trace  ns/insn per pass: 1.44 | 1.07 | 1.06; host insn/guest (all passes) 47.0; ipc 4.46
+step2 pass3 l3 epoch       l3.trace  ns/insn per pass: 1.31 | 0.93 | 0.92; host insn/guest (all passes) 42.7; ipc 4.29
+step2 DONE 17:20:52

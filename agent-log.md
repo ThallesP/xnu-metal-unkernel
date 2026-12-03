@@ -3319,3 +3319,21 @@ page chose build smp, 4 CPUs (10 cores), crossOriginIsolated. Prompt 65.2 s, Doc
 - Spread: 4-CPU Dock 116-160 s on a quiet machine, so the variance is inside the guest/boot, not host load. Two runs of an arm differ by more than 15 % in several columns (Dock 4 CPUs, window2 on 2 CPUs); per the lead no extra runs.
 - 2 CPUs: window 1 about 100 s, no open1. output.txt (r3, r7): the `open -a TextEdit` command echo OPEN-41 appears only after the window was seen (about 106 s after the command), i.e. `open` itself returned late; no dialog blocked it. The white window seen is the open/save panel (`[gpu] ... com.apple.appkit.xpc.openAndSavePanelService` logged just before). So on 2 CPUs the launch is slow to the panel and `open` returns even later; on 1 CPU the same pattern at 255-273 s with open1 at 223 s in r4. Window 2 on 2 CPUs: 20.4 vs 65.0 s.
 - Verdict: window 1 and 2 are best at 3 CPUs (22.5, 13.6), then 4 CPUs (26.9, 16.6): 3 CPUs is not slower than 4 for TextEdit, in line with the performance-core hypothesis (4 P-cores), but it boots to the prompt slower (87-110 s, n=2). 2 and 1 CPUs are 4x and 10x slower for the first window. 4-vs-3 differences are about the size of the run-to-run spread (n=2-3); not settled.
+
+## 2026-12-03 Clean rerun, step 2: kwemu ceiling replays in headed Chrome 158, quiet machine (rerun agent)
+- Setup: tools/kwemu-aot/ceiling/rch.mjs (work/ceiling copy) via work/rerun/run.sh 2, harness work/ceiling/kw/out-ep, traces q9 / ws / l3 (work/aot), repeat 3 in one instance (warm = 3rd repeat). Arms: base (flags 20), epoch (flags 4194324, exact); oracle = flat identity map, no TLB (FLATBITS=32, flags 21), valid only on the clean q9 prefix (3900 of 7609 slices), so the prefix runs base / oracle / epoch all lax. Pass 0 = discarded warm-up, then 3 alternating passes, each its own lock hold after quiet.sh (rc 0 every time; load at start 1.45, 1.34, 1.27; at end 1.87, 1.56, 1.26). Raw: work/rerun/step2/, lines in work/rerun/results.txt.
+- Warm ns per guest instruction, passes 1 / 2 / 3, mean:
+  | trace | arm | p1 | p2 | p3 | mean | vs base |
+  |---|---|---|---|---|---|---|
+  | q9 prefix | base | 2.22 | 2.17 | 2.23 | 2.21 | |
+  | q9 prefix | oracle (flat) | 2.17 | 2.14 | 2.17 | 2.16 | -2.1 % |
+  | q9 prefix | epoch | 2.04 | 2.02 | 2.03 | 2.03 | -8.0 % |
+  | q9 | base | 1.51 | 1.50 | 1.53 | 1.51 | |
+  | q9 | epoch | 1.43 | 1.41 | 1.43 | 1.42 | -5.9 % |
+  | ws | base | 1.48 | 1.47 | 1.49 | 1.48 | |
+  | ws | epoch | 1.52 | 1.37 | 1.39 | 1.43 | -3.6 % (-6.8 % without p1) |
+  | l3 | base | 1.09 | 1.06 | 1.06 | 1.07 | |
+  | l3 | epoch | 0.93 | 0.91 | 0.92 | 0.92 | -14.0 % |
+  Host IPC 3.7 (q9, ws) and 4.3-4.5 (l3), as before; oracle executes 117 host insn/guest vs 148 for base on the prefix (-21 %) but the time falls only 2 %.
+- Spread between passes under 2 % for every arm except ws epoch (pass 1 and the warm-up pass 0 had ws epoch 1.52 / 1.58 against 1.37-1.39 in passes 2-3; the first ws epoch run in a fresh Chrome is slow, cause not found).
+- Verdict: the replays are tight on a quiet machine. The zero-translation oracle gains about 2 % (the old figure under load was 3-5 %): address-translation tricks are not worth building. The validation epoch gains 6-14 % (ws 7 % in the clean passes), confirming it as the first step in the build order of docs/kwemu-ceiling.md. Base numbers here (q9 1.51, ws 1.48, l3 1.07) are 7-13 % lower than the loaded ones in the doc (1.63 / 1.70 / 1.15).
