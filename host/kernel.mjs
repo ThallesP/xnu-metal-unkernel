@@ -412,7 +412,7 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     const kwMod = kwemu instanceof WebAssembly.Module ? kwemu : await WebAssembly.compile(kwemu);
     if (WebAssembly.Module.imports(kwMod).some((i) => i.name === 'kw_host_aot_want')) {
       const { createAot } = await import('./aot.mjs');
-      aot = createAot({ env, log, kwemuBytes: kwMod, caps: () => jitImports.kw_host_jit_caps(), worker: aotWorker });
+      aot = createAot({ env, log, kwemuBytes: kwMod, caps: () => jitImports.kw_host_jit_caps(), worker: aotWorker, smp });
       Object.assign(jitImports, aot.imports);
     }
     kw = await WebAssembly.instantiate(kwMod, { env: { memory: mem }, unkernel: jitImports }); // a Module gives the Instance
@@ -633,14 +633,21 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
   }
 
   async function fiberLoopYielding() {
-    let next = resumeTo !== null ? enter(resumeTo) : () => ex.xnu_wasm_start();
+    let next = resumeTo !== null ? enter(resumeTo) : () => (smp?.cpu ? smp.secondaryStart() : ex.xnu_wasm_start());
     resumeTo = null;
     const limit = Number(env.XNU_TIMEOUT ?? 120) * 1000, t0 = performance.now();   // XNU_TIMEOUT=0: no limit
     let lastYield = performance.now();
     for (;;) {
       // every ~8 ms; at once while the host GPU waits on a readback (mapAsync completes in the event loop)
-      if (performance.now() - lastYield > 8 || gpu?.busy?.()) {
-        smp?.yieldBegin(); await macrotask(); smp?.yieldEnd(); lastYield = performance.now(); if (loopWatch) loopWatch.yields++;
+      // (a further CPU, which yields only for host/aot.mjs's modules to arrive: every 40 ms, with the kernel lock dropped as CPU 0's yieldBegin does)
+      if (performance.now() - lastYield > (smp?.cpu ? 40 : 8) || gpu?.busy?.()) {
+        if (smp?.cpu) {
+          const held = Atomics.load(smp.area.i32, 0) === 1 + smp.cpu;
+          if (held) ex.xnu_smp_unlock();
+          await macrotask();
+          if (held) ex.xnu_smp_lock();
+        } else { smp?.yieldBegin(); await macrotask(); smp?.yieldEnd(); }
+        lastYield = performance.now(); if (loopWatch) loopWatch.yields++;
       }
       smp?.check();
       if (statEvery && performance.now() >= statNext) statLine();
@@ -667,7 +674,8 @@ export async function createKernel({ kernel, kwemu = null, ramdisk = null, disk 
     if (smp && !smp.cpu) {   // the other CPUs' Workers come up first (they wait for xnu_host.cpu_start)
       if (!smp.started) return smp.startOthers().then(() => boot());
     }
-    if ((net || gpu || env.XNU_YIELD === '1') && !smp?.cpu && ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) {   // (CPUs 1..: a GPU channel needs no yields)
+    // (CPUs 1..: a GPU channel needs no yields; a kwemu with whole-function compile on does: its modules arrive as messages, host/aot.mjs)
+    if ((net || gpu || env.XNU_YIELD === '1' || aot?.on) && (!smp?.cpu || aot?.on) && ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) {
       return fiberLoopAsync().then((r) => { log(`xnu_wasm_start() [fibers] -> ${r}`); return done(r); },
         (e) => { log(`xnu_wasm_start() [fibers] -> ${e.message}`); log(String(e.stack).split('\n').slice(1, 14).join('\n')); return done(null); });
     }
