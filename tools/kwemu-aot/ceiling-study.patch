@@ -1,0 +1,668 @@
+diff --git a/build.zig b/build.zig
+index 1afb1e6..7c665ec 100644
+--- a/build.zig
++++ b/build.zig
+@@ -53,7 +53,7 @@ pub fn build(b: *std.Build) void {
+     // the decoded-op tier: the oracle, for comparisons in the kernel.
+     const a64_ref = b.option(bool, "kwemu-a64-ref", "kwemu: kw_run runs the A64 reference interpreter instead of the decoded-op tier (default: false)") orelse false;
+     const record = b.option(bool, "kwemu-record", "kwemu: report what is executed to the host (kw_host_record; default: false)") orelse false;
+-    const aot = b.option(bool, "kwemu-aot", "kwemu: ahead-of-time code (src/a64/jit/aot.zig, a prototype; default: false)") orelse false;
++    const aot = b.option(bool, "kwemu-aot", "kwemu: whole-function ahead-of-time code (src/a64/jit/aot.zig; only with the JIT; inert until the host gives it a registry area, kw_aot_area; default: true)") orelse true;
+     const jit_check = b.option(bool, "kwemu-jit-check", "kwemu: check the JIT's tables after every change of them (slow; default: false)") orelse false;
+     // The size of struct kw_cpu, MiB: a guest with a large working set of code
+     // (a desktop) needs larger tables. kw_abi_version says which (kw_emu.h),
+@@ -64,7 +64,7 @@ pub fn build(b: *std.Build) void {
+     // in `zig build test`, and the first seed.
+     const a64_fuzz = b.option(u32, "kwemu-a64-fuzz", "kwemu: programs in the A64 tier-vs-reference block fuzz of zig build test (default: 0 = 300)") orelse 0;
+     const a64_fuzz_seed = b.option(u64, "kwemu-a64-fuzz-seed", "kwemu: first seed of the A64 block fuzz (default: 1)") orelse 1;
+-    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, jit_check, mib, record, aot);
++    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, jit_check, mib, record, aot and jit);
+     const kw_opts_jit_mod = if (jit) kw_opts_mod else kwOptions(b, stats, true, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, jit_check, mib, record, aot);
+     const wasm64 = b.resolveTargetQuery(.{
+         .cpu_arch = .wasm64,
+diff --git a/src/a64/jit/aot.zig b/src/a64/jit/aot.zig
+index 53bbd41..40e6bd0 100644
+--- a/src/a64/jit/aot.zig
++++ b/src/a64/jit/aot.zig
+@@ -51,9 +51,14 @@ pub const F = struct {
+     pub const no_budget: u32 = 32; // no instruction count (ceiling)
+     pub const no_exits: u32 = 64; // flat: no TLB and no exits either
+     pub const pic: u32 = 256; // the code may be mapped anywhere (a multiple of 4096 away)
++    pub const dm: u32 = 1 << 21; // direct window: va in [dm_lo, dm_lo + dm_len) maps to va + dm_delta (ceiling prototype: the host guarantees residency)
++    pub const count: u32 = 1 << 20; // dynamic event counters at in.flat_base (a u64 array): anatomy study only
+     pub const full: u32 = 128; // translate code that was not executed too
+ };
+-pub const flat_mask: u64 = (512 << 20) - 1;
++pub var flat_mask: u64 = (512 << 20) - 1;
++pub var dm_lo: u64 = 0;
++pub var dm_len: u64 = 0;
++pub var dm_delta: u64 = 0;
+ 
+ pub const Ent = extern struct { pc: u64, gen: u32, slot: u32 };
+ const Range = struct { pc: u64, words: []const u32 };
+@@ -113,7 +118,7 @@ pub const Cl = struct {
+ // CPU (lookups) and the entries of its own functions from its link table (`env.link`, kw_aot_link).
+ 
+ /// What one installed function was translated from.
+-const RFunc = extern struct { nr: u32, roff: u32 }; // ranges at Reg.ranges[roff ..][0..nr]
++const RFunc = extern struct { nr: u32, roff: u32, ep: u64 = 0, sig: u64 = 0 }; // ranges at Reg.ranges[roff ..][0..nr]
+ const RRange = extern struct { pc: u64, n: u32, woff: u32 }; // words at Reg.words[woff ..][0..n]
+ pub const Reg = struct {
+     tab: [*]Ent, // cap entries
+@@ -237,13 +242,40 @@ fn lookupEnt(r: *Reg, pc: u64) ?*Ent {
+ fn validate(cpu: *Cpu, r: *Reg, e: *Ent) bool {
+     const i = r.fi[(@intFromPtr(e) - @intFromPtr(r.tab)) / @sizeOf(Ent)];
+     if (i == none) return false;
+-    const f = r.funcs[i];
++    const f = &r.funcs[i];
++    // Cheap revalidation: the same host pages as at the last full check, and nothing that may change code since
++    // (kwemu.code_epoch; an address-space switch does not): the words are unchanged and still marked.
++    if (use_epoch and f.ep == kwemu.code_epoch) {
++        var sig: u64 = 0;
++        var ok = true;
++        for (r.ranges[f.roff..][0..f.nr]) |rg| {
++            var k: usize = 0;
++            while (k < rg.n) {
++                const pc = rg.pc + 4 * k;
++                const h = cpu.execHost(pc) catch {
++                    ok = false;
++                    break;
++                };
++                sig = (sig ^ (h >> 12)) *% 0x9e37_79b9_7f4a_7c15;
++                k += @min(rg.n - k, (4096 - (pc & 4095)) / 4);
++            }
++            if (!ok) break;
++        }
++        if (ok and sig == f.sig) {
++            e.gen = @truncate(cpu.priv.chain_gen);
++            cpu.priv.a64.aot.n_validate += 1;
++            n_fast += 1;
++            return true;
++        }
++    }
++    var sig: u64 = 0;
+     for (r.ranges[f.roff..][0..f.nr]) |rg| {
+         const ws = r.words[rg.woff..][0..rg.n];
+         var k: usize = 0;
+         while (k < ws.len) {
+             const pc = rg.pc + 4 * k;
+             const h = cpu.execHost(pc) catch return false;
++            sig = (sig ^ (h >> 12)) *% 0x9e37_79b9_7f4a_7c15;
+             const n = @min(ws.len - k, (4096 - (pc & 4095)) / 4);
+             var mask: u64 = 0;
+             for (0..n) |j| {
+@@ -254,10 +286,14 @@ fn validate(cpu: *Cpu, r: *Reg, e: *Ent) bool {
+             k += n;
+         }
+     }
++    f.ep = kwemu.code_epoch;
++    f.sig = sig;
+     e.gen = @truncate(cpu.priv.chain_gen);
+     cpu.priv.a64.aot.n_validate += 1;
+     return true;
+ }
++pub var use_epoch = false;
++pub var n_fast: u64 = 0;
+ 
+ pub const none: u32 = std.math.maxInt(u32);
+ /// The table slot of the function at pc, if it may be entered now, or none.
+@@ -480,7 +516,7 @@ fn snapshotIn(cpu: *Cpu, a: std.mem.Allocator, fb1: *std.heap.FixedBufferAllocat
+     }
+     const rt = try a.create(Root);
+     rt.* = .{ .funcs = funcs, .tab = undefined, .mask = 0 };
+-    var t: Tr = .{ .cpu = cpu, .in = .{ .entries = ents.items, .alts = alts.items, .edges = &.{}, .exec = ex.items, .flags = 0, .base = 0 }, .a = a, .rt = rt, .e = .{ .buf = undefined, .cap = 0, .cpup = cpu, .mem32 = cpu.priv.jit.caps & jc.cap_mem32 != 0, .table = true, .simd = true } };
++    var t: Tr = .{ .cpu = cpu, .in = .{ .entries = ents.items, .alts = alts.items, .edges = &.{}, .exec = ex.items, .flags = 0, .base = 0 }, .a = a, .rt = rt, .e = .{ .buf = undefined, .cap = 0, .cpup = cpu, .mem32 = cpu.priv.jit.caps & jc.cap_mem32 != 0, .shared = cpu.priv.jit.caps & jc.cap_shared != 0, .table = true, .simd = true } };
+     // the code each place reaches (its function's blocks), and the words of all
+     var runs: std.ArrayList([2]u64) = .empty;
+     var heads: std.AutoHashMapUnmanaged(u64, void) = .empty;
+@@ -657,7 +693,7 @@ pub fn register(cpu: *Cpu, desc: [*]const u64, base: u64, lk: u64, delta: u64) u
+         var fi: u32 = none;
+         if (ok and r.nf < r.max_f and r.nr + nr <= r.max_r and r.nw + nw <= r.max_w) {
+             fi = @intCast(r.nf);
+-            r.funcs[r.nf] = .{ .nr = @intCast(nr), .roff = @intCast(r.nr) };
++            r.funcs[r.nf] = .{ .nr = @intCast(nr), .roff = @intCast(r.nr), .ep = 0, .sig = 0 };
+             r.nf += 1;
+             var w: usize = 0;
+             for (rs[0..nr]) |x| {
+@@ -821,6 +857,18 @@ pub const Tr = struct {
+     hooks: jit.C.AotHooks = undefined,
+     dummy: kwemu.Block = undefined,
+ 
++    fn cnt(t: *const Tr, e: *Emit, id: u32, n: u64) void {
++        if (!t.flag(F.count) or n == 0) return;
++        const a = t.in.flat_base + 8 * @as(u64, id);
++        e.k64(a);
++        e.addr();
++        e.k64(a);
++        e.addr();
++        e.mem(W.i64_load, 3, 0);
++        e.k64(n);
++        e.op(W.i64_add);
++        e.mem(W.i64_store, 3, 0);
++    }
+     fn flag(t: *const Tr, f: u32) bool {
+         return t.in.flags & f != 0;
+     }
+@@ -1478,6 +1526,7 @@ pub const Tr = struct {
+     fn tlbCheck(ctx: *anyopaque, e: *Emit, k: usize, pc: u64, tlb_off: u64, size: u64) void {
+         const t: *Tr = @ptrCast(@alignCast(ctx));
+         const write = tlb_off == jc.tlb_w_off;
++        t.cnt(e, 3, 1);
+         if (t.flag(F.flat)) {
+             e.get(cm.l_va);
+             e.k64(flat_mask);
+@@ -1585,6 +1634,22 @@ pub const Tr = struct {
+     /// The TLB lookup: push the host address of l_va's `size` bytes, 0 if the
+     /// helper finds none.
+     fn lookupVa(t: *Tr, e: *Emit, tlb_off: u64, size: u64, write: bool, out: ?[2]u64) void {
++        if (t.flag(F.dm) and size < dm_len) {
++            e.get(cm.l_va);
++            e.k64(dm_lo);
++            e.op(W.i64_sub);
++            e.k64(dm_len - size + 1);
++            e.op(W.i64_lt_u);
++            t.hintIf(e, true);
++            e.open(W.@"if", W.i64_t);
++            t.cnt(e, 2, 1);
++            e.get(cm.l_va);
++            e.k64(dm_delta);
++            e.op(W.i64_add);
++            e.op(W.@"else");
++        }
++        defer if (t.flag(F.dm) and size < dm_len) e.close();
++        t.cnt(e, 1, 1);
+         e.get(jc.l_cpu);
+         e.get(cm.l_va);
+         e.k64(8);
+@@ -1709,6 +1774,8 @@ pub const Tr = struct {
+         e.x.alu.dead = if (t.flag(F.exact_flags)) 0 else t.deadFlags(x, fl);
+         e.x.alu.last = 0;
+         e.x.alu.head_dead = false;
++        t.cnt(e, 0, x.n);
++        t.cnt(e, 16, 1);
+         if (x.n > 0 and !t.flag(F.no_budget)) {
+             e.get(jc.l_jl);
+             e.k64(x.n);
+@@ -1750,6 +1817,7 @@ pub const Tr = struct {
+ 
+     /// A `generic` op that may touch any register.
+     fn truthOp(t: *Tr, e: *Emit, o: Op, k: usize, pc: u64, x: *const Bb, after: Regs) !void {
++        t.cnt(e, 12, 1);
+         t.storeSet(e, t.dirty, t.dirty.flags);
+         t.dirty = .{};
+         t.valid = .{};
+@@ -1782,14 +1850,14 @@ pub const Tr = struct {
+         t.dirty = .{};
+     }
+     fn storeSet(t: *Tr, e: *Emit, set: Regs, flags: bool) void {
+-        _ = t;
+         var s = set;
+         s.flags = false;
++        t.cnt(e, 4, s.count());
+         jit.storeRegs(e, s);
+         if (flags) alu.storeLazy(e, fk_off);
+     }
+     fn loadAll(t: *Tr, e: *Emit, s: Regs) void {
+-        _ = t;
++        t.cnt(e, 5, s.count());
+         if (s.flags) {
+             e.get(jc.l_cpu);
+             e.addr();
+@@ -1797,6 +1865,7 @@ pub const Tr = struct {
+             e.op(W.i64_eqz);
+             e.op(W.i32_eqz);
+             e.open(W.@"if", W.void_t);
++            t.cnt(e, 15, 1);
+             e.get(jc.l_x);
+             e.get(jc.l_cpu);
+             e.k64(0);
+@@ -1828,6 +1897,7 @@ pub const Tr = struct {
+     /// Callee i may be entered, else leave towards it. Its registry entry is link[i] (env.link).
+     fn guard(t: *Tr, e: *Emit, i: u32) void {
+         if (t.flag(F.no_guard)) return;
++        t.cnt(e, 6, 1);
+         const f = &t.rt.funcs[i];
+         e.ops(&.{ W.global_get, 1 }); // link
+         e.addr();
+@@ -1857,6 +1927,7 @@ pub const Tr = struct {
+ 
+     /// l_npc: the target. Leaves its table slot (i64 on the stack), or returns.
+     fn lookup(t: *Tr, e: *Emit) void {
++        t.cnt(e, 7, 1);
+         e.get(cm.l_npc);
+         e.k64(2);
+         e.op(W.i64_shl);
+@@ -1924,6 +1995,7 @@ pub const Tr = struct {
+         e.open(W.@"if", W.void_t);
+         t.retPair(e);
+         e.close();
++        t.cnt(e, 14, 1);
+         alu.exactNow(e);
+         t.valid = t.blocks.items[r].lin;
+         t.dirty = .{};
+@@ -1966,6 +2038,7 @@ pub const Tr = struct {
+                 t.dirty.x &= ~@as(u32, 1 << 30);
+                 t.rt.st[2] += t.dirty.count() + 1;
+                 t.rt.st[4] += 1;
++                t.cnt(e, 8, 1);
+                 t.storeAll(e);
+                 const ra = tpc + 4;
+                 e.get(jc.l_x);
+@@ -2007,10 +2080,12 @@ pub const Tr = struct {
+                 e.set(cm.l_npc);
+                 t.rt.st[3] += t.dirty.count();
+                 t.rt.st[5] += 1;
++                t.cnt(e, 9, 1);
+                 t.storeAll(e);
+                 t.retPair(e);
+             },
+             .tail => {
++                t.cnt(e, 10, 1);
+                 t.storeAll(e);
+                 const i = t.isEntry(x.tpc).?;
+                 t.guard(e, i);
+@@ -2021,6 +2096,7 @@ pub const Tr = struct {
+             .br_ind => {
+                 if (x.op.c != 0) alu.stripF(e, x.op.b, x.op.imm) else cm.get(e, x.op.b);
+                 e.set(cm.l_npc);
++                t.cnt(e, 11, 1);
+                 const sv = e.x.alu;
+                 const v = t.valid;
+                 const d = t.dirty;
+@@ -2089,7 +2165,11 @@ pub const Tr = struct {
+                     e.addr();
+                     e.mem(W.i64_load, 3, aot_off + @offsetOf(state.Aot, "irqp"));
+                     e.addr();
+-                    e.mem(W.i32_load, 2, 0);
++                    if (e.shared) { // another CPU sets the word: an atomic load (jitcore irqWord)
++                        e.ops(&.{ 0xfe, 0x10 });
++                        e.uleb(2);
++                        e.uleb(0);
++                    } else e.mem(W.i32_load, 2, 0);
+                     e.op(W.i32_or);
+                 }
+                 t.hintIf(e, false);
+@@ -2289,6 +2369,7 @@ pub const Tr = struct {
+                 e.op(W.@"return");
+                 e.close();
+             }
++            t.cnt(e, 13, 1);
+             t.loadAll(e, t.blocks.items[0].lin);
+             if (pass == 1) t.rt.st[0] += t.blocks.items[0].lin.count();
+             try t.tree(e, 0, false);
+@@ -2394,7 +2475,7 @@ pub fn translate(cpu: *Cpu, in: Input, a: std.mem.Allocator, scratch: []u8, out:
+         f.* = .{ .entry = pc, .ent = @intCast(at), .alt = alt };
+     }
+     rt.* = .{ .funcs = funcs, .tab = tab.ptr, .mask = tabn - 1 };
+-    var t: Tr = .{ .cpu = cpu, .in = in, .a = a, .rt = rt, .e = .{ .buf = out.ptr + out.len / 2, .cap = out.len / 2, .cpup = cpu, .mem32 = cpu.priv.jit.caps & jc.cap_mem32 != 0, .table = true, .simd = true, .pic = in.flags & F.pic != 0 } };
++    var t: Tr = .{ .cpu = cpu, .in = in, .a = a, .rt = rt, .e = .{ .buf = out.ptr + out.len / 2, .cap = out.len / 2, .cpup = cpu, .mem32 = cpu.priv.jit.caps & jc.cap_mem32 != 0, .shared = cpu.priv.jit.caps & jc.cap_shared != 0, .table = true, .simd = true, .pic = in.flags & F.pic != 0 } };
+     t.hooks = .{ .ctx = &t, .handBack = Tr.handBack, .tlbCheck = Tr.tlbCheck };
+     t.e.aot = &t.hooks;
+     var fh: std.ArrayList(FnHints) = .empty;
+@@ -2463,7 +2544,11 @@ pub fn translate(cpu: *Cpu, in: Input, a: std.mem.Allocator, scratch: []u8, out:
+     // env.base (the slide, pic code), env.link (the link table: kw_aot_link), env.tbase (the first slot)
+     m.op(0x02);
+     var s = m.reserve();
+-    m.ops(&.{ 0x06, 0x03, 'e', 'n', 'v', 0x06, 'm', 'e', 'm', 'o', 'r', 'y', 0x02, lim, 0x00, 0x03, 'e', 'n', 'v', 0x05, 't', 'a', 'b', 'l', 'e', 0x01, 0x70, lim, 0x00, 0x03, 'e', 'n', 'v', 0x03, 'a', 'o', 't', 0x01, 0x70, lim, 0x00, 0x03, 'e', 'n', 'v', 0x04, 'b', 'a', 's', 'e', 0x03, W.i64_t, 0x00 });
++    // a shared memory (cap_shared) is imported shared, with a maximum no smaller than the memory's (as jitcore's modules)
++    const shared = t.e.shared;
++    m.ops(&.{ 0x06, 0x03, 'e', 'n', 'v', 0x06, 'm', 'e', 'm', 'o', 'r', 'y', 0x02 });
++    if (shared) m.ops(&.{ if (t.e.mem32) 0x03 else 0x07, 0x00, 0x80, 0x80, if (t.e.mem32) 0x04 else 0x10 }) else m.ops(&.{ lim, 0x00 });
++    m.ops(&.{ 0x03, 'e', 'n', 'v', 0x05, 't', 'a', 'b', 'l', 'e', 0x01, 0x70, lim, 0x00, 0x03, 'e', 'n', 'v', 0x03, 'a', 'o', 't', 0x01, 0x70, lim, 0x00, 0x03, 'e', 'n', 'v', 0x04, 'b', 'a', 's', 'e', 0x03, W.i64_t, 0x00 });
+     m.ops(&.{ 0x03, 'e', 'n', 'v', 0x04, 'l', 'i', 'n', 'k', 0x03, W.i64_t, 0x00, 0x03, 'e', 'n', 'v', 0x05, 't', 'b', 'a', 's', 'e', 0x03, ix, 0x00 });
+     m.patch(s);
+     // functions
+@@ -2593,7 +2678,7 @@ fn collectIn(cpu: *Cpu, entry: u64, a: std.mem.Allocator, out: []u64) !usize {
+     funcs[0] = .{ .entry = entry, .ent = 0 };
+     const rt = try a.create(Root);
+     rt.* = .{ .funcs = funcs, .tab = undefined, .mask = 0 };
+-    var t: Tr = .{ .cpu = cpu, .in = .{ .entries = &.{entry}, .edges = &.{}, .exec = &.{}, .flags = F.full, .base = 0 }, .a = a, .rt = rt, .e = .{ .buf = undefined, .cap = 0, .cpup = cpu, .mem32 = cpu.priv.jit.caps & jc.cap_mem32 != 0, .table = true, .simd = true } };
++    var t: Tr = .{ .cpu = cpu, .in = .{ .entries = &.{entry}, .edges = &.{}, .exec = &.{}, .flags = F.full, .base = 0 }, .a = a, .rt = rt, .e = .{ .buf = undefined, .cap = 0, .cpup = cpu, .mem32 = cpu.priv.jit.caps & jc.cap_mem32 != 0, .shared = cpu.priv.jit.caps & jc.cap_shared != 0, .table = true, .simd = true } };
+     t.t = a;
+     if (!try t.build(entry)) return 0;
+     var rs: std.ArrayList([2]u64) = .empty; // pc, end
+diff --git a/src/a64/run.zig b/src/a64/run.zig
+index 3ff3ab6..59beeee 100644
+--- a/src/a64/run.zig
++++ b/src/a64/run.zig
+@@ -55,6 +55,33 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+     return if (use_ref) runRef(cpu, regs) else tier.run(cpu, regs);
+ }
+ 
++pub var mix: [16]u64 = @splat(0);
++// 0 total 1 load 2 store 3 indirect(BR/BLR/RET) 4 direct B/BL 5 b.cond/cbz/tbz 6 flag setter 7 flag reader (csel/adc/ccmp) 8 simd/fp 9 BL/BLR (calls) 10 RET 11 ALU other
++pub fn mixInsn(w: u32) void {
++    mix[0] += 1;
++    const g = (w >> 25) & 15;
++    if (w >> 25 == 0b1101011) { mix[3] += 1; if (w >> 21 & 15 == 0b0001 or w >> 21 & 15 == 0b0000) {} if ((w >> 21) & 3 == 2) mix[10] += 1 else if ((w >> 21) & 3 == 1) mix[9] += 1; return; }
++    if ((w & 0x7C000000) == 0x14000000) { mix[4] += 1; if (w >> 31 != 0) mix[9] += 1; return; }
++    if ((w & 0xFF000010) == 0x54000000 or (w & 0x7E000000) == 0x34000000) { mix[5] += 1; return; }
++    if (g & 5 == 4) { // loads and stores
++        const top = (w >> 27) & 7;
++        const l = (w >> 22) & 1;
++        if (top == 3) { mix[1] += 1; return; }
++        if (l == 1) mix[1] += 1 else mix[2] += 1;
++        return;
++    }
++    if (g == 7 or g == 15) { mix[8] += 1; return; }
++    // data processing: flag setters and readers
++    const dpi = (w >> 24) & 0x1f;
++    const s_bit = (w >> 29) & 1;
++    if ((dpi == 0x11 or dpi == 0x0b or dpi == 0x0a or dpi == 0x12) and true) {
++        const opc = (w >> 29) & 3;
++        if (dpi == 0x0a or dpi == 0x12) { if (opc == 3) { mix[6] += 1; return; } } else if (s_bit == 1) { mix[6] += 1; return; }
++    }
++    if ((w & 0x1FE00000) == 0x1A000000) { if (s_bit == 1) mix[6] += 1 else mix[7] += 1; return; }
++    if ((w & 0x1FE00000) == 0x1A800000 or (w & 0x1FE00010) == 0x1A400000) { mix[7] += 1; return; }
++    mix[11] += 1;
++}
+ /// The reference loop: decode and execute one instruction at a time. It
+ /// polls *irq_pending after every taken branch and every 64 instructions.
+ pub fn runRef(cpu: *Cpu, regs: *Regs) u32 {
+@@ -72,6 +99,7 @@ pub fn runRef(cpu: *Cpu, regs: *Regs) u32 {
+     while (true) {
+         if (left == 0) return tier.stopEvent(cpu, .budget, .budget, 0);
+         if (regs.pc & 3 != 0) return event(cpu, .misaligned, 0, regs.pc, 0);
++        mixInsn(cpu.fetch(regs.pc) catch 0);
+         const e = decode.step(s) catch {
+             cpu.priv.smc = 0;
+             return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
+@@ -145,6 +173,8 @@ pub fn exportAbi() void {
+     // build, with the lookup from an emit buffer to its cpu that a host
+     // (js/core/jit.ts) needs to read them.
+     @export(&kw_debug_run_ref, .{ .name = "kw_debug_run_ref" });
++    @export(&kw_debug_mix, .{ .name = "kw_debug_mix" });
++    @export(&kw_debug_dm, .{ .name = "kw_debug_dm" });
+     @export(&kw_debug_last_stop, .{ .name = "kw_debug_last_stop" });
+     if (options.aot and @import("../emu/jitcore.zig").enabled) {
+         @export(&kw_aot_build, .{ .name = "kw_aot_build" });
+@@ -161,12 +191,22 @@ pub fn exportAbi() void {
+         @export(&kw_aot_seen_at, .{ .name = "kw_aot_seen_at" });
+         @export(&kw_aot_snapshot, .{ .name = "kw_aot_snapshot" });
+         @export(&kw_aot_counters, .{ .name = "kw_aot_counters" });
++        @export(&kw_aot_peek, .{ .name = "kw_aot_peek" });
+     }
+     if (kwemu.stats_on) @export(&kw_debug_stats, .{ .name = "kw_debug_stats" });
+     if (kwemu.stats_on and @import("../emu/jitcore.zig").enabled)
+         @export(&kwemu.kw_debug_cpu_of_jit_buf, .{ .name = "kw_debug_cpu_of_jit_buf" });
+ }
+ 
++fn kw_debug_dm(lo: u64, len: u64, delta: u64) callconv(.c) void {
++    const aot = @import("jit/aot.zig");
++    aot.dm_lo = lo;
++    aot.dm_len = len;
++    aot.dm_delta = delta;
++}
++fn kw_debug_mix(which: u32) callconv(.c) usize {
++    return if (which == 0) @intFromPtr(&mix) else if (which == 2) @intFromPtr(&@import("jit/aot.zig").n_fast) else @intFromPtr(&kwemu.mix_mem);
++}
+ fn kw_debug_run_ref(cpu: *Cpu, regs: *Regs) callconv(.c) u32 {
+     return runRef(cpu, regs);
+ }
+@@ -275,7 +315,9 @@ fn kw_aot_build(cpu: *Cpu, spec: [*]const u64, flags: u32, flat_base: u64, work:
+     const aot = @import("jit/aot.zig");
+     var fb = std.heap.FixedBufferAllocator.init(work[0 .. work_len / 4 * 3]);
+     var in = parseSpec(spec, flags, fb.allocator()) orelse return 0;
+-    in.flat_base = flat_base;
++    aot.use_epoch = flags & (1 << 22) != 0;
++    in.flat_base = flat_base & ~@as(u64, 63);
++    if (flat_base & 63 != 0) aot.flat_mask = (@as(u64, 1) << @intCast(flat_base & 63)) - 1;
+     const len = aot.install(cpu, in, fb.allocator(), work[work_len / 4 * 3 .. work_len], out[0..out_len]) catch return 0;
+     const rt: *aot.Root = @ptrFromInt(cpu.priv.a64.aot.root);
+     stat[0] = .{ rt.insns, rt.bytes, rt.skipped, rt.irreducible, rt.bugs, in.entries.len, rt.st[0] << 32 | rt.st[1], 0 };
+@@ -314,6 +356,17 @@ fn kw_aot_reset(cpu: *Cpu) callconv(.c) void {
+ fn kw_aot_ready(cpu: *Cpu) callconv(.c) u64 {
+     return @import("jit/aot.zig").ready(cpu);
+ }
++/// Read n (<= 64) bytes at guest address va in this CPU's current address space into dst (a plain read: no fault is
++/// raised, nothing is changed). 0: not mapped (or not within one page), else n. The host finds the shared cache's slide
++/// with it (host/aot.mjs).
++fn kw_aot_peek(cpu: *Cpu, va: u64, dst: [*]u8, n: u64) callconv(.c) u64 {
++    if (n == 0 or n > 64) return 0;
++    const h = cpu.aotHost(va, n, false);
++    if (h == 0) return 0;
++    const src: [*]const u8 = @ptrFromInt(@as(usize, @intCast(h)));
++    @memcpy(dst[0..@intCast(n)], src[0..@intCast(n)]);
++    return n;
++}
+ /// A snapshot of them (aot.snapshot): a spec with words; its length in u64s, its address in *at.
+ fn kw_aot_snapshot(cpu: *Cpu, at: *u64) callconv(.c) usize {
+     return @import("jit/aot.zig").snapshotOwn(cpu, at);
+diff --git a/src/a64/tier.zig b/src/a64/tier.zig
+index 4717eea..25c80fa 100644
+--- a/src/a64/tier.zig
++++ b/src/a64/tier.zig
+@@ -134,7 +134,7 @@ pub const Blocks = struct {
+             .mask = mask,
+         };
+         if (kwemu.record_on) kwemu.Rec.decoded(cpu, b, @intFromPtr(words), end);
+-        if (aot_on) { // its instructions, as runs of consecutive ones (a block follows direct jumps in its page)
++        if (aot_on and cpu.priv.a64.aot.reg != 0) { // (the host gave a registry) its instructions, as runs of consecutive ones (a block follows direct jumps in its page)
+             const os = arena[start..][0..ninsn];
+             var rs = pc;
+             var q = pc;
+diff --git a/src/emu/harness.zig b/src/emu/harness.zig
+index 3c4f968..e3caf35 100644
+--- a/src/emu/harness.zig
++++ b/src/emu/harness.zig
+@@ -42,6 +42,12 @@ pub const Options = struct {
+     /// clock_gettime from icount (lockstep: both machines see the same time).
+     fake_time: bool = false,
+     flat: bool = false,
++    /// replay: pages at pa_base + (va & (1 << flat_bits) - 1), tables after them (0: off)
++    flat_bits: u6 = 0,
++    /// replay: pages of [dm_lo, dm_lo + dm_len) at dm_pa + (va - dm_lo)
++    dm_lo: u64 = 0,
++    dm_len: u64 = 0,
++    dm_pa: u64 = 0,
+ };
+ 
+ /// Not in the ABI: the A64 reference loop (src/a64/run.zig).
+@@ -112,6 +118,7 @@ pub const Machine = struct {
+         kw.kw_cpu_init(m.cpu);
+         m.cpu.phys_base = @intFromPtr(mem.ptr) -% pa_base;
+         if (opt.flat) m.next_frame = 256 << 20;
++        if (opt.flat_bits != 0) m.next_frame = @as(u64, 1) << opt.flat_bits;
+         m.root = m.allocFrame();
+         kw.kw_set_pgd(m.cpu, m.root);
+         { const keys = [10]u64{ 0x0123456789abcdef, 0x1111, 0xfedcba9876543210, 0x2222, 0xdeadbeefcafebabe, 0x3333, 0x0badf00d0badf00d, 0x4444, 0x5555aaaa5555aaaa, 0x5555 }; kw.kw_set_pac_keys(m.cpu, &keys); }
+@@ -174,7 +181,11 @@ pub const Machine = struct {
+     /// at the first map), so that aliases of one page stay one page.
+     pub fn replayMap(m: *Machine, vpn: u64, prot: u32, pa: u64) usize {
+         const s = m.slot(vpn << 12, true).?;
+-        if (pa != 0) s.* = (pa >> 12) << 10 else if (s.* == 0) s.* = (m.allocFrame() >> 12) << 10;
++        if (m.opt.dm_len != 0 and (vpn << 12) -% m.opt.dm_lo < m.opt.dm_len) {
++            s.* = ((m.opt.dm_pa + ((vpn << 12) - m.opt.dm_lo)) >> 12) << 10;
++        } else if (m.opt.flat_bits != 0) {
++            s.* = ((pa_base + ((vpn << 12) & ((@as(u64, 1) << m.opt.flat_bits) - 1))) >> 12) << 10;
++        } else if (pa != 0) s.* = (pa >> 12) << 10 else if (s.* == 0) s.* = (m.allocFrame() >> 12) << 10;
+         const frame = s.* & ~@as(u64, 0x3ff);
+         s.* = frame | (if (prot != 0) pte_v | pte_u | pte_a | (if (prot & 1 != 0) pte_r else 0) | (if (prot & 2 != 0) pte_w | pte_r | pte_d else 0) | (if (prot & 4 != 0) pte_x else 0) else 0);
+         kw.kw_flush_tlb_range(m.cpu, vpn << 12, (vpn + 1) << 12);
+diff --git a/src/emu/harness_wasm.zig b/src/emu/harness_wasm.zig
+index 7421ba2..ce81491 100644
+--- a/src/emu/harness_wasm.zig
++++ b/src/emu/harness_wasm.zig
+@@ -25,6 +25,7 @@ extern fn kw_aot_ready(cpu: *kw.struct_kw_cpu) u64;
+ extern fn kw_aot_hbs() usize;
+ extern fn kw_aot_seen_at(cpu: *kw.struct_kw_cpu, pc: u64) u64;
+ export fn kwh_rseen(pc: u64) u64 {
++    if (!aot_on) return 0;
+     return kw_aot_seen_at(rm.cpu, pc);
+ }
+ extern fn kw_aot_collect(cpu: *kw.struct_kw_cpu, pc: u64, scratch: [*]u8, scratch_len: usize, out: [*]u64, out_len: usize) usize;
+@@ -53,7 +54,22 @@ var cpu_block: [kw.KW_CPU_SIZE]u8 align(8) = undefined;
+ var scratch: [(if (aot_on) 200 else 48) << 20]u8 align(8) = undefined;
+ var phys: ?[]align(4096) u8 = null;
+ var phys_used: usize = 0; // bytes handed out by the previous run
+-const phys_size = 1024 << 20;
++var phys_size: usize = 1024 << 20;
++var flat_bits: u6 = 0;
++var dm_lo: u64 = 0;
++var dm_len: u64 = 0;
++extern fn kw_debug_dm(lo: u64, len: u64, delta: u64) void;
++/// replay: a window of guest VA placed contiguously (see harness.Options.dm_*); before the first kwh_rinit
++export fn kwh_rdm(lo: u64, len: u64) void {
++    dm_lo = lo;
++    dm_len = len;
++    phys_size = (1024 << 20) + len;
++}
++/// replay: flat placement (see harness.Options.flat_bits); call before the first kwh_rinit
++export fn kwh_rflat(bits: u32) void {
++    flat_bits = @intCast(bits);
++    if (bits != 0) phys_size = (@as(usize, 1) << @intCast(bits)) + (256 << 20);
++}
+ 
+ export fn kwh_buf(len: usize) ?[*]u8 {
+     return if (len <= scratch.len) &scratch else null;
+@@ -88,7 +104,7 @@ export fn kwh_rinit(ref: u32) usize {
+         phys = @as([*]align(4096) u8, @ptrFromInt(start))[0..phys_size];
+     } else if (rm_used) @memset(phys.?[0..@intCast(rm.next_frame)], 0);
+     rm_used = true;
+-    rm = harness.Machine.init(.{ .write = hostWrite, .now_ns = nowNs }, .{ .ref = ref != 0 }, phys.?, &cpu_block);
++    rm = harness.Machine.init(.{ .write = hostWrite, .now_ns = nowNs }, .{ .ref = ref != 0, .flat_bits = flat_bits, .dm_lo = dm_lo, .dm_len = dm_len, .dm_pa = 0x8000_0000 + (1024 << 20) }, phys.?, &cpu_block);
+     _ = kw.kw_set_isa(rm.cpu, kw.kw_isa_supported() | kw.KW_ISA_PAUTH_NOP);
+     // the keys of xnu-wasm's user space (port/osfmk-wasm/wasm_user.c): all zero; PACGA's results depend on them
+     const zero_keys: [10]u64 = @splat(0);
+@@ -160,10 +176,15 @@ export fn kwh_rsnapat() u64 {
+     return snap_at;
+ }
+ /// Ahead-of-time code for the replay machine from the spec at scratch + at (installed beside what is there).
++var cntbuf: [64]u64 align(64) = @splat(0);
++export fn kwh_rcnt() usize {
++    return @intFromPtr(&cntbuf);
++}
+ export fn kwh_raot(at: usize, flags: u32) usize {
++    if (dm_len != 0) kw_debug_dm(dm_lo, dm_len, @intFromPtr(phys.?.ptr) + (1024 << 20) -% dm_lo);
+     if (!aot_on or !aotSetup()) return 0;
+     const m = raot_mem.?;
+-    return kw_aot_build(rm.cpu, @ptrCast(@alignCast(&scratch[at])), flags, 0, m, 384 << 20, m + (384 << 20), 256 << 20, @ptrCast(@alignCast(&scratch[0])));
++    return kw_aot_build(rm.cpu, @ptrCast(@alignCast(&scratch[at])), flags, if (flags & (1 << 20) != 0) @intFromPtr(&cntbuf) else if (flat_bits != 0) @intFromPtr(phys.?.ptr) | flat_bits else 0, m, 384 << 20, m + (384 << 20), 256 << 20, @ptrCast(@alignCast(&scratch[0])));
+ }
+ /// The unit at pc in the replay machine's address space (aot.collect) into scratch + at; its length in u64s.
+ export fn kwh_rcollect(pc: u64, at: usize, cap: usize) usize {
+@@ -242,3 +263,6 @@ export fn kwh_run(elf_len: usize, args_len: usize, flags: u32) i32 {
+     phys_used = @intCast(m.next_frame);
+     return status;
+ }
++
++extern fn kw_debug_mix(which: u32) usize;
++export fn kwh_rmix(which: u32) usize { return kw_debug_mix(which); }
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 040ab29..cb5925c 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -383,6 +383,13 @@ pub inline fn blockSet(pc: u64) usize {
+     return @intCast((((pc >> 1) ^ (pc >> 15)) & (nsets - 1)) * 2);
+ }
+ 
++pub var mix_mem: [2][4096]u64 = @splat(@splat(0));
++pub inline fn mixMem(va: u64, w: bool) void {
++    mix_mem[@intFromBool(w)][(va >> 28) & 4095] += 1;
++}
++/// Bumped whenever decoded or validated code may differ from memory: a store into marked code, a kernel flush of
++/// a code page, an instruction-cache invalidation, a cache reset. NOT by an address-space switch (setPgd).
++pub var code_epoch: u64 = 1;
+ pub const Cpu = extern struct {
+     phys_base: u64,
+     pgd: u64,
+@@ -399,6 +406,12 @@ pub const Cpu = extern struct {
+     // ---- TLB ------------------------------------------------------------------
+ 
+     pub fn flushAll(self: *Cpu) void {
++        code_epoch +%= 1;
++        self.flushAllKeep();
++    }
++
++    /// flushAll for an address-space switch (setPgd): mappings and code contents do not change.
++    pub fn flushAllKeep(self: *Cpu) void {
+         self.chainStale();
+         // Volatile stores: keep LLVM from turning this into a memset call.
+         inline for (.{ &self.priv.tlb_r, &self.priv.tlb_w }) |tlb| {
+@@ -443,7 +456,10 @@ pub const Cpu = extern struct {
+             }
+             if (vpn == last) break;
+         }
+-        if (code) self.chainStale();
++        if (code) {
++            code_epoch +%= 1;
++            self.chainStale();
++        }
+     }
+ 
+     /// Retire every exec-TLB generation: each block is revalidated (same
+@@ -451,6 +467,7 @@ pub const Cpu = extern struct {
+     /// stays in the arena, so blocks that did not change cost one compare
+     /// of their raw words.
+     pub fn retireAll(self: *Cpu) void {
++        code_epoch +%= 1;
+         self.chainStale();
+         for (&self.priv.tlb_x) |*e| {
+             if (e.gen != 0) e.gen = self.newGen();
+@@ -466,6 +483,7 @@ pub const Cpu = extern struct {
+     /// (an unmapped va has no decoded code that could still be trusted: its
+     /// unmap was flushed).
+     pub fn icInvalidate(self: *Cpu, va: u64) void {
++        code_epoch +%= 1;
+         self.chainStale();
+         const vpn = va >> page_shift;
+         for (self.priv.tlb_x[2 * @as(usize, @intCast(vpn & (tlb_n - 1))) ..][0..2]) |*e| {
+@@ -760,6 +778,7 @@ pub const Cpu = extern struct {
+         const bits = chunkMask(host & page_mask, len);
+         if (m.mask & bits != 0) {
+             m.mask &= ~bits;
++            code_epoch +%= 1;
+             self.chainStale();
+             for (&self.priv.tlb_x) |*e| {
+                 if (e.gen != 0 and (m.key == mark_wild or (e.tag << page_shift) +% e.add == page))
+@@ -790,6 +809,7 @@ pub const Cpu = extern struct {
+     }
+ 
+     fn clearMarks(self: *Cpu) void {
++        code_epoch +%= 1;
+         const ms: [*]volatile Mark = &self.priv.marks;
+         for (0..nmarks) |i| {
+             ms[i].key = 0;
+@@ -924,6 +944,7 @@ pub const Cpu = extern struct {
+     // ---- memory interface used by the ISA's instructions ----------------------
+ 
+     pub inline fn load(self: *Cpu, comptime T: type, va: u64) core.Error!T {
++        mixMem(va, false);
+         const e = &self.priv.tlb_r[@intCast((va >> page_shift) & (dtlb_n - 1))];
+         if (e.tag == (va +% (@sizeOf(T) - 1)) >> page_shift) return hostLoad(T, va +% e.add);
+         return self.loadSlow(T, va);
+@@ -942,6 +963,7 @@ pub const Cpu = extern struct {
+ 
+     /// Returns true if the store hit decoded code (the block must end).
+     pub inline fn storeChk(self: *Cpu, comptime T: type, va: u64, v: T) core.Error!bool {
++        mixMem(va, true);
+         const e = &self.priv.tlb_w[@intCast((va >> page_shift) & (dtlb_n - 1))];
+         if (e.tag == (va +% (@sizeOf(T) - 1)) >> page_shift) {
+             hostStore(T, va +% e.add, v);
+@@ -1125,7 +1147,7 @@ pub fn cpuInit(cpu: *Cpu) void {
+ 
+ pub fn setPgd(cpu: *Cpu, pgd: u64) void {
+     cpu.pgd = pgd;
+-    cpu.flushAll();
++    cpu.flushAllKeep();
+     cpu.priv.hart.resv = core.no_resv;
+ }
+ 
+diff --git a/test/a64-test.mjs b/test/a64-test.mjs
+index 13caffb..df471cc 100644
+--- a/test/a64-test.mjs
++++ b/test/a64-test.mjs
+@@ -51,10 +51,11 @@ let failed = 0;
+ // ---- wasm64 object: only the imports the kernel link provides -----------------
+ // (kwemu.o as built, and kwemu-jit.o: the same with the JIT tier, which
+ // imports the JIT host and nothing else; a large struct copy there becomes
+-// a memcpy call the kernel does not link).
++// a memcpy call the kernel does not link). kwemu-jit.o also imports the whole-function compile's host functions
++// (kw_host_aot_*: stubs in a host that does not use it, host/aot.mjs does).
+ for (const name of ["kwemu.o", "kwemu-jit.o"]) {
+   const obj = await WebAssembly.compile(await readFile(join(prefix, "lib", name)));
+-  const bad = WebAssembly.Module.imports(obj).filter((i) => i.kind === "function" && !i.name.startsWith("kw_host_jit_"));
++  const bad = WebAssembly.Module.imports(obj).filter((i) => i.kind === "function" && !i.name.startsWith("kw_host_jit_") && !(name === "kwemu-jit.o" && i.name.startsWith("kw_host_aot")));
+   if (bad.length) {
+     failed++;
+     console.log(`FAIL a64 ${name} imports functions: ${bad.map((i) => i.name).join(", ")} (u128 shifts/multiplies, struct copies of 64 bytes or more? see src/a64/common.zig)`);

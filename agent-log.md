@@ -3228,3 +3228,13 @@ Deployed ee068a7's deploy/site (owner ran `wrangler pages deploy`, fc1c0acf.xnu-
 tests/browser/chrome-desk.mjs against https://xnu-wasm.lucasgelfond.online/, picked `cp -c` clone of isa-warm18.img, no URL params, --apps:
 page chose build smp, 4 CPUs (10 cores), crossOriginIsolated. Prompt 65.2 s, Dock 137.4 s, /bin/date 0.3 s, TextEdit window 35-40 s after
 `open` (first launch), 15 s (second; screenshots by eye). Load 7-9 from other agents' jobs; one run. Crashes: analyticsd only.
+
+## 2026-12-03 kwemu ceiling: how close to native, what the gap is made of (ceiling agent; EXPERIMENT, nothing deployed, patches/kwemu unchanged)
+- Full write-up docs/kwemu-ceiling.md. Code: clone work/ceiling/kw branch `ceiling` (d5e45dd), patch tools/kwemu-aot/ceiling-study.patch, scripts + raw in tools/kwemu-aot/ceiling/ and tools/kwemu-aot/ab/ceiling-chrome-2026-12-03*.out.
+- Warm AOT in Chrome 158 (headed, lock, load 8-9): q9 1.63, ws 1.70, l3 1.15 ns/insn; native 0.04. ~16 wasm ops per guest insn (28.8 static incl. cold exits), 25-30 arm64 insns at IPC 3.7-4.3 (Node 24's V8 emits 2x as many: 53).
+  Ops by cause: memory translation 40 %, CPU-struct registers 13 %, calls/entries/guards/indirect 12 %, ALU 11 %, cond branches 9 %, budget 6 %, flags 4 %. Mix: loads 18-20 %, stores 6.5-8.4 %, indirect 2.5-3.6 %, flag setters 11-12 %, B.cond 12-13 %.
+- Bounds in Chrome (warm ns, q9 / ws / l3): memory translation free (flat identity map, prefix of q9) -3 %, and +5 % worse next to the other fixes (IPC falls: 4 GiB window misses the host TLB); correct direct window +10 / +10 / +22 % (slower);
+  mem32 +4 / 0 / -3 %; group off 0; lazy flags -0.6 / -4 / -4 %; no callee guard -4 / -5 / -11 %; all exact-safe knobs -10 / -16 / -23 %.
+- Built, exact (replays equal): validation epoch (aot.zig validate + kwemu code_epoch: revalidation after an address-space switch compares host pages and an epoch, not every word; 91 % of validations skip): -6 / -5 / -14 %. Needs a pmap hook (bump code_epoch on pmap_remove of exec pages) before it can ship.
+- Verdict: direct-mapped guest memory is not the big fix (ceiling 3-5 %, the correct form loses); the gap is spread over the shape of the translated code. Realistic floor 0.65-1.0 ns (16-25x native); 5-10x is not reachable in wasm. Build order in the doc: epoch, guard drop, lazy flags/fusion, register params, budget per loop + inline caches, superblocks.
+- Blocked/noted: a stale queue entry (launchprof) and long holds delayed the Chrome runs ~1 h; Node timing under load 6-11 was unusable, so Node was used for deterministic counts (instructions retired) only. The replay's `lax` mode (same instructions, no per-slice equality) exists for non-exact variants; flat placement is exact only up to the first aliased page.

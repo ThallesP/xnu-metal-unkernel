@@ -1,0 +1,78 @@
+q9.trace equal 201.2M
+total                        100.00%
+load                         18.52%
+store                        6.54%
+indirect(BR/BLR/RET)         3.17%
+direct B/BL                  3.78%
+bcond/cbz/tbz                12.61%
+flag-setter                  12.00%
+flag-reader(csel/adc/ccmp)   2.04%
+simd/fp                      0.21%
+calls(BL/BLR)                1.70%
+ret                          1.70%
+alu-other                    41.13%
+mem accesses (load,store) per insn 0.231 0.113
+S 0x160000000 30.4%
+L 0x160000000 28.1%
+L 0x1f0000000 14.8%
+L 0x940000000 9.0%
+L 0x100000000 6.0%
+L 0x1e0000000 5.1%
+L 0x180000000 3.0%
+S 0x940000000 1.8%
+L 0x2a0000000 0.5%
+S 0x1f0000000 0.4%
+L 0x230000000 0.3%
+S 0x100000000 0.1%
+ws.trace equal 241.1M
+total                        100.00%
+load                         17.92%
+store                        8.39%
+indirect(BR/BLR/RET)         3.63%
+direct B/BL                  4.05%
+bcond/cbz/tbz                11.90%
+flag-setter                  11.08%
+flag-reader(csel/adc/ccmp)   1.36%
+simd/fp                      1.33%
+calls(BL/BLR)                2.17%
+ret                          2.16%
+alu-other                    40.33%
+mem accesses (load,store) per insn 0.235 0.160
+S 0x160000000 25.8%
+L 0x160000000 20.4%
+S 0x170000000 9.7%
+L 0x170000000 9.3%
+L 0x9e0000000 8.4%
+L 0x1f0000000 8.0%
+L 0x100000000 6.1%
+S 0x9e0000000 3.6%
+L 0x1e0000000 3.5%
+L 0x180000000 1.6%
+L 0xcf0000000 1.0%
+L 0xff0000000 0.9%
+l3.trace equal 927.3M
+total                        100.00%
+load                         20.14%
+store                        7.47%
+indirect(BR/BLR/RET)         2.45%
+direct B/BL                  3.42%
+bcond/cbz/tbz                13.10%
+flag-setter                  11.70%
+flag-reader(csel/adc/ccmp)   1.33%
+simd/fp                      0.75%
+calls(BL/BLR)                1.33%
+ret                          1.33%
+alu-other                    39.65%
+mem accesses (load,store) per insn 0.244 0.126
+L 0x160000000 27.3%
+S 0x160000000 26.4%
+L 0xbb0000000 15.0%
+L 0x100000000 10.2%
+L 0x1f0000000 6.7%
+S 0xbb0000000 5.8%
+L 0x1e0000000 3.3%
+L 0x180000000 2.7%
+S 0x430000000 0.9%
+S 0x100000000 0.8%
+L 0x430000000 0.6%
+L 0xff0000000 0.2%

@@ -1,0 +1,18 @@
+q9 base | host insn/guest: 172.1 68.4 53.3  | ns/insn: 13.11 10.35 7.91 
+q9 lazyflags | host insn/guest: 11432.1  | ns/insn: 33.04 
+q9 nogroup | host insn/guest: 176.0 67.7 53.5  | ns/insn: 14.01 11.06 10.75 
+q9 noguard | host insn/guest: 175.1  | ns/insn: 11.73 
+q9 lf+noguard | host insn/guest: 11181.0  | ns/insn: 24.74 
+q9 epoch-validate | host insn/guest: 169.2 65.0 50.1  | ns/insn: 14.19 10.74 7.99 
+q9 epoch+lf | host insn/guest: 11413.0  | ns/insn: 22.24 
+q9 mem32 | host insn/guest: 141.0 54.2 48.8  | ns/insn: 12.17 9.99 9.39 
+q9 mem32+epoch+lf | host insn/guest: 8877.4  | ns/insn: 29.59 
+ws base | host insn/guest: 189.3 65.0 65.8  | ns/insn: 12.78 8.79 8.36 
+ws lazyflags | host insn/guest: 196234.3  | ns/insn: 239.86 
+ws nogroup | host insn/guest: 192.3 79.8 63.1  | ns/insn: 13.29 9.92 10.40 
+ws noguard | host insn/guest: 183.8 61.4 63.1  | ns/insn: 13.51 8.67 7.44 
+ws lf+noguard | host insn/guest: 193588.3  | ns/insn: 210.32 
+ws epoch-validate | host insn/guest: 186.1 62.3 62.8  | ns/insn: 12.01 9.59 6.19 
+ws epoch+lf | host insn/guest: 195811.1  | ns/insn: 138.87 
+ws mem32 | host insn/guest: 155.5 53.4 49.5  | ns/insn: 12.10 7.32 8.05 
+ws mem32+epoch+lf | host insn/guest: 148971.5  | ns/insn: 167.78 
