@@ -118,6 +118,24 @@ Owner target: 5-10x native per core, then profile further; app open about 1 s (k
 - [ ] Objective-C preoptimization: TextEdit spent 55 % of its instructions in getMethodNoSuper_nolock. Are the shared cache's ObjC tables
       disabled here? (agent on it, 2026-12-03)
 - [ ] Native versions of hot library functions (memcpy, memset, bzero, strlen, objc_msgSend lookup), if the per-symbol profile says they are worth it.
+- [ ] From the awesome-unkernel survey (2026-12-03). Do these after the clean reruns, one at a time:
+  - bin01/unkernel 6e088fc (`java-hotspot-caches`).
+    - Larger code caches: 128K blocks, 8192 JIT slots, 64K code marks, 2048 exec-TLB sets (KW_CPU_SIZE 9 -> 48 MiB per CPU).
+    - Line-precise IC IVAU.
+    - HotSpot javac gained 7-14 %.
+    - First read our eviction, nursery-reset and IVAU counters on a TextEdit launch. Port it if they are not tiny. Check how it stacks with the validation epoch.
+  - Snapshots, following jaunt (`packages/sdk/src/codec.ts`):
+    - skip all-zero 64 KiB chunks;
+    - hash chunks against the previous save;
+    - zstd-wasm level 3 in place of the gzip CompressionStream (about 60 MB/s).
+  - semistrict/unkernel d97f258 `paravirt-bulk`: memcpy and memset as single host ops (wasm memory.copy/fill). It needs a shim for libsystem_platform's memcpy. Measure the bulk-copy share of WindowServer first.
+  - waarm64 (docs/jit.md):
+    - regions of up to 64 blocks with registers and lazy NZCV in wasm locals;
+    - blocks keyed by physical address;
+    - batched compiles with a pressure-adaptive threshold.
+    
+    It claims 1.85x over stock unkernel on Perl. Its "tried and not kept" list is a free list of negative results. Compare with build-order steps 3-4 in docs/kwemu-ceiling.md.
+  - Not useful: unxnu and xnu-unkernel (no real WindowServer), the semistrict TLB hoist (translation is about 2 %), fat-elf AOT, and upstream since c17c6b7 (no JIT commits). Watch upstream PR #193.
 
 ## 1. Desktop on screen (critical path)
 - [x] WindowServer past user/temp dir, work intervals (privilege grant), HID shmem.
