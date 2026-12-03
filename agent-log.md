@@ -3243,3 +3243,27 @@ page chose build smp, 4 CPUs (10 cores), crossOriginIsolated. Prompt 65.2 s, Doc
 - docs/fast-softmmu-research.md: QEMU softmmu (fast path, dynamic resize 2.77x to 1.80x overhead, victim), IBM sTLB reports (38.4 % of time in translation), ESPT/HSPT, Captive, v86, wasm bounds checks (mem32 guards vs memory64 explicit), memory-control proposals, user-mode identity mapping (Rosetta/FEX/Box64), SASOS (Mungi, uFork). Several PDFs would not extract; numbers from them are not claimed.
 - Verdict single-address-space / constant offset: rejected. fork without exec (no pointer tags to relocate), no presence/protection/COW from pure arithmetic, VA reservations far larger than the wasm memory; best case is the 3-5 % oracle the ceiling study already measured.
 - Ranked experiments (all bounded by ~3-5 %): shrink the TLB hit sequence + 16 KiB tag granule (1-3 %), size/granule/assoc sweep from counters (0-2 %), per-function stack translation cache with epoch (1-3 %), compact frame placement for the host dTLB (0-5 %, unmeasured), kernel physmap path. The ceiling build order (epoch, guard, lazy flags, register params) is worth more.
+
+## 2026-12-03 TextEdit launch lever A/B in Chrome, 4 CPUs (launch-profile agent): the knobs do not separate from noise
+- Setup: headed Chrome, picked `cp -c` clone of isa-warm18.img, `?multiuser=1&gpu=1&cpus=4&cache=0`, 4 GiB, kernel work/bi-smps (work/bi-smp has no
+  wasm_vsync_hz: grep of its xnu.wasm), Safari/TextEdit killed after Dock (the image reopens Safari at login), 60 s settle, `open -a TextEdit`
+  -> window seen (white-pixel jump, 1.2 s polls), quit, open again. tests/browser/vsync-launch-bench.mjs (now has cpus/cache/kill/hidden). One run per
+  lock hold, load at start 3.6-4.0 (all <4), swap 3-4.6 GB; load during runs 7-10 (other agents' boots on the same machine).
+  | arm | Dock s | TextEdit launch 1 s | launch 2 s |
+  | A1 60 Hz | 144 | 31.5 | 13.1 |
+  | A2 60 Hz | 102 | 20.0 | 10.1 |
+  | B1 / B2 30 Hz | 113 / 114 | 22.8 / 23.2 | 13.0 / 13.4 |
+  | C1 / C2 15 Hz | 112 / 119 | 23.0 / 18.4 | 11.7 / 11.5 |
+  | D1 reduce motion+transparency | 215 | 33.2 | 13.2 |
+  | D2 | no Dock (bench error: waitForFunction timeout at 120 s, in the prefs step, prompt 76 s) | | |
+  Verdict: the two 60 Hz runs differ (20 vs 31.5 s, Dock 102 vs 144) by as much as any rate effect; 30 and 15 Hz sit inside that range, second launches
+  10-13 s for all arms. No default change supported. 15 Hz C2 (18.4) is the best single number, one run. Other 4-CPU runs happened on a busy host.
+- Prefs: they WERE written (root `defaults read` in D1 showed reduceMotion = 1, reduceTransparency = 1 in /Users/xnu/Library/Preferences/com.apple.universalaccess.plist);
+  the readback line was empty because the guest has no `sudo` ("bash: sudo: command not found"). Fixed in the bench (launchctl asuser 501 defaults read). Whether AppKit/WindowServer honor
+  universalaccess reduceMotion in this guest (vs com.apple.Accessibility keys) was not checked against a screenshot; D1 is therefore "written, effect unverified".
+  D1's slow Dock (215 s) is not explained by the prefs.
+- Hidden-app: not measured. osascript cannot run in the guest ("osascript: can't open default scripting component"), so TextEdit stayed visible (A2 hidden.png white 0.61).
+  The bench now tries Cmd-H through the page's keyboard path (untested). The TextEdit second launch (10-13 s with the app freshly quit) is the nearest number; a running-but-hidden app was not timed.
+- Also seen: analyticsd crashes 3x in every run (crash: pid .. (analyticsd)); ~220-320k disk reads per run (50-80 s of host read time in each).
+- Not done: per-process/symbol profile at 4 CPUs (a 4-CPU wasm_prof boot crashed the page after the prompt, "Target crashed", 12-02 night; the 1-CPU run hung with no usable dump, Safari reopened by the image);
+  idle/lock share; floor estimate. The 12-02 Node profile entry above remains the breakdown (WindowServer 62-74 %).
