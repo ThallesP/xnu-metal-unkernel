@@ -3201,3 +3201,19 @@ Owner's photo showed a harness Chrome window (console pane with typed base64 ech
     walks method lists, in the guest as on a Mac), seen as a share of TextEdit's own instructions. No structural fix to propose in make-disk,
     kernel or host. Not measured: TextEdit's getMethodNoSuper_nolock share natively (would need a sampling profile of a host launch).
   - Boot note: the tools need Node 24 (/opt/homebrew/Cellar/node@24/...); the default node here is 22 and fails with a wasm table-limits error.
+
+## 2026-12-03 Snapshots with several CPUs: Node works on 2 and 4 CPUs, page code written but not yet run in Chrome (snapshot agent; EXPERIMENT, nothing deployed)
+- Design as built (kernel port + host; the SMP kernel had to be rebuilt, work/bi-smps via boot-iter.sh XNU_SMP=1, 37 s): `xnu_smp_area.snap_req` (offset 252) is set by the host; the kernel
+  looks at it where a CPU would run user code (top of xnu_wasm_user_loop) or idle (Idle_context) and calls `xnu_wasm_snap_park()`: the thread is suspended into its own fiber by a
+  "switch" to itself (Asyncify saves the whole stack, so idle and user-mode CPUs need no special state). The host (host/smp/smp.mjs): requestStop() sets the word and sends every CPU
+  an IPI; a further CPU's fiber loop sees its switch, drops the kernel lock, writes {fiber, sysregs} into its slot of shared.snap and waits; CPU 0 at its own switch drops the lock,
+  serves host calls (RPC) until all are parked (retries after 100 ms steps if one cannot park: it may wait for an answer from CPU 0), takes the lock back and captures; resumeWorld() lets them go.
+  File: meta.smp = { ncpus, cpus: [null, {to, sysregs}, ...] }; memory is the one shared memory (cost does not grow with CPUs). Stamp: cpus + hashes of xnu-cpu/kwemu-cpu (Node run.mjs, web/snapshot.mjs).
+  Resume: CPU 0 restore() stages the slots, boot() starts the Workers, each takes its slot (xnu_smp_attach, kwemu stack, kw_host_reset, sysregs.load with CPU 0's clock offset, lock, enter its fiber).
+  Only CPU 0's JIT modules are kept; CPUs 1.. recompile (kw_host_reset). Page: GPU state goes by message to/from the GPU Worker (web/gpu-worker.mjs gpuIdle/gpuSave/gpuTexture/gpuLoad).
+- Bug found by the Node test: host.idle_timeout's all-idle clock jump compared the deadlines (counter's terms) with the raw clock; after a resume the two differ by the old run's length, so a resumed
+  2-CPU machine ran a `sleep 0.05` loop 17x slower. Now uses sysregs.counter(). (Also found: XNU_SNAPSHOT_CHECK needs capture(.., unstarted).)
+- Gates, Node 24, work/bi-smps: tests/snapshot/boot.test.mjs --cpus 2 --cycles 2: all passed (33 checks; shell variable, file before present / after absent, clocks, timers, random numbers,
+  refusal of another CPU count, cycles, fsck clean). --cpus 4 --cycles 2: all passed (33). Commit 0cdaa23.
+- Not run yet: boot.test --cpus 4 --mu (the reference alone hit XNU_TIMEOUT 1800 s on a machine at load 10 / 14-20 GB swap, other agents' jobs: no result, not a failure of the code), the 1-CPU boot.test regression
+  (work/bi-d19), tests/snapshot/smp.test.mjs (new: save with busy jobs), and everything in Chrome (page edits uncommitted). No timing numbers yet.
