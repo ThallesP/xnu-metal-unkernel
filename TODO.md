@@ -136,6 +136,15 @@ Owner target: 5-10x native per core, then profile further; app open about 1 s (k
     
     It claims 1.85x over stock unkernel on Perl. Its "tried and not kept" list is a free list of negative results. Compare with build-order steps 3-4 in docs/kwemu-ceiling.md.
   - Not useful: unxnu and xnu-unkernel (no real WindowServer), the semistrict TLB hoist (translation is about 2 %), fat-elf AOT, and upstream since c17c6b7 (no JIT commits). Watch upstream PR #193.
+- [ ] From the tidemark survey (tidemarksh/tidemark, MIT/Apache-2.0, Rust; 2026-12-04). Its AArch64 engine is weaker than its x86 one and it has no Arm64 numbers, so these are ideas to reimplement, not code to copy. In order:
+  - First measure, in the same `-Dkwemu-stats` TextEdit run as the bin01 counters above, the `generic` hand-backs by class (`tier.zig` `genClass`: AdvSIMD move/arith/ldst, FP, crypto). Tidemark found 60 % of AArch64 busy time in per-instruction SIMD/FP runtime calls. If ours is large, move the hot forms into `jit/vec.zig`: SIMD register loads and stores, shift by immediate, three-same, EXT.
+  - Glue-by-throw for memory misses (tidemark `crates/engine/cpu/aarch64/src/engine/glue.rs`, `core/src/flow.rs`). The miss call passes live registers by mask and a fault throws a wasm exception, so there is no check after each call. The check was 21 % of the unit bytes there. This targets wasm size and V8 compile time.
+  - Entry-slot sharing: a CPU arriving at an entry another CPU already compiled takes that translation (`dispatch.rs` `entry_slots`). Check whether our workers re-count hotness per CPU.
+  - Jump-table recovery (`engine/switch.rs`): turn the cmp/adrp/ldr/add/br shape into unit entries.
+  - Stack-window prologue check (`core/src/stack.rs`).
+  - Code-page write protection in the TLB with per-CPU holders (`core/src/layout.rs`, `memory/src/lib.rs`). Compare with the validation epoch.
+  - SMP hot words on their own cache lines; exclusives inline (`emit.rs` `load_reserved` / `store_conditional`).
+  - Snapshot: nothing new for speed. It skips zero 64 KiB chunks and writes uncompressed in 4 MB batches from a worker.
 
 - [ ] Boot-to-boot spread (docs/boot-variance.md, 2026-12-03). On a quiet Mac the prompt ranges 30-103 s. The cause is that launchd starts 0-82 other services before the console shell (r = 0.84). The total of about 280 spawns stays the same, and all 4 guest CPUs are saturated for the whole boot. In order:
   - Log the job names of the early spawns.
