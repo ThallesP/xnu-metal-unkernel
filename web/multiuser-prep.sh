@@ -35,4 +35,27 @@ mkdir -p /private/var/db/SystemPolicyConfiguration
 mkdir -p /System/Volumes/VM
 # launchd jobs whose program is missing (and WindowServer, on images without the GUI's Metal bundle) hold their ports forever: configd's network plug-ins waited (no DHCP)
 mkdir -p /System/Library/LaunchDaemons-missing; for f in /System/Library/LaunchDaemons/*.plist; do p=$(plutil -extract Program raw "$f" 2>/dev/null || plutil -extract ProgramArguments.0 raw "$f" 2>/dev/null); if [ -n "$p" ] && [ ! -e "$p" ]; then mv "$f" /System/Library/LaunchDaemons-missing/; fi; done; [ -d /Library/GPUBundles/XnuCpuMetal.bundle ] || mv /System/Library/LaunchDaemons/com.apple.WindowServer.plist /System/Library/LaunchDaemons-missing/ 2>/dev/null; true
+# Services this machine never needs (no network hardware, no Apple ID/iCloud, no updates, no Siri, no Bluetooth/Wi-Fi radio): disabled in launchd's
+# disabled.plist (system domain) and disabled.501.plist (gui/501) before launchd reads them; version marker below (web/worker.mjs PREP_VERSION).
+# tier 1 system: analytics/crash-upload (analyticsd crash-loops), software update, MDM, push, Wi-Fi/Bluetooth/AirPlay radios, iCloud/Find My/backup, network telemetry
+D=/private/var/db/com.apple.xpc.launchd/disabled.plist; U=/private/var/db/com.apple.xpc.launchd/disabled.501.plist; [ -e $U ] || plutil -create xml1 $U; dis() { f=$1; shift; for l in "$@"; do plutil -replace "${l//./\\.}" -bool true $f; done; }
+dis $D com.apple.analyticsd com.apple.osanalytics.osanalyticshelper com.apple.SubmitDiagInfo com.apple.softwareupdated com.apple.mobile.softwareupdated com.apple.MobileSoftwareUpdate.CleanupPreparePathService com.apple.suhelperd com.apple.mdmclient.daemon com.apple.apsd
+dis $D com.apple.airportd com.apple.wifip2pd com.apple.wifiFirmwareLoader com.apple.WirelessRadioManager com.apple.bluetoothd com.apple.icloud.findmydeviced com.apple.icloud.searchpartyd com.apple.findmymacd com.apple.cloudd
+dis $D com.apple.nearbyd com.apple.backupd com.apple.symptomsd com.apple.rtcreportingd com.apple.accessoryupdaterd com.apple.AirPlayXPCHelper com.apple.spindump com.apple.PerfPowerTelemetryClientRegistrationService com.apple.systemstats.analysis
+dis $D com.apple.ospredictiond
+# tier 2 system: usage/prediction daemons, speech, Spotlight indexing (mds), asset subscriptions: nothing in a one-user browser VM reads them
+dis $D com.apple.coreduetd com.apple.contextstored com.apple.biomed com.apple.triald.system com.apple.AppleCredentialManagerDaemon com.apple.countryd com.apple.corespeechd_system com.apple.PerfPowerServices com.apple.metadata.mds
+dis $D com.apple.assetsubscriptiond
+# tier 1 user agents (gui/501): iCloud/bird/photos/accounts/commerce, Messages-side services, Find My, sharing/rapport, update notifier, diagnostics
+dis $U com.apple.bird com.apple.cloudd com.apple.photolibraryd com.apple.akd com.apple.appleaccountd com.apple.commerce com.apple.amp.mediasharingd com.apple.CommCenter com.apple.StatusKitAgent
+dis $U com.apple.icloud.searchpartyuseragent com.apple.liveactivitiesd com.apple.CallHistoryPluginHelper com.apple.appplaceholdersyncd com.apple.cmio.ContinuityCaptureAgent com.apple.findmy.findmylocateagent com.apple.BTServer.cloudpairing com.apple.SoftwareUpdateNotificationManager com.apple.sharingd
+dis $U com.apple.rapportd com.apple.followupd com.apple.itunescloudd com.apple.frauddefensed com.apple.mobilerepaird com.apple.diagnostics_agent com.apple.spindump_agent
+# tier 2 user agents: Siri/assistant/suggestions/knowledge, Messages/FaceTime, ScreenTime, Spotlight user side, Biome, duet, location-routine, geo, social, AMS
+dis $U com.apple.duetexpertd com.apple.siri.context.service com.apple.parsecd com.apple.assistantd com.apple.assistant_cdmd com.apple.siriknowledged com.apple.sirittsd com.apple.siriactionsd com.apple.suggestd
+dis $U com.apple.knowledge-agent com.apple.imagent com.apple.identityservicesd com.apple.telephonyutilities.callservicesd com.apple.imdpersistence.IMDPersistenceAgent com.apple.imcore.imtransferagent com.apple.icdd com.apple.familycircled com.apple.ScreenTimeAgent
+dis $U com.apple.remindd com.apple.routined com.apple.cdpd com.apple.mobiletimerd com.apple.milod com.apple.corespotlightd com.apple.Spotlight com.apple.metadata.mdbulkimport com.apple.sociallayerd
+dis $U com.apple.generativeexperiencesd com.apple.textunderstandingd com.apple.intelligentroutingd com.apple.amsaccountsd com.apple.amsengagementd com.apple.calaccessd com.apple.donotdisturbd com.apple.chronod com.apple.BiomeAgent
+dis $U com.apple.AMPDeviceDiscoveryAgent com.apple.assessmentagent com.apple.videoconference.camera com.apple.triald com.apple.networkserviceproxy com.apple.geod com.apple.linkd com.apple.xtyped com.apple.syncdefaultsd
+dis $U com.apple.dmd com.apple.transparencyd com.apple.replicatord
+touch /private/var/db/xnu-wasm-prep-v2
 echo multi-user prep done

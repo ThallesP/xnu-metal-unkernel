@@ -57,12 +57,23 @@ async function fetchBytes(url, onProgress = null) {
 // (its console shell daemon)? hfsQuick looks with a few dozen reads; only an image never fixed (or an odd volume)
 // takes the full catalog walk (thousands of reads: ~30 s over HTTP), which also makes the files root:wheel.
 const MARKER = ['System', 'Library', 'LaunchDaemons', 'org.xnu-wasm.console.plist'];
+// PREP_VERSION: bump it with every change of web/multiuser-prep.sh that existing images need (the disabled-services list, say).
+// multiuser-prep.sh ends by creating /private/var/db/xnu-wasm-prep-v<PREP_VERSION>; an image with the console job but without
+// this marker (prepared by an older script) gets the prep again, in single-user mode before launchd reads disabled.plist.
+export const PREP_VERSION = 2;
+const PREP_MARKER = ['private', 'var', 'db', `xnu-wasm-prep-v${PREP_VERSION}`];
 function checkDisk(dev, name) {
   const vol = hfsVolume(dev, name, () => {});
   const q = hfsQuick(vol, MARKER);
-  if (q && q.rootOwned && (q.found || q.exact)) return { found: q.found, changed: 0 };
-  post({ type: 'status', text: `${name}: first use: making its files root:wheel (reads the whole catalog once)` });
-  return hfsRootOwn(vol, MARKER.at(-1));
+  let r;
+  if (q && q.rootOwned && (q.found || q.exact)) r = { found: q.found, changed: 0 };
+  else {
+    post({ type: 'status', text: `${name}: first use: making its files root:wheel (reads the whole catalog once)` });
+    r = hfsRootOwn(vol, MARKER.at(-1));
+  }
+  const m = r.found ? hfsQuick(vol, PREP_MARKER) : null;
+  r.prepCurrent = !!(m && m.found);
+  return r;
 }
 
 // Copy a picked file into OPFS (streamed: images are GBs), return the sync handle.
@@ -107,7 +118,7 @@ async function opfsDisk(file, name, ro) {
   // the image for a multi-user boot (its console shell daemon is there)
   try {
     const r = checkDisk(dev, file ? file.name : name);
-    dev.multiUserReady = r.found;
+    dev.multiUserReady = r.found; dev.prepCurrent = r.prepCurrent;
     if (r.changed) post({ type: 'status', text: `${file.name}: files of uid ${r.uid} made root:wheel (${r.changed})` });
   } catch (e) { post({ type: 'status', text: `${file ? file.name : name}: not HFS+ (${e.message}), owners left as they are` }); }
   if (file) h.flush();
@@ -146,7 +157,7 @@ function fileDisk(file, ro) {
   };
   try {
     const r = checkDisk(dev, file.name);
-    dev.multiUserReady = r.found;
+    dev.multiUserReady = r.found; dev.prepCurrent = r.prepCurrent;
   } catch (e) { post({ type: 'status', text: `${file.name}: not HFS+ (${e.message})` }); }
   post({ type: 'status', text: `${file.name}: ${(file.size / 2 ** 30).toFixed(1)} GB raw image used in place (writes stay in memory)` });
   return dev;
@@ -164,7 +175,7 @@ async function lazyDev(source, ro, persist = true, useCache = true) {
   dev.key = key;
   try {
     const r = checkDisk(dev, dev.name);
-    dev.multiUserReady = r.found;
+    dev.multiUserReady = r.found; dev.prepCurrent = r.prepCurrent;
     if (r.changed) post({ type: 'status', text: `${dev.name}: files of uid ${r.uid} made root:wheel (${r.changed})` });
   } catch (e) { post({ type: 'status', text: `${dev.name}: not HFS+ (${e.message})` }); }
   post({ type: 'status', text: `${dev.name}: ${(dev.size / 2 ** 30).toFixed(1)} GB ${dev.udif ? 'disk image' : 'raw image'} read on demand${ov ? ', changes kept in browser storage' : ', changes kept in memory'}${cache ? ', reads cached in browser storage' : ''}` });
@@ -344,7 +355,7 @@ self.onmessage = async ({ data: m }) => {
     if (raw) {   // single- or multi-user (web/main.mjs `mode`)
       const ready = !!raw.multiUserReady;
       const multi = m.mode === 'multi' || (m.mode === 'auto' && ready);
-      const prep = multi && !ready;   // the page types web/multiuser-prep.sh, then exit
+      const prep = multi && (!ready || (!raw.prepCurrent && m.env.XNU_PREPCHECK !== '0'));   // the page types web/multiuser-prep.sh, then exit (also for a prepared image of an older prep version)
       const args = m.env.XNU_BOOTARGS || '';
       if ((!multi || prep) && !/(^|\s)-s(\s|$)/.test(args)) m.env.XNU_BOOTARGS = ('-s ' + args).trim();
       post({ type: 'mode', mode: multi ? 'multi' : 'single', prep });

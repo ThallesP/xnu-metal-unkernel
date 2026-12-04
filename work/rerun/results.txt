@@ -131,3 +131,67 @@ step4 r8-rm quiet.sh rc=0: quiet 19:48:27 load 1.47 swapMB 3261.50 freeGiB 36
 step4 r8-rm start 19:48:27 load 1.47 3.12 3.73 (E-core threads: not recorded, powermetrics needs sudo)
 step4 r8-rm end 19:55:39 load-at-end 7.66 5.54 4.63 {"hz":"60","marks":{},"prompt":94.7,"prefsRead":"UA-RM= UA-RT=","dock":256.9,"baseWhite":0.06875,"open1":2.7,"window1":25.9,"open2":1.5,"window2":15.7,"ds":{"reads":229572,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":112218,"fetchedBytes":-1,"jitCompiles":4457,"jitMs":1378.424997806549,"readMs":57609.310008853674
 step4 DONE 19:55:39
+names quiet.sh rc=0: quiet 20:22:29 load 1.25 swapMB 3045.31 freeGiB 36 
+names done {"prompt":55.6,"dock":128.9}
+tmpl quiet.sh rc=0: quiet 20:28:54 load 1.37 swapMB 3013.31 freeGiB 36 
+tmpl done {"prompt":5}
+tmpl quiet.sh rc=0: quiet 20:32:41 load 1.30 swapMB 3013.31 freeGiB 36 
+tmpl done {"error":"page.waitForFunction: Timeout 2400000ms exceeded."}
+tmpl quiet.sh rc=0: quiet 21:15:38 load 1.40 swapMB 2981.31 freeGiB 36 
+tmpl done {"prompt":167.2,"dock":193.3}
+tmpl quiet.sh rc=0: quiet 21:25:28 load 1.26 swapMB 2469.12 freeGiB 36 
+tmpl done {"error":"page.waitForFunction: Timeout 2400000ms exceeded."}
+disable warmup quiet.sh rc=0: quiet 22:07:15 load 1.26 swapMB 2429.12 freeGiB 34 
+disable warmup (A) start 22:07:15 load 1.26 2.05 2.49
+disable warmup (A) end 22:17:37 load-at-end 9.31 9.65 7.81 {"marks":{},"prompt":258.4,"dock":499.6,"error":"page.waitForFunction: Timeout 120000ms exceeded."}
+disable r1-A quiet.sh rc=0: quiet 22:22:31 load 1.42 swapMB 2373.12 freeGiB 34 
+disable r1-A (A) start 22:22:32 load 1.42 4.64 6.02
+disable r1-A (A) end 22:30:45 load-at-end 5.16 5.45 5.99 {"marks":{},"prompt":176.4,"dock":371.6,"error":"page.waitForFunction: Timeout 120000ms exceeded."}
+disable r2-B quiet.sh rc=0: quiet 22:32:58 load 1.48 swapMB 2146.12 freeGiB 35 
+disable r2-B (B) start 22:32:58 load 1.44 3.86 5.28
+disable r2-B (B) end 22:42:50 load-at-end 4.24 4.85 5.31 {"marks":{},"prompt":110.2,"dock":185.5,"baseWhite":0,"open1":57.1,"window1":64.8,"open2":28.8,"window2":59.1,"ds":{"reads":121944,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":17804,"fetchedBytes":-1,"jitCompiles":1364,"jitMs":934.630000770092,"readMs":63721.51999992132,"readBytes":1
+disable r3-A quiet.sh rc=0: quiet 22:45:35 load 1.46 swapMB 2146.12 freeGiB 35 
+disable r3-A (A) start 22:45:35 load 1.42 3.34 4.60
+disable r3-A (A) end 22:57:30 load-at-end 3.39 4.69 5.10 {"marks":{},"prompt":182.3,"dock":408.7,"baseWhite":0.0028125,"open1":8.8,"window1":59.4,"open2":4.8,"window2":39.3,"ds":{"reads":176156,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":278517,"fetchedBytes":-1,"jitCompiles":1647,"jitMs":1064.2750001251698,"readMs":96226.19999599457,"rea
+disable r4-B quiet.sh rc=0: quiet 22:59:12 load 1.37 swapMB 2146.12 freeGiB 35 
+disable r4-B (B) start 22:59:12 load 1.34 3.61 4.63
+tmpl quiet.sh rc=0: quiet 08:05:25 load 1.40 swapMB 2016.31 freeGiB 37 
+tmpl done {"prompt":87.8,"dock":209.2}
+disable warmup quiet.sh rc=0: quiet 08:31:19 load 1.03 swapMB 1904.31 freeGiB 36 
+disable warmup (A) start 08:31:19 load 1.03 1.75 2.50
+disable warmup (A) end 08:36:19 load-at-end 5.34 4.08 3.37 {"marks":{},"prompt":27.1,"dock":93.3,"baseWhite":0.0028125,"open1":1.4,"window1":18,"open2":2.7,"window2":11.7,"ds":{"reads":195078,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":34022,"fetchedBytes":-1,"jitCompiles":2782,"jitMs":642.1099999779835,"readMs":41589.95000017714,"readBytes
+disable r1-A quiet.sh rc=0: quiet 08:40:41 load 1.44 swapMB 1896.31 freeGiB 36 
+disable r1-A (A) start 08:40:41 load 1.40 2.48 2.82
+disable r1-A (A) end 08:45:33 load-at-end 5.39 4.48 3.66 {"marks":{},"prompt":31.1,"dock":84.8,"baseWhite":0.06875,"open1":2.6,"window1":19.4,"open2":1.4,"window2":10.4,"ds":{"reads":197774,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":36402,"fetchedBytes":-1,"jitCompiles":2447,"jitMs":582.375000060536,"readMs":41392.459999958985,"readBytes
+disable r2-B quiet.sh rc=0: quiet 08:48:18 load 1.48 swapMB 1896.31 freeGiB 36 
+disable r2-B (B) start 08:48:18 load 1.44 3.08 3.22
+disable r2-B (B) end 08:52:32 load-at-end 4.39 3.96 3.57 {"marks":{},"prompt":27.1,"dock":55.2,"baseWhite":0,"open1":16.9,"window1":18.2,"window2":11.8,"ds":{"reads":131069,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":23011,"fetchedBytes":-1,"jitCompiles":2093,"jitMs":468.34000002313405,"readMs":25755.904999998398,"readBytes":2032599040,"b
+disable r3-A quiet.sh rc=1: NOT QUIET after 1800s: load 1.88 swapMB 1888.31 freeGiB 36 contenders: 22499  90.9 spotlightknowled 
+disable r3-A SKIPPED
+disable r4-B quiet.sh rc=1: NOT QUIET after 1800s: load 1.86 swapMB 1880.31 freeGiB 36 contenders: 22499  91.3 spotlightknowled 
+disable r4-B SKIPPED
+disable r5-A quiet.sh rc=0: quiet 10:11:31 load 1.49 swapMB 1864.31 freeGiB 36 
+disable r5-A (A) start 10:11:31 load 1.49 1.76 1.80
+disable r5-A (A) end 10:16:40 load-at-end 6.13 4.38 3.00 {"marks":{},"prompt":81.2,"dock":119.4,"baseWhite":0.0028125,"open1":3.9,"window1":18,"open2":2.7,"window2":10.4,"ds":{"reads":201741,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":33826,"fetchedBytes":-1,"jitCompiles":3094,"jitMs":739.6300000231713,"readMs":42517.024999994785,"readByt
+disable r6-B quiet.sh rc=0: quiet 10:19:25 load 1.43 swapMB 1864.31 freeGiB 36 
+disable r6-B (B) start 10:19:25 load 1.40 3.01 2.67
+disable r6-B (B) end 10:23:37 load-at-end 4.36 4.17 3.29 {"marks":{},"prompt":32.1,"dock":54.2,"baseWhite":0,"open1":13.1,"window1":18.2,"open2":1.4,"window2":10.5,"ds":{"reads":131459,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":25418,"fetchedBytes":-1,"jitCompiles":2669,"jitMs":581.219999961555,"readMs":25920.614999840036,"readBytes":203
+disable A/B DONE
+disable r7-A quiet.sh rc=0: quiet 10:26:27 load 1.39 swapMB 1864.31 freeGiB 36 
+disable r7-A (A) start 10:26:27 load 1.36 2.85 2.89
+disable r7-A (A) end 10:31:49 load-at-end 4.54 4.23 3.55 {"marks":{},"prompt":55.2,"dock":105.4,"baseWhite":0.0028125,"open1":5.2,"window1":23.1,"open2":1.4,"window2":10.4,"ds":{"reads":197851,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":33494,"fetchedBytes":-1,"jitCompiles":3075,"jitMs":762.0499999895692,"readMs":41188.92000014149,"readBy
+disable r8-B quiet.sh rc=0: quiet 10:34:34 load 1.36 swapMB 1864.31 freeGiB 36 
+disable r8-B (B) start 10:34:34 load 1.36 2.95 3.13
+disable r8-B (B) end 10:38:41 load-at-end 4.49 4.00 3.56 {"marks":{},"prompt":31.1,"dock":52.2,"baseWhite":0,"open1":3.9,"window1":16.9,"open2":11.7,"window2":11.7,"ds":{"reads":131148,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":23240,"fetchedBytes":-1,"jitCompiles":2398,"jitMs":568.0799999423325,"readMs":25583.960000008345,"readBytes":20
+disable r9-A quiet.sh rc=0: quiet 10:43:03 load 1.35 swapMB 1864.31 freeGiB 36 
+disable r9-A (A) start 10:43:03 load 1.24 2.58 3.05
+disable r9-A (A) end 10:48:49 load-at-end 4.82 4.39 3.79 {"marks":{},"prompt":92.8,"dock":128.4,"baseWhite":0.0028125,"open1":15.5,"window1":21.9,"open2":1.4,"window2":10.4,"ds":{"reads":207442,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":38693,"fetchedBytes":-1,"jitCompiles":2956,"jitMs":779.5100000482053,"readMs":44545.944999421015,"read
+disable r10-B quiet.sh rc=0: quiet 10:52:05 load 1.49 swapMB 1864.31 freeGiB 44 
+disable r10-B (B) start 10:52:05 load 1.49 2.99 3.31
+disable r10-B (B) end 10:56:19 load-at-end 6.12 4.46 3.85 {"marks":{},"prompt":31.1,"dock":56.7,"baseWhite":0,"open1":13.1,"window1":19.5,"open2":2.7,"window2":9.3,"ds":{"reads":131014,"inflates":0,"inflatedBytes":0,"cacheHits":0,"overlayBlocks":25337,"fetchedBytes":-1,"jitCompiles":2278,"jitMs":500.0749999843538,"readMs":25346.27999969758,"readBytes":2032
+disable A/B DONE
+disable A/B (ab2, 4 CPUs, second boots from clean templates, one warm-up discarded; r3/r4 skipped: machine never quiet 1800 s (spotlightknowledged), r5-r10 rerun later):
+  A (normal) prompt 31.1 81.2 55.2 92.8 -> median 68.2 | Dock 84.8 119.4 105.4 128.4 -> 112.4 | TextEdit window1 19.4 18.0 23.1 21.9 -> 20.6 | window2 10.4 x4
+  B (trimmed) prompt 27.1 32.1 31.1 31.1 -> 31.1 | Dock 55.2 54.2 52.2 56.7 -> 54.7 | window1 18.2 18.2 16.9 19.5 -> 18.2 | window2 11.8 10.5 11.7 9.3 -> 11.1
+  launchd xpcproxy spawns total A median 246 (before prompt 0-115) vs B 102 (before prompt 0); no crash reports; no prep ran in B timed boots.
+  Note: tmplA first attempt was bench-regex (console shell line absent without prep) timeout + 40 min respawn storm, rebuilt clean (prompt 87.8, Dock 209.2, 227 spawns).
