@@ -43,7 +43,10 @@ test('plan: which kernel', () => {
 test('RAM, Full boot, the module\'s memory, the GPU message', () => {
   const ram = (page, env, desktop) => pickDram(env, page, { desktop }).mib;
   expect([ram(CHROME, {}, false), ram(CHROME, {}, true), ram(SMALL, {}, true), ram({ ...CHROME, deviceMemoryGiB: 4 }, {}, true),
-    ram({ ...CHROME, deviceMemoryGiB: null }, {}, true), ram(CHROME, { XNU_DRAM_MIB: '700' }, true)]).toEqual([1024, 2048, 512, 1024, 1024, 700]);
+    ram({ ...CHROME, deviceMemoryGiB: null }, {}, true), ram(CHROME, { XNU_DRAM_MIB: '700' }, true), ram({ ...CHROME, deviceMemoryGiB: 8 }, {}, true)])
+    .toEqual([1024, 4096, 512, 2048, 1024, 700, 4096]);
+  expect(pickDram({}, CHROME, { desktop: true, memoryMiB: 4096 }).mib).toBe(2048);   // the browser's memory limit caps it at half
+  expect(pickDram({}, CHROME, { desktop: true, memoryMiB: 8192 }).mib).toBe(4096);
   expect([fullBoot({ diskFile: {}, mode: 'multi' }), fullBoot({ diskUrl: 'x', mode: 'auto' }), fullBoot({ diskFile: {}, mode: 'single' }),
     fullBoot({ ramdisk: {}, mode: 'multi' })]).toEqual([true, true, false, false]);
   expect(moduleMemory64(MEM64)).toBe(true);

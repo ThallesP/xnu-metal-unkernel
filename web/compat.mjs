@@ -234,14 +234,24 @@ export function moduleMemory64(b) {
   return false;
 }
 
-// The guest's RAM in MiB: XNU_DRAM_MIB if given; 512 on small devices (Chromium's deviceMemory <= 2 GiB); 2048 for
-// desktop work (Full boot or ?gpu=1) on the memory64 kernel where the device reports at least 8 GiB; else 1024.
-// host/kernel.mjs then lowers it to what the kernel's VA layout and this browser's memory limit allow.
-export function pickDram(env, p, { desktop = false } = {}) {
+// The guest's RAM in MiB, from the device unless the address says: XNU_DRAM_MIB always wins. Else, by Chromium's
+// deviceMemory (rounded, capped at 8 GiB, so it can't tell an 8 GiB machine from a 16 GiB one):
+//   <= 2 GiB: 512;  desktop work (Full boot or ?gpu=1) on the memory64 kernel: <= 4 GiB: 2048, >= 8 GiB: 4096;
+//   everything else (Shell, guests, unknown device memory): 1024.
+// The desktop's 4096 is the most today's kernel holds (its 8 GiB VA top: host/kernel.mjs clamps to kvaTop/2 in any case), and
+// is also capped at half of memoryMiB, how far this browser grows a memory (probeMemoryMiB, ?probe=memory), when known.
+// If memory pressure (the compressor's pages) shows more RAM is needed on 16 GiB+ machines, add it here with a kernel
+// of a larger VA top (XNU_WASM_KVA_GIB=16: 8 GiB of RAM).
+export function pickDram(env, p, { desktop = false, memoryMiB = 0 } = {}) {
   const asked = Number(env.XNU_DRAM_MIB || 0);
   if (asked) return { mib: asked, why: 'XNU_DRAM_MIB' };
   if (small(p)) return { mib: 512, why: `device memory ${p.deviceMemoryGiB} GiB` };
-  if (desktop && p.deviceMemoryGiB >= 8) return { mib: 2048, why: `desktop, device memory ${p.deviceMemoryGiB} GiB` };
+  if (desktop && p.deviceMemoryGiB) {
+    const want = p.deviceMemoryGiB >= 8 ? 4096 : 2048;
+    const cap = memoryMiB ? Math.floor(memoryMiB / 2 / 512) * 512 : Infinity;
+    const mib = Math.max(1024, Math.min(want, cap));
+    return { mib, why: `desktop, device memory ${p.deviceMemoryGiB} GiB${mib < want ? `, memory limit ${memoryMiB} MiB` : ''}` };
+  }
   return { mib: 1024, why: 'default' };
 }
 

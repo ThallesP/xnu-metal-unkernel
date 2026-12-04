@@ -331,7 +331,7 @@ self.onmessage = async ({ data: m }) => {
     }
     const tFetch = performance.now();
     const mem64 = moduleMemory64(kernel);
-    m.env.XNU_DRAM_MIB = String(pickDram(m.env, m.compat || {}, { desktop: mem64 && (!!m.gpu || fullBoot(m)) }).mib);
+    m.env.XNU_DRAM_MIB = String(pickDram(m.env, m.compat || {}, { desktop: mem64 && (!!m.gpu || fullBoot(m)), memoryMiB: caps.memoryMiB || 0 }).mib);
     const gpuNotice = m.gpu && !mem64 ? gpu32Notice(m.compat || {}) : null;
     if (gpuNotice) print(`[gpu] ${gpuNotice}\n`);
     const ro = !!m.env.XNU_DISK_RO;

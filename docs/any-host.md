@@ -94,9 +94,12 @@ Which one the page loads (`plan()`, and the Worker for a Full boot; since
 boot of a disk and for `XNU_DRAM_MIB` above 2048. The 32-bit kernel
 for everything else (Shell, guests), for devices reporting 2 GiB or less, and
 for browsers without memory64; a site without xnu32.wasm falls back to
-memory64. `?w32=0/1` override. RAM for Full boot and `?gpu=1` on memory64 is 2048
-MiB where the device reports 8 GiB or more (a chosen threshold, not a measured
-one). `?auto=1` counts as Full: it is known only once the disk is open.
+memory64. `?w32=0/1` override. RAM for Full boot and `?gpu=1` on memory64 is picked
+from the device (`pickDram()` in web/compat.mjs; an explicit `?XNU_DRAM_MIB=` always wins): 512 MiB
+at 2 GiB or less, 2048 at 4 GiB, 4096 at 8 GiB or more (Chromium caps `navigator.deviceMemory` at 8, so a
+16 GiB machine looks the same), 1024 where the device is unknown or for a Shell. Capped at half of the memory
+limit when `?probe=memory` found one, and by the kernel itself at kvaTop/2 (host/kernel.mjs: 4096 on today's
+8 GiB VA top). Thresholds are chosen, not measured. `?auto=1` counts as Full: it is known only once the disk is open.
 
 The guest cannot open the host GPU on the 32-bit kernel (GPU fork: 64 MiB arena,
 0xe00002c7 in Chromium), so `?gpu=1` there prints "No host GPU: ..." with the
