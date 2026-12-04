@@ -1,0 +1,194 @@
+kwemu 0027: tests of the validation epoch (0026), in src/a64/tier_tests.zig. Five cases, each a way the code behind a
+memoised AOT function can change that the short way must see (or must not confuse): IC IVAU of code a host rewrote
+(no guest store, no flush); a frame freed by an address space that is not loaded and reused with other code, told by
+kw_code_changed (tier.bumpValidEpoch) only (the pmap-hook case); two address spaces with other frames behind the same
+addresses (the page hash); another CPU's store, seen after its IC IVAU and, with -Dkwemu-epoch=false, also before; marks
+dropped by a cache reset (a guest store into the code is still seen). Skipped without the JIT and AOT. Written, not run.
+
+diff --git a/src/a64/tier_tests.zig b/src/a64/tier_tests.zig
+index 751dec0..09c0bda 100644
+--- a/src/a64/tier_tests.zig
++++ b/src/a64/tier_tests.zig
+@@ -1380,3 +1380,182 @@ test "a64 jit aot: a guest store into a compiled function takes effect (its code
+     try t.expectEqual(@as(u64, 4), m.regs.x[0]); // the new add #2, twice (the compiled f would give 2)
+     try t.expect(q.n_enter > entered); // main still ran compiled
+ }
++
++// ---- the validation epoch (jit/aot.zig validate, docs/validation-epoch.md) -----------------------------------------
++//
++// A function is checked word by word once (the long way); later, while no epoch moved and its pages are the same
++// host pages, it is trusted again without that (the short way). Each test names the way the code can change that the
++// short way has to see. `main` at 0x10000 calls `f` at 0x10100 (x0 += k) and ends in svc; 0x10200 stores
++// `addi x0, x0, 2` over f's first word (a guest store); 0x10300 executes IC IVAU on f's page.
++
++const ep_code: u64 = 0x10000;
++
++fn epochFill(page: []u8, k: u32) void {
++    const main_ = [_]u32{ A.movz(0, 0, 0), A.bl(0x100 / 4 - 1), A.svc };
++    const f = [_]u32{ A.addi(0, 0, k), A.ret };
++    const writer = [_]u32{
++        A.movz(19, 1, 1), // x19 = 0x10000
++        A.movz(1, @truncate(A.addi(0, 0, 2) & 0xffff), 0),
++        A.movk(1, @truncate(A.addi(0, 0, 2) >> 16), 1),
++        A.strw(1, 19, 0x100 / 4),
++        A.svc,
++    };
++    const ivau = [_]u32{ A.movz(19, 1, 1), A.addi(19, 19, 0x100), A.icivau(19), A.svc };
++    @memcpy(page[0 .. main_.len * 4], std.mem.sliceAsBytes(&main_));
++    @memcpy(page[0x100..][0 .. f.len * 4], std.mem.sliceAsBytes(&f));
++    @memcpy(page[0x200..][0 .. writer.len * 4], std.mem.sliceAsBytes(&writer));
++    @memcpy(page[0x300..][0 .. ivau.len * 4], std.mem.sliceAsBytes(&ivau));
++}
++
++/// A code page at ep_code with main/f/writer (f adds 1) and the AOT registry holding main and f; the page's frame.
++fn epochSetup(m: *Machine, mem: []u8, prot: u64) !u64 {
++    const aot = @import("jit/aot.zig");
++    const pa = m.frame();
++    epochFill(m.bytes(pa), 1);
++    m.map(ep_code, pa, prot);
++    try t.expect(aot.setArea(m.cpu, @intFromPtr(mem[40 << 20 ..].ptr), 8 << 20));
++    var fb = std.heap.FixedBufferAllocator.init(mem[0 .. 16 << 20]);
++    _ = try aot.install(m.cpu, .{ .entries = &.{ ep_code, ep_code + 0x100 }, .edges = &.{}, .exec = &.{}, .flags = aot.F.exact_flags | aot.F.full, .base = 0 }, fb.allocator(), mem[16 << 20 .. 24 << 20], mem[24 << 20 .. 40 << 20]);
++    return pa;
++}
++
++fn epochRun(m: *Machine, pc: u64) !void {
++    m.regs.pc = pc;
++    try expectEv(m, mach.EV_SYSCALL, m.run(1000));
++}
++
++test "a64 jit aot epoch: IC IVAU of code the kernel rewrote (no guest store, no flush) is seen by the short way" {
++    if (!(jc.enabled and options.aot)) return error.SkipZigTest;
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    const mem = try t.allocator.alloc(u8, 48 << 20);
++    defer t.allocator.free(mem);
++    const pa = try epochSetup(&m, mem, R | X);
++    const q = &m.cpu.priv.a64.aot;
++    try epochRun(&m, ep_code); // the long way: the memo
++    try t.expectEqual(@as(u64, 1), m.regs.x[0]);
++    try t.expect(q.n_enter > 0);
++    kwemu.setPgd(m.cpu, m.root); // a new chain generation, no epoch
++    const fast = q.n_fast;
++    try epochRun(&m, ep_code);
++    try t.expectEqual(@as(u64, 1), m.regs.x[0]);
++    if (@import("kwemu_options").epoch) try t.expect(q.n_fast > fast); // the short way ran
++    // A host (the kernel) writes f's page; only the guest's IC IVAU tells this CPU.
++    const f2 = [_]u32{ A.addi(0, 0, 7), A.ret };
++    @memcpy(m.bytes(pa)[0x100..][0..8], std.mem.sliceAsBytes(&f2));
++    try epochRun(&m, ep_code + 0x300);
++    try epochRun(&m, ep_code);
++    try t.expectEqual(@as(u64, 7), m.regs.x[0]);
++}
++
++test "a64 jit aot epoch: a frame freed by an address space that is not loaded and reused with other code (kw_code_changed)" {
++    if (!(jc.enabled and options.aot)) return error.SkipZigTest;
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    const mem = try t.allocator.alloc(u8, 48 << 20);
++    defer t.allocator.free(mem);
++    const pa = try epochSetup(&m, mem, R | X);
++    const q = &m.cpu.priv.a64.aot;
++    const root_a = m.root;
++    const root_b = m.frame(); // a second process: the same frame at the same address
++    m.root = root_b;
++    m.setPte(ep_code, pa, R | X);
++    m.root = root_a;
++    const root_c = m.frame(); // a third, with nothing mapped: the one loaded when the kernel works on the frame
++    try epochRun(&m, ep_code);
++    try t.expectEqual(@as(u64, 1), m.regs.x[0]);
++    kwemu.setPgd(m.cpu, root_b);
++    m.root = root_b;
++    const fast = q.n_fast;
++    try epochRun(&m, ep_code); // same frames: the short way
++    try t.expectEqual(@as(u64, 1), m.regs.x[0]);
++    if (@import("kwemu_options").epoch) try t.expect(q.n_fast > fast);
++    kwemu.setPgd(m.cpu, root_c);
++    // The kernel frees the frame (its pmap_remove flushes nothing here: this CPU does not have that root loaded) and
++    // reuses it for other code at the same address; it says so with kw_code_changed, after the write.
++    const f2 = [_]u32{ A.addi(0, 0, 9), A.ret };
++    @memcpy(m.bytes(pa)[0x100..][0..8], std.mem.sliceAsBytes(&f2));
++    tier.bumpValidEpoch();
++    kwemu.setPgd(m.cpu, root_b);
++    try epochRun(&m, ep_code);
++    try t.expectEqual(@as(u64, 9), m.regs.x[0]);
++}
++
++test "a64 jit aot epoch: another address space with other frames behind the same addresses is not taken for the same code" {
++    if (!(jc.enabled and options.aot)) return error.SkipZigTest;
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    const mem = try t.allocator.alloc(u8, 48 << 20);
++    defer t.allocator.free(mem);
++    _ = try epochSetup(&m, mem, R | X);
++    const root_a = m.root;
++    const pa2 = m.frame();
++    epochFill(m.bytes(pa2), 5);
++    const root_b = m.frame();
++    m.root = root_b;
++    m.setPte(ep_code, pa2, R | X);
++    for ([_]u32{ 0, 1, 2, 3 }) |round| {
++        const b = round & 1 != 0;
++        m.root = if (b) root_b else root_a;
++        kwemu.setPgd(m.cpu, m.root); // no epoch moves: the page hash is what tells the frames apart
++        try epochRun(&m, ep_code);
++        try t.expectEqual(@as(u64, if (b) 5 else 1), m.regs.x[0]);
++    }
++}
++
++test "a64 jit aot epoch: another CPU's store into code is seen after its IC IVAU, not by the short way before it" {
++    if (!(jc.enabled and options.aot)) return error.SkipZigTest;
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    const other = try m.newCpu();
++    defer m.freeCpu(other);
++    const mem = try t.allocator.alloc(u8, 48 << 20);
++    defer t.allocator.free(mem);
++    _ = try epochSetup(&m, mem, R | W | X);
++    // The other CPU's program (mapped before the memo: a map flushes this CPU): f := addi x0, x0, 7, then IC IVAU.
++    m.code(0x20000, &.{
++        A.movz(9, 1, 1), // x9 = 0x10000
++        A.movz(1, @truncate(A.addi(0, 0, 7) & 0xffff), 0),
++        A.movk(1, @truncate(A.addi(0, 0, 7) >> 16), 1),
++        A.strw(1, 9, 0x100 / 4),
++        A.svc,
++        A.icivau(9),
++        A.svc,
++    });
++    other.flushAll();
++    try epochRun(&m, ep_code); // the memo
++    try t.expectEqual(@as(u64, 1), m.regs.x[0]);
++    var r2: c.Regs = .{};
++    r2.pc = 0x20000;
++    other.budget = 100;
++    try t.expectEqual(@as(u32, mach.EV_SYSCALL), tier.run(other, &r2)); // the store
++    kwemu.setPgd(m.cpu, m.root); // this CPU's chain generation moves: its functions are validated again
++    try epochRun(&m, ep_code);
++    // With the epoch: no maintenance yet, so the memo stands (as hardware's I-cache may); without: the words are compared.
++    try t.expectEqual(@as(u64, if (@import("kwemu_options").epoch) 1 else 7), m.regs.x[0]);
++    other.budget = 100;
++    try t.expectEqual(@as(u32, mach.EV_SYSCALL), tier.run(other, &r2)); // IC IVAU
++    kwemu.setPgd(m.cpu, m.root);
++    try epochRun(&m, ep_code);
++    try t.expectEqual(@as(u64, 7), m.regs.x[0]); // the global epoch (and the IVAU epoch's retire) made the memo stale
++}
++
++test "a64 jit aot epoch: marks dropped by a cache reset are set again, so a guest store into the code is still seen" {
++    if (!(jc.enabled and options.aot)) return error.SkipZigTest;
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    const mem = try t.allocator.alloc(u8, 48 << 20);
++    defer t.allocator.free(mem);
++    _ = try epochSetup(&m, mem, R | W | X);
++    try epochRun(&m, ep_code);
++    try t.expectEqual(@as(u64, 1), m.regs.x[0]);
++    // clearMarks: nothing watches f's page any more. The next validation must be the long way, which marks it.
++    const e0 = m.cpu.priv.a64.code_epoch;
++    m.cpu.resetCache();
++    try t.expect(m.cpu.priv.a64.code_epoch != e0);
++    try epochRun(&m, ep_code);
++    try t.expectEqual(@as(u64, 1), m.regs.x[0]);
++    try epochRun(&m, ep_code + 0x200); // a guest store over f's first word: addi x0, x0, 2
++    try epochRun(&m, ep_code);
++    try t.expectEqual(@as(u64, 2), m.regs.x[0]);
++}

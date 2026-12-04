@@ -1,0 +1,405 @@
+kwemu 0026: the validation epoch. A function of the ahead-of-time registry that was compared word by word against memory
+(aot.zig validate, the "long way") is trusted again without that comparison (the "short way") while nothing that can change
+code has happened. Prototype and measurement: tools/kwemu-aot/ceiling-study.patch (-6 to -14 % ns per guest instruction,
+work/rerun/results.txt step2 "epoch"); design, events, SMP argument and tests: docs/validation-epoch.md.
+
+- Two epochs. A CPU's own (a64.Priv.code_epoch, Cpu.codeChanged(): chainStale() plus a bump, called at every site that
+  had called chainStale() for a code reason: flushAll, a flushRange that hit a page with exec fills, retireAll,
+  icInvalidate, a store into marked code, resetCache, resetTenured, clearMarks; NOT by kw_set_pgd, which is now
+  flushAllKeep, and not by jitcore's chainStale()s, which are about its slots). The global one (tier.zig valid_epoch,
+  own cache line, zero in the data segment, bumped by an atomic RMW, read by a plain load; bumpValidEpoch()): IC IVAU on
+  any CPU (before the code_epoch bump that tells the other CPUs), and the new export kw_code_changed(), which the kernel's
+  pmap calls (port/osfmk-wasm/wasm_pmap.c, wasm_user.c) for changes of executable mappings and kernel stores into them.
+- validate: the memo (RFunc lep, gep, sig) is the epochs and a hash of the host pages of the ranges at the last long
+  way. Short way: both epochs equal and every page still maps (execHost) to the same host page: no word compared.
+  Long way: as before, plus the memo; the global epoch is read first, with acquire, so that a change that lands during the
+  comparison leaves the memo behind. reuse() clears the memos (the CPU's epoch starts again from 0).
+- -Dkwemu-epoch=false (default true) builds the old behaviour (the long way always): for the A/B. kw_aot_counters has a
+  new last field, n_fast (short ways; n_validate counts both). ABI version unchanged; a kernel that calls
+  kw_code_changed needs this kwemu (an import that is missing fails at instantiation).
+- Not built, not run (written while the machine was kept quiet for timing runs): `git apply --check` on 0001..0025 only.
+diff --git a/build.zig b/build.zig
+index 7c665ec..43eb00a 100644
+--- a/build.zig
++++ b/build.zig
+@@ -54,6 +54,7 @@ pub fn build(b: *std.Build) void {
+     const a64_ref = b.option(bool, "kwemu-a64-ref", "kwemu: kw_run runs the A64 reference interpreter instead of the decoded-op tier (default: false)") orelse false;
+     const record = b.option(bool, "kwemu-record", "kwemu: report what is executed to the host (kw_host_record; default: false)") orelse false;
+     const aot = b.option(bool, "kwemu-aot", "kwemu: whole-function ahead-of-time code (src/a64/jit/aot.zig; only with the JIT; inert until the host gives it a registry area, kw_aot_area; default: true)") orelse true;
++    const epoch = b.option(bool, "kwemu-epoch", "kwemu: validation epoch (aot.zig validate: a function checked once is trusted again while nothing that can change code happened; docs/validation-epoch.md; default: true)") orelse true;
+     const jit_check = b.option(bool, "kwemu-jit-check", "kwemu: check the JIT's tables after every change of them (slow; default: false)") orelse false;
+     // The size of struct kw_cpu, MiB: a guest with a large working set of code
+     // (a desktop) needs larger tables. kw_abi_version says which (kw_emu.h),
+@@ -64,8 +65,8 @@ pub fn build(b: *std.Build) void {
+     // in `zig build test`, and the first seed.
+     const a64_fuzz = b.option(u32, "kwemu-a64-fuzz", "kwemu: programs in the A64 tier-vs-reference block fuzz of zig build test (default: 0 = 300)") orelse 0;
+     const a64_fuzz_seed = b.option(u64, "kwemu-a64-fuzz-seed", "kwemu: first seed of the A64 block fuzz (default: 1)") orelse 1;
+-    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, jit_check, mib, record, aot and jit);
+-    const kw_opts_jit_mod = if (jit) kw_opts_mod else kwOptions(b, stats, true, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, jit_check, mib, record, aot);
++    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, jit_check, mib, record, aot and jit, epoch);
++    const kw_opts_jit_mod = if (jit) kw_opts_mod else kwOptions(b, stats, true, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, jit_check, mib, record, aot, epoch);
+     const wasm64 = b.resolveTargetQuery(.{
+         .cpu_arch = .wasm64,
+         .os_tag = .freestanding,
+@@ -241,7 +242,7 @@ pub fn build(b: *std.Build) void {
+     test_step.dependOn(&no_splat.step);
+ }
+ 
+-fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64, jit_check: bool, mib: u32, record: bool, aot: bool) *std.Build.Module {
++fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64, jit_check: bool, mib: u32, record: bool, aot: bool, epoch: bool) *std.Build.Module {
+     const o = b.addOptions();
+     o.addOption(bool, "a64_ref", a64_ref);
+     o.addOption(u32, "a64_fuzz", a64_fuzz);
+@@ -249,6 +250,7 @@ fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow
+     o.addOption(bool, "jit_check", jit_check);
+     o.addOption(bool, "record", record);
+     o.addOption(bool, "aot", aot);
++    o.addOption(bool, "epoch", epoch);
+     o.addOption(u32, "mib", mib);
+     o.addOption(bool, "stats", stats);
+     o.addOption(bool, "jit", jit);
+diff --git a/include/kw_emu.h b/include/kw_emu.h
+index f4fe381..1196b32 100644
+--- a/include/kw_emu.h
++++ b/include/kw_emu.h
+@@ -188,6 +188,25 @@ void kw_set_pgd(struct kw_cpu *cpu, uint64_t pgd);
+ void kw_flush_tlb_all(struct kw_cpu *cpu);
+ void kw_flush_tlb_range(struct kw_cpu *cpu, uint64_t start, uint64_t end);
+ 
++/*
++ * Validation epoch (src/a64/jit/aot.zig `validate`, docs/validation-epoch.md).
++ * An ahead-of-time function that was checked word by word against memory is,
++ * later, trusted again without that check while no CPU's validation epoch and
++ * not the global one has moved and its code is still mapped at the same host
++ * pages. A CPU's own epoch moves with its flushes of code pages (not with
++ * kw_set_pgd), its stores into code and IC IVAU. The global one moves by
++ * kw_code_changed(): call it, from any CPU and without a kw_cpu, AFTER the
++ * kernel has made any of these (the page table written, the bytes stored):
++ *  - an executable user mapping was removed, made non-executable, replaced
++ *    or moved (kw_flush_tlb_range only reaches the CPUs whose loaded address
++ *    space it is: a frame freed by an address space that is not loaded may
++ *    be mapped again, with other code, before that one is);
++ *  - the kernel wrote into a page that is mapped executable somewhere.
++ * (IC IVAU does it itself.) It costs one atomic add; the hook is for
++ * changes of executable mappings, not of data.
++ */
++void kw_code_changed(void);
++
+ /*
+  * Clear the exclusive monitor (LDXR/STXR; call on every context switch /
+  * trap return, as exception entry and return clear it on hardware).
+diff --git a/src/a64/jit/aot.zig b/src/a64/jit/aot.zig
+index c1952f9..2817390 100644
+--- a/src/a64/jit/aot.zig
++++ b/src/a64/jit/aot.zig
+@@ -36,6 +36,7 @@ const vec = @import("vec.zig");
+ const atomic = @import("atomic.zig");
+ const opexec = @import("../opexec.zig");
+ const state = @import("../state.zig");
++const tier = @import("../tier.zig");
+ const Cpu = kwemu.Cpu;
+ const Op = ops.Op;
+ const Regs = jit.Regs;
+@@ -113,7 +114,9 @@ pub const Cl = struct {
+ // CPU (lookups) and the entries of its own functions from its link table (`env.link`, kw_aot_link).
+ 
+ /// What one installed function was translated from.
+-const RFunc = extern struct { nr: u32, roff: u32 }; // ranges at Reg.ranges[roff ..][0..nr]
++/// The memo of the last full check (`validate`): both epochs then, and a hash of the host pages the ranges were found
++/// on (sig, never 0 once set: 0 is no memo).
++const RFunc = extern struct { nr: u32, roff: u32, lep: u64 = 0, gep: u64 = 0, sig: u64 = 0 }; // ranges at Reg.ranges[roff ..][0..nr]
+ const RRange = extern struct { pc: u64, n: u32, woff: u32 }; // words at Reg.words[woff ..][0..n]
+ pub const Reg = struct {
+     tab: [*]Ent, // cap entries
+@@ -233,17 +236,58 @@ fn lookupEnt(r: *Reg, pc: u64) ?*Ent {
+     return null;
+ }
+ 
++const epoch_on = @import("kwemu_options").epoch;
++const sig_mul: u64 = 0x9e37_79b9_7f4a_7c15;
++
+ /// f's code in memory, mapped executable now, is what was translated.
++///
++/// The long way compares every word. The short way (the validation epoch, docs/validation-epoch.md) is taken when
++/// nothing that can change code has happened since the last long way: this CPU's epoch and the global one are what
++/// they were, and every page of f's ranges is, as then, in the same host page (the hash `sig`), still executable
++/// (execHost succeeds). The words in those pages are then the ones compared before, because every way they or the
++/// mapping change moves an epoch: this CPU's own store into code (the marks `markCode` sets below stay while the
++/// local epoch stands: everything that drops them bumps it), a flush or a retire, IC IVAU on any CPU, and the
++/// kernel's changes (kw_code_changed). What it does not see: another CPU's or a device's store into code without
++/// IC IVAU, which the architecture does not promise to be seen either.
+ fn validate(cpu: *Cpu, r: *Reg, e: *Ent) bool {
+     const i = r.fi[(@intFromPtr(e) - @intFromPtr(r.tab)) / @sizeOf(Ent)];
+     if (i == none) return false;
+-    const f = r.funcs[i];
++    const f = &r.funcs[i];
++    const lep = cpu.priv.a64.code_epoch;
++    if (epoch_on and f.sig != 0 and f.lep == lep and f.gep == tier.validEpochNow()) {
++        var sig: u64 = 0;
++        var ok = true;
++        for (r.ranges[f.roff..][0..f.nr]) |rg| {
++            var k: usize = 0;
++            while (k < rg.n) {
++                const pc = rg.pc + 4 * k;
++                const h = cpu.execHost(pc) catch {
++                    ok = false;
++                    break;
++                };
++                sig = (sig ^ (h >> 12)) *% sig_mul;
++                k += @min(rg.n - k, (4096 - (pc & 4095)) / 4);
++            }
++            if (!ok) break;
++        }
++        if (ok and (sig | 1) == f.sig) {
++            e.gen = @truncate(cpu.priv.chain_gen);
++            cpu.priv.a64.aot.n_validate += 1;
++            cpu.priv.a64.aot.n_fast += 1;
++            return true;
++        }
++    }
++    // The epochs are read BEFORE the words (acquire: the loads of the words stay after it), so that a change that
++    // lands while the words are read leaves the memo behind the epoch and the next validation looks again.
++    const gep = tier.validEpochAcquire();
++    var sig: u64 = 0;
+     for (r.ranges[f.roff..][0..f.nr]) |rg| {
+         const ws = r.words[rg.woff..][0..rg.n];
+         var k: usize = 0;
+         while (k < ws.len) {
+             const pc = rg.pc + 4 * k;
+             const h = cpu.execHost(pc) catch return false;
++            sig = (sig ^ (h >> 12)) *% sig_mul;
+             const n = @min(ws.len - k, (4096 - (pc & 4095)) / 4);
+             var mask: u64 = 0;
+             for (0..n) |j| {
+@@ -254,6 +298,9 @@ fn validate(cpu: *Cpu, r: *Reg, e: *Ent) bool {
+             k += n;
+         }
+     }
++    f.lep = lep;
++    f.gep = gep;
++    f.sig = sig | 1;
+     e.gen = @truncate(cpu.priv.chain_gen);
+     cpu.priv.a64.aot.n_validate += 1;
+     return true;
+@@ -2556,6 +2603,8 @@ pub fn reuse(cpu: *Cpu, rp: u64) void {
+     q.mask16 = (r.cap - 1) << 4;
+     q.enter = @intFromPtr(&enterStub);
+     for (r.tab[0..r.cap]) |*e| e.gen = @truncate(cpu.priv.chain_gen -% 1);
++    // the CPU's epoch starts again from 0 (kw_cpu_init): a memo of the earlier pass must not match it
++    for (r.funcs[0..r.nf]) |*f| f.sig = 0;
+ }
+ extern "unkernel" fn kw_host_aot_base() u32;
+ /// Instantiate the module (imports env.memory, env.table, env.aot: the table
+diff --git a/src/a64/run.zig b/src/a64/run.zig
+index 4f1afee..4d3981e 100644
+--- a/src/a64/run.zig
++++ b/src/a64/run.zig
+@@ -132,6 +132,7 @@ pub fn exportAbi() void {
+     @export(&kw_flush_tlb_all, .{ .name = "kw_flush_tlb_all" });
+     @export(&kw_flush_tlb_range, .{ .name = "kw_flush_tlb_range" });
+     @export(&kw_clear_reservation, .{ .name = "kw_clear_reservation" });
++    @export(&kw_code_changed, .{ .name = "kw_code_changed" });
+     @export(&kw_abi_version, .{ .name = "kw_abi_version" });
+     @export(&kw_isa_supported, .{ .name = "kw_isa_supported" });
+     @export(&kw_set_isa, .{ .name = "kw_set_isa" });
+@@ -208,6 +209,11 @@ fn kw_flush_tlb_all(cpu: *Cpu) callconv(.c) void {
+ fn kw_flush_tlb_range(cpu: *Cpu, start: u64, end: u64) callconv(.c) void {
+     cpu.flushRange(start, end);
+ }
++/// The kernel changed something executable that no kw_flush_tlb_* of a CPU tells it about (kw_emu.h): any CPU may
++/// call it, on no kw_cpu.
++fn kw_code_changed() callconv(.c) void {
++    tier.bumpValidEpoch();
++}
+ fn kw_clear_reservation(cpu: *Cpu) callconv(.c) void {
+     kwemu.clearReservation(cpu);
+ }
+diff --git a/src/a64/state.zig b/src/a64/state.zig
+index e15df85..6ce4b09 100644
+--- a/src/a64/state.zig
++++ b/src/a64/state.zig
+@@ -63,6 +63,8 @@ pub const Aot = extern struct {
+     fa: u64 = 0,
+     fb: u64 = 0,
+     fr: u64 = 0,
++    /// Validations that took the epoch's short way (aot.validate; n_validate counts both ways).
++    n_fast: u64 = 0,
+ };
+ pub const Priv = extern struct {
+     aot: if (@import("kwemu_options").aot) Aot else extern struct {} = .{},
+@@ -83,6 +85,8 @@ pub const Priv = extern struct {
+     /// memory only cpu-relative (jit/emit.zig `poll`). Set by kw_cpu_init
+     /// and kw_host_reset (tier.epochInit).
+     epoch_ptr: u64 = 0,
++    /// This CPU's validation epoch (kwemu.Cpu.codeChanged; aot.validate). Starts at 0 and only grows.
++    code_epoch: u64 = 0,
+     /// How the last kw_run that ended for an interrupt or the budget saw
+     /// it (tier.StopTier), and the start pc of the block that ran just
+     /// before (of a compiled region, the member it left from, which the
+diff --git a/src/a64/tier.zig b/src/a64/tier.zig
+index 25c80fa..bfab4e2 100644
+--- a/src/a64/tier.zig
++++ b/src/a64/tier.zig
+@@ -198,6 +198,34 @@ inline fn epochNow() u64 {
+     return @as(*const volatile u64, &code_epoch.v).*;
+ }
+ 
++/// The validation epoch's global half (docs/validation-epoch.md): what no CPU's own flush or store sees. A kernel
++/// change of an executable mapping (kw_code_changed, called by the pmap), IC IVAU on any CPU, a kernel store into an
++/// executable page. aot.validate's short way needs it unchanged since the check it remembers. Like `code_epoch` above
++/// on a line of its own, bumped by an atomic RMW (a lost bump would let a CPU keep what a concurrent one changed),
++/// read as a plain load (the JavaScriptCore note above), and zero in the data segment, so that a CPU's instance that
++/// starts later does not reset it (a data segment is written again by each instantiation: only zero-filled statics may
++/// be shared state).
++var valid_epoch: extern struct { v: u64 align(128) = 0, pad: [120]u8 = @splat(0) } = .{};
++
++pub inline fn validEpochNow() u64 {
++    return @as(*const volatile u64, &valid_epoch.v).*;
++}
++
++/// Something executable changed in a way this CPU's own flushes and stores do not tell the others. Call it AFTER the
++/// change is made (the page table written, the bytes stored): a CPU that reads the new value then also sees the change.
++/// The load before the words of a full validation: later loads stay after it.
++pub inline fn validEpochAcquire() u64 {
++    return if (multi_cpu) @atomicLoad(u64, &valid_epoch.v, .acquire) else valid_epoch.v;
++}
++
++pub fn bumpValidEpoch() void {
++    if (multi_cpu) {
++        _ = @atomicRmw(u64, &valid_epoch.v, .Add, 1, .seq_cst);
++    } else {
++        valid_epoch.v +%= 1;
++    }
++}
++
+ /// Called by kw_cpu_init and kw_host_reset: this CPU has seen every change
+ /// so far; compiled code finds the epoch through a64.epoch_ptr.
+ pub fn epochInit(cpu: *Cpu) void {
+@@ -217,6 +245,10 @@ inline fn epochCheck(cpu: *Cpu) bool {
+ }
+ noinline fn epochCatchUp(cpu: *Cpu, e: u64) void {
+     cpu.priv.a64.seen_epoch = e;
++    // The plain load of `e` and the loads of the code that follow may be reordered by a weak host: a full barrier
++    // (a wasm atomic RMW is one), so that aot.validate, which runs after this, reads valid_epoch and the code no
++    // earlier than the IVAU that bumped `code_epoch` (icIvau bumps valid_epoch first).
++    if (multi_cpu) _ = @atomicRmw(u64, &catchup_fence, .Add, 0, .seq_cst);
+     cpu.retireAll();
+ }
+ 
+@@ -227,8 +259,11 @@ pub inline fn quiet(cpu: *Cpu) bool {
+     return !epochCheck(cpu);
+ }
+ 
++var catchup_fence: u64 = 0;
++
+ /// IC IVAU of `va` (branch.icIvau, the reference and `generic` ops alike).
+ pub fn icIvau(cpu: *Cpu, va: u64) void {
++    bumpValidEpoch(); // first: a CPU that sees the bump below sees this one too
+     if (multi_cpu) {
+         const old = @atomicRmw(u64, &code_epoch.v, .Add, 1, .seq_cst);
+         // This CPU is current if it was before: it invalidates here.
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 040ab29..6a4b985 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -399,6 +399,13 @@ pub const Cpu = extern struct {
+     // ---- TLB ------------------------------------------------------------------
+ 
+     pub fn flushAll(self: *Cpu) void {
++        self.codeChanged();
++        self.flushAllKeep();
++    }
++
++    /// flushAll for an address-space switch (setPgd): every translation goes, but no mapping and no code content
++    /// changed, so the validation epoch stays (`codeChanged`); the chain generation moves as for any flush.
++    pub fn flushAllKeep(self: *Cpu) void {
+         self.chainStale();
+         // Volatile stores: keep LLVM from turning this into a memset call.
+         inline for (.{ &self.priv.tlb_r, &self.priv.tlb_w }) |tlb| {
+@@ -443,7 +450,7 @@ pub const Cpu = extern struct {
+             }
+             if (vpn == last) break;
+         }
+-        if (code) self.chainStale();
++        if (code) self.codeChanged();
+     }
+ 
+     /// Retire every exec-TLB generation: each block is revalidated (same
+@@ -451,7 +458,7 @@ pub const Cpu = extern struct {
+     /// stays in the arena, so blocks that did not change cost one compare
+     /// of their raw words.
+     pub fn retireAll(self: *Cpu) void {
+-        self.chainStale();
++        self.codeChanged();
+         for (&self.priv.tlb_x) |*e| {
+             if (e.gen != 0) e.gen = self.newGen();
+         }
+@@ -466,7 +473,7 @@ pub const Cpu = extern struct {
+     /// (an unmapped va has no decoded code that could still be trusted: its
+     /// unmap was flushed).
+     pub fn icInvalidate(self: *Cpu, va: u64) void {
+-        self.chainStale();
++        self.codeChanged();
+         const vpn = va >> page_shift;
+         for (self.priv.tlb_x[2 * @as(usize, @intCast(vpn & (tlb_n - 1))) ..][0..2]) |*e| {
+             if (e.tag == vpn and e.gen != 0) e.gen = self.newGen();
+@@ -530,6 +537,15 @@ pub const Cpu = extern struct {
+         if (jc.enabled and self.priv.chain_gen & 0xffff == 0) jc.chainClear(self);
+     }
+ 
++    /// This CPU's validation epoch (aot.zig `validate`, docs/validation-epoch.md): moves with every chainStale()
++    /// except an address-space switch (flushAllKeep), that is, whenever code this CPU may have run from can differ
++    /// from what was checked: a store into watched code, a flush of a page with exec fills, IC IVAU, a retire, a
++    /// reset, lost marks. Cross-CPU and kernel causes are the global epoch (a64/tier.zig `bumpValidEpoch`).
++    pub inline fn codeChanged(self: *Cpu) void {
++        self.priv.a64.code_epoch +%= 1;
++        self.chainStale();
++    }
++
+     inline fn newGen(self: *Cpu) u64 {
+         self.priv.gen += 1;
+         return self.priv.gen;
+@@ -760,7 +776,7 @@ pub const Cpu = extern struct {
+         const bits = chunkMask(host & page_mask, len);
+         if (m.mask & bits != 0) {
+             m.mask &= ~bits;
+-            self.chainStale();
++            self.codeChanged();
+             for (&self.priv.tlb_x) |*e| {
+                 if (e.gen != 0 and (m.key == mark_wild or (e.tag << page_shift) +% e.add == page))
+                     e.gen = self.newGen();
+@@ -774,7 +790,7 @@ pub const Cpu = extern struct {
+     /// kw_set_isa, kw_host_reset, tests).
+     pub fn resetCache(self: *Cpu) void {
+         count(self, "resets", 1);
+-        self.chainStale();
++        self.codeChanged();
+         if (stats_on) for (&self.priv.blocks) |*b| a64_tier.axLost(self, b, true);
+         if (jc.enabled) jc.releaseAll(self);
+         // Volatile stores: no memset import in the wasm object.
+@@ -790,6 +806,7 @@ pub const Cpu = extern struct {
+     }
+ 
+     fn clearMarks(self: *Cpu) void {
++        self.codeChanged(); // marked code stops being watched: whoever relied on the marks (aot.validate's fast path) must look again
+         const ms: [*]volatile Mark = &self.priv.marks;
+         for (0..nmarks) |i| {
+             ms[i].key = 0;
+@@ -832,7 +849,7 @@ pub const Cpu = extern struct {
+     /// until the next nursery reset (marks may cover more than decoded code).
+     pub fn resetTenured(self: *Cpu) void {
+         if (stats_on) a64_tier.axTenReset(self);
+-        self.chainStale();
++        self.codeChanged();
+         if (jc.enabled) jc.releaseAll(self);
+         const bs: [*]volatile Block = &self.priv.blocks;
+         for (0..nblocks) |i| {
+@@ -1125,7 +1142,7 @@ pub fn cpuInit(cpu: *Cpu) void {
+ 
+ pub fn setPgd(cpu: *Cpu, pgd: u64) void {
+     cpu.pgd = pgd;
+-    cpu.flushAll();
++    cpu.flushAllKeep(); // not flushAll: no code changed; aot.validate compares the frames behind each page instead
+     cpu.priv.hart.resv = core.no_resv;
+ }
+ 
