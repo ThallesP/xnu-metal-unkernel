@@ -3353,3 +3353,21 @@ page chose build smp, 4 CPUs (10 cores), crossOriginIsolated. Prompt 65.2 s, Doc
 - CPU check: all three B boot logs contain "xnu-wasm: wasm_ws_cpu: WindowServer thread ... bound to cpu 3" (the kernel binds every WindowServer thread at thread_setrun); the A logs do not. That the binding keeps WindowServer off the other CPUs was not measured separately (no cheap guest tool reports a per-process CPU).
 - r4-B: bench error "page.waitForFunction: Timeout 120000ms exceeded" after Dock (133 s). It was waiting for the guest shell's reply (KS-44, the `pkill Safari/TextEdit` command typed right after Dock); the guest console did not answer within 120 s (output.txt ends in xpcproxy/IOHID noise, nothing from the shell). Same failure as the earlier D2 run. It is a harness fixed-timeout problem with a busy guest, not a crash; the copy vsync-bench-jpg.mjs now waits 600 s there and in the prefs step (the old script is unchanged).
 - Verdict: binding WindowServer to its own CPU makes TextEdit about 35 % slower to its first window (27.9 vs 20.7 s) and 30 % to the second (17.8 vs 13.5), and the Dock later (161 vs 138). Direction is the same in every pair; it reverses the earlier noisy hint (21.9 vs 25.7). Keep wasm_ws_cpu off. n is 3 vs 2.
+
+## 2026-12-03 Clean rerun, step 4: display levers (wasm_vsync_hz, Reduce Motion/Transparency), work/bi-smps, 4 CPUs, quiet machine (rerun agent)
+- Setup: work/rerun/vsync-bench-jpg.mjs (JPEG polling, console waits 600 s), kernel work/bi-smps, `?multiuser=1&gpu=1&cache=0&cpus=4`, 4 GiB, isa-warm18 clone as picked file, Safari/TextEdit killed after Dock, 60 s settle, TextEdit launched twice. Arms: c60 (wasm_vsync_hz=60), h30, h15, rm (60 Hz + Reduce Motion and Reduce Transparency written at the prompt). Discarded c60 warm-up, then c60 h30 h15 rm twice, interleaved. Every run after quiet.sh rc 0 (load at start 1.15-1.47), under the lock. Raw: work/rerun/step4/ (JSON, output.txt kept; clones and profiles deleted).
+  | run | arm | prompt | Dock | window 1 | window 2 |
+  |---|---|---|---|---|---|
+  | warmup | c60 | 30.1 | 116.4 | 18.1 | 11.7 | (discarded)
+  | r1 | c60 | 87.2 | 171.1 | 27.4 | 36.6 |
+  | r2 | h30 | 76.7 | 152.9 | 28.5 | 14.4 |
+  | r3 | h15 | 30.6 | 98.3 | 33.8 | 19.5 |
+  | r4 | rm | 102.8 | 272.0 | 23.4 | 26.2 |
+  | r5 | c60 | 49.6 | 121.3 | 27.3 | 15.7 |
+  | r6 | h30 | 74.2 | 152.5 | 24.4 | 11.7 |
+  | r7 | h15 | 71.2 | 148.5 | 28.5 | 17.0 |
+  | r8 | rm | 94.7 | 256.9 | 25.9 | 15.7 |
+  Means (n=2): c60 prompt 68.4, Dock 146.2, window 1 27.4, window 2 26.2 (36.6 and 15.7); h30 75.5, 152.7, 26.5, 13.1; h15 50.9, 123.4, 31.2, 18.3; rm 98.8, 264.5, 24.7, 21.0.
+- rm Dock time (257-272 s vs 121-171 elsewhere): the prefs step (defaults write, chown, readback) runs at the prompt, after the prompt time and before the Dock wait, and the Dock time is measured from page load, so the prefs step is inside it. The rm Dock number is therefore not comparable with the other arms. The readback was empty again (UA-RM= UA-RT=; the bench's sudo readback does not work in the guest), so that the prefs took effect is not verified here; they were written.
+- Noise: on a quiet machine the prompt ranged from 30 to 103 s within the same kernel and arm (warm-up 30.1, r3-h15 30.6, r4-rm 102.8; c60 alone 30.1, 87.2, 49.6). That boot-to-boot spread is the largest noise source left; the TextEdit window times vary less (about 10-20 % between equal arms), except c60 window 2 (36.6 vs 15.7).
+- Verdict: no display lever beats control outside the spread. 30 Hz equals control (window 1 26.5 vs 27.4, window 2 13.1 vs 15.7 if the 36.6 outlier is set aside), 15 Hz is worse (window 1 +14 %, window 2 +17 % vs the better c60 run), rm is about -10 % on window 1 but noisy on window 2 (26.2 / 15.7). No default change.
