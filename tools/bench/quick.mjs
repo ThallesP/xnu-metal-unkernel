@@ -3,7 +3,7 @@
 // read-only CLI image), runs tools/bench/quick-workload.sh (4 workers at once: process launch, memcpy, syscalls, compute) and
 // prints one JSON line. With --ab it runs two kernel dirs interleaved (A B A B ...) and prints the medians and spreads.
 //   node tools/bench/quick.mjs --kernel DIR [--cpus 4] [--img FILE] [--label NAME]
-//   node tools/bench/quick.mjs --ab DIR_A DIR_B [-n 3] [--warmup] [--cpus-a 4 --cpus-b 4]
+//   node tools/bench/quick.mjs --ab DIR_A DIR_B [-n 3] [--no-warmup] [--cpus-a 4 --cpus-b 4]
 // DIR holds xnu.wasm, kwemu.wasm, xnu-cpu.wasm, kwemu-cpu.wasm (work/site-smp/shared, or a build's shared/; DIR/shared is found too).
 // Heavy: run it through quick.sh (takes the machine lock).
 import { spawn } from 'node:child_process';
@@ -89,8 +89,9 @@ const slim = (r) => ({ ...r, extra: undefined, kwemu: r.extra.filter((l) => l.st
 if (flag('--ab')) {
   const i = argv.indexOf('--ab'), dirs = [argv[i + 1], argv[i + 2]], n = Number(opt('-n', 3));
   const runs = { A: [], B: [] }, cA = Number(opt('--cpus-a', defaultCpus)), cB = Number(opt('--cpus-b', defaultCpus));
-  if (flag('--warmup')) { const w = await runOnce(dirs[0], 'warmup', cA); console.error(`warmup ${w.ok ? w.workload_host_s : 'FAILED'} s`); }
-  for (let k = 0; k < n; k++) for (const [arm, d, c] of [['A', dirs[0], cA], ['B', dirs[1], cB]]) {
+  if (!flag('--no-warmup')) { const w = await runOnce(dirs[0], 'warmup', cA); console.error(`warmup ${w.ok ? w.workload_host_s : 'FAILED'} s`); }
+  // order alternates (AB, BA, AB ...): a drift over the session (host caches, thermal) does not favour one arm
+  for (let k = 0; k < n; k++) for (const [arm, d, c] of (k % 2 ? [['B', dirs[1], cB], ['A', dirs[0], cA]] : [['A', dirs[0], cA], ['B', dirs[1], cB]])) {
     const r = await runOnce(d, `${arm}${k + 1}`, c);
     console.error(`${r.label}: boot ${r.boot_s} s, workload ${r.workload_host_s} s (guest ${r.workload_guest_s} s), ${r.ok ? 'ok' : 'FAILED'}, run ${r.wall_s} s`);
     console.log(JSON.stringify({ run: slim(r) }));

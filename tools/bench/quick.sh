@@ -1,7 +1,7 @@
 #!/bin/bash
 # quick.sh: the ~2 minute proxy benchmark (docs/quick-bench.md). Takes the machine's timing lock, then runs quick.mjs.
 #   tools/bench/quick.sh --kernel DIR [--cpus 4]          one run, one JSON line
-#   tools/bench/quick.sh --ab DIR_A DIR_B [-n 3] [--warmup]   A B A B A B, then medians and spreads
+#   tools/bench/quick.sh --ab DIR_A DIR_B [-n 3] [--no-warmup]   one discarded warm-up, then A B B A A B, medians and spreads
 # DIR: a kernel's shared/ dir (xnu.wasm xnu-cpu.wasm kwemu.wasm kwemu-cpu.wasm), e.g. work/site-smp/shared.
 # QUICK_SECS: the lock's timeout for the whole call (default 2400). QUICK_NOLOCK=1: the caller holds the lock already.
 D=$(cd "$(dirname "$0")" && pwd)
