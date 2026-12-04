@@ -221,6 +221,17 @@ Owner target: 5-10x native per core, then profile further; app open about 1 s (k
 - [ ] Multi-user load: the guest is CPU-bound, 25-30 % of user instructions interpreted
       (agent-log perf section; XNU_KW_STATS=1). Open: boot-to-loginwindow budget, an A/B of
       the launchd overrides (XNU_VM_PROFILE=1, off: one boot was slower), kwemu cache sizes.
+- [ ] Waits on services that never answer (lead from HakiOS, oosexgang/hakios-xnu-kernel Documentation/darwin26-boot.md
+      item 9, 2026-12-04). There, one job advertised a Mach service whose server never ran: com.apple.libEDR.Notification in backboardd.
+      CoreAnimation waited out a 40 s timeout while holding its display lock, and 2 frames reached the screen in 290 s.
+      With the name dropped so lookups fail at once, 3100 frames reached the screen. Without a server, the client also retried
+      44 times a second. Our disabled.plist trim unregisters the names of the jobs it disables, so the risk sits in jobs that stay
+      loaded but whose daemon dies, is refused, or never checks in. launchd then holds the port and clients block (PLClientLogger
+      waits forever). Audit: a kernel counter of mach_msg receives that end in MACH_RCV_TIMED_OUT, per process with the
+      timeout length, and of sends to ports whose receive right launchd still holds, plus processes that look the same name up
+      in a loop. Check WindowServer against corebrightnessd and EDR first: we don't trim corebrightnessd. Also from there:
+      ScreenTimeAgent busy-looping (we already disable it); Reduce Transparency/Motion did nothing for their software
+      CoreAnimation.
 - [ ] Flip the default size of kwemu's state from 9 to 32 MiB (patches/kwemu/0018): one commit with KW_CPU_MIB in
       port/osfmk-wasm/wasm_user.c, scripts/setup.sh (-Dkwemu-mib=32) and the shared work/unkernel build. Until then
       build with XNU_EXTRA_CFLAGS=-DKW_CPU_MIB=32 and zig build -Dkwemu-mib=32. bi-d14: launches 7-17 % faster than
