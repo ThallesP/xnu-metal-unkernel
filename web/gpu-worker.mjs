@@ -10,14 +10,38 @@ const post = (m) => self.postMessage(m);
 let pending = '';
 const flush = () => { if (pending) { post({ type: 'print', text: pending }); pending = ''; } };
 const print = (s) => { pending += s; if (pending.length > 4096 || s.includes('\n')) flush(); };
-let memory = null, h = null;
+let memory = null, h = null, textures = null;
 self.onmessage = async ({ data: m }) => {
   if (m.type === 'memory') { memory = m.memory; return; }
   if (m.type === 'gpuStats') { post({ type: 'gpuStats', stats: h?.stats() ?? null }); return; }
+  // a saved machine (web/snapshot.mjs; the page's kernel Worker calls these through web/worker.mjs): the state in pieces, a texture at a time
+  if (m.type === 'gpuIdle') { await h.gpu.idle(); post({ type: 'gpuReply', id: m.id }); return; }
+  if (m.type === 'gpuSave') {
+    try {
+      const s = await h.gpu.save();
+      if (s.refused) { post({ type: 'gpuReply', id: m.id, refused: s.refused }); return; }
+      textures = s.textures();
+      post({ type: 'gpuReply', id: m.id, json: s.json, blobs: s.blobs, textureBytes: s.textureBytes, textureCount: s.textureCount, ms: s.ms });
+    } catch (e) { post({ type: 'gpuReply', id: m.id, error: String(e?.message ?? e) }); }
+    return;
+  }
+  if (m.type === 'gpuTexture') {
+    try {
+      const r = await textures.next();
+      if (r.done) textures = null;
+      post({ type: 'gpuReply', id: m.id, done: !!r.done, value: r.value }, r.value && r.value.buffer instanceof ArrayBuffer ? [r.value.buffer] : []);
+    } catch (e) { post({ type: 'gpuReply', id: m.id, error: String(e?.message ?? e) }); }
+    return;
+  }
+  if (m.type === 'gpuLoad') {
+    try { await h.gpu.load({ json: m.json, blob: (i) => m.blobs[i] }); post({ type: 'gpuReply', id: m.id }); } catch (e) { post({ type: 'gpuReply', id: m.id, error: String(e?.message ?? e) }); }
+    return;
+  }
+  if (m.type === 'gpuShow') { h?.gpu.showAgain(); return; }
   if (m.type !== 'start') return;
   try {
     h = await startHostGpu({ opts: m.gpu, env: m.env, post, print, flush, memory: () => memory.buffer });
-    post({ type: 'ready', translator: h.translator });
+    post({ type: 'ready', translator: h.translator, adapter: h.adapter(), facts: h.gpu.facts });
     await serveGpu(m.sab, h.gpu, (t) => print(t + '\n'));
   } catch (e) { flush(); post({ type: 'failed', message: String(e?.stack ?? e) }); }
 };

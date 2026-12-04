@@ -37,7 +37,7 @@ async function sh(cmd, ms = 120000) {
 const stats = (s) => JSON.stringify(s);
 const single = kind === 'single';
 const url = base + (single ? '?single=1&snapshot=1' : `?multiuser=1&gpu=1&fps=1&w32=0&XNU_DRAM_MIB=4096&snapshot=1`) + (phase === 'resume' ? '&resume=1' : '') + '&XNU_TIMEOUT=0' + (o('q') ? '&' + o('q') : '');   // --q 'cpus=1': more query
-const prompt = single ? /root# $/ : /xnu-wasm# $/;
+const prompt = single ? /root# $/ : /xnu-wasm# /;
 try {
   const tGoto = Date.now();
   await page.goto(url);
@@ -98,6 +98,13 @@ try {
       }
       R.textEditWindow = seen; log(`TextEdit window ${seen} after open (open returned ${R.openReturned})`);
       await shot('te-seen');
+      // a second launch on the resumed machine (the first one's TextEdit quit, the desktop settled)
+      await page.evaluate(() => xnu.type('pkill -x TextEdit; sleep 5; echo KILLED-$((40+2))\n')); await waitOut(/KILLED-42/, 300000);
+      await page.waitForTimeout(20000);
+      const base1 = white(await shot('settled2')); const t2 = Date.now(); let seen2 = null, j = 0;
+      await page.evaluate(() => xnu.type('launchctl asuser 501 /usr/bin/open -a TextEdit; echo OPEN-$((40+3))\n'));
+      while (sec(t2) < 400 && seen2 === null) { if (white(await shot(`te2-${String(j++).padStart(3, '0')}`)) > base1 + 0.12) seen2 = sec(t2); await page.waitForTimeout(1000); }
+      R.textEditWindow2 = seen2; log(`TextEdit window, second launch ${seen2}`);
     }
     R.crashes = ((await outp()).match(/crash: pid \d+ \(\w+/g) || []);
   }

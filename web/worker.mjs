@@ -252,7 +252,6 @@ function askSnapshot() {
   const say = (m) => post({ type: 'snapshot', ...m });
   if (!kRef || !snapCtx) return say({ ok: false, error: 'no machine is running' });
   if (snapBusy) return say({ ok: false, error: 'a save is already under way' });
-  if (smpArea() || snapCtx.smp) return say({ ok: false, error: 'a machine with several CPUs cannot be saved (web/snapshot.mjs saves one CPU\'s fiber state); open the page without ?cpus=' });
   if (!snapCtx.yields) return say({ ok: false, error: 'this boot cannot stop at a fiber switch (open the page with ?snapshot=1)' });
   snapBusy = true;
   kRef.requestSnapshot(async (state) => {   // the guest stands still until this resolves
@@ -275,6 +274,8 @@ let gpuAdapter = () => null;   // the host GPU's adapter description (vendor, ar
 let gpuStats = null;   // () => the host GPU's counters (host/gpu.mjs stats, frameRate), for { type: 'gpuStats' }
 let gpuWorker = null;  // several CPUs: the host GPU's own Worker (web/gpu-worker.mjs), which answers { type: 'gpuStats' } itself
 let smpArea = () => null;
+let gpuReqId = 0;
+const gpuReplies = new Map();   // GPU Worker requests in flight (id -> resolve)
 self.onmessage = async ({ data: m }) => {
   if (m.type === 'gpuStats') { if (gpuWorker) gpuWorker.postMessage(m); else post({ type: 'gpuStats', stats: gpuStats?.() ?? null }); return; }
   if (m.type === 'snapshot') { askSnapshot(); return; }
@@ -366,6 +367,7 @@ self.onmessage = async ({ data: m }) => {
       const ready = new Promise((res, rej) => {
         gpuWorker.onmessage = ({ data: g }) => {
           if (g.type === 'print') print(g.text);
+          else if (g.type === 'gpuReply') { const r = gpuReplies.get(g.id); gpuReplies.delete(g.id); r?.(g); }
           else if (g.type === 'ready') res(g);
           else if (g.type === 'failed') rej(new Error(g.message));
           else post(g);                           // status, gpuFrame, gpuStats: for the page
@@ -377,13 +379,33 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'status', text: `host GPU: WebGPU in its own Worker${g.translator ? '' : ' (no shader translator)'}` });
       gpu = gpuChannel(gpuSab, () => smpArea(), 0, (t) => print(t + '\n'));
       smp.gpuChannel = gpuSab;
+      gpuAdapter = () => g.adapter; gpu.facts = g.facts;
+      // a saved machine's host GPU lives in the GPU Worker: its state comes and goes by message (web/gpu-worker.mjs)
+      const ask = (type, body = {}, transfer = []) => new Promise((res, rej) => {
+        const id = ++gpuReqId;
+        gpuReplies.set(id, (r) => (r.error ? rej(new Error(r.error)) : res(r)));
+        gpuWorker.postMessage({ type, id, ...body }, transfer);
+      });
+      gpu.idle = () => ask('gpuIdle');
+      gpu.save = async () => {
+        const r = await ask('gpuSave');
+        if (r.refused) return { refused: r.refused };
+        return { json: r.json, blobs: r.blobs, textureBytes: r.textureBytes, textureCount: r.textureCount, ms: r.ms,
+          textures: async function* () { for (;;) { const t = await ask('gpuTexture'); if (t.done) return; yield t.value; } } };
+      };
+      gpu.load = async (g2) => {
+        const blobs = [], seen = new Set();
+        for (let i = 0; ; i++) { let b; try { b = g2.blob(i); } catch { break; } if (!b) break; if (seen.has(b.buffer)) b = b.slice(); seen.add(b.buffer); blobs.push(b); }
+        await ask('gpuLoad', { json: g2.json, blobs }, blobs.map((b) => b.buffer).filter((b) => b instanceof ArrayBuffer));
+      };
+      gpu.showAgain = () => { gpuWorker.postMessage({ type: 'gpuShow' }); return true; };
     } else if (m.gpu && self.navigator?.gpu) {
       const { startHostGpu } = await import('./gpu-host.mjs');
       const h = await startHostGpu({ opts: m.gpu, env: m.env, post, print, flush, memory: () => gpuMem.buffer });
       gpu = h.gpu; gpuStats = h.stats; gpuAdapter = h.adapter;
     }
     // what a saved machine belongs to (web/snapshot.mjs); the options above are final here
-    const stamp = await snap.machineStamp({ kernel, kwemu, env: m.env, wisp: m.wisp, gpu, adapter: gpuAdapter(), disk: raw?.key ? { key: raw.key } : null, mode: m.mode }).catch((e) => ({ unavailable: String(e) }));
+    const stamp = await snap.machineStamp({ kernel, kwemu, env: m.env, wisp: m.wisp, gpu, adapter: gpuAdapter(), disk: raw?.key ? { key: raw.key } : null, mode: m.mode, smp }).catch((e) => ({ unavailable: String(e) }));
     // XNU_LOOP_WATCH=1 (measurements): the disk's counters every 30 s (reads, bytes, HTTP requests and their time)
     if (m.env.XNU_LOOP_WATCH) setInterval(() => { const st = diskDev?.stats?.(); if (st) print(`[disk] ${(performance.now() / 1000).toFixed(0)} s: ${JSON.stringify(st)}\n`); }, 30000);
     const k = await createKernel({
@@ -402,10 +424,7 @@ self.onmessage = async ({ data: m }) => {
     gpuWorker?.postMessage({ type: 'memory', memory: k.memory });
     const tInst = performance.now();
     let resumed = null;
-    if (m.resume && smp) {
-      print('[snapshot] not resumed: a machine with several CPUs cannot be saved or resumed (web/snapshot.mjs); a normal boot instead\n');
-      post({ type: 'resume', ok: false, why: 'several CPUs (?cpus=) have no snapshots' });
-    } else if (m.resume) {
+    if (m.resume) {
       post({ type: 'status', text: 'resuming the saved machine', progress: { phase: 'boot' } });
       const t1 = performance.now();
       const o = await snap.openMachine({ stamp, disk: (d) => (!raw?.sealCheck ? 'this boot has no disk that keeps changes' : d.key !== raw.key ? `another disk image (${d.key})` : raw.sealCheck(d)) });

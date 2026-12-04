@@ -26,7 +26,9 @@ const sha = async (u8) => Array.from(new Uint8Array(await crypto.subtle.digest('
 
 // the host code a saved fiber's state and the header depend on (what the Worker imports), by content
 const CODE = ['host/kernel.mjs', 'host/sysregs.mjs', 'host/wasmsig.mjs', 'host/gpu.mjs', 'host/gpustate.mjs', 'host/formats.mjs', 'host/planes.mjs', 'host/snapshot.mjs', 'host/snapfile.mjs', 'host/fasthash.mjs',
-  'web/worker.mjs', 'web/snapshot.mjs', 'web/lazydisk.mjs'];
+  'web/worker.mjs', 'web/snapshot.mjs', 'web/lazydisk.mjs', 'web/gpu-worker.mjs',
+  // several CPUs: what the other CPUs' Workers and the stop/park protocol are made of
+  'host/smp/smp.mjs', 'host/smp/layout.mjs', 'host/smp/clock.mjs', 'host/smp/rpc.mjs', 'host/smp/kernel-cpu.mjs', 'host/smp/gpu-channel.mjs'];
 export async function codeHash() {
   const parts = await Promise.all(CODE.map(async (f) => sha(new Uint8Array(await (await fetch(new URL('../' + f, import.meta.url))).arrayBuffer()))));
   return sha(new TextEncoder().encode(parts.join()));
@@ -34,8 +36,10 @@ export async function codeHash() {
 
 const IGNORED_ENV = new Set(['XNU_TIMEOUT', 'XNU_STATS_MS', 'XNU_YIELD']);
 // what a saved machine belongs to
-export async function machineStamp({ kernel, kwemu, env, wisp, gpu, adapter, disk, mode }) {
+export async function machineStamp({ kernel, kwemu, env, wisp, gpu, adapter, disk, mode, smp = null }) {
   return {
+    // several CPUs: how many, and the build of the other CPUs' modules (a machine saved with another count or build is not resumed)
+    cpus: smp?.ncpus ?? 0, smpBuild: smp?.others ? `${await sha(smp.others.kernel)}+${await sha(smp.others.kwemu)}` : null,
     kind: 'page', kernel: await sha(kernel), kwemu: kwemu ? await sha(kwemu) : null, code: await codeHash(),
     env: await sha(new TextEncoder().encode(JSON.stringify(Object.entries(env).filter(([k]) => !IGNORED_ENV.has(k)).sort()))),
     net: !!wisp, gpu: gpu ? { adapter, facts: gpu.facts } : null, disk, mode,
