@@ -145,6 +145,10 @@ Owner target: 5-10x native per core, then profile further; app open about 1 s (k
   - Code-page write protection in the TLB with per-CPU holders (`core/src/layout.rs`, `memory/src/lib.rs`). Compare with the validation epoch.
   - SMP hot words on their own cache lines; exclusives inline (`emit.rs` `load_reserved` / `store_conditional`).
   - Snapshot: nothing new for speed. It skips zero 64 KiB chunks and writes uncompressed in 4 MB batches from a worker.
+- [ ] Upstream unkernel "better TLB usage" (pi0 on X, 2026-12-04: "might be done till tomorrow"; not in commits, PRs or branch names as of 09:00). When it lands, do these before rebasing:
+  - Diff it against our TLB-related patches: 0021 flush filter, 0022 chain generations, 0026 validation epoch (`kw_set_pgd` / `flushAllKeep`).
+  - Replay it on q9 and ws with the step2 harness (cheap and clean).
+  - Then decide with the TLB miss, refill and flush counters from the TextEdit stats run. The oracle bounds the hit path at 2-5 %, so a gain would have to come from fewer flushes on context switches.
 
 - [ ] Boot-to-boot spread (docs/boot-variance.md, 2026-12-03). On a quiet Mac the prompt ranges 30-103 s. The cause is that launchd starts 0-82 other services before the console shell (r = 0.84). The total of about 280 spawns stays the same, and all 4 guest CPUs are saturated for the whole boot. In order:
   - Log the job names of the early spawns.
