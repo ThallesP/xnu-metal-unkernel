@@ -118,6 +118,16 @@ Owner target: 5-10x native per core, then profile further; app open about 1 s (k
 - [ ] Objective-C preoptimization: TextEdit spent 55 % of its instructions in getMethodNoSuper_nolock. Are the shared cache's ObjC tables
       disabled here? (agent on it, 2026-12-03)
 - [ ] Native versions of hot library functions (memcpy, memset, bzero, strlen, objc_msgSend lookup), if the per-symbol profile says they are worth it.
+      How gex does it (HeyPuter/gex `crates/gex-cgen/src/provider.rs`; AGPL-3.0, so we borrow the design, not the code):
+      - It binds native wasm at a library's exported addresses in the dispatch table. The library's own internal calls land on stubs that go through the same table, so they reach the native version too.
+      - Each provider is gated by build id.
+      - `GEX_PROVIDERS=0` turns them all off for A/B runs.
+
+      Our version:
+      - At image pick, read `_platform_memmove`/`_platform_bzero`/`_platform_memset` and friends from the user's dyld cache export trie.
+      - Gate on the cache UUID and ship no Apple bytes.
+      - Add a knob that turns them off.
+      For attribution, gex's profiler keeps a shadow call stack in a second wasm memory (`gex-emit/src/profile.rs`). That gives inclusive time per guest function.
 - [ ] From the awesome-unkernel survey (2026-12-03). Do these after the clean reruns, one at a time:
   - bin01/unkernel 6e088fc (`java-hotspot-caches`).
     - Larger code caches: 128K blocks, 8192 JIT slots, 64K code marks, 2048 exec-TLB sets (KW_CPU_SIZE 9 -> 48 MiB per CPU).
