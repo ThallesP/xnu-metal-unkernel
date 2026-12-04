@@ -43,8 +43,8 @@ sent line by line to the shell with `run.mjs --input`. Each phase runs 4 backgro
 | compute | awk 2.1 M loop, `seq \| bzip2`, perl 2.1 M loop | long-running user code: the JIT | 20 |
 
 Not used: `launchctl` (in single-user it makes launchd assert and the kernel panics), the C probes in `tests/darwin/probes` (the image is
-read-only and Apple's tools are not on the host; a probe would have to be built and put on the disk), multi-user (about 3 minutes to a
-shell, and daemons add noise). The workload sizes are `seq`/loop counts in the file; keep them if you compare numbers across days.
+read-only and Apple's tools are not on the host; a probe would have to be built and put on the disk), multi-user (minutes to a
+shell: not measured, and daemons add noise). The workload sizes are `seq`/loop counts in the file; keep them if you compare numbers across days.
 
 ## Measured (2026-12-04, Mac under the timing lock, host load 2-3 from other jobs, kernel `work/site-smp`)
 
@@ -79,7 +79,7 @@ Not done: a kwemu build with a smaller block table (needs a kwemu rebuild and re
 
 ## Smallest effect to trust
 
-With n = 3 and a 2-3 % spread, a change of about 3 % in the total is the least to believe; the smallest change that moved a phase beyond its
-own spread was well above that (1 CPU: 66 %-258 %). For a JIT or memcpy idea expected to give 1-2 %, use n = 5 or look at the phase it targets
+With n = 3 and a 2-3 % spread, a change of about 3 % in the total is the least to believe. The 1 CPU test moved every phase far beyond its
+own spread (+66 % to +258 %). For a JIT or memcpy idea expected to give 1-2 %, use n = 5 or look at the phase it targets
 (compute for the JIT, memcpy for native memcpy, syscalls and launch for lock work) and the `kwemu` counters on a stats build.
 Run only through the lock; nothing else may use the machine meanwhile, or the numbers are noise.
