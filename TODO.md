@@ -137,6 +137,12 @@ Owner target: 5-10x native per core, then profile further; app open about 1 s (k
     It claims 1.85x over stock unkernel on Perl. Its "tried and not kept" list is a free list of negative results. Compare with build-order steps 3-4 in docs/kwemu-ceiling.md.
   - Not useful: unxnu and xnu-unkernel (no real WindowServer), the semistrict TLB hoist (translation is about 2 %), fat-elf AOT, and upstream since c17c6b7 (no JIT commits). Watch upstream PR #193.
 
+- [ ] Boot-to-boot spread (docs/boot-variance.md, 2026-12-03). On a quiet Mac the prompt ranges 30-103 s. The cause is that launchd starts 0-82 other services before the console shell (r = 0.84). The total of about 280 spawns stays the same, and all 4 guest CPUs are saturated for the whole boot. In order:
+  - Log the job names of the early spawns.
+  - Disable the useless heavy daemons in web/multiuser-prep.sh: analyticsd, which crashes every boot, then softwareupdated, mdmclient, airportd and others. That cuts total boot work, so the Dock and apps come sooner.
+  - Start the console shell early.
+  - Try a seeded-entropy option to make boots repeatable for A/B tests.
+
 ## 1. Desktop on screen (critical path)
 - [x] WindowServer past user/temp dir, work intervals (privilege grant), HID shmem.
 - [x] WindowServer through WSInitialize: privileges, IOHIDSystem on IOResources +
