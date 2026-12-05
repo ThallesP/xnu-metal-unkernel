@@ -10,14 +10,13 @@ Open for PRs (particularly interested in speedups!) and issues.
 
 ## Licenses
 
-Each part keeps its upstream's license. The core xnu-metal-unkernel code is MIT.
+Our code is MIT. Code from elsewhere keeps its own license:
 
-- **MIT**: our code (everything not listed below: `port/`, `host/`, `web/`, `gpu/`, `tools/`, `scripts/`, `tests/`, `deploy/`, `docs/`); unkernel's network stack; xterm.js, Svelte, clsx, fflate; the Rust crates linked into AirWgsl (memchr: MIT or Unlicense)
-- **APSL-2.0**: Apple's open-source XNU, HFS+, libpthread and IOHIDFamily, XNU's external headers, DriverKit iig output, and our patches to them (`patches/xnu*/`, `patches/hfs/`, `patches/libpthread/`, `patches/IOHIDFamily/`)
-- **Apache-2.0**: libdispatch's firehose buffer and our patch to it (`patches/libdispatch/`)
-- **zlib**: zlib inside XNU
-- **GPL-2.0-or-later**: kwemu (unkernel's CPU emulator) and xnulinux's XnuCpuMetal plugin, and our patches to them (`patches/kwemu/`, `patches/xnulinux/`)
-- **BSD-2-Clause-Patent**: XnuCpuMetal's shim header
-- **AGPL-3.0-only**: AirWgsl (`third_party/AirWgsl/`)
+- **APSL-2.0**: Apple's open-source XNU (and its headers), HFS+, libpthread and IOHIDFamily, and our patches to them (`patches/xnu*`, `hfs`, `libpthread`, `IOHIDFamily`)
+- **GPL-2.0-or-later**: kwemu (unkernel's CPU emulator) and xnulinux's Metal plugin, and our patches to them (`patches/kwemu`, `patches/xnulinux`)
+- **AGPL-3.0-only**: AirWgsl (`third_party/AirWgsl`)
+- **Apache-2.0**: libdispatch's firehose buffer (`patches/libdispatch`)
+- **MIT**: unkernel's network stack, xterm.js, Svelte, clsx, fflate
+- **Also**: zlib (inside XNU), BSD-2-Clause-Patent (the Metal plugin's shim header)
 
-The other upstreams are fetched at pinned revisions by `scripts/setup.sh`, not stored here. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the revisions, what each built module contains, and where its source is.
+Pinned revisions and sources: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
