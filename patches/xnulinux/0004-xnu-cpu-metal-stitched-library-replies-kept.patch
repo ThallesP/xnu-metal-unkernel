@@ -1,0 +1,136 @@
+--- a/gpu/xnu-cpu-metal/src/xnu-cpu-metal-bundle/XnuCpuMetalPlugin.mm
++++ b/gpu/xnu-cpu-metal/src/xnu-cpu-metal-bundle/XnuCpuMetalPlugin.mm
+@@ -34,6 +34,7 @@
+ #include <unordered_map>
+ #include <vector>
+ 
++#include <CommonCrypto/CommonDigest.h>
+ #include "xnu_m2v.h"
+ #include "XnuCpuMetalShim.h"
+ 
+@@ -105,6 +106,58 @@
+     pthread_attr_destroy(&attr);
+     if (made) pthread_join(thread, nullptr);
+     else body();
++}
++
++/* Replies of the system's compiler, kept: a reply depends only on the request's bytes and the compiler. Core Image makes the
++ * same stitched kernel again for every image it scales (iconservicesagent: 114 requests of 10 distinct ones in a desktop boot and a
++ * TextEdit launch, each a run of Apple's LLVM under emulation). In memory by request, and in a file of the process's cache
++ * directory (gXcmCodegenDir; a file is "XCG1", the metallib's length, the SHA-256 of the key's request and of the metallib, the
++ * metallib), so the next process and the next boot take the reply from there. XNU_CPU_METAL_NO_CODEGEN_CACHE=1 turns both off. */
++static std::string gXcmCodegenDir;
++static std::string gXcmCompilerId;   // what the reply also depends on: the compiler's path and size, the system's build
++static std::unordered_map<std::string, NSData *> gXcmCodegenMemo;
++static std::atomic<uint64_t> gXcmCodegenMemoHits{0}, gXcmCodegenDiskHits{0}, gXcmCodegenMisses{0};
++static std::string xcmCodegenKey(uint32_t type, const std::vector<uint8_t> &request) {
++    CC_SHA256_CTX c;
++    CC_SHA256_Init(&c);
++    CC_SHA256_Update(&c, gXcmCompilerId.data(), (CC_LONG)gXcmCompilerId.size());
++    CC_SHA256_Update(&c, &type, sizeof type);
++    CC_SHA256_Update(&c, request.data(), (CC_LONG)request.size());
++    unsigned char d[CC_SHA256_DIGEST_LENGTH];
++    CC_SHA256_Final(d, &c);
++    char hex[2 * CC_SHA256_DIGEST_LENGTH + 1];
++    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
++    return hex;
++}
++static NSData *xcmCodegenRead(const std::string &key) {
++    if (gXcmCodegenDir.empty()) return nil;
++    std::string path = gXcmCodegenDir + "/" + key + ".reply";
++    NSData *file = [NSData dataWithContentsOfFile:@(path.c_str())];
++    if (!file || file.length < 8 + CC_SHA256_DIGEST_LENGTH) return nil;
++    const uint8_t *b = (const uint8_t *)file.bytes;
++    uint32_t n = 0;
++    memcpy(&n, b + 4, 4);
++    if (memcmp(b, "XCG1", 4) || (uint64_t)n + 8 + CC_SHA256_DIGEST_LENGTH != file.length || n < 16 || memcmp(b + 8 + CC_SHA256_DIGEST_LENGTH, "MTLB", 4)) return nil;
++    unsigned char d[CC_SHA256_DIGEST_LENGTH];
++    CC_SHA256(b + 8 + CC_SHA256_DIGEST_LENGTH, n, d);
++    if (memcmp(d, b + 8, CC_SHA256_DIGEST_LENGTH)) return nil;   // torn or damaged: made again
++    return [NSData dataWithBytes:b + 8 + CC_SHA256_DIGEST_LENGTH length:n];
++}
++static void xcmCodegenWrite(const std::string &key, NSData *metallib) {
++    if (gXcmCodegenDir.empty() || metallib.length < 16) return;
++    mkdir(gXcmCodegenDir.c_str(), 0700);
++    std::string path = gXcmCodegenDir + "/" + key + ".reply", tmp = path + "." + std::to_string(getpid());
++    std::vector<uint8_t> f(8 + CC_SHA256_DIGEST_LENGTH);
++    memcpy(f.data(), "XCG1", 4);
++    uint32_t n = (uint32_t)metallib.length;
++    memcpy(f.data() + 4, &n, 4);
++    CC_SHA256(metallib.bytes, n, f.data() + 8);
++    f.insert(f.end(), (const uint8_t *)metallib.bytes, (const uint8_t *)metallib.bytes + n);
++    FILE *fp = fopen(tmp.c_str(), "wb");
++    if (!fp) return;
++    bool ok = fwrite(f.data(), 1, f.size(), fp) == f.size();
++    ok = fclose(fp) == 0 && ok;
++    if (!ok || rename(tmp.c_str(), path.c_str())) unlink(tmp.c_str());   // whole or not there
+ }
+ 
+ static NSData *xcmCodeGenRequest(uint32_t type, const std::vector<uint8_t> &request,
+@@ -159,6 +212,17 @@
+                           dlsym(lib, "MTLCodeGenServiceBuildRequest")
+                     : nullptr;
+         service = (create && build) ? create("xnu-cpu-metal") : nullptr;
++        if (service) {
++            Dl_info info = {};
++            struct stat st = {};
++            char osbuild[64] = {};
++            size_t osn = sizeof osbuild - 1;
++            sysctlbyname("kern.osversion", osbuild, &osn, nullptr, 0);
++            if (dladdr((void *)build, &info) && info.dli_fname && !stat(info.dli_fname, &st))
++                gXcmCompilerId = std::string(info.dli_fname) + ":" + std::to_string((long long)st.st_size) + ":" + std::to_string((long long)st.st_mtime) + ":" + osbuild;
++            else
++                gXcmCompilerId = std::string("unknown:") + osbuild;
++        }
+     });
+     if (!service) {
+         if (failure) *failure = @"MTLCompiler.framework not available";
+@@ -167,8 +231,28 @@
+     __block NSData *metallib = nil;
+     __block NSString *warned = nil, *message = nil;
+     __block bool called = false;
++    static const bool useCache = !getenv("XNU_CPU_METAL_NO_CODEGEN_CACHE");
++    std::string key;
+     {
+         std::lock_guard<std::mutex> guard(lock);
++        if (useCache) {
++            key = xcmCodegenKey(type, request);
++            auto it = gXcmCodegenMemo.find(key);
++            if (it != gXcmCodegenMemo.end()) {
++                gXcmCodegenMemoHits++;
++                if (warnings) *warnings = nil;
++                if (failure) *failure = nil;
++                return it->second;
++            }
++            if (NSData *kept = xcmCodegenRead(key)) {
++                gXcmCodegenDiskHits++;
++                gXcmCodegenMemo[key] = kept;
++                if (warnings) *warnings = nil;
++                if (failure) *failure = nil;
++                return kept;
++            }
++            gXcmCodegenMisses++;
++        }
+         xcmOnLargeStack(^{
+             build(service, nullptr, type, request.data(), request.size(),
+                   ^(int32_t status, const void *reply, size_t length, const char *why) {
+@@ -194,6 +278,11 @@
+         });
+     }
+     if (!called) message = @"MTLCompiler did not respond";
++    if (useCache && metallib && !key.empty()) {   // (failures are not kept)
++        std::lock_guard<std::mutex> guard(lock);
++        gXcmCodegenMemo[key] = metallib;
++        xcmCodegenWrite(key, metallib);
++    }
+     if (warnings) *warnings = warned;
+     if (failure) *failure = message;
+     return metallib;
+@@ -3858,6 +3947,7 @@
+         }
+     }
+ 
++    if (cacheDir[0]) gXcmCodegenDir = std::string(cacheDir) + "/codegen";
+     auto configureLavapipeEnv = [&]() {
+         // Configure Mesa lavapipe LLVM JIT disk cache (bounded, overridable by caller).
+         if (cacheDir[0]) {
