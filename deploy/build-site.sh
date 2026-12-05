@@ -99,7 +99,7 @@ SITE_HOST=; [ -n "$SITE_URL" ] && { SITE_HOST=${SITE_URL#*://}; SITE_HOST=${SITE
 AT=${SITE_URL:-}                            # prefix for links in the notices ("" = root-relative)
 ONSITE=; [ -z "$SITE_URL" ] && ONSITE=" on the site that serves this file"
 BUNDLED=1; [ "${XNU_SITE_SOURCE:-bundle}" = link ] && BUNDLED=
-OWN_SRC="$REPO/tree/$COMMIT"; [ -n "$BUNDLED" ] && OWN_SRC="$AT/source/xnu-wasm-$SHORT.tar.gz$ONSITE (or $OWN_SRC)"
+OWN_SRC="$REPO/tree/$COMMIT"; [ -n "$BUNDLED" ] && OWN_SRC="$AT/source/xnu-metal-unkernel-$SHORT.tar.gz$ONSITE (or $OWN_SRC)"
 
 # ---- start clean ----
 if [ -e "$OUT" ]; then
@@ -132,7 +132,7 @@ cp "$W"/vendor/*.mjs "$OUT/vendor/"
 # ---- make-disk.sh: with XNU_SITE_URL, its default site name is this site's host ----
 if [ -n "$SITE_HOST" ]; then
   # shellcheck disable=SC2016
-  line='SITE=${XNU_WASM_SITE:-xnu-wasm}'
+  line='SITE=${XNU_WASM_SITE:-xnu-metal-unkernel}'
   [ "$(grep -cxF "$line" scripts/make-disk.sh)" = 1 ] || die "scripts/make-disk.sh: no single '$line' line to point at $SITE_HOST"
   awk -v line="$line" -v host="$SITE_HOST" '$0 == line { print "SITE=${XNU_WASM_SITE:-" host "}"; next } { print }' \
     scripts/make-disk.sh > "$OUT/make-disk.sh"
@@ -141,10 +141,10 @@ else
 fi
 
 # ---- kernel: a notice section in each module; split what Pages cannot hold ----
-NOTE_XNU="xnu.wasm: XNU, HFS+ and libpthread (Apple Public Source License 2.0) and libdispatch's firehose buffer (Apache-2.0), with modifications by xnu-wasm. Source Code of the Covered Code is available under the terms of the APSL-2.0. How and where: $AT/THIRD_PARTY_NOTICES.md$ONSITE; the modified source: $OWN_SRC; the upstreams at the revisions listed there."
-NOTE_XNU_SMP="xnu.wasm and xnu-cpu.wasm (the kernel for several CPUs): XNU, HFS+ and libpthread (Apple Public Source License 2.0) and libdispatch's firehose buffer (Apache-2.0), with modifications by xnu-wasm, including patches/xnu-smp/. Source Code of the Covered Code is available under the terms of the APSL-2.0. How and where: $AT/THIRD_PARTY_NOTICES.md$ONSITE; the modified source: $OWN_SRC; the upstreams at the revisions listed there."
-NOTE_AIRWGSL="airwgsl_js.wasm: AirWgsl (https://github.com/BrowserPorts/AirWgsl at $AIRWGSL_REV), AGPL-3.0-only, modified by xnu-wasm. Corresponding source: $AT/source/airwgsl-js-$AWSHORT.tar.gz$ONSITE. See $AT/THIRD_PARTY_NOTICES.md."
-NOTE_KWEMU="kwemu.wasm: kwemu from unkernel (https://github.com/pithings/unkernel at $UNKERNEL_REV), GPL-2.0-or-later, with xnu-wasm's patches/kwemu/. Corresponding source: $AT/source/unkernel-$USHORT.tar.gz$ONSITE, with the patches and build scripts in $OWN_SRC. See $AT/THIRD_PARTY_NOTICES.md."
+NOTE_XNU="xnu.wasm: XNU, HFS+ and libpthread (Apple Public Source License 2.0) and libdispatch's firehose buffer (Apache-2.0), with modifications by xnu-metal-unkernel. Source Code of the Covered Code is available under the terms of the APSL-2.0. How and where: $AT/THIRD_PARTY_NOTICES.md$ONSITE; the modified source: $OWN_SRC; the upstreams at the revisions listed there."
+NOTE_XNU_SMP="xnu.wasm and xnu-cpu.wasm (the kernel for several CPUs): XNU, HFS+ and libpthread (Apple Public Source License 2.0) and libdispatch's firehose buffer (Apache-2.0), with modifications by xnu-metal-unkernel, including patches/xnu-smp/. Source Code of the Covered Code is available under the terms of the APSL-2.0. How and where: $AT/THIRD_PARTY_NOTICES.md$ONSITE; the modified source: $OWN_SRC; the upstreams at the revisions listed there."
+NOTE_AIRWGSL="airwgsl_js.wasm: AirWgsl (https://github.com/BrowserPorts/AirWgsl at $AIRWGSL_REV), AGPL-3.0-only, modified by xnu-metal-unkernel. Corresponding source: $AT/source/airwgsl-js-$AWSHORT.tar.gz$ONSITE. See $AT/THIRD_PARTY_NOTICES.md."
+NOTE_KWEMU="kwemu.wasm: kwemu from unkernel (https://github.com/pithings/unkernel at $UNKERNEL_REV), GPL-2.0-or-later, with xnu-metal-unkernel's patches/kwemu/. Corresponding source: $AT/source/unkernel-$USHORT.tar.gz$ONSITE, with the patches and build scripts in $OWN_SRC. See $AT/THIRD_PARTY_NOTICES.md."
 # AirWgsl: the module is built from the very tree that is offered as its source, with this machine's paths remapped
 gpu/metal2webgpu/airwgsl-js/source.sh "$TMPW/airwgsl-js-$AWSHORT"
 tar -C "$TMPW" -czf "$OUT/source/airwgsl-js-$AWSHORT.tar.gz" "airwgsl-js-$AWSHORT"
@@ -250,16 +250,16 @@ cp "$W/libdispatch/LICENSE" "$OUT/licenses/Apache-2.0.txt"
 git -C "$W/unkernel" archive --format=tar.gz --prefix="unkernel-$USHORT/" -o "$OUT/source/unkernel-$USHORT.tar.gz" "$UNKERNEL_REV"
 if [ -n "$BUNDLED" ]; then
   # everything needed to build the served files; not docs/, experiments/, agent-log.md
-  git archive --format=tar.gz --prefix="xnu-wasm-$SHORT/" -o "$OUT/source/xnu-wasm-$SHORT.tar.gz" HEAD -- . \
+  git archive --format=tar.gz --prefix="xnu-metal-unkernel-$SHORT/" -o "$OUT/source/xnu-metal-unkernel-$SHORT.tar.gz" HEAD -- . \
     ':(exclude)docs' ':(exclude)experiments' ':(exclude)agent-log.md' ':(exclude,glob)**/.DS_Store'
-  if [ -n "$DIRTY" ]; then git diff HEAD -- . ':(exclude)deploy' > "$OUT/source/xnu-wasm-$SHORT-uncommitted.diff"; fi
+  if [ -n "$DIRTY" ]; then git diff HEAD -- . ':(exclude)deploy' > "$OUT/source/xnu-metal-unkernel-$SHORT-uncommitted.diff"; fi
 fi
 
 # ---- the notices: the repo's, plus where every source is for this deployment ----
 own="$REPO/tree/$COMMIT"
-[ -n "$BUNDLED" ] && own="[$AT/source/xnu-wasm-$SHORT.tar.gz]($AT/source/xnu-wasm-$SHORT.tar.gz) (this site), or $own"
+[ -n "$BUNDLED" ] && own="[$AT/source/xnu-metal-unkernel-$SHORT.tar.gz]($AT/source/xnu-metal-unkernel-$SHORT.tar.gz) (this site), or $own"
 dirty_note=
-[ -n "$DIRTY" ] && [ -n "$BUNDLED" ] && dirty_note=" Built with uncommitted changes: [$AT/source/xnu-wasm-$SHORT-uncommitted.diff]($AT/source/xnu-wasm-$SHORT-uncommitted.diff) applies them on top."
+[ -n "$DIRTY" ] && [ -n "$BUNDLED" ] && dirty_note=" Built with uncommitted changes: [$AT/source/xnu-metal-unkernel-$SHORT-uncommitted.diff]($AT/source/xnu-metal-unkernel-$SHORT-uncommitted.diff) applies them on top."
 [ -n "$DIRTY" ] && [ -z "$BUNDLED" ] && dirty_note=" Built with uncommitted changes, which are not published: rebuild from a clean tree."
 offer=
 [ -n "${XNU_SITE_CONTACT:-}" ] && offer="
@@ -274,12 +274,12 @@ distribution."
 
 ## Sources for this deployment
 
-Generated by \`deploy/build-site.sh\` on $(date -u +%Y-%m-%dT%H:%MZ) from xnu-wasm commit
+Generated by \`deploy/build-site.sh\` on $(date -u +%Y-%m-%dT%H:%MZ) from xnu-metal-unkernel commit
 \`$COMMIT\`.$dirty_note "This repository" above means that commit.
 
 | What | Source at the pinned revision |
 |---|---|
-| xnu-wasm: \`port/\`, \`patches/\`, \`host/\`, \`web/\`, \`tools/\`, \`scripts/\` | $own |
+| xnu-metal-unkernel: \`port/\`, \`patches/\`, \`host/\`, \`web/\`, \`tools/\`, \`scripts/\` | $own |
 | unkernel (kwemu, the network stack) | [$AT/source/unkernel-$USHORT.tar.gz]($AT/source/unkernel-$USHORT.tar.gz) (this site), or https://github.com/pithings/unkernel/tree/$UNKERNEL_REV |
 | XNU | https://github.com/apple-oss-distributions/xnu/tree/$XNU_REV |
 | HFS+ | https://github.com/apple-oss-distributions/hfs/tree/$HFS_REV |
@@ -298,7 +298,7 @@ License texts: [APSL-2.0]($AT/licenses/APSL-2.0.txt), [GPL-2.0]($AT/licenses/GPL
 [Apache-2.0]($AT/licenses/Apache-2.0.txt), [MIT, unkernel]($AT/licenses/MIT-unkernel.txt),
 [MIT, xterm.js]($AT/licenses/MIT-xterm.txt), [MIT, xterm.js fit addon]($AT/licenses/MIT-xterm-addon-fit.txt), [MIT, Svelte]($AT/licenses/MIT-svelte.txt),
 [MIT, clsx]($AT/licenses/MIT-clsx.txt), [MIT, fflate]($AT/licenses/MIT-fflate.txt),
-[MIT, xnu-wasm]($AT/licenses/MIT-xnu-wasm.txt), [AGPL-3.0]($AT/licenses/AGPL-3.0.txt),
+[MIT, xnu-metal-unkernel]($AT/licenses/MIT-xnu-wasm.txt), [AGPL-3.0]($AT/licenses/AGPL-3.0.txt),
 [AirWgsl's NOTICE]($AT/licenses/AirWgsl-NOTICE.txt), [MIT, the Rust crates in airwgsl_js.wasm]($AT/licenses/MIT-rust-crates.txt),
 [GPL-2.0-or-later, the Metal bundle's plugin]($AT/licenses/GPL-2.0-or-later.txt), [BSD-2-Clause-Patent, its shim header]($AT/licenses/BSD-2-Clause-Patent.txt),
 [MIT, its libxnu_m2v.dylib]($AT/licenses/MIT-xnu-wasm.txt) (the same text, unfilled: [$AT/licenses/MIT.txt]($AT/licenses/MIT.txt)).
@@ -314,7 +314,7 @@ section.
 \`$UNKERNEL_REV\` with \`patches/kwemu/\` applied (\`scripts/setup.sh\` builds it,
 \`tools/xnu-node/boot-iter.sh\` links it). Its complete corresponding source is offered here, from
 the same place as the module, for as long as the module is served: unkernel's tarball above and
-\`patches/kwemu/\`, \`scripts/setup.sh\` and \`tools/xnu-node/boot-iter.sh\` in xnu-wasm's source.
+\`patches/kwemu/\`, \`scripts/setup.sh\` and \`tools/xnu-node/boot-iter.sh\` in xnu-metal-unkernel's source.
 
 **airwgsl_js.wasm (AGPL-3.0-only, sections 6 and 13).** \`gpu/airwgsl_js.wasm\`, which the page loads with
 \`?gpu=1\`, is AirWgsl at \`$AIRWGSL_REV\` with this project's changes
@@ -324,7 +324,7 @@ corresponding source, the changed files in place, the crates, the intrinsic tabl
 
 **The host-GPU Metal bundle (GPL-2.0-or-later, with our MIT library).** \`gpu-bundle/XnuCpuMetal-bundle.tar.gz\`
 (sha256 \`$GBSHA\`) is a separate archive that is not part of the page, the kernel or any module above. It
-holds xnulinux's XnuCpuMetal plugin at \`b180a6a\` with xnu-wasm's patch 0002 (GPL-2.0-or-later; its shim header
+holds xnulinux's XnuCpuMetal plugin at \`b180a6a\` with xnu-metal-unkernel's patch 0002 (GPL-2.0-or-later; its shim header
 BSD-2-Clause-Patent) and our \`libxnu_m2v.dylib\` (MIT), with the license texts and a NOTICE inside. Its complete
 corresponding source and the script that builds exactly this archive is
 [$AT/source/xnu-cpu-metal-src.tar.gz]($AT/source/xnu-cpu-metal-src.tar.gz). \`make-disk.sh\` (full profile) downloads it
@@ -366,7 +366,7 @@ EOF
   done
 } > "$OUT/_headers"
 cat > "$OUT/README.md" <<EOF
-xnu-wasm: the public site, generated by deploy/build-site.sh from $REPO at $COMMIT.
+xnu-metal-unkernel: the public site, generated by deploy/build-site.sh from $REPO at $COMMIT.
 
   /                     the page (web/): drop a disk image made by /make-disk.sh
   /make-disk.sh         curl -fsSL ${SITE_URL:-https://<this site>}/make-disk.sh | bash  (on an Apple silicon Mac)

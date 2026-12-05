@@ -1,5 +1,5 @@
 {
-  "name": "xnu-wasm-browser-tests",
+  "name": "xnu-metal-unkernel-browser-tests",
   "private": true,
   "type": "module",
   "scripts": { "test": "playwright test" },

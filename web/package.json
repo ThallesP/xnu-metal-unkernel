@@ -1,5 +1,5 @@
 {
-  "name": "xnu-wasm-web",
+  "name": "xnu-metal-unkernel-web",
   "private": true,
   "type": "module",
   "description": "The browser host's page: a Svelte front-end (ui/, built into web/ by Vite) over the plain-JS engine (main.mjs, worker.mjs, host/)",

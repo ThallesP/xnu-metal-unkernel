@@ -214,7 +214,7 @@ export function startXnu(ui) {
     if (pl.blockers.length && !q.has('force')) {
       Object.assign(xnu, { error: pl.blockers.join('; ') });
       setState('error'); setPhase('error');
-      setStatus(`This browser can't run xnu-wasm: ${pl.blockers.join('; ')}`);
+      setStatus(`This browser can't run xnu-metal-unkernel: ${pl.blockers.join('; ')}`);
       return;
     }
     setState('running'); setPhase('browser');

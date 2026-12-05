@@ -1,47 +1,41 @@
-# xnu-wasm
+# xnu-metal-unkernel
 
-Experimental: XNU, Apple's open-source kernel, compiled to WebAssembly, with
-Darwin arm64e user space run by an emulated AArch64 CPU (kwemu, from
-[unkernel](https://github.com/pithings/unkernel)) in a separate wasm module.
-Users bring their own macOS system disk; nothing of Apple's closed software is
-in this repository or served by its page.
+I got macOS 26.6 to run in the browser, by compiling [xnu](https://github.com/apple-oss-distributions/xnu) to WASM (running via [unkernel](https://github.com/pithings/unkernel)), and translating Metal graphics instructions to run in WebGPU (with [AirWgsl](https://github.com/BrowserPorts/AirWgsl) and the [xnulinux](https://github.com/AFK-surf/xnulinux) Metal device).
 
-Status (2026-11-30). The goal is the whole macOS desktop in the page at about
-30 fps, in Chrome; it is not there. The three parts below are kept apart on
-purpose.
+It's still quite slow and a work in progress! Also, NO CLOSED SOURCE APPLE CODE IS SHIPPED IN THIS REPO. The only way to produce an image for virtualization is to run a script on a macOS device. It is against the Apple EULA to virtualize macOS on non-Mac devices.
 
-On the live site (deployed 2026-11-30 02:20, commit ed09088): Shell and Full
-boot to a text console, from a disk image the user makes on their own Mac
-(`scripts/make-disk.sh`) and drops on the page. The deployed build was checked
-in headless Chromium on a Mac: Shell, and a Full boot that idled 16 minutes
-(locally, before deploying) and reached its prompt (live). The program list
-below is from earlier kernels, in Node and headless Chrome, and was not all
-rerun on this build:
+Open for PRs (particularly interested in speedups!) and issues.
 
-- single-user boot to Apple's bash in ~4 s; ps, sed, awk, tar, openssl,
-  sqlite3, perl, zsh, python3, git, and clang compiling and running C
-- a network (en0 to the host, unkernel's user-mode stack; a Wisp proxy in the
-  browser): curl over HTTPS downloads jq, ripgrep and fzf from GitHub, and
-  they run
-- multi-user boot: launchd runs every boot task and ~55 daemons and a bash on
-  the console, with DHCP, DNS and HTTPS by name (tests/macos net-multi-user)
+## Demo
 
-Experiments, not on the site (Node only): WindowServer drawing, login starting
-the user's session (gui/501), input reaching WindowServer, and the WebGPU
-graphics path (`?gpu=1` is served, but untested live with a desktop). Login
-currently stops in UserAccountUpdater, because every App-Sandboxed process dies
-at launch; the kernel fix is not written. No Dock, Finder or desktop frame has
-been seen, and no frame rate has been measured.
+**<https://xnu-metal-unkernel.lucasgelfond.online>** (Chrome on a Mac). On your Mac, make a disk image from your own macOS:
 
-Graphics: WebGPU only is the plan. Without WebGPU the page says so and stops.
-The software path (metal2vulkan + lavapipe in the guest) is parked, not
-deleted.
+```
+curl -fsSL https://xnu-metal-unkernel.lucasgelfond.online/make-disk.sh | bash
+```
 
-Not there: the desktop (Dock, Finder, windows on screen), a measured frame
-rate, Docker.
+then drop the image on the page. It is unpacked into the browser's private storage and never uploaded.
 
-See [agent-log.md](agent-log.md) (decisions, how-tos, lessons, next steps) and
-[docs/machine-layer.md](docs/machine-layer.md).
+## Licenses
+
+There are several dependencies here that all have different licenses, so different modules of the code are licensed differently. The core xnu-metal-unkernel code is MIT (`LICENSE`). But parts include:
+
+- vendored [AirWgsl](https://github.com/BrowserPorts/AirWgsl) (`third_party/AirWgsl`, our changes as patches beside it), the Metal shader (AIR) to WGSL translator, built as its own module `airwgsl_js.wasm`: AGPL-3.0-only. The Rust crates linked into it: serde_json, serde_core, itoa, zmij (MIT) and memchr (MIT or Unlicense).
+- [XNU](https://github.com/apple-oss-distributions/xnu), Apple's open-source kernel, fetched at a pinned revision, with our changes in `patches/xnu/`: APSL-2.0
+- Apple's open-source [HFS+](https://github.com/apple-oss-distributions/hfs), [libpthread](https://github.com/apple-oss-distributions/libpthread) (kernel part) and [IOHIDFamily](https://github.com/apple-oss-distributions/IOHIDFamily), with our changes in `patches/libpthread/` and `port/hid-wasm/`: APSL-2.0
+- XNU's external headers (via [PureDarwin](https://github.com/PureDarwin/PureDarwin)) and DriverKit iig output (via [macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM)): APSL-2.0, plus the headers' own notices
+- [libdispatch](https://github.com/apple-oss-distributions/libdispatch)'s firehose buffer: Apache-2.0
+- zlib, inside XNU: zlib license
+- kwemu, the AArch64 CPU emulator from [unkernel](https://github.com/pithings/unkernel), fetched at a pinned revision, with our changes in `patches/kwemu/`, built as its own module `kwemu.wasm`: GPL-2.0-or-later
+- unkernel's network stack: MIT
+- XnuCpuMetal, the Metal device plugin from [xnulinux](https://github.com/AFK-surf/xnulinux), with our changes in `patches/xnulinux/`, shipped as a separate bundle that make-disk installs into the user's own image: GPL-2.0-or-later (its shim header: BSD-2-Clause-Patent)
+- the page's libraries, [xterm.js](https://github.com/xtermjs/xterm.js) and its fit addon, [Svelte](https://github.com/sveltejs/svelte), [clsx](https://github.com/lukeed/clsx) and [fflate](https://github.com/101arrowz/fflate): MIT
+
+Each piece keeps its own license and notices. Exact revisions, what the site serves, and where its source is: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Status
+
+On a Mac in Chrome, with 4 emulated CPUs: the login prompt appears after about 70 s and the Dock after about 95 s. TextEdit's window opens about 15 s after launch the first time and 9 s the second. A booted desktop can be saved and resumed in about 9 s (`?resume=1`). The goal is the whole desktop at about 30 fps, with apps opening in seconds. The emulator's speed is the limit now: see [TODO.md](TODO.md) for what is being tried, and [agent-log.md](agent-log.md) for decisions, how-tos and measurements.
 
 ## Run it (on a Mac)
 

@@ -1,4 +1,4 @@
-# Third-party software in xnu-wasm
+# Third-party software in xnu-metal-unkernel
 
 What the site serves, what each piece is built from, and under which license.
 Every upstream but one is fetched at a pinned revision by `scripts/setup.sh`

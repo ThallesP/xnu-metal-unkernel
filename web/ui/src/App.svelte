@@ -8,7 +8,7 @@
   import Progress from './lib/Progress.svelte';
   import { loadEngine } from './lib/engine.js';
 
-  const SITE = 'https://xnu-wasm.lucasgelfond.online';
+  const SITE = 'https://xnu-metal-unkernel.lucasgelfond.online';
   const MAKE_DISK = `curl -fsSL ${SITE}/make-disk.sh | bash`;
   const q = new URLSearchParams(location.search);
   const gpu = q.get('gpu') === '1';
@@ -132,7 +132,7 @@
 
 <main>
   <header>
-    <h1>xnu-wasm</h1>
+    <h1>xnu-metal-unkernel</h1>
     <p class="lede">
       macOS’s kernel (XNU), compiled to WebAssembly, boots your Mac’s own macOS in this tab: macOS’s programs run on an
       emulated Arm CPU that translates them to WebAssembly as they go, and your disk image is read where it is, never

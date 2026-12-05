@@ -1,5 +1,5 @@
 {
-  "name": "xnu-wasm-wisp",
+  "name": "xnu-metal-unkernel-wisp",
   "private": true,
   "description": "Wisp v1 proxy on Cloudflare Workers for the xnu-wasm page's guest network",
   "type": "module",

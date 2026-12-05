@@ -1,5 +1,5 @@
 #!/bin/bash
-# Make the disk image xnu-wasm boots, from this Mac's own macOS, in one command:
+# Make the disk image xnu-metal-unkernel boots, from this Mac's own macOS, in one command:
 #
 #   curl -fsSL <site>/make-disk.sh | bash
 #
@@ -23,7 +23,7 @@
 # - UDZO (zlib) so the browser can inflate it with its built-in
 #   DecompressionStream, no decompressor of ours.
 set -euo pipefail
-SITE=${XNU_WASM_SITE:-xnu-wasm}
+SITE=${XNU_WASM_SITE:-xnu-metal-unkernel}
 PROFILE=${1:-cli}                # cli: no frameworks' resources (smaller); full: with them;
                                  # dev: cli + the Command Line Tools (clang, git, python3), if installed
 # XNU_WASM_SIZE: the volume size (default 16g, full 40g: it uses about 20, and HFS warns below 3 GiB free ("hfs: set VeryLowDisk" at 24g); cli uses ~7.5 GB). The site
@@ -38,7 +38,7 @@ ls "$CACHE"/dyld_shared_cache_arm64e >/dev/null || { echo "make-disk: no shared 
 # script, so answers come from the terminal). XNU_WASM_YES=1, a profile
 # argument or no terminal: no questions, the defaults.
 if [ -z "${1:-}" ] && [ -z "${XNU_WASM_YES:-}" ] && { : </dev/tty; } 2>/dev/null; then
-	echo "xnu-wasm: build a disk image of this Mac's macOS to boot in the browser."
+	echo "xnu-metal-unkernel: build a disk image of this Mac's macOS to boot in the browser."
 	echo "  1) standard: the command line, network tools, launchd and system daemons"
 	if [ -d /Library/Developer/CommandLineTools ]; then
 		echo "  2) developer: standard + the Command Line Tools (clang, git, python3)"

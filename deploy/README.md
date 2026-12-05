@@ -1,4 +1,4 @@
-# Public hosting for xnu-wasm
+# Public hosting for xnu-metal-unkernel
 
 There are two pieces, both on Cloudflare:
 
@@ -65,7 +65,7 @@ What lands where (these are the URLs `main.mjs` and `worker.mjs` already use):
 | `/assets/…` | the Svelte build (`web/ui`, `npm run build` in `web/`), xterm.js and Svelte bundled in |
 | `/make-disk.sh` | `scripts/make-disk.sh`; with `XNU_SITE_URL`, its default site name becomes the site's host (`Upload me to <host>.dmg`) |
 | `/THIRD_PARTY_NOTICES.md` | the repo's file, plus a generated "Sources for this deployment" section |
-| `/licenses/`, `/source/` | license texts; `unkernel-<rev>.tar.gz`, `xnu-wasm-<commit>.tar.gz` |
+| `/licenses/`, `/source/` | license texts; `unkernel-<rev>.tar.gz`, `xnu-metal-unkernel-<commit>.tar.gz` |
 
 Cloudflare Pages rejects files over 25 MiB, and `xnu.wasm` is about 28 MiB (`build/shared/xnu-cpu.wasm` 26 MB too). `build-site.sh` splits each
 into `build/xnu.wasm.part000…` plus `build/xnu.wasm.parts.json` (in `build/shared/` for the several-CPU ones). `_routes.json` routes only
@@ -210,7 +210,7 @@ The obligations come from `THIRD_PARTY_NOTICES.md` and the license texts. "Met" 
 |---|---|
 | Pinned revisions linked | Met. The served notices end with "Sources for this deployment". It links every upstream at its full pinned commit, read from `scripts/setup.sh` and `scripts/xnu-prepare.sh` (XNU, HFS+, libpthread, libdispatch, PureDarwin headers, Droid-VM iig, unkernel, xterm.js 5.5.0), and this repository at the deployed commit. |
 | APSL-2.0 §2.1(b), a copy of the license | Met: `/licenses/APSL-2.0.txt` (XNU's `APPLE_LICENSE`), linked from the notices. |
-| APSL-2.0 §2.2(c), publish the source of the modifications (`patches/xnu`, `patches/libpthread`, `port/`) for as long as deployed or 12 months, whichever is longer | Met for the current deployment: `/source/xnu-wasm-<commit>.tar.gz` holds the repository minus `docs/`, `experiments/` and `agent-log.md`. **Open:** keep each deployed commit's source available for 12 months, for example by making the repository public or keeping old deployments' tarballs. |
+| APSL-2.0 §2.2(c), publish the source of the modifications (`patches/xnu`, `patches/libpthread`, `port/`) for as long as deployed or 12 months, whichever is longer | Met for the current deployment: `/source/xnu-metal-unkernel-<commit>.tar.gz` holds the repository minus `docs/`, `experiments/` and `agent-log.md`. **Open:** keep each deployed commit's source available for 12 months, for example by making the repository public or keeping old deployments' tarballs. |
 | APSL-2.0 §2.3, a notice "in the code itself as well as in related documentation" that the source is available, and where | Met: `build-site.sh` appends a `license` custom section to the served `xnu.wasm` (and `kwemu.wasm`) naming the license and the source locations. The notices are the documentation. The built modules had no such notice. The proper long-term place for it is the link step. |
 | APSL-2.0 §2.2(b), modified files keep Exhibit A and carry dated change notices | **Open, source-side:** the patches are `git format-patch` files (author, date, description). Check that files in `port/` derived from APSL files carry the notice. |
 | Apache-2.0 §4 (libdispatch's firehose buffer): license copy, change notices, NOTICE | Met: `/licenses/Apache-2.0.txt`. The change is `patches/libdispatch/0001-…` in the source tarball. libdispatch has no NOTICE file at the pinned revision. |
@@ -229,4 +229,4 @@ Owner decisions:
   Make the repository public, or keep the default bundle.
 - **Whether to bundle at all.** The default bundle publishes the repository's tracked files at the
   deployed commit, except `docs/`, `experiments/` and `agent-log.md`, in
-  `/source/xnu-wasm-<commit>.tar.gz`. Check that you are content to publish them.
+  `/source/xnu-metal-unkernel-<commit>.tar.gz`. Check that you are content to publish them.

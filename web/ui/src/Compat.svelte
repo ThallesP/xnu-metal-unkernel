@@ -32,7 +32,7 @@
 </script>
 
 <main>
-  <h1>Can this browser run xnu-wasm?</h1>
+  <h1>Can this browser run xnu-metal-unkernel?</h1>
   <p id="verdict" class:ok={ok === true} class:bad={ok === false} aria-live="polite">{verdict}</p>
   {#if rows.length}
     <table>
@@ -43,7 +43,7 @@
       </tbody>
     </table>
   {/if}
-  <p><a href="./">Back to xnu-wasm</a></p>
+  <p><a href="./">Back to xnu-metal-unkernel</a></p>
 </main>
 
 <style>
