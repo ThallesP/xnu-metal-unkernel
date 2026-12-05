@@ -86,7 +86,7 @@ XTERM_VER=$(node -p "require('$XT/package.json').version")
 # This repository's revision: the notices link the source at it.
 COMMIT=$(git rev-parse HEAD); SHORT=${COMMIT:0:8}; USHORT=${UNKERNEL_REV:0:8}
 REPO=$(git remote get-url origin 2>/dev/null | sed -e 's#^git@github.com:#https://github.com/#' -e 's#\.git$##')
-REPO=${REPO:-https://github.com/lucasgelfond/xnu-wasm}
+REPO=${REPO:-https://github.com/lucasgelfond/xnu-metal-unkernel}
 DIRTY=$(git status --porcelain -- . ':(exclude)deploy')
 if [ -n "$DIRTY" ]; then
   [ -n "${XNU_SITE_ALLOW_DIRTY:-}" ] || die "uncommitted changes; the site would serve code that is not at $SHORT. Commit them, or XNU_SITE_ALLOW_DIRTY=1 (their diff is then bundled):

@@ -94,7 +94,7 @@ Only valid once items M1-M4 below are done. Until then the SMP step is the hole;
 brew install llvm@18 binaryen node@24 bison flex
 rustup target add wasm32-unknown-unknown
 
-git clone https://github.com/lucasgelfond/xnu-wasm && cd xnu-wasm
+git clone https://github.com/lucasgelfond/xnu-metal-unkernel && cd xnu-metal-unkernel
 
 # 1. upstreams at pinned revisions, kwemu, its tests            (network; a few minutes)
 scripts/setup.sh

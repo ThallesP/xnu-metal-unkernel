@@ -8,7 +8,7 @@ work. Update `agent-log.md` as you go (status, a Log entry per milestone) so the
 next agent can continue from it.
 
 ## Ground rules (the owner's)
-- Repo: https://github.com/lucasgelfond/xnu-wasm, branch `main`. Commit and
+- Repo: https://github.com/lucasgelfond/xnu-metal-unkernel, branch `main`. Commit and
   push to `main` freely, with the attribution lines your environment asks for.
   The owner wants short summaries and updates, not approval requests: decide,
   do, report. Ask only before something irreversible that could go either way.
