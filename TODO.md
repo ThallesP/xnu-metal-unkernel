@@ -82,25 +82,12 @@ Workstreams (branch, state, next step):
     2. If the hooks fire with real volume, a Chrome A/B at n=2; else drop it.
   - Hot-function ranking (recorded ws and l3 traces; agent-log.md): malloc/free 6-9 %, pthread mutex about 6 % (ws), CFHashBytes 6.2 % (l3), sqlite3VdbeExec 5.2 % (l3), __CF_IS_OBJC and objc_msgSend about 6 %, memset/memmove 2-3.5 %, kdebug_* 2.6 % (ws). Compression, crypto and vImage are about 0 %.
   - No providers for malloc or mutexes (shared state); those go to the JIT. kdebug: find why tracing reads as enabled in WindowServer (probe XNU_PEEK=kdebug_enable, never run), and fix it on our side if it is ours.
-- [ ] **Dead or slow services** (branch worktree-agent-a97c1847d9b7dbe17 c4cbf1b, WIP, never booted).
-  - Prep v3 disables heard and coreaudiod (11-34 s and 13-26 s of guest CPU per TextEdit launch).
-  - The disabled plists are written once (no more ~700 plutil runs).
-  - xnu 0111 adds wasm_ipcwait counters (mach_msg receive timeouts per process; launchd's queued-but-untaken messages).
-  - Next:
-    1. Boot with wasm_ipcwait=1 and read `sysctl kern.wasm_ipcwait`.
-    2. Fix the waits it shows.
-    3. Cache iconservicesagent's work in the prep boot (33 s per launch).
-    4. Look at launchd (24 s), secinitd and openAndSavePanelService.
-    5. A/B against prep v2.
-- [ ] **Memory maximum**. Device scaling is DONE and on main (86bfbfb, pickDram in web/compat.mjs).
-  - The probe for 16384 / 15360 / 12288 / 9728 MiB wrote EMPTY results (work/maxmem/results.txt: "chosen max: none"). That is a script failure, not a Chrome answer.
-  - Chrome is known to accept 9728 (the AOT runs on bi-aot4f booted with it).
-  - Next:
-    1. Fix work/maxmem/all.sh and rerun.
-    2. Set XNU_SHARED_MIB in tools/smp/build.sh.
-    3. Read guest memory pressure (vm_stat) at the Dock and after TextEdit.
+- [x] **Dead or slow services: prep v3 on main (fe1d0c2), NOT DEPLOYED.** Disabled plists written once (one perl instead of ~700 plutil runs, which each did ~340 failed lsd lookups), heard and coreaudiod off. Chrome A/B n=2 vs v2: prompt 166 -> 70 s, Dock 195 -> 97 s, TextEdit window 1 18 -> 14 s, guest CPU per launch -55 to -80 %. Verified on a fresh image and on a v2 image (upgrade path): Dock 94 / 89 s, no crashes, Open panel works, afplay fails at once (no hang).
+  - Wait audit (xnu 0111, wasm_ipcwait counters, kept on the branch, diagnostic): no stuck service. WindowServer's ~1040 timed-out receives are its polling loop.
+  - Left: iconservicesagent, 42-63 s of guest CPU per launch. Its Metal downscale kernels (_outerGorS, _innerGorS, _lanczosDownV/H) are missing from our library, so it scales icons on the CPU. These are the CoreImage stitchable kernels in the GPU item below. secinitd 2-9 s per launch; openAndSavePanelService 27 s by launch 1. No cache found for either.
+- [x] **Memory maximum**: 16384 MiB shared max on main (fdc7e63; Chrome accepts it, desktop and TextEdit boot). Guest RAM scales to the device (pickDram, web/compat.mjs). A 4 GiB guest shows no memory pressure (83-84 % free, no compressions or pageouts).
 - [ ] **AOT**: dropped for now. One run each: Dock 699 s off vs 658 s on, with no AOT log lines (on may not have been active) and 3 coreaudiod crashes. Branch aot-steps.
-- [ ] **Daemon trim** (9025280, on main): prompt -54 %, Dock -51 %, TextEdit -12 %. NOT DEPLOYED; the owner runs `wrangler pages deploy`.
+- [ ] **Daemon trim** (9025280, prep v2) and prep v3 (fe1d0c2) are on main, NOT DEPLOYED; the owner runs `wrangler pages deploy`.
 - [ ] **Before any push** (the repo is PUBLIC; 108+ commits unpushed on 2026-12-04):
   - redact /Users/<name> paths in committed logs and scripts (about 20 files, e.g. tools/kwemu-aot/ab/*.out);
   - fix the mistyped Claude-Session id in 86bfbfb and 6f3344c (013DTvNN9BYq should be 013DTvNNcBYq);
