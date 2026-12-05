@@ -60,7 +60,7 @@ const MARKER = ['System', 'Library', 'LaunchDaemons', 'org.xnu-wasm.console.plis
 // PREP_VERSION: bump it with every change of web/multiuser-prep.sh that existing images need (the disabled-services list, say).
 // multiuser-prep.sh ends by creating /private/var/db/xnu-wasm-prep-v<PREP_VERSION>; an image with the console job but without
 // this marker (prepared by an older script) gets the prep again, in single-user mode before launchd reads disabled.plist.
-export const PREP_VERSION = 2;
+export const PREP_VERSION = 3;
 const PREP_MARKER = ['private', 'var', 'db', `xnu-wasm-prep-v${PREP_VERSION}`];
 function checkDisk(dev, name) {
   const vol = hfsVolume(dev, name, () => {});
@@ -331,7 +331,7 @@ self.onmessage = async ({ data: m }) => {
     }
     const tFetch = performance.now();
     const mem64 = moduleMemory64(kernel);
-    m.env.XNU_DRAM_MIB = String(pickDram(m.env, m.compat || {}, { desktop: mem64 && (!!m.gpu || fullBoot(m)), memoryMiB: caps.memoryMiB || 0 }).mib);
+    m.env.XNU_DRAM_MIB = String(pickDram(m.env, m.compat || {}, { desktop: mem64 && (!!m.gpu || fullBoot(m)) }).mib);
     const gpuNotice = m.gpu && !mem64 ? gpu32Notice(m.compat || {}) : null;
     if (gpuNotice) print(`[gpu] ${gpuNotice}\n`);
     const ro = !!m.env.XNU_DISK_RO;

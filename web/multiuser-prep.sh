@@ -1,7 +1,7 @@
 mount -uw /
 for n in applekeystored watchdogd; do [ -e /usr/libexec/$n.apple ] || mv /usr/libexec/$n /usr/libexec/$n.apple; cp /usr/bin/true /usr/libexec/$n; done
 # applekeystored's stand-in is for launchd's boot task (Apple's "--init" faults here); as a service it never answers (securityd waits for ever at login): job off
-D=/private/var/db/com.apple.xpc.launchd/disabled.plist; mkdir -p "${D%/*}"; [ -e $D ] || plutil -create xml1 $D; plutil -replace 'com\.apple\.applekeystored' -bool true $D
+D=/private/var/db/com.apple.xpc.launchd/disabled.plist; mkdir -p "${D%/*}"; DL=(com.apple.applekeystored); UL=()   # the labels are written once at the end (mkplist): a plutil process per label took minutes here
 # system accounts' homes the image lacks (analyticsd exits without its): owner from master.passwd, mode 0750 (make-disk has this Mac's modes)
 awk -F: '$9 ~ /^\/var\/(db\/|networkd$|ma$)/ {print $3":"$4" /private"$9}' /etc/master.passwd | while read o h; do [ -e $h ] || { mkdir -p $h; chown $o $h; chmod 750 $h; }; done
 # the desktop user's home is the user's before the login starts (the first-boot chown job took minutes)
@@ -29,16 +29,18 @@ plutil -replace WaitQuietTimeout -float 5 /System/Library/SystemConfiguration/In
 # bundles whose top-level symlinks became directories (older make-disk): dlopen of FSEvents failed (cfprefsd crashed)
 for d in /System/Library/Frameworks/*.framework/* /System/Library/PrivateFrameworks/*.framework/* /System/Library/Frameworks/*.framework/Versions/A/Frameworks/*.framework/*; do n=${d##*/}; f=${d%/*}; if [ -d "$d" ] && [ ! -L "$d" ] && [ "$n" != Versions ] && [ -d "$f/Versions/Current/$n" ]; then cp -R "$d/" "$f/Versions/Current/$n/" && rm -rf "$d" && ln -s "Versions/Current/$n" "$d" && true; fi; done
 # LaunchAgents whose program is not on the disk (older make-disk): launchd holds their event subscriptions (UserEventAgent aborted on ESRCH)
-for dir in LaunchAgents; do mkdir -p /System/Library/$dir-missing; for f in /System/Library/$dir/*.plist; do p=$(plutil -extract Program raw "$f" 2>/dev/null || plutil -extract ProgramArguments.0 raw "$f" 2>/dev/null); if [ -n "$p" ] && [ ! -e "$p" ]; then mv "$f" /System/Library/$dir-missing/; fi; done; done
+# jobs whose program is missing move to <dir>-missing. One perl reads all plists of a directory (plutil only for a binary one): a plutil or two per plist was ~700 processes
+missing() { /usr/bin/perl -e 'my ($d, $m) = @ARGV; mkdir $m; for my $f (glob("$d/*.plist")) { open(my $h, "<", $f) or next; local $/; my $c = <$h>; close $h; my $p; if ($c =~ /^<\?xml/) { if ($c =~ m{<key>Program</key>\s*<string>([^<]*)</string>}) { $p = $1 } elsif ($c =~ m{<key>ProgramArguments</key>\s*<array>\s*<string>([^<]*)</string>}) { $p = $1 } if (defined $p) { $p =~ s/&amp;/&/g; $p =~ s/&lt;/</g; $p =~ s/&gt;/>/g } } else { $p = `plutil -extract Program raw "$f" 2>/dev/null`; $p = `plutil -extract ProgramArguments.0 raw "$f" 2>/dev/null` unless length $p; $p =~ s/\n+$// } if (length $p && !-e $p) { my ($b) = $f =~ m{([^/]*)$}; rename $f, "$m/$b" } }' "$1" "$2"; }
+missing /System/Library/LaunchAgents /System/Library/LaunchAgents-missing
 mkdir -p /private/var/db/SystemPolicyConfiguration
 # the kernel's swap files go to /System/Volumes/VM (missing: no swap; a full compressor stalls the machine)
 mkdir -p /System/Volumes/VM
 # launchd jobs whose program is missing (and WindowServer, on images without the GUI's Metal bundle) hold their ports forever: configd's network plug-ins waited (no DHCP)
-mkdir -p /System/Library/LaunchDaemons-missing; for f in /System/Library/LaunchDaemons/*.plist; do p=$(plutil -extract Program raw "$f" 2>/dev/null || plutil -extract ProgramArguments.0 raw "$f" 2>/dev/null); if [ -n "$p" ] && [ ! -e "$p" ]; then mv "$f" /System/Library/LaunchDaemons-missing/; fi; done; [ -d /Library/GPUBundles/XnuCpuMetal.bundle ] || mv /System/Library/LaunchDaemons/com.apple.WindowServer.plist /System/Library/LaunchDaemons-missing/ 2>/dev/null; true
+missing /System/Library/LaunchDaemons /System/Library/LaunchDaemons-missing; [ -d /Library/GPUBundles/XnuCpuMetal.bundle ] || mv /System/Library/LaunchDaemons/com.apple.WindowServer.plist /System/Library/LaunchDaemons-missing/ 2>/dev/null; true
 # Services this machine never needs (no network hardware, no Apple ID/iCloud, no updates, no Siri, no Bluetooth/Wi-Fi radio): disabled in launchd's
 # disabled.plist (system domain) and disabled.501.plist (gui/501) before launchd reads them; version marker below (web/worker.mjs PREP_VERSION).
 # tier 1 system: analytics/crash-upload (analyticsd crash-loops), software update, MDM, push, Wi-Fi/Bluetooth/AirPlay radios, iCloud/Find My/backup, network telemetry
-D=/private/var/db/com.apple.xpc.launchd/disabled.plist; U=/private/var/db/com.apple.xpc.launchd/disabled.501.plist; [ -e $U ] || plutil -create xml1 $U; dis() { f=$1; shift; for l in "$@"; do plutil -replace "${l//./\\.}" -bool true $f; done; }
+U=/private/var/db/com.apple.xpc.launchd/disabled.501.plist; dis() { f=$1; shift; if [ "$f" = "$D" ]; then DL+=("$@"); else UL+=("$@"); fi; }
 dis $D com.apple.analyticsd com.apple.osanalytics.osanalyticshelper com.apple.SubmitDiagInfo com.apple.softwareupdated com.apple.mobile.softwareupdated com.apple.MobileSoftwareUpdate.CleanupPreparePathService com.apple.suhelperd com.apple.mdmclient.daemon com.apple.apsd
 dis $D com.apple.airportd com.apple.wifip2pd com.apple.wifiFirmwareLoader com.apple.WirelessRadioManager com.apple.bluetoothd com.apple.icloud.findmydeviced com.apple.icloud.searchpartyd com.apple.findmymacd com.apple.cloudd
 dis $D com.apple.nearbyd com.apple.backupd com.apple.symptomsd com.apple.rtcreportingd com.apple.accessoryupdaterd com.apple.AirPlayXPCHelper com.apple.spindump com.apple.PerfPowerTelemetryClientRegistrationService com.apple.systemstats.analysis
@@ -57,5 +59,11 @@ dis $U com.apple.remindd com.apple.routined com.apple.cdpd com.apple.mobiletimer
 dis $U com.apple.generativeexperiencesd com.apple.textunderstandingd com.apple.intelligentroutingd com.apple.amsaccountsd com.apple.amsengagementd com.apple.calaccessd com.apple.donotdisturbd com.apple.chronod com.apple.BiomeAgent
 dis $U com.apple.AMPDeviceDiscoveryAgent com.apple.assessmentagent com.apple.videoconference.camera com.apple.triald com.apple.networkserviceproxy com.apple.geod com.apple.linkd com.apple.xtyped com.apple.syncdefaultsd
 dis $U com.apple.dmd com.apple.transparencyd com.apple.replicatord
-touch /private/var/db/xnu-wasm-prep-v2
+# tier 3: CPU burners measured over a TextEdit launch (docs/profile-2026-12-04.md): heard (accessibility hearing devices, 11-34 s of guest CPU per launch), coreaudiod (no audio hardware here: it waits for IOAudio matches, 13-26 s)
+dis $U com.apple.accessibility.heard com.apple.aps.heard
+dis $D com.apple.audio.coreaudiod
+# the lists become the two disabled plists in one write each; existing labels keep their true/false (launchd's own entries, an older prep's), ours are set true
+mkplist() { f=$1; shift; { [ -s $f ] && plutil -convert xml1 -o - $f 2>/dev/null; } | /usr/bin/perl -e 'my %v; local $/; my $c = <STDIN> // ""; while ($c =~ m{<key>([^<]*)</key>\s*<(true|false)/>}g) { $v{$1} = $2 } $v{$_} = "true" for @ARGV; print qq{<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n}; print "<key>$_</key><$v{$_}/>\n" for sort keys %v; print "</dict></plist>\n"' "$@" > $f.new && mv $f.new $f; }
+mkplist $D "${DL[@]}"; mkplist $U "${UL[@]}"
+touch /private/var/db/xnu-wasm-prep-v3
 echo multi-user prep done

@@ -3400,3 +3400,28 @@ page chose build smp, 4 CPUs (10 cores), crossOriginIsolated. Prompt 65.2 s, Doc
 - Probe (work/maxmem/probe.mjs; headed Chrome 158 for this Mac, fresh profile; first attempt had written nothing: the probe's static server crashed on /favicon.ico, now 404): a shared memory64 with maximum 16384, 15360, 12288 and 9728 MiB: module + instance OK, posted to 4 Workers, grown to 10240 MiB (9500 for 9728): all OK, every Worker reads/writes the top page. RSS of the browser tree: 723-762 MiB before, 782-791 after growing 10 GiB (+~60 MiB, address space only), +~515 MiB after touching 512 MiB. Only console message: the 404. So Chrome takes 16 GiB; no limit found below it.
 - Relinked copies of site-smp (shared_memory.mjs, --max-mib 16384, each of the 4 modules differs from site-smp by exactly 1 byte, same size) in work/site-max. Trimmed desktop boot (4 CPUs, 4096 MiB DRAM, cache=0): Dock 195 s, TextEdit window 18 s after open, no guest crashes. tools/smp/build.sh XNU_SHARED_MIB 8192 -> 16384.
 - Guest memory pressure (4 GiB guest, vm_stat/memory_pressure, work/maxmem/boot-16384/vm-*.txt): at the Dock free 49.7k of 262k pages (16 KiB), speculative 63k, wired 40.5k, compressor 0 pages, compressions 0, pageouts 0, swapouts 0, "system-wide free 84 %"; after TextEdit free 36k, wired 42k, compressor 0, pageouts 0, free 83 %. No pressure: more guest RAM would not speed anything; XNU_WASM_KVA_GIB=16 kernel not built.
+
+## 2026-12-04/05 (service-wait audit and daemon CPU; worktree agent-a97c1847d9b7dbe17)
+- xnu patch 0111 (port/rebuild.txt gets osfmk/ipc/ipc_mqueue.c): boot-arg wasm_ipcwait=1 counts mach_msg receives ending in MACH_RCV_TIMED_OUT per
+  process and receive name; `sysctl -n kern.wasm_ipcwait` (any time) also lists threads blocked in a port receive over 1 s and launchd's receive
+  rights with queued messages (depth, oldest msgh_id, seqno). Per-process bootstrap lookups: not in the kernel; launchd's own log has them
+  ("failed lookup: name = ..., requestor = ..."). Built as a 4-CPU kernel (work/lw-build, smp-tree clone + kwemu stats object); desktop boot in
+  Chrome (multiuser, gpu, cpus=4, 4 GiB), dumps at Dock, after TextEdit launch 1 and 2, lock held, load < 1.5 at start.
+- Result: no EDR-style wait. Timed-out receives: WindowServer ~1040 in 270 s (avg 19-29 ms, max 2.9-11 s, total 20-30 s) = its polling loop, not a
+  held lock; everything else 1-2 receives. launchd's queued messages: 10 -> 22 ports with 1-5 'w00t' (0x77303074) messages, seqno 0 (never taken),
+  e.g. com.apple.uiintelligencesupport.agent; async connect pings, no client seen blocked. Nothing worth disabling for waits.
+- Found instead: launchd logged 6362 "failed lookup" of com.apple.lsd.modifydb, 340 per plutil process (18 processes, ~2.3 s each) in the prep boot.
+  The prep ran ~700 plutil processes (-extract x2 per LaunchDaemon/LaunchAgent plist, -replace per disabled label).
+- PREP_VERSION 3: disabled plists written once (heredoc-style XML, existing labels kept), missing-program check in one perl (plutil only for
+  binary plists; same moved set as the plutil loop on this Mac's 422 daemons), plus heard (com.apple.accessibility.heard, com.apple.aps.heard) and
+  coreaudiod disabled (nothing in this VM has audio; guest CPU per launch interval: heard 11-34 s, coreaudiod 13-26 s, and coreaudiod crashed
+  repeatedly in one A run). Not verified: the Open panel and audio-using apps (only TextEdit launched).
+- A/B, fresh Chrome profile, production site-smp kernel, n=2 per arm (A = HEAD prep v2, B = v3; bench = work/profile/bench.mjs mode plain),
+  seconds: prompt A 165.6/165.7, B 70.3/69.8 (-58 %); Dock A 197.3/193.3, B 96.4/97.4 (-50 %); TextEdit window 1 A 19.5/16.8, B 14.0/14.1;
+  window 2 A 9.3/11.9, B 7.6/8.9. Guest CPU, Dock->TE1: A 124/115 s, B 57/57; TE1->TE2: A 233/267, B 52/52. heard and coreaudiod 0 s.
+  (First B attempts ran against a stale server of arm A on the same port; discarded. Trees: scratch copies of the worktree with the built page.)
+- Not done: iconservicesagent's cache (the probe boot died, "page closed"; it recurs per launch, 24-33 s in A, so not a one-time build), secinitd and
+  openAndSavePanelService (still 6-15 s per launch in B: top rows of B's launch interval).
+- Merged into main (coordinator): prep v3 (web/multiuser-prep.sh, PREP_VERSION 3), with one fix. mkplist rewrote every existing label as true; it now keeps
+  each existing true/false value and only sets our labels true (as the old plutil -replace did). Tested on host plists. Patch 0111 (wait counters) stays
+  on the branch: diagnostic only, kept out of the production kernel build.
