@@ -88,6 +88,12 @@ Workstreams (branch, state, next step):
 - [x] **Memory maximum**: 16384 MiB shared max on main (fdc7e63; Chrome accepts it, desktop and TextEdit boot). Guest RAM scales to the device (pickDram, web/compat.mjs). A 4 GiB guest shows no memory pressure (83-84 % free, no compressions or pageouts).
 - [ ] **AOT**: dropped for now. One run each: Dock 699 s off vs 658 s on, with no AOT log lines (on may not have been active) and 3 coreaudiod crashes. Branch aot-steps.
 - [ ] **Daemon trim** (9025280, prep v2) and prep v3 (fe1d0c2) are on main, NOT DEPLOYED; the owner runs `wrangler pages deploy`.
+- [ ] **Running 2026-12-05 (afternoon):**
+  - JIT compile cost. The 4-way + ghost + ring 256 K cache cut interpreted 38 -> 27 % but made TextEdit SLOWER in Chrome (n=2: window1 +11 %, window2 +50 %), because compiles went 3-8x up. Next: time compiles directly, then async/batched compiles, no tier-up for tiny modules, cross-boot code cache.
+  - iconservicesagent's CoreImage stitchable kernels in the GPU path (branch gpu-stitch).
+  - Native libc: verification boot with counters, then A/B.
+  - Desktop snapshot resume in Chrome (branch snap-chrome): save to the user's OPFS after the first boot, resume on the next visit; 1 CPU, then 4.
+  - The site is built from 883a375 (deploy/site) and ready; the owner deploys.
 - [ ] **Before any push** (the repo is PUBLIC; 108+ commits unpushed on 2026-12-04):
   - redact /Users/<name> paths in committed logs and scripts (about 20 files, e.g. tools/kwemu-aot/ab/*.out);
   - fix the mistyped Claude-Session id in 86bfbfb and 6f3344c (013DTvNN9BYq should be 013DTvNNcBYq);
