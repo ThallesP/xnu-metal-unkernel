@@ -23,7 +23,7 @@ take() {  # NAME [PID]
 	seq=$(perl -MTime::HiRes=time -e 'printf "%d", time*1e6')
 	ent=$Q/$seq.$name
 	echo "$me" > "$ent"
-	trap 'rm -f "$ent"' INT TERM
+	trap 'rm -f "$ent"; exit 143' INT TERM
 	while :; do
 		local first=""
 		for f in $(ls "$Q" 2>/dev/null | grep -E "^[0-9]+\." | sort -n); do
@@ -55,12 +55,16 @@ case "${1:-}" in
 	run)
 		name=$2 secs=$3; shift 3; [ "${1:-}" = "--" ] && shift
 		take "$name" $$
+		trap 'free "$name"; exit 143' INT TERM
 		"$P/tools/bench/quiet.sh" 1800 >&2 || echo "lock.sh: machine never got quiet; running anyway" >&2
-		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$secs" "$@"; rc=$?
+		# in the background with our stdin passed on, so a TERM to lock.sh stops CMD at once and frees the lock
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$secs" "$@" 0<&0 & c=$!
+		trap 'kill $c 2>/dev/null; free "$name"; exit 143' INT TERM
+		wait $c; rc=$?
 		free "$name"
 		exit $rc ;;
 	status)
-		echo "holder: $(tr '\n' ' ' < "$L/owner" 2>/dev/null || echo none)"
+		echo "holder: $(cat "$L/owner" 2>/dev/null | tr "\n" " ")"
 		for f in $(ls "$Q" 2>/dev/null | grep -E "^[0-9]+\." | sort -n); do p=$(cat "$Q/$f"); echo "queued: ${f#*.} pid $p $(alive "$p" && echo alive || echo dead)"; done ;;
 	*) sed -n '2,13p' "$0"; exit 2 ;;
 esac

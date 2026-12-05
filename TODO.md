@@ -41,6 +41,83 @@ History and how-tos: agent-log.md (read its last sections first).
 - Debugging: crash lines with backtraces, -disable_aslr + work/bin/cache-sym, user trace
   with syscall results, inject-lines.sh, OS_ACTIVITY_DT_MODE plist trick, `log stream`.
 
+## 00. Speed work: where to pick up (paused by the owner 2026-12-04 21:10)
+All agents and their jobs were stopped at the pause, and nothing of ours is running. The owner's dev servers on 8100/8101 were left alone, and nothing is pushed.
+Owner priorities, in order:
+1. Make the compiled-code cache much bigger, or make it hit more often.
+2. Cut kernel big-lock time.
+3. Native providers for hot library functions.
+4. Dead or slow background services.
+The owner also asked for a bigger wasm memory maximum and for guest RAM scaled to the device.
+
+How to measure:
+- Iterate with tools/bench/quick.sh (docs/quick-bench.md): about 65 s per run, an A/B at n=3 in about 8 min, noise 2.2-2.8 %, and 1 vs 4 CPUs = 2.48x. It does not cover the desktop (multi-user, WindowServer), so finalists still get a Chrome A/B at n=2 per arm.
+- The machine lock is tools/bench/lock.sh. Keep ONE queue entry per agent. Since 2026-12-04, a TERM stops `run` at once and frees the lock.
+- Host noise: the host's mediaanalysisd (Photos analysis) used about 90 % of a core on 12-04 evening, and spreads rose to 4-10 %.
+
+Workstreams (branch, state, next step):
+- [ ] **Compiled-code cache / JIT** (branch jit-steps 5a9dd7f, worktree work/jit-tree; patches 0040 and 0041 there; main keeps 0026-0028 in patches/kwemu/pending/).
+  - Validation epoch (0026/0027 plus the 0040 fix): tests are green. Exact replay is -5 / -6 / -11 % ns per instruction (q9 / ws / l3). This one is ready to move up into patches/kwemu/ after a quick.sh confirmation.
+  - Block table (0041; ghost heat, 2/4 ways, 2x blocks, ring size; build options, all off): ghost heat cut TextEdit decodes by 20 %, but the interpreted share stayed at about 39 %. The TENURED RING bounds the compiled set, not the table. Ghost runs had 15 coreaudiod crashes (n=1, unexplained).
+  - Next, in order:
+    1. Sweep the ring size, ways and compile threshold. The queued list is in work/jit-out/jobs.txt and driver.sh; results go to sweep.txt.
+    2. Try a 16x cache (needs a bigger KW_CPU_MIB).
+    3. Find what bounds the ring: V8 table, modules or memory.
+    4. Per-function interpreted % for the hot tiny functions (_xzm_free and malloc_tiny, __CF_IS_OBJC, objc_msgSend, CFRetain/Release, pthread mutex); they must stay compiled and chained.
+    5. Keep compiled code across boots (OPFS store on aot-steps d3bf4d0).
+  - quick.sh is a weak proxy here: it runs only 6-7 % interpreted. Use stats builds of a TextEdit launch, or the trace replay.
+  - Steps 2-3 have upper bounds, not builds. Drop the callee guard: -2 to -4 %. Drop the NZCV stores at exits: -1 to -5 %. Both: -4 to -8 %. Steps 4-6 were not started.
+- [ ] **Kernel big lock** (branch smp-lock 839a508, worktree work/lock-tree; profile XNU_SMP_PROF=1; data and analysis in work/lock/).
+  - Breakdown, TextEdit launch, 4 CPUs:
+    - each CPU waits 24 % of wall time;
+    - waits are SLEEP, not spin: a third of takes block, at about 150 us each;
+    - mean hold is 25 us.
+  - Holders by share of hold time: mach_msg2 30 %, iokit_user_client_trap 16 % (1.06 ms each: GPU externalMethod under the lock), workq 9 %, interrupts 7 %, faults 9 %, madvise 4 %.
+  - TLB refills do NOT take the lock, so the ASID work is only a flush-cost item now.
+  - Spin knob (XNU_SMP_SPINS): 100 k cut the wait from 24 % to 17 %; the quick.sh A/B was not finished.
+  - Committed: lock-free budget exits when nothing is pending (d815d1a); not yet measured.
+  - Next, in order:
+    1. Release the lock around host-side work in iokit_user_client_trap, and any disk I/O under it.
+    2. Measure d815d1a, and do interrupt exits the same way.
+    3. Spin value and adaptive spin.
+    4. Trivial-syscall fast paths (madvise, bsdthread_ctl, proc_info).
+    5. mach_msg2.
+    6. ASID.
+- [ ] **Native library providers** (kwemu 0029, worktree .claude/worktrees/agent-a3bf8ceebf0a9bc5a, branch worktree-agent-a3bf8ceebf0a9bc5a a656a5c).
+  - Providers: memmove, memset, bzero, strlen, strcmp (Base variant) and CFHashBytes (ELF hash, 1 M host differential cases with 0 mismatches). Unit tests pass.
+  - Switches: XNU_NATIVE_LIBC=0 turns all off; XNU_NATIVE_LIBC_OFF=name,... turns single ones off. Hooks come from libc-hooks.json (names and offsets via lldb, tools/xnu-node/libc-hooks.sh).
+  - Quick A/B n=5: no gain in the memcpy phase, but the hooks were NOT verified to fire, and that phase is mostly kernel copyin/out.
+  - Next:
+    1. Check the [native] counters (XNU_NATIVE_LOG_MS) in a desktop boot.
+    2. If the hooks fire with real volume, a Chrome A/B at n=2; else drop it.
+  - Hot-function ranking (recorded ws and l3 traces; agent-log.md): malloc/free 6-9 %, pthread mutex about 6 % (ws), CFHashBytes 6.2 % (l3), sqlite3VdbeExec 5.2 % (l3), __CF_IS_OBJC and objc_msgSend about 6 %, memset/memmove 2-3.5 %, kdebug_* 2.6 % (ws). Compression, crypto and vImage are about 0 %.
+  - No providers for malloc or mutexes (shared state); those go to the JIT. kdebug: find why tracing reads as enabled in WindowServer (probe XNU_PEEK=kdebug_enable, never run), and fix it on our side if it is ours.
+- [ ] **Dead or slow services** (branch worktree-agent-a97c1847d9b7dbe17 c4cbf1b, WIP, never booted).
+  - Prep v3 disables heard and coreaudiod (11-34 s and 13-26 s of guest CPU per TextEdit launch).
+  - The disabled plists are written once (no more ~700 plutil runs).
+  - xnu 0111 adds wasm_ipcwait counters (mach_msg receive timeouts per process; launchd's queued-but-untaken messages).
+  - Next:
+    1. Boot with wasm_ipcwait=1 and read `sysctl kern.wasm_ipcwait`.
+    2. Fix the waits it shows.
+    3. Cache iconservicesagent's work in the prep boot (33 s per launch).
+    4. Look at launchd (24 s), secinitd and openAndSavePanelService.
+    5. A/B against prep v2.
+- [ ] **Memory maximum**. Device scaling is DONE and on main (86bfbfb, pickDram in web/compat.mjs).
+  - The probe for 16384 / 15360 / 12288 / 9728 MiB wrote EMPTY results (work/maxmem/results.txt: "chosen max: none"). That is a script failure, not a Chrome answer.
+  - Chrome is known to accept 9728 (the AOT runs on bi-aot4f booted with it).
+  - Next:
+    1. Fix work/maxmem/all.sh and rerun.
+    2. Set XNU_SHARED_MIB in tools/smp/build.sh.
+    3. Read guest memory pressure (vm_stat) at the Dock and after TextEdit.
+- [ ] **AOT**: dropped for now. One run each: Dock 699 s off vs 658 s on, with no AOT log lines (on may not have been active) and 3 coreaudiod crashes. Branch aot-steps.
+- [ ] **Daemon trim** (9025280, on main): prompt -54 %, Dock -51 %, TextEdit -12 %. NOT DEPLOYED; the owner runs `wrangler pages deploy`.
+- [ ] **Before any push** (the repo is PUBLIC; 108+ commits unpushed on 2026-12-04):
+  - redact /Users/<name> paths in committed logs and scripts (about 20 files, e.g. tools/kwemu-aot/ab/*.out);
+  - fix the mistyped Claude-Session id in 86bfbfb and 6f3344c (013DTvNN9BYq should be 013DTvNNcBYq);
+  - drop the committed .DS_Store and tools/xnu-link/__pycache__;
+  - rescan for Apple bytes.
+  The owner decides on the two desktop screenshots in docs/checkpoint-2026-11-30 (Apple icons).
+
 ## 0. Where to pick up (paused 2026-12-01 12:20; owner's order: several CPUs first)
 The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New York). Nothing of ours was running at the pause (ps, 12:20).
 0. [ ] MAKE IT FASTER (owner, 2026-12-01, after using the desktop in Chrome on one CPU: "it's sooo slow"). Apps must open in seconds, not minutes.
