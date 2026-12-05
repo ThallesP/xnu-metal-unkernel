@@ -3425,3 +3425,22 @@ page chose build smp, 4 CPUs (10 cores), crossOriginIsolated. Prompt 65.2 s, Doc
 - Merged into main (coordinator): prep v3 (web/multiuser-prep.sh, PREP_VERSION 3), with one fix. mkplist rewrote every existing label as true; it now keeps
   each existing true/false value and only sets our labels true (as the old plutil -replace did). Tested on host plists. Patch 0111 (wait counters) stays
   on the branch: diagnostic only, kept out of the production kernel build.
+
+## 2026-12-05 iconservicesagent's Metal kernels (gpu-stitch branch)
+- Premise checked and found wrong: the GPU path does NOT lack CoreImage's kernels. With XNU_GPU_LIBLOG=1 (new, host/gpu.mjs: logs each library, function and compute pipeline per process) a desktop boot shows iconservicesagent
+  loading ci_stdlib/ci_filters (file_type 1, 228/612 functions), both stitchable libraries (229/563) and then making 114 one-function stitched libraries
+  (newLibraryWithStitchedDescriptor -> the plugin runs Apple's MTLCompiler in the guest, xcmCodeGenRequest) whose compute pipelines run on the host GPU (122 pipelines,
+  no drops, no refusals, pipelineErrors 0). The four "no function _outerGorS/_innerGorS/_lanczosDownH/V in the library" lines are benign: CoreImage asks ci_stdlib_stitchable
+  first, then finds the name in ci_filters_stitchable (the next log line is "function _outerGorS type 5 of library 4921932 bytes"). Patch 0006 (stitched signature, HASH) already
+  made those libraries load. Offline: all 14 CoreImage metallibs parse (ci_filters 612 functions, ci_uberwrapper 756, ...), tried with a fresh wasm of HEAD's sources.
+- Real cost: the 114 stitched libraries are only 10 distinct (ci_lanczosDownH_affine x32, ..._lanczosDownV x32, ci_clampRect_* x16 each, ...), each a full run of Apple's LLVM under
+  emulation, with no reply cache in XnuCpuMetal (the AdrenoMetal front end has one). Fix: patches/xnulinux/0004: replies of MTLCompiler kept by SHA-256 of (compiler path/size/mtime, OS build,
+  request type, request) in memory and in <cacheDir>/codegen/*.reply (checked by length, SHA-256 and MTLB magic; written by rename; XNU_CPU_METAL_NO_CODEGEN_CACHE=1 turns off).
+- A/B, Chrome, 4 CPUs, A B B A, fresh clone of work/isa-warm18.img per run, same wasm and kernel; A = rebuilt plugin without 0004, B = with (bundle staged by a path-limited chown: the
+  repo's stage script's hfs-rootown --from turns the booted image's guest-made files into root's and breaks tccd/WindowManager; first attempt void for that reason).
+  iconservicesagent guest CPU at Dock / after TextEdit 1 / after 2: A 42.9/58.4/59.9, 41.7/58.3/58.3; B 27.9/45.3/48.6, 28.3/44.7/46.4 (-14.5 s, -34 % at Dock; per-launch increment 16-17 -> 17).
+  Prompt A 70.3/71.3, B 70.3/70.8; Dock A 92.9/102.9, B 90.9/96.9; TextEdit window 1: 14/14.1/14/14 all arms; window 2 A 8.9/7.7, B 8.9/9.0. No crashes. Wall time is unchanged (other CPUs absorb it).
+  Fresh image per run, so only the in-memory memo is measured; the disk cache is untested (a second boot on the same image was not run).
+- Seen: B's TextEdit window and Dock icons render correctly (work/gst-out/ab-B1/te1-seen.png). Not checked: the Open panel, Finder windows.
+- Left: ~28 s remain by Dock = the 10 distinct compiles + CoreImage's own work; a pre-warmed cache at prep time (user's own compiler output, never committed), or resolving the DAG
+  in AirWgsl instead of Apple's compiler. The bundle on the image must be rebuilt/staged with 0004 (build.sh applies it; stage a booted image without hfs-rootown --from).

@@ -1100,6 +1100,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             const e = new TextEncoder().encode(String(r.error).slice(0, 1024)).subarray(0, cap - 16); answer.set(e, 8); used = 9 + e.length;
           } else {
             const fns = new Map(r.functions.map((f) => [f.name, f]));
+            if (env.XNU_GPU_LIBLOG) { const ty = {}; for (const f of r.functions) ty[f.type] = (ty[f.type] ?? 0) + 1; log(`[gpu] ${st.who}: library ${id} ${n} bytes, file_type ${data[10]}, ${r.functions.length} functions ${JSON.stringify(ty)}: ${r.functions.slice(0, 6).map((f) => f.name).join(' ')}`); }
             keep(id, { kind: 'library', what: `library ${n} bytes`, bytes: L.bytes, fns });
             out.setUint32(0, 0, true); out.setUint32(4, r.functions.length, true);
             let at = 8;
@@ -1128,6 +1129,7 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
             }
           }
           const link = (q < p + clen && new TextDecoder().decode(gs())) || name;   // what a pipeline it is linked into calls it
+          if (env.XNU_GPU_LIBLOG) log(`[gpu] ${st.who}: function ${name} type ${f.type} of ${lib.what}`);
           keep(id, { kind: 'function', what: name, lib, name, link, f, constants });
           break;
         }
@@ -1141,7 +1143,9 @@ export async function createGpu({ gpu, memory, airwgsl = null, log = () => {}, e
         }
         case OP.COMPUTE_PIPELINE_NEW: {
           const id = gi(), fn = obj(gi(), 'function');
-          keep(id, { kind: 'compute', what: fn.name, fn, linked: linkedFunctions(), variants: new Map() });
+          const linked = linkedFunctions();
+          if (env.XNU_GPU_LIBLOG) log(`[gpu] ${st.who}: compute pipeline ${fn.name} (function type ${fn.f.type}, linked ${linked.map((l) => l.fn.name).join(',')})`);
+          keep(id, { kind: 'compute', what: fn.name, fn, linked, variants: new Map() });
           break;
         }
         case OP.RENDER_PIPELINE_NEW: {
