@@ -92,7 +92,7 @@ Workstreams (branch, state, next step):
   - JIT compile cost. The 4-way + ghost + ring 256 K cache cut interpreted 38 -> 27 % but made TextEdit SLOWER in Chrome (n=2: window1 +11 %, window2 +50 %), because compiles went 3-8x up. Next: time compiles directly, then async/batched compiles, no tier-up for tiny modules, cross-boot code cache.
   - iconservicesagent's CoreImage stitchable kernels in the GPU path (branch gpu-stitch).
   - Native libc: verification boot with counters, then A/B.
-  - Desktop snapshot resume in Chrome (branch snap-chrome): save to the user's OPFS after the first boot, resume on the next visit; 1 CPU, then 4.
+  - Desktop snapshot in Chrome: ALREADY on main for 1 and 4 CPUs (a0769ee, 1b7eafd; web/snapshot.mjs, host/snapfile.mjs, ?resume=1, xnu.saveMachine(); harness tests/browser/snapshot-chrome.mjs). 4 CPUs on 2026-12-03: save pause 38.6 s, file 955 MiB, resume 7.7 s, desktop on screen 8.4-8.7 s. Now: re-measure on the release kernel with prep v3 and TextEdit kept open (work/snapcycle/base). Then: an untested format-3 rewrite (work/snap-tree, docs/snapshot-speed.md: 256 KiB units, dedupe, parallel compression) for the save and restore times; then UI (auto-save after the first boot, offer resume), since only ?resume=1 exists.
   - The site is built from 883a375 (deploy/site) and ready; the owner deploys.
 - [ ] **Before any push** (the repo is PUBLIC; 108+ commits unpushed on 2026-12-04):
   - redact /Users/<name> paths in committed logs and scripts (about 20 files, e.g. tools/kwemu-aot/ab/*.out);
@@ -138,7 +138,7 @@ The account's weekly limit stopped agents once (10:18; resets Dec 6 13:00 New Yo
 3. [ ] Ahead-of-time / background whole-function compile (tools/kwemu-aot): must cover arbitrary and downloaded code (a recording only orders the work; one
        session's functions cover 77 % of another's instructions; the cache slides per boot). Synthetic: 1.3x / 2.8x / 4.2-4.7x over the JIT; jitbench 0.85
        unexplained. Deciding test: replay of recorded macOS code (uncommitted: tools/kwemu-aot/replay*, trace.mjs).
-4. [ ] Snapshots: Node only. Pages in use only (0c79ae5). The settled desktop (bi-d18, 4 GiB, host GPU) saved in 10.8 s (3776 MiB -> 939 MiB),
+4. [ ] Snapshots: Node, and Chrome on main (1 and 4 CPUs; see TODO 00 "Running"). Pages in use only (0c79ae5). The settled desktop (bi-d18, 4 GiB, host GPU) saved in 10.8 s (3776 MiB -> 939 MiB),
        resumed in 6.5-7.7 s from process start, first frame = the saved one but the clock, HID keys reach TextEdit; TextEdit window 32-58 s
        after `open` on two resumes, 84 s on one fresh boot (crossed midnight: not clean). Snapshot: work/snapdesk/snap (valid only while
        host/ and tools/xnu-node/snapshot.mjs are unchanged: hostHash). Multi-user: clocks, timers, TCP reset, randomness pass; re-run boot.test --mu
