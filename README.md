@@ -8,6 +8,10 @@ It's still quite slow and a work in progress! Also, NO CLOSED SOURCE APPLE CODE 
 
 Open for PRs (particularly interested in speedups!) and issues.
 
+## Setup
+
+To run this, you'll need a working installation of macOS, and to run the scripts in this package to create a usable image for the browser. [AGENTS.md](AGENTS.md) has more detailed information about this process. You then upload that image into the Svelte app (either by running it locally or on <https://xnu-metal-unkernel.lucasgelfond.online>) and it should run.
+
 ## Licenses
 
 Our code is MIT. Code from elsewhere keeps its own license:
