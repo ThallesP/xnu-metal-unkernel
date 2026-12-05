@@ -19,4 +19,4 @@ Our code is MIT. Code from elsewhere keeps its own license:
 - **MIT**: unkernel's network stack, xterm.js, Svelte, clsx, fflate
 - **Also**: zlib (inside XNU), BSD-2-Clause-Patent (the Metal plugin's shim header)
 
-Pinned revisions and sources: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[Third-party notices](THIRD_PARTY_NOTICES.md) has all of the directory-by-directory licensing (some patches fall under a different license than the rest of their upstream package), plus pinned revisions and sources.

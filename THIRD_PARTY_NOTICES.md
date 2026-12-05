@@ -78,6 +78,20 @@ The same files are in this repository, and xnulinux is at <https://github.com/AF
 `/Library/GPUBundles` of the disk image it builds on the user's own Mac; there it is loaded by that disk's own processes (WindowServer).
 The image stays on the user's computer.
 
+## By directory
+
+| Directory | License |
+|---|---|
+| `port/`, `host/`, `web/`, `gpu/`, `tools/`, `scripts/`, `tests/`, `deploy/`, `docs/`, `experiments/` | MIT (`LICENSE`) |
+| `patches/xnu/`, `patches/xnu-121/`, `patches/xnu-smp/` (changes to XNU) | APSL-2.0 |
+| `patches/hfs/`, `patches/libpthread/`, `patches/IOHIDFamily/` | APSL-2.0 |
+| `patches/libdispatch/` | Apache-2.0 |
+| `patches/kwemu/` (changes to unkernel's kwemu) | GPL-2.0-or-later |
+| `patches/xnulinux/` (changes to xnulinux's XnuCpuMetal plugin) | GPL-2.0-or-later |
+| `third_party/AirWgsl/` (the upstream and our patches) | AGPL-3.0-only |
+
+A patch takes the license of the files it changes, so one upstream's patches can differ from the code around them (unkernel is MIT for its network stack, GPL-2.0-or-later for kwemu).
+
 ## Not part of what is served
 
 Build and test tools (Zig, LLVM/wasm-ld, Binaryen's wasm-opt, Node,
