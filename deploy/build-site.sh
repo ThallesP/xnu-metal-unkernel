@@ -59,7 +59,7 @@ HINT="vendored" need third_party/AirWgsl/upstream/LICENSE third_party/AirWgsl/in
 command -v cargo >/dev/null || die "needs cargo with wasm32-unknown-unknown (airwgsl_js.wasm)"
 HINT="node tools/xnu-node/vendor-net.mjs" need "$W/vendor/net.mjs" "$W/vendor/net-wisp.mjs" "$W/vendor/output.mjs"
 HINT="tools/xnu-node/boot-iter.sh, or the CI 'kernel' artifact; XNU_BUILD=DIR" need "$BUILD/xnu.wasm" "$BUILD/kwemu.wasm"
-HINT="tools/smp/build.sh (XNU_SMP=1 XNU_SHARED_MIB=8192); XNU_SMP_BUILD=DIR" need "$SMPBUILD/shared/xnu.wasm" "$SMPBUILD/shared/xnu-cpu.wasm" "$SMPBUILD/shared/kwemu.wasm" "$SMPBUILD/shared/kwemu-cpu.wasm"
+HINT="tools/smp/build.sh (XNU_SMP=1 XNU_SHARED_MIB=16384); XNU_SMP_BUILD=DIR" need "$SMPBUILD/shared/xnu.wasm" "$SMPBUILD/shared/xnu-cpu.wasm" "$SMPBUILD/shared/kwemu.wasm" "$SMPBUILD/shared/kwemu-cpu.wasm"
 HINT="scripts/setup.sh, scripts/xnu-prepare.sh" need "$W/xnu/APPLE_LICENSE" "$W/unkernel/LICENSE" "$W/unkernel/LICENSE-MIT" "$W/libdispatch/LICENSE"
 command -v node >/dev/null || die "needs node"
 HINT="gpu/metal2webgpu/tools/build-bundle.sh needs clang, python3 and work/xnulinux (rev b180a6a)" need gpu/metal2webgpu/tools/build-bundle.sh work/xnulinux
@@ -382,7 +382,7 @@ EOF
 
 # ---- nothing of this machine in what is served ----
 leaks=$(for f in "$OUT"/build/*.wasm* "$OUT"/build/shared/*.wasm* "$OUT"/gpu/*.wasm "$OUT"/guest/* $(find "$TMPW/gb-bundle" "$TMPW/gb-src" -type f); do
-  c=$(LC_ALL=C grep -aoF "$HOME/" "$f" | wc -l | tr -d ' '); [ "$c" = 0 ] || echo "  ${f#"$OUT"}: $c"; done)
+  c=$(LC_ALL=C grep -aoE "$HOME/|$TMPW/|$(cd "$TMPW" && pwd -P)/" "$f" | wc -l | tr -d ' '); [ "$c" = 0 ] || echo "  ${f#"$OUT"}: $c"; done)
 if [ -n "$leaks" ]; then
   [ -n "${XNU_SITE_ALLOW_PATHS:-}" ] || die "this machine's home path is in served modules (rebuild them with -ffile-prefix-map / --remap-path-prefix; XNU_SITE_ALLOW_PATHS=1 for a local test):
 $leaks"

@@ -31,7 +31,7 @@ cat > "$TREE/build.sh" <<'SH'
 #!/bin/bash
 # Build airwgsl_js.wasm from this tree, offline (the crates are in vendor/). Needs cargo and wasm32-unknown-unknown.
 set -euo pipefail
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd -P)   # physical: rustc records /private/var/... for a /var/... temp dir, and the remap must match it
 export AIRWGSL_INTRINSICS=$HERE/third_party/AirWgsl/intrinsics.toml CARGO_TARGET_DIR=$HERE/target
 export RUSTFLAGS="--remap-path-prefix=$HERE=/airwgsl-js --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$(rustc --print sysroot)=/rust"
 cd "$HERE/gpu/metal2webgpu/airwgsl-js"
