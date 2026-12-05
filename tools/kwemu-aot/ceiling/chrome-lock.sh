@@ -1,6 +1,6 @@
 #!/bin/bash
 # chrome-lock.sh JOBS OUT : one lock hold (queue entry "ceiling"), Chrome headed
-P=/Users/lucasgelfond/Projects/xnu-wasm; Q=$P/work/.timing-queue/ceiling; L=$P/work/.timing-lock
+P=$HOME/Projects/xnu-wasm; Q=$P/work/.timing-queue/ceiling; L=$P/work/.timing-lock
 mkdir -p $P/work/.timing-queue; touch $Q
 while :; do
   if [ ! -d $L ]; then old=0; for f in $P/work/.timing-queue/*; do [ "$f" = "$Q" ] && continue; [ -e "$f" ] && [ "$f" -ot "$Q" ] && old=1; done

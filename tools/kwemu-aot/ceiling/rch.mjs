@@ -2,7 +2,7 @@
 // replay-chrome.mjs: trace replays in Chrome (Playwright channel CHANNEL, default 'chrome'; HEADED=1 for a window), in a Worker. Jobs as JSON lines on stdin: {h, trace, spec, aot, nojit, mem32, repeat}
 // (paths absolute). One JSON line each: per repetition ms, ns per instruction, the first difference if any; the renderer's instructions and cycles.
 import http from 'node:http'; import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; import { createRequire } from 'node:module';
-const root = '/Users/lucasgelfond/Projects/xnu-wasm/', here = '/Users/lucasgelfond/Projects/xnu-wasm/work/ceiling/', cur = { host: '' };
+const root = `${process.env.HOME}/Projects/xnu-wasm/`, here = `${process.env.HOME}/Projects/xnu-wasm/work/ceiling/`, cur = { host: '' };
 const { chromium } = createRequire(root + 'tests/browser/package.json')('playwright-core');
 const worker = `globalThis.process={env:{},hrtime:{bigint:()=>BigInt(Math.round(performance.now()*1e6))}};
 const {createJitHost}=await import('/jithost.mjs'), {replay}=await import('/core.mjs');

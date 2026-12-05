@@ -1,7 +1,7 @@
 // ceil.mjs HARNESS TRACE SPEC FLAGS [PASSES] ; env FLATBITS, MEM32
 import fs from 'node:fs'; import { replay } from './rc.mjs';
 const [hp, tf, sf, fl, np] = process.argv.slice(2);
-const { createJitHost } = await import('/Users/lucasgelfond/Projects/xnu-wasm/work/ceiling/kw/test/kwemu-jit-host.mjs');
+const { createJitHost } = await import(`${process.env.HOME}/Projects/xnu-wasm/work/ceiling/kw/test/kwemu-jit-host.mjs`);
 const jit = createJitHost({ available: true, aotPre: true, splatCheck: false, mem32: !!process.env.MEM32 }); let mem;
 const inst = await WebAssembly.instantiate(await WebAssembly.compile(fs.readFileSync(hp)), { unkernel: jit.imports, env: { host_write: (fd,p,l)=>process.stderr.write(Buffer.from(mem.buffer,Number(p),Number(l))), host_now_ns: () => Number(process.hrtime.bigint()) } });
 const ex = inst.exports; mem = ex.memory; jit.attach(ex);

@@ -5,7 +5,7 @@
 // "Window seen" = screenshots every 1.5 s; the fraction of near-white pixels in the middle of the page jumps (TextEdit's white
 // document/open panel); the screenshots stay in --out to check by eye. Timed runs: take work/.timing-lock.
 import { createRequire } from 'node:module';
-const { chromium } = createRequire('/Users/lucasgelfond/Projects/xnu-wasm/tests/browser/package.json')('@playwright/test');
+const { chromium } = createRequire(`${process.env.HOME}/Projects/xnu-wasm/tests/browser/package.json`)('@playwright/test');
 import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
 const a = process.argv.slice(2), o = (n, d) => { const i = a.indexOf('--' + n); return i < 0 ? d : a[i + 1]; };
 const base = o('base'), img = o('img'), out = o('out'), hz = o('hz'), settle = +o('settle', 60), profile = o('profile'), prefs = o('prefs', '0') === '1';   // --prefs 1: Reduce Motion + Reduce Transparency for user xnu, written at the console prompt

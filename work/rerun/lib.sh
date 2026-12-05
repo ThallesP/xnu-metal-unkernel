@@ -1,5 +1,5 @@
 # lib.sh: shared helpers for the clean-benchmark rerun (source me). Timing lock + FIFO queue + quiet check + disk check.
-P=/Users/lucasgelfond/Projects/xnu-wasm; R=$P/work/rerun; NODE=/opt/homebrew/opt/node@24/bin/node
+P=$HOME/Projects/xnu-wasm; R=$P/work/rerun; NODE=/opt/homebrew/opt/node@24/bin/node
 RES=$R/results.txt; NAME=rerun
 say() { echo "$*" | tee -a $RES; }
 disk_ok() { g=$(df -g /System/Volumes/Data | awk 'NR==2{print $4}'); if [ "$g" -lt 15 ]; then say "STOP: only ${g} GiB free"; return 1; fi; }

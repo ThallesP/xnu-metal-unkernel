@@ -4,3 +4,4 @@ __pycache__/
 web/index.html
 web/compat.html
 web/assets/
+.DS_Store

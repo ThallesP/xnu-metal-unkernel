@@ -7,7 +7,7 @@
 #  STEP 3: work/bi-ws1-smp, arm A base / arm B wasm_ws_cpu=3, ABABAB (override RUNLIST="A B A B A B")
 #  STEP 4: vsync-launch-bench, work/bi-smps, arms c60 h30 h15 rm (c60+Reduce Motion/Transparency), 2 runs per arm interleaved (RUNLIST override)
 # Every run: lock -> quiet.sh -> disk check -> run -> unlock. Image clone and profile deleted right after.
-. /Users/lucasgelfond/Projects/xnu-wasm/work/rerun/lib.sh
+. $HOME/Projects/xnu-wasm/work/rerun/lib.sh
 cd $P; STEP=$1; O=$R/step$STEP; mkdir -p $O
 serve() { # $1 smp build, $2 port
   $NODE web/serve.mjs --port $2 --host 127.0.0.1 --smp-build $1 > $O/serve.log 2>&1 & SP=$!; echo $SP > $O/serve.pid; sleep 3; export QUIET_ALLOW="$SP"; }

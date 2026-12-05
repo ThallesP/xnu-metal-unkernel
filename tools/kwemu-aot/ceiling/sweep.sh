@@ -1,5 +1,5 @@
 #!/bin/bash
-cd /Users/lucasgelfond/Projects/xnu-wasm/work/ceiling; T=/Users/lucasgelfond/Projects/xnu-wasm/work/aot; B=$PWD/kw/out-ep/bin/kwemu-harness-jit.wasm; B32=$PWD/h32/ep32.wasm
+cd $HOME/Projects/xnu-wasm/work/ceiling; T=$HOME/Projects/xnu-wasm/work/aot; B=$PWD/kw/out-ep/bin/kwemu-harness-jit.wasm; B32=$PWD/h32/ep32.wasm
 export RU=1; unset LAX PREMAP
 for t in "q9 t1/q9 t1/q9.0.99" "ws t2/ws t2/ws.99"; do read n tr sp <<<"$t"
  for v in "base:20" "lazyflags:16" "nogroup:4" "noguard:22" "lf+noguard:18" "epoch-validate:$((20|1<<22))" "epoch+lf:$((16|1<<22))"; do tg=${v%%:*}; f=${v##*:}

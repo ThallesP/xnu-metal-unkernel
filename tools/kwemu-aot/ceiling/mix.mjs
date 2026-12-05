@@ -1,6 +1,6 @@
-import fs from 'node:fs'; import { replay } from '/Users/lucasgelfond/Projects/xnu-wasm/tools/kwemu-aot/replay-core.mjs';
+import fs from 'node:fs'; import { replay } from '../replay-core.mjs';
 const [hp, tf] = process.argv.slice(2);
-const { createJitHost } = await import('/Users/lucasgelfond/Projects/xnu-wasm/work/ceiling/kw/test/kwemu-jit-host.mjs');
+const { createJitHost } = await import(`${process.env.HOME}/Projects/xnu-wasm/work/ceiling/kw/test/kwemu-jit-host.mjs`);
 const jit = createJitHost({ available: false, splatCheck: false }); let mem;
 const inst = await WebAssembly.instantiate(await WebAssembly.compile(fs.readFileSync(hp)), { unkernel: jit.imports, env: { host_write: () => {}, host_now_ns: () => Number(process.hrtime.bigint()) } });
 const ex = inst.exports; mem = ex.memory; jit.attach(ex);

@@ -1,6 +1,6 @@
 #!/bin/bash
 # chrome1.sh KIND TRACE [REPEAT]: one Chrome replay job under one lock hold (fair queue). Appends the JSON line to chrome.out
-P=/Users/lucasgelfond/Projects/xnu-wasm; W=$P/work/kwfix; Q=$P/work/.timing-queue/kwfix; L=$P/work/.timing-lock
+P=$HOME/Projects/xnu-wasm; W=$P/work/kwfix; Q=$P/work/.timing-queue/kwfix; L=$P/work/.timing-lock
 mkdir -p $P/work/.timing-queue; touch $Q
 while :; do
   if [ ! -d $L ]; then
