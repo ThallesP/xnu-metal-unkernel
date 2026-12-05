@@ -67,22 +67,12 @@ Workstreams (branch, state, next step):
     5. Keep compiled code across boots (OPFS store on aot-steps d3bf4d0).
   - quick.sh is a weak proxy here: it runs only 6-7 % interpreted. Use stats builds of a TextEdit launch, or the trace replay.
   - Steps 2-3 have upper bounds, not builds. Drop the callee guard: -2 to -4 %. Drop the NZCV stores at exits: -1 to -5 %. Both: -4 to -8 %. Steps 4-6 were not started.
-- [ ] **Kernel big lock** (branch smp-lock 839a508, worktree work/lock-tree; profile XNU_SMP_PROF=1; data and analysis in work/lock/).
-  - Breakdown, TextEdit launch, 4 CPUs:
-    - each CPU waits 24 % of wall time;
-    - waits are SLEEP, not spin: a third of takes block, at about 150 us each;
-    - mean hold is 25 us.
-  - Holders by share of hold time: mach_msg2 30 %, iokit_user_client_trap 16 % (1.06 ms each: GPU externalMethod under the lock), workq 9 %, interrupts 7 %, faults 9 %, madvise 4 %.
-  - TLB refills do NOT take the lock, so the ASID work is only a flush-cost item now.
-  - Spin knob (XNU_SMP_SPINS): 100 k cut the wait from 24 % to 17 %; the quick.sh A/B was not finished.
-  - Committed: lock-free budget exits when nothing is pending (d815d1a); not yet measured.
-  - Next, in order:
-    1. Release the lock around host-side work in iokit_user_client_trap, and any disk I/O under it.
-    2. Measure d815d1a, and do interrupt exits the same way.
-    3. Spin value and adaptive spin.
-    4. Trivial-syscall fast paths (madvise, bsdthread_ctl, proc_info).
-    5. mach_msg2.
-    6. ASID.
+- [x] **Kernel big lock: done, no wall-time gain; parked** (branch smp-lock eee983b, worktree work/lock-tree; docs/lock-profile.md on the branch; data in work/lock/).
+  - Breakdown, TextEdit launch, 4 CPUs: each CPU waits about 25 % of wall time, as SLEEP (Atomics.wait, about 150 us), not spin. Holds: mach_msg2 30-39 %, GPU host calls under the lock (gpu_submit IOSurface range calls at 4.4 ms each, because the GPU Worker is busy translating shaders) 21 %, surface_cpu 5-14 %, workq 9 %, faults 9-11 %, interrupt exits 7 %, madvise 4-6 %.
+  - TLB refills do NOT take the lock (kwemu walks inside kw_run); only real faults (about 3.4 k/s) do.
+  - Changes, all off by default: XNU_SMP_PROF=1 profiler; XNU_SMP_SPINS; XNU_SMP_HOST_UNLOCKED=disk_read,disk_write,gpu_submit,surface_cpu with XNU_SMP_GPU_RANGE_UNLOCKED=1; lock-free budget exits (d815d1a).
+  - Result: lock wait 25.5 -> 11.3 %, held 56 -> 43 %. Chrome A/B n=2 (A B B A): TextEdit first window 18.1/16.9 vs 17.0/16.9 s, second 10.4-10.5 s, Dock 52.7-57.7 s in every run. quick.sh n=5 for d815d1a: 0.999. Spin 100 k: no change.
+  - Conclusion: launches are bound by kwemu CPU work, not by the lock. Not merged. Revisit (finer locks for mach_msg2/vm_fault, a shared-memory GPU range table, trivial-syscall fast paths) only after the JIT work makes the CPUs faster.
 - [ ] **Native library providers** (kwemu 0029, worktree .claude/worktrees/agent-a3bf8ceebf0a9bc5a, branch worktree-agent-a3bf8ceebf0a9bc5a a656a5c).
   - Providers: memmove, memset, bzero, strlen, strcmp (Base variant) and CFHashBytes (ELF hash, 1 M host differential cases with 0 mismatches). Unit tests pass.
   - Switches: XNU_NATIVE_LIBC=0 turns all off; XNU_NATIVE_LIBC_OFF=name,... turns single ones off. Hooks come from libc-hooks.json (names and offsets via lldb, tools/xnu-node/libc-hooks.sh).
