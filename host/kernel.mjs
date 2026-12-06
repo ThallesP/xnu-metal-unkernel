@@ -19,24 +19,30 @@
 import { makeSysregs } from './sysregs.mjs';
 import { funcSigCodes } from './wasmsig.mjs';
 import { CPU0, CPU_SIZE, C } from './smp/layout.mjs';
+import { createWasmSha256 } from './sha256-wasm.mjs';
 
 class Unimplemented extends Error {}
 // the guest halted (xnu_host.halt): ends the run cleanly, not an error
 class GuestHalt extends Error {}
 class FiberRestart { constructor(to) { this.to = to; } }
 
-// Native one-shot SHA-256 in Node (ARMv8/x86 hardware SHA instructions via OpenSSL); null in browsers (kernel falls back to C).
+// Native one-shot SHA-256 in Node (ARMv8/x86 hardware SHA via OpenSSL) or standalone SIMD128 sha256.wasm in browsers.
 let hostSha256 = undefined;
-async function initHostSha256() {
-  if (hostSha256 !== undefined) return;
+async function initHostSha256(env = {}) {
+  if (env.XNU_HOST_SHA256 === '0') return null;
+  if (env.XNU_HOST_SHA256 === 'wasm') return createWasmSha256();
+  if (hostSha256 !== undefined) return hostSha256;
   hostSha256 = null;
-  if (typeof globalThis.process?.versions?.node !== 'string') return;
-  try {
-    const mod = 'node:crypto';
-    const c = await import(mod);
-    if (typeof c.hash === 'function') hostSha256 = (u8) => c.hash('sha256', u8, 'buffer');
-    else if (typeof c.createHash === 'function') hostSha256 = (u8) => c.createHash('sha256').update(u8).digest();
-  } catch {}
+  if (typeof globalThis.process?.versions?.node === 'string' && typeof globalThis.WorkerGlobalScope === 'undefined') {
+    try {
+      const mod = 'node:crypto';
+      const c = await import(mod);
+      if (typeof c.hash === 'function') hostSha256 = (u8) => c.hash('sha256', u8, 'buffer');
+      else if (typeof c.createHash === 'function') hostSha256 = (u8) => c.createHash('sha256').update(u8).digest();
+    } catch {}
+  }
+  if (!hostSha256) hostSha256 = createWasmSha256();
+  return hostSha256;
 }
 
 // The first HFS+ partition of a GPT disk (hdiutil UDRW/raw images), else the
@@ -87,8 +93,8 @@ export function hfsVolume(raw, name, print) {
 // to max 16-byte records (web/main.mjs documents them), return how many
 // gpu: the host GPU for the guest's Metal (host/gpu.mjs createGpu): { submit(haddr, len, arena, seq) } (BigInts);
 // it replays asynchronously, so the boot loop yields to the event loop as with net
-export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, planes = null, events = null, gpu = null, memoryLimitMiB = 0, smp: smpOpt = null }) {
-  await initHostSha256();
+export async function createKernel({ kernel, kwemu = null, kwTag = null, kernelSigs = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, planes = null, events = null, gpu = null, memoryLimitMiB = 0, smp: smpOpt = null }) {
+  const sha256Fn = await initHostSha256(env);
   const log = (s) => print(s + '\n');
   let mem, ex;
   let _buf = null, _u8 = null, _dv = null;
@@ -319,10 +325,10 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
         if (r !== part) part.set(r);
       }
     },
-    // Native one-shot SHA-256 for code-signature page validation (port/osfmk-wasm/wasm_crypto.c); 0 in browsers -> C fallback.
+    // Native one-shot SHA-256 for code-signature page validation (port/osfmk-wasm/wasm_crypto.c): node:crypto in Node, SIMD128 sha256.wasm in browsers.
     sha256(dataPtr, len, outPtr) {
-      if (!hostSha256) return 0;
-      const d = hostSha256(view(dataPtr, len));
+      if (!sha256Fn) return 0;
+      const d = sha256Fn(view(dataPtr, len));
       memU8().set(d, Number(outPtr));
       return 1;
     },
@@ -348,12 +354,17 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
   };
   if (smp) smp.hook(host, { sysregs, realtime, GuestHalt });
   let kw = null, aot = null;
-  const KW_FNS = ['kw_cpu_init', 'kw_run', 'kw_set_pgd', 'kw_flush_tlb_all', 'kw_flush_tlb_range', 'kw_flush_tlb_data', 'kw_flush_tlb_range_keep', 'kw_flush_tlb_range_pgd',
+  const KW_FNS = ['kw_cpu_init', 'kw_run', 'kw_set_pgd', 'kw_flush_tlb_all', 'kw_flush_tlb_range', 'kw_flush_tlb_data', 'kw_flush_tlb_range_keep', 'kw_flush_tlb_range_pgd', 'kw_flush_tlb_data_pgd', 'kw_flush_tlb_range_keep_pgd',
     'kw_clear_reservation', 'kw_code_changed', 'kw_abi_version', 'kw_set_pac_keys', 'kw_set_tpidrro', 'kw_set_counter', 'kw_set_isa', 'kw_isa_supported'];
   const kwImports = Object.fromEntries(KW_FNS.map((n) => [n, (...a) => {
     if (!kw) throw new Error(`kwemu not loaded (${n})`);
-    const fn = kw.exports[n] ?? ((n === 'kw_flush_tlb_data' || n === 'kw_flush_tlb_range_keep') ? kw.exports.kw_flush_tlb_range : null);
-    return fn(...a);
+    const fn = kw.exports[n];
+    if (fn) return fn(...a);
+    if (n === 'kw_flush_tlb_data' || n === 'kw_flush_tlb_range_keep') return kw.exports.kw_flush_tlb_range(...a);
+    if (n === 'kw_flush_tlb_range_pgd' || n === 'kw_flush_tlb_data_pgd' || n === 'kw_flush_tlb_range_keep_pgd') {
+      return kw.exports.kw_flush_tlb_range(a[0], a[2], a[3]);
+    }
+    throw new Error(`kwemu does not export ${n}`);
   }]));
   // after each kw_run: background compile's turn (host/aot.mjs: snapshots out, finished modules in)
   { const run0 = kwImports.kw_run; kwImports.kw_run = (...a) => { const r = run0(...a); if (aot) aot.afterRun(); return r; }; }
@@ -481,11 +492,18 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
     kwTable.set(i, inst.exports.f);
     return inst;
   }
+  let resolvedKwTag = kwTag;
+  if (!resolvedKwTag && kwemu && !(kwemu instanceof WebAssembly.Module)) {
+    const b = kwemu instanceof Uint8Array ? kwemu : ArrayBuffer.isView(kwemu) ? new Uint8Array(kwemu.buffer, kwemu.byteOffset, kwemu.byteLength) : new Uint8Array(kwemu);
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0;
+    resolvedKwTag = h.toString(16);
+  }
   if (kwMod) {
     // whole-function compile in the background (host/aot.mjs), when this kwemu has it (-Dkwemu-aot)
     if (WebAssembly.Module.imports(kwMod).some((i) => i.name === 'kw_host_aot_want')) {
       const { createAot } = await import('./aot.mjs');
-      aot = createAot({ env, log, kwemuBytes: kwMod, caps: () => jitImports.kw_host_jit_caps(), worker: aotWorker, smp });
+      aot = createAot({ env, log, kwemuBytes: kwMod, kwTag: resolvedKwTag, caps: () => jitImports.kw_host_jit_caps(), worker: aotWorker, smp });
       Object.assign(jitImports, aot.imports);
     }
     kw = await WebAssembly.instantiate(kwMod, { env: { memory: mem }, unkernel: jitImports }); // a Module gives the Instance
@@ -756,7 +774,8 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
     for (;;) {
       // every ~8 ms; at once while the host GPU waits on a readback (mapAsync completes in the event loop)
       // (a further CPU, which yields only for host/aot.mjs's modules to arrive: every 40 ms, with the kernel lock dropped as CPU 0's yieldBegin does)
-      if (performance.now() - lastYield > (smp?.cpu ? 40 : 8) || gpu?.busy?.()) {
+      const yieldMs = (smp?.cpu || (!net && !gpu && env.XNU_YIELD !== '1')) ? 40 : 8;
+      if (performance.now() - lastYield > yieldMs || gpu?.busy?.()) {
         if (smp?.cpu) {
           const held = Atomics.load(smp.area.i32, 0) === 1 + smp.cpu;
           if (held) ex.xnu_smp_unlock();
@@ -790,8 +809,8 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
 
 
   function boot() {
-    if (smp && !smp.cpu) {   // the other CPUs' Workers come up first (they wait for xnu_host.cpu_start)
-      if (!smp.started) return smp.startOthers().then(() => boot());
+    if (smp && !smp.cpu) {   // the other CPUs' Workers come up first (nested Workers in Chrome need CPU 0's event loop to turn until READY)
+      if (!smp.started) return smp.startOthers(true).then(() => { aot?.attachSmp?.(); return boot(); });
     }
     // (CPUs 1..: a GPU channel needs no yields; a kwemu with whole-function compile on does: its modules arrive as messages, host/aot.mjs)
     if ((net || gpu || env.XNU_YIELD === '1' || aot?.on) && (!smp?.cpu || aot?.on) && ex.asyncify_start_unwind && ex.xnu_wasm_fiber_entry) {

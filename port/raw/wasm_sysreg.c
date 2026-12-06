@@ -21,6 +21,7 @@
 
 HOST("rsr64") extern unsigned long long host_rsr64(const char *reg);
 HOST("wsr64") extern int host_wsr64(const char *reg, unsigned long long value);
+HOST("abstime") extern unsigned long long host_abstime(void);
 HOST("wfe") extern int host_wfe(void);
 HOST("intr_pending") extern int host_intr_pending(void);
 
@@ -85,7 +86,7 @@ __xnu_wasm_rsr64(const char *reg)
 		if (xnu_wasm_counter_latch) {
 			return xnu_wasm_counter_latch;
 		}
-		return host_rsr64(reg);
+		return host_abstime();
 	default:
 		return host_rsr64(reg);
 	}

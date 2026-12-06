@@ -88,7 +88,17 @@ function warmModuleAsync(module, n) {
     const aot = tab(), g = (v, t) => new WebAssembly.Global({ value: t }, t === 'i64' ? BigInt(v) : Number(v));
     new WebAssembly.Instance(module, { env: { memory: sm, table: tab(), aot, base: g(0, 'i64'), link: g(0, 'i64'), tbase: g(1, idx) } });
     let i = 1;
-    const sched = typeof setImmediate === 'function' ? setImmediate : (fn) => setTimeout(fn, 0);
+    let sched;
+    if (typeof setImmediate === 'function') {
+      sched = setImmediate;
+    } else if (typeof MessageChannel === 'function') {
+      const ch = new MessageChannel();
+      let nextFn = null;
+      ch.port1.onmessage = () => { const f = nextFn; nextFn = null; f?.(); };
+      sched = (fn) => { nextFn = fn; ch.port2.postMessage(0); };
+    } else {
+      sched = (fn) => setTimeout(fn, 0);
+    }
     const step = () => {
       const end = Math.min(n, i + 256);
       for (; i <= end; i++) aot.get(I(i))?.(0n, 0n, 0n, 0n);
@@ -101,7 +111,8 @@ function warmModuleAsync(module, n) {
 async function init(m) {
   T('init');
   caps = m.caps; shared = m.shared; mem32 = m.mem32; env = m.env ?? {};
-  if (m.kwemu instanceof Uint8Array || ArrayBuffer.isView(m.kwemu)) kwTag = hashBytes(new Uint8Array(m.kwemu.buffer, m.kwemu.byteOffset, m.kwemu.byteLength));
+  if (m.kwTag) kwTag = String(m.kwTag);
+  else if (m.kwemu instanceof Uint8Array || ArrayBuffer.isView(m.kwemu)) kwTag = hashBytes(new Uint8Array(m.kwemu.buffer, m.kwemu.byteOffset, m.kwemu.byteLength));
   else if (m.kwemu instanceof ArrayBuffer) kwTag = hashBytes(new Uint8Array(m.kwemu));
   const pages = Number(TOTAL / 65536n);
   mem = new WebAssembly.Memory({ initial: BigInt(pages), maximum: BigInt(pages), address: 'i64', shared });

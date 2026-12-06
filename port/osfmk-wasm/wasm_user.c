@@ -96,10 +96,9 @@ KW(kw_flush_tlb_all) extern void kw_flush_tlb_all(struct kw_cpu *cpu);
 KW(kw_flush_tlb_range) extern void kw_flush_tlb_range(struct kw_cpu *cpu, uint64_t start, uint64_t end);
 KW(kw_flush_tlb_data) extern void kw_flush_tlb_data(struct kw_cpu *cpu, uint64_t start, uint64_t end);
 KW(kw_flush_tlb_range_keep) extern void kw_flush_tlb_range_keep(struct kw_cpu *cpu, uint64_t start, uint64_t end);
-#ifdef XNU_WASM_KW_PGD_FLUSH
-/* kwemu patches/kwemu/0025: a page-table change in any address space (the decoded blocks of a page that is mapped again at the same address stay valid over a switch) */
 KW(kw_flush_tlb_range_pgd) extern void kw_flush_tlb_range_pgd(struct kw_cpu *cpu, uint64_t pgd, uint64_t start, uint64_t end);
-#endif
+KW(kw_flush_tlb_data_pgd) extern void kw_flush_tlb_data_pgd(struct kw_cpu *cpu, uint64_t pgd, uint64_t start, uint64_t end);
+KW(kw_flush_tlb_range_keep_pgd) extern void kw_flush_tlb_range_keep_pgd(struct kw_cpu *cpu, uint64_t pgd, uint64_t start, uint64_t end);
 KW(kw_clear_reservation) extern void kw_clear_reservation(struct kw_cpu *cpu);
 KW(kw_code_changed) extern void kw_code_changed(void);
 KW(kw_abi_version) extern uint32_t kw_abi_version(void);
@@ -288,12 +287,21 @@ kw_setup(void)
 #if XNU_WASM_SMP
 /* a shootdown's answer (wasm_smp.c), on the CPU itself, perhaps without the kernel lock */
 extern void xnu_wasm_kw_flush_range_self(uint64_t start, uint64_t end);
+extern void xnu_wasm_kw_flush_range_pgd_self(uint64_t root, uint64_t start, uint64_t end);
 extern void xnu_wasm_kw_flush_all_self(void);
 void
 xnu_wasm_kw_flush_range_self(uint64_t start, uint64_t end)
 {
 	if (wasm_kw_ready) {
 		kw_flush_tlb_range(wasm_kw_cpu, start, end);
+	}
+}
+
+void
+xnu_wasm_kw_flush_range_pgd_self(uint64_t root, uint64_t start, uint64_t end)
+{
+	if (wasm_kw_ready) {
+		kw_flush_tlb_range_pgd(wasm_kw_cpu, root, start, end);
 	}
 }
 
@@ -312,15 +320,9 @@ xnu_wasm_user_tlb_flush(uint64_t root, uint64_t start, uint64_t end)
 #if XNU_WASM_SMP
 	xnu_smp_shootdown(root, start, end);    /* root 0: every CPU */
 #endif
-#ifdef XNU_WASM_KW_PGD_FLUSH
 	if (wasm_kw_ready) {
 		kw_flush_tlb_range_pgd(wasm_kw_cpu, root, start, end);
 	}
-#else
-	if (wasm_kw_ready && root == wasm_kw_pgd) {
-		kw_flush_tlb_range(wasm_kw_cpu, start, end);
-	}
-#endif
 }
 
 bool
@@ -329,7 +331,7 @@ xnu_wasm_user_root_loaded(uint64_t root)
 	return wasm_kw_ready && root == wasm_kw_pgd;
 }
 
-/* a nested (shared region) pmap changed: its tables are in the running task's */
+/* a nested (shared region) pmap changed: its tables are in every task's */
 void
 xnu_wasm_user_tlb_flush_current(uint64_t start, uint64_t end)
 {
@@ -348,8 +350,8 @@ xnu_wasm_user_tlb_flush_data(uint64_t root, uint64_t start, uint64_t end)
 #if XNU_WASM_SMP
 	xnu_smp_shootdown(root, start, end);
 #endif
-	if (wasm_kw_ready && root == wasm_kw_pgd) {
-		kw_flush_tlb_data(wasm_kw_cpu, start, end);
+	if (wasm_kw_ready) {
+		kw_flush_tlb_data_pgd(wasm_kw_cpu, root, start, end);
 	}
 }
 
@@ -372,8 +374,8 @@ xnu_wasm_user_tlb_flush_keep(uint64_t root, uint64_t start, uint64_t end)
 #if XNU_WASM_SMP
 	xnu_smp_shootdown(root, start, end);
 #endif
-	if (wasm_kw_ready && root == wasm_kw_pgd) {
-		kw_flush_tlb_range_keep(wasm_kw_cpu, start, end);
+	if (wasm_kw_ready) {
+		kw_flush_tlb_range_keep_pgd(wasm_kw_cpu, root, start, end);
 	}
 }
 

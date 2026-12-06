@@ -23,6 +23,7 @@
 //               { type: 'resume', ok, ms, why? } (a resume's result), { type: 'snapshot', ... } (a save's),
 //               { type: 'gpuStats', stats } (the answer to a { type: 'gpuStats' } message; the boot loop yields every ~8 ms)
 import { createKernel, hfsVolume } from '../host/kernel.mjs';
+import { funcSigCodes } from '../host/wasmsig.mjs';
 import { udifExpand } from '../host/udif.mjs';
 import { Planes, straight } from '../host/planes.mjs';
 import { hfsRootOwn, hfsQuick } from '../host/hfs-rootown.mjs';
@@ -51,6 +52,46 @@ async function fetchBytes(url, onProgress = null) {
     onProgress(at, total);
   }
   return at === total ? out : out.slice(0, at);
+}
+
+// Fetch the first 128 KiB of a wasm URL (sections 1..5 are ~42 KiB) via Range request,
+// falling back cleanly if the server ignores Range (cancels body once 128 KiB is read).
+async function fetchWasmHeader(url) {
+  const MAX = 128 * 1024;
+  const r = await fetch(url, { headers: { Range: `bytes=0-${MAX - 1}` } });
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  if (r.status === 206 || !r.body) return new Uint8Array(await r.arrayBuffer());
+  const out = new Uint8Array(MAX), reader = r.body.getReader();
+  let at = 0;
+  try {
+    while (at < MAX) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const take = Math.min(value.byteLength, MAX - at);
+      out.set(value.subarray(0, take), at);
+      at += take;
+    }
+  } finally { reader.cancel().catch(() => {}); }
+  return out.subarray(0, at);
+}
+
+// Stream a wasm URL directly into WebAssembly.compileStreaming (zero JS chunk copies!).
+// When needHeader is true, fetches the 128 KiB header in parallel via Range request.
+async function fetchAndCompile(url, { needHeader = false, needBytes = false, onProgress = null } = {}) {
+  if (needBytes || typeof WebAssembly.compileStreaming !== 'function') {
+    const bytes = await fetchBytes(url, onProgress);
+    const mod = await WebAssembly.compile(bytes);
+    return { mod, bytes, header: bytes, tag: String(bytes.byteLength) };
+  }
+  const respP = fetch(url).then((r) => {
+    if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+    return r;
+  });
+  const headerP = needHeader ? fetchWasmHeader(url) : Promise.resolve(null);
+  const modP = WebAssembly.compileStreaming(respP);
+  const [r, mod, header] = await Promise.all([respP, modP, headerP]);
+  const tag = r.headers.get('etag') || r.headers.get('last-modified') || r.headers.get('content-length') || '';
+  return { mod, bytes: null, header, tag };
 }
 
 // Before each boot: are the image's files root:wheel already, and did make-disk.sh prepare it for a multi-user boot
@@ -131,8 +172,28 @@ async function opfsDisk(file, name, ro) {
 // of 4 KiB blocks that is lost when the page closes. For read-mostly boots
 // (single-user tests, XNU_DISK_RO=1) of images too big to import.
 function fileDisk(file, ro) {
-  const B = 4096, over = new Map(), fr = new FileReaderSync();
-  const readFile = (u8, pos) => u8.set(new Uint8Array(fr.readAsArrayBuffer(file.slice(pos, pos + u8.length))));
+  const B = 4096, CHUNK = 256 * 1024, MAX_CHUNKS = 256; // 64 MiB LRU read-ahead cache
+  const over = new Map(), cache = new Map(), fr = new FileReaderSync();
+  const getChunk = (ci) => {
+    let c = cache.get(ci);
+    if (c) { cache.delete(ci); cache.set(ci, c); return c; }
+    const start = ci * CHUNK, end = Math.min(file.size, start + CHUNK);
+    c = new Uint8Array(fr.readAsArrayBuffer(file.slice(start, end)));
+    if (cache.size >= MAX_CHUNKS) cache.delete(cache.keys().next().value);
+    cache.set(ci, c);
+    return c;
+  };
+  const readFile = (u8, pos) => {
+    let off = 0, rem = u8.length, p = pos;
+    while (rem > 0) {
+      const ci = Math.floor(p / CHUNK), co = p - ci * CHUNK;
+      const c = getChunk(ci);
+      const n = Math.min(rem, c.length - co);
+      if (n <= 0) break;
+      u8.set(c.subarray(co, co + n), off);
+      off += n; p += n; rem -= n;
+    }
+  };
   const dev = {
     size: file.size, ro, overlayBytes: () => over.size * B,
     read(u8, pos) {
@@ -166,11 +227,15 @@ function fileDisk(file, ro) {
 // A disk read on demand (web/lazydisk.mjs): a picked file (raw or UDIF .dmg) or a URL; writes in an OPFS overlay
 // (persist, keyed by the file's name, size and date or the URL) or in memory
 async function lazyDev(source, ro, persist = true, useCache = true) {
-  const { lazyDisk, opfsOverlay } = await import('./lazydisk.mjs');
-  const { opfsCache } = await import('./diskcache.mjs');
+  const [{ lazyDisk, opfsOverlay }, { opfsCache }] = await Promise.all([
+    import('./lazydisk.mjs'),
+    import('./diskcache.mjs'),
+  ]);
   const key = typeof source === 'string' ? source : `${source.name}-${source.size}-${source.lastModified}`;
-  const ov = persist && !ro ? await opfsOverlay(key) : null;
-  const cache = useCache ? await opfsCache(key) : null;
+  const [ov, cache] = await Promise.all([
+    persist && !ro ? opfsOverlay(key) : Promise.resolve(null),
+    useCache ? opfsCache(key) : Promise.resolve(null),
+  ]);
   const dev = lazyDisk(source, { ro, persist: ov, cache });
   dev.key = key;
   try {
@@ -272,7 +337,8 @@ function askSnapshot() {
       if (state.refused) throw new Error(state.refused);
       seal = diskDev?.seal?.();
       if (!seal) throw new Error('this disk keeps no changes in browser storage (a snapshot needs a picked disk image read on demand, not ?direct=1 or ?import=1)');
-      const r = await snap.saveMachine(state, { stamp: snapCtx.stamp, disk: { key: diskDev.key, ...seal }, extra: { flows: flowsOf(netRef), tail, fb: fbArgs } });
+      const stamp = typeof snapCtx.getStamp === 'function' ? await snapCtx.getStamp() : snapCtx.stamp;
+      const r = await snap.saveMachine(state, { stamp, disk: { key: diskDev.key, ...seal }, extra: { flows: flowsOf(netRef), tail, fb: fbArgs } });
       diskDev.sealKeep(seal.token);
       say({ ok: true, ms: Math.round(r.ms), pauseMs: Math.round(performance.now() - t0), raw: r.raw, packed: r.packed, bytes: r.bytes, runs: r.runs, gpuMs: r.gpuMs ?? null, scanMs: r.scanMs, packMs: r.packMs, memMiB: Math.round(state.memory.byteLength / 2 ** 20), overlayBytes: seal.dataBytes });
     } catch (e) {
@@ -294,12 +360,10 @@ self.onmessage = async ({ data: m }) => {
   let raw = null;
   try {
     const t0 = performance.now();
-    // what this browser can do (web/compat.mjs): stop with a clear message, pick the guest's RAM
-    // (the page ran probeWorker() in a throwaway Worker: m.caps; web/main.mjs)
-    const { workerBlockers, pickDram, fullBoot, moduleMemory64, gpu32Notice, gpuBlocker, gpuLostNotice } = await import('./compat.mjs');
-    const caps = m.caps || {};
-    const why = caps.error || !Object.keys(caps).length ? [] : workerBlockers(caps, { disk: !!(m.diskFile || m.diskName || m.diskUrl), direct: !!m.direct });
-    if (why.length) throw new Error(`this browser cannot run the kernel: ${why.join('; ')}`);
+    // what this browser can do (web/compat.mjs): stop with a clear message, pick the guest's RAM.
+    // Run probeWorker() here in parallel with streaming Wasm compilation and disk open (saves ~32 ms throwaway Worker).
+    const { workerBlockers, pickDram, fullBoot, moduleMemory64, gpu32Notice, probeWorker } = await import('./compat.mjs');
+    const capsPromise = m.needProbe ? probeWorker({ memory: false }).then((c) => { post({ type: 'caps', caps: c }); return c; }) : Promise.resolve(m.caps || {});
     if (m.fallback?.full && fullBoot(m)) {   // a Full boot goes on the memory64 kernel where it runs (web/compat.mjs plan)
       m.kernelUrl = m.fallback.kernelUrl; m.kwemuUrl = m.fallback.kwemuUrl;
       post({ type: 'build', build: m.fallback.build });
@@ -313,39 +377,69 @@ self.onmessage = async ({ data: m }) => {
       let a = 0, z = 0; for (const [x, y] of got.values()) { a += x; z += y; }
       post({ type: 'status', text: `downloading the kernel: ${(a / 2 ** 20).toFixed(0)} of ${(z / 2 ** 20).toFixed(0)} MB`, progress: { phase: 'kernel', done: a, total: z } });
     };
-    let kernel, kwemu;
-    try { [kernel, kwemu] = await Promise.all([fetchBytes(m.kernelUrl, progress(m.kernelUrl)), fetchBytes(m.kwemuUrl, progress(m.kwemuUrl))]); }
-    catch (e) {   // web/compat.mjs plan(): a build without the 32-bit kernel (build/xnu32.wasm): the memory64 one
-      if (!m.fallback) throw new Error(`${e.message}${/xnu32/.test(m.kernelUrl) ? ' (this browser needs the 32-bit-memory kernel, tools/xnu-link/lower32.sh, which this site does not serve)' : ''}`);
-      post({ type: 'status', text: `no ${m.kernelUrl}: loading the memory64 kernel` });
-      [kernel, kwemu] = await Promise.all([fetchBytes(m.fallback.kernelUrl), fetchBytes(m.fallback.kwemuUrl)]);
-      post({ type: 'build', build: m.fallback.build });
-    }
-    // ?cpus=N (N >= 2): a kernel built for several CPUs (XNU_SMP=1; ?kernel= its shared/xnu.wasm): the other CPUs' instances,
-    // xnu-cpu.wasm and kwemu-cpu.wasm next to it, run in Workers of their own (host/smp/cpus.mjs)
+    const needBytes = !!m.resume;
+    const sib = (u, a, b) => u.replace(new RegExp(a.replace('.', '\\.') + '$'), b);
+    const loadWasm = async () => {
+      let kRes, kwRes;
+      const othersP = m.cpus >= 2
+        ? Promise.all([
+            fetchAndCompile(sib(m.kernelUrl, 'xnu.wasm', 'xnu-cpu.wasm'), { needHeader: true, needBytes }),
+            fetchAndCompile(sib(m.kwemuUrl, 'kwemu.wasm', 'kwemu-cpu.wasm'), { needBytes }),
+          ])
+        : Promise.resolve(null);
+      try {
+        [kRes, kwRes] = await Promise.all([
+          fetchAndCompile(m.kernelUrl, { needHeader: true, needBytes, onProgress: progress(m.kernelUrl) }),
+          fetchAndCompile(m.kwemuUrl, { needBytes, onProgress: progress(m.kwemuUrl) }),
+        ]);
+      } catch (e) {   // web/compat.mjs plan(): a build without the 32-bit kernel (build/xnu32.wasm): the memory64 one
+        if (!m.fallback) throw new Error(`${e.message}${/xnu32/.test(m.kernelUrl) ? ' (this browser needs the 32-bit-memory kernel, tools/xnu-link/lower32.sh, which this site does not serve)' : ''}`);
+        post({ type: 'status', text: `no ${m.kernelUrl}: loading the memory64 kernel` });
+        m.kernelUrl = m.fallback.kernelUrl; m.kwemuUrl = m.fallback.kwemuUrl;
+        [kRes, kwRes] = await Promise.all([
+          fetchAndCompile(m.kernelUrl, { needHeader: true, needBytes }),
+          fetchAndCompile(m.kwemuUrl, { needBytes }),
+        ]);
+        post({ type: 'build', build: m.fallback.build });
+      }
+      const othersRes = await othersP;
+      return { kRes, kwRes, othersRes };
+    };
+    const ro = !!m.env.XNU_DISK_RO;
+    const openDiskP = (async () => {
+      if (m.diskFile && m.direct) return fileDisk(m.diskFile, ro);
+      if (m.diskUrl || (m.diskFile && m.lazy)) return lazyDev(m.diskUrl || m.diskFile, ro, true, m.cache !== false);
+      if (m.diskFile || m.diskName) {
+        try { return await opfsDisk(m.diskFile, m.diskName || 'disk.img', ro); }
+        catch (e) {   // no OPFS here (a private window, WebKit's ephemeral storage, the quota): read the image in place
+          if (!m.diskFile) throw e;
+          post({ type: 'status', text: `browser storage refused the image (${e.message}): reading it in place, changes kept in memory` });
+          return lazyDev(m.diskFile, ro, false);
+        }
+      }
+      return null;
+    })();
+    const [caps, { kRes, kwRes, othersRes }, openedDisk] = await Promise.all([capsPromise, loadWasm(), openDiskP]);
+    raw = openedDisk;
+    const why = caps.error || !Object.keys(caps).length ? [] : workerBlockers(caps, { disk: !!(m.diskFile || m.diskName || m.diskUrl), direct: !!m.direct });
+    if (why.length) throw new Error(`this browser cannot run the kernel: ${why.join('; ')}`);
     let smp = null;
     if (m.cpus >= 1) {
-      const sib = (u, a, b) => u.replace(new RegExp(a.replace('.', '\\.') + '$'), b);
-      const others = m.cpus < 2 ? null : await Promise.all([fetchBytes(sib(m.kernelUrl, 'xnu.wasm', 'xnu-cpu.wasm')), fetchBytes(sib(m.kwemuUrl, 'kwemu.wasm', 'kwemu-cpu.wasm'))]);
-      smp = { cpu: 0, ncpus: m.cpus, others: others && { kernel: others[0], kwemu: others[1], env: { ...m.env } } };
+      smp = {
+        cpu: 0, ncpus: m.cpus,
+        others: othersRes && {
+          kernel: othersRes[0].mod,
+          kwemu: othersRes[1].mod,
+          kernelSigs: funcSigCodes(othersRes[0].header),
+          env: { ...m.env },
+        },
+      };
     }
     const tFetch = performance.now();
-    const mem64 = moduleMemory64(kernel);
+    const mem64 = moduleMemory64(kRes.header);
     m.env.XNU_DRAM_MIB = String(pickDram(m.env, m.compat || {}, { desktop: mem64 && (!!m.gpu || fullBoot(m)) }).mib);
     const gpuNotice = m.gpu && !mem64 ? gpu32Notice(m.compat || {}) : null;
     if (gpuNotice) print(`[gpu] ${gpuNotice}\n`);
-    const ro = !!m.env.XNU_DISK_RO;
-    if (m.diskFile || m.diskName || m.diskUrl) post({ type: 'status', text: 'opening the disk', progress: { phase: 'disk' } });
-    if (m.diskFile && m.direct) raw = fileDisk(m.diskFile, ro);
-    else if (m.diskUrl || (m.diskFile && m.lazy)) raw = await lazyDev(m.diskUrl || m.diskFile, ro, true, m.cache !== false);
-    else if (m.diskFile || m.diskName) {
-      try { raw = await opfsDisk(m.diskFile, m.diskName || 'disk.img', ro); }
-      catch (e) {   // no OPFS here (a private window, WebKit's ephemeral storage, the quota): read the image in place
-        if (!m.diskFile) throw e;
-        post({ type: 'status', text: `browser storage refused the image (${e.message}): reading it in place, changes kept in memory` });
-        raw = await lazyDev(m.diskFile, ro, false);
-      }
-    }
     const tDisk = performance.now();
     diskDev = raw; diskStatsView = m.diskStats ? new Float64Array(m.diskStats) : null;
     if (raw && diskStatsView) {   // counters out to the page every ~250 ms of disk activity, not only when the kernel idles
@@ -415,12 +509,28 @@ self.onmessage = async ({ data: m }) => {
       const h = await startHostGpu({ opts: m.gpu, env: m.env, post, print, flush, memory: () => gpuMem.buffer });
       gpu = h.gpu; gpuStats = h.stats; gpuAdapter = h.adapter;
     }
-    // what a saved machine belongs to (web/snapshot.mjs); the options above are final here
-    const stamp = await snap.machineStamp({ kernel, kwemu, env: m.env, wisp: m.wisp, gpu, adapter: gpuAdapter(), disk: raw?.key ? { key: raw.key } : null, mode: m.mode, smp }).catch((e) => ({ unavailable: String(e) }));
+    // Defer machineStamp() (21 HTTP fetches + 30-56 MiB SHA-256) unless resuming now or actually saving a snapshot later.
+    let cachedStamp = null;
+    const getStamp = async () => {
+      if (cachedStamp) return cachedStamp;
+      const kBytes = kRes.bytes ?? await fetchBytes(m.kernelUrl);
+      const kwBytes = kwRes.bytes ?? await fetchBytes(m.kwemuUrl);
+      const smpForStamp = smp && {
+        ncpus: smp.ncpus,
+        others: othersRes && {
+          kernel: othersRes[0].bytes ?? await fetchBytes(sib(m.kernelUrl, 'xnu.wasm', 'xnu-cpu.wasm')),
+          kwemu: othersRes[1].bytes ?? await fetchBytes(sib(m.kwemuUrl, 'kwemu.wasm', 'kwemu-cpu.wasm')),
+        },
+      };
+      cachedStamp = await snap.machineStamp({ kernel: kBytes, kwemu: kwBytes, env: m.env, wisp: m.wisp, gpu, adapter: gpuAdapter(), disk: raw?.key ? { key: raw.key } : null, mode: m.mode, smp: smpForStamp }).catch((e) => ({ unavailable: String(e) }));
+      return cachedStamp;
+    };
+    const stampP = m.resume ? getStamp() : null;
     // XNU_LOOP_WATCH=1 (measurements): the disk's counters every 30 s (reads, bytes, HTTP requests and their time)
     if (m.env.XNU_LOOP_WATCH) setInterval(() => { const st = diskDev?.stats?.(); if (st) print(`[disk] ${(performance.now() / 1000).toFixed(0)} s: ${JSON.stringify(st)}\n`); }, 30000);
+    const kwTag = kwRes.tag ? kwRes.tag.replace(/[^a-zA-Z0-9._-]/g, '_') : null;
     const k = await createKernel({
-      kernel, kwemu, smp,
+      kernel: kRes.mod, kwemu: kwRes.mod, kwTag, kernelSigs: funcSigCodes(kRes.header), smp,
       ramdisk: m.ramdisk ? new Uint8Array(m.ramdisk) : null,
       disk: raw ? hfsVolume(raw, m.diskFile?.name || m.diskName || 'disk.img', print) : null,
       env: m.env, print, input: ringInput(m.input), net,
@@ -428,9 +538,10 @@ self.onmessage = async ({ data: m }) => {
       sleep: m.input ? ((idx) => (ms) => { fbFlush(); diskStatsSave(); Atomics.wait(idx, 0, Atomics.load(idx, 0), ms); })(new Int32Array(m.input, 0, 2)) : null,
       fb: fbPresent, planes, events: ringEvents(m.events), gpu, memoryLimitMiB: caps.memoryMiB || 0,
     });
+    const stamp = stampP ? await stampP : null;
     fbMemory = k.memory; kStats = k.stats;
     gpuMem = k.memory;
-    kRef = k; snapCtx = { stamp, smp: !!smp, yields: !!(m.wisp || m.gpu || m.env.XNU_YIELD === '1') };
+    kRef = k; snapCtx = { stamp, getStamp, smp: !!smp, yields: !!(m.wisp || m.gpu || m.env.XNU_YIELD === '1') };
     smpArea = () => k.smp?.area;
     gpuWorker?.postMessage({ type: 'memory', memory: k.memory });
     const tInst = performance.now();

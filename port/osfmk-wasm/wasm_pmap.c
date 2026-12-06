@@ -916,6 +916,8 @@ pmap_destroy(pmap_t pmap)
 	/* all of it, whatever pmap->max says: the commpage is past the end of a map made without PMAP_CREATE_64BIT */
 	pmap_remove(pmap, MACH_VM_MIN_ADDRESS, MACH_VM_MAX_ADDRESS);
 	PMAP_LOCK();
+	/* Unconditionally drop any cached ASID for this root before pt_free_tree recycles its physical page. */
+	user_flush_keep(pmap, MACH_VM_MIN_ADDRESS, MACH_VM_MAX_ADDRESS);
 	pt_free_tree((uint64_t *)pmap->tte, 3);
 	PMAP_UNLOCK();
 	if (pmap->ledger) {

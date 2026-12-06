@@ -262,6 +262,7 @@ export async function opfsOverlay(key) {
         catch (e) { if (e.name !== 'NoModificationAllowedError' || i >= 50) throw e; await new Promise((r) => setTimeout(r, 100)); }
       }
     };
-    return { data: await open('data'), index: await open('index'), epoch: await open('epoch') };
+    const [data, index, epoch] = await Promise.all([open('data'), open('index'), open('epoch')]);
+    return { data, index, epoch };
   } catch { return null; }
 }

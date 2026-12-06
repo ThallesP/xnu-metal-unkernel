@@ -21,11 +21,11 @@
 const NODE = typeof globalThis.process?.versions?.node === 'string' && typeof globalThis.WorkerGlobalScope === 'undefined';
 const SHARED_CACHE = 0x1_8000_0000n, SLIDE_MAX = 0x4000_0000n, SLIDE_STEP = 0x4000n;   // the shared region's start; the slide's range and grain
 
-export function createAot({ env = {}, log, worker: makeWorker, kwemuBytes, caps, smp = null }) {
+export function createAot({ env = {}, log, worker: makeWorker, kwemuBytes, kwTag = null, caps, smp = null }) {
   const on = env.XNU_AOT === '1';
   const cpuNo = smp?.cpu ?? 0, ncpus = smp?.ncpus ?? 1;
   let bytesArea = 0, kw = null, mem = null, kwTable = null, aot = null, big = true, cpu0 = null, area = 0n, word = 0n, specBuf = 0n;
-  let w = null, port = null, inFlight = 0, pending = null, next = 0, gap = Number(env.XNU_AOT_MS ?? 4000), seq = 0;
+  let w = null, port = null, smpAttached = false, inFlight = 0, pending = null, next = 0, gap = Number(env.XNU_AOT_MS ?? 4000), seq = 0;
   let ident = null, identSent = false, identTries = 0, identAt = 0;
   const maxGap = Number(env.XNU_AOT_MAX_MS ?? 60000), threshold = Number(env.XNU_AOT_THRESHOLD ?? 16);
   let curThreshold = threshold;
@@ -45,18 +45,28 @@ export function createAot({ env = {}, log, worker: makeWorker, kwemuBytes, caps,
 
   function startWorker() {
     if (!on || cpuNo !== 0 || w || !kw?.exports?.kw_aot_area) return;
-    bytesArea = Number(env.XNU_AOT_MIB ?? 128) << 20;
+    bytesArea = Number(env.XNU_AOT_MIB ?? (ncpus > 1 ? 32 : 64)) << 20;
     w = makeWorker();
     w.onmessage = (e) => { if (e.data.err) { stats.failures++; log(`${tag} Worker: ${e.data.err}`); } };
-    w.postMessage({ init: { kwemu: kwemuBytes, caps: caps(), shared: !(mem.buffer instanceof ArrayBuffer), mem32: !big, env: aotEnv() } });
+    w.postMessage({ init: { kwemu: kwemuBytes, kwTag, caps: caps(), shared: !(mem.buffer instanceof ArrayBuffer), mem32: !big, env: aotEnv() } });
     const ch0 = new MessageChannel();
     w.postMessage({ attach: 0, port: ch0.port1 }, [ch0.port1]);
     port = ch0.port2; listen(port, onMsg);
   }
 
+  function attachSmp() {
+    if (!on || cpuNo !== 0 || smpAttached || !w || !smp?.pool) return;
+    smpAttached = true;
+    for (let c = 1; c < ncpus; c++) {
+      const ch = new MessageChannel();
+      w.postMessage({ attach: c, port: ch.port1 }, [ch.port1]);
+      smp.pool.workers.get(c).postMessage({ type: 'aot-port', port: ch.port2 }, [ch.port2]);
+    }
+  }
+
   function setup(cpu) {
     if (!on || cpu0 !== null || !kw.exports.kw_aot_area) return;
-    const bytes = Number(env.XNU_AOT_MIB ?? 128) << 20;
+    const bytes = Number(env.XNU_AOT_MIB ?? (ncpus > 1 ? 32 : 64)) << 20;
     bytesArea = bytes;
     let page;
     let e1 = null; try { page = mem.grow(B(bytes / 65536)); } catch (x) { e1 = x; try { page = mem.grow(bytes / 65536); } catch (e) { log(`${tag} off: memory does not grow (${e1?.message}; ${e.message}; now ${mem.buffer.byteLength / 1048576} MiB, ${bytes >> 20} MiB wanted)`); return; } }
@@ -72,11 +82,7 @@ export function createAot({ env = {}, log, worker: makeWorker, kwemuBytes, caps,
     next = performance.now() + gap;
     if (cpuNo === 0) {
       startWorker();
-      for (let c = 1; c < ncpus; c++) {
-        const ch = new MessageChannel();
-        w.postMessage({ attach: c, port: ch.port1 }, [ch.port1]);
-        smp.pool.workers.get(c).postMessage({ type: 'aot-port', port: ch.port2 }, [ch.port2]);
-      }
+      attachSmp();
     }
     log(`${tag} on: registry ${bytes >> 20} MiB at 0x${area.toString(16)}, threshold ${threshold}, first snapshot in ${gap} ms`);
   }
@@ -164,7 +170,7 @@ export function createAot({ env = {}, log, worker: makeWorker, kwemuBytes, caps,
     kw_host_aot_want() {},
   };
   return {
-    imports, stats, afterRun, on,
+    imports, stats, afterRun, attachSmp, on,
     attach(kwInstance, memory, table) {
       kw = kwInstance; mem = memory; kwTable = table;
       try { mem.grow(0n); } catch { big = false; }

@@ -51,7 +51,15 @@ export class Smp {
     this.serveRpc = host.rpc_serve;
     host.now_ticks = () => BigInt(Math.floor(performance.now() * 24000));
     host.cpu_stop = () => { throw new GuestHalt('another CPU ended'); };
-    host.cpu_start = (cpu) => { Atomics.store(this.ctl, START + cpu, 1); Atomics.notify(this.ctl, START + cpu); };
+    host.cpu_start = (cpu) => {
+      // Secondary Workers may still be finishing instantiation (overlapped with arm_init); wait if needed.
+      while (!Atomics.load(this.ctl, READY + cpu) && !Atomics.load(this.ctl, DEAD + cpu)) {
+        Atomics.wait(this.ctl, READY + cpu, 0, 50);
+      }
+      this.check();
+      Atomics.store(this.ctl, START + cpu, 1);
+      Atomics.notify(this.ctl, START + cpu);
+    };
     host.idle_timeout = (allIdle) => {
       if (allIdle && !realtime()) {
         const ex = this.ex(), min = BigInt.asUintN(64, ex.xnu_smp_min_deadline()), now = sysregs.counter();   // (the deadlines are in this CPU's counter's terms: after a resume that is the clock plus the sysregs' own offset)
@@ -128,25 +136,28 @@ export class Smp {
     }
     return this._compiledOthers;
   }
-  // CPU 0, before boot(): a Worker for each other CPU, instantiated and waiting. (Not from cpu_start(): CPU 0 is in the kernel then, and its
-  // event loop does not turn.)
-  async startOthers() {
+  // CPU 0, before boot(): spawn a Worker for each other CPU so their instantiation overlaps with arm_init().
+  // cpu_start() waits on READY + cpu if any Worker hasn't finished yet; waitReady=true blocks here (used on snapshot resume).
+  async startOthers(waitReady = true) {
     this.started = true;
     if (this.ncpus < 2) return;
     const compiled = await this.precompile();
     this.pool = new CpuPool({
       entry: new URL('./kernel-cpu.mjs', import.meta.url),
       payload: { ...compiled, ncpus: this.ncpus, memory: this.memory, shared: this.shared },
-      onError: (cpu, e) => { this.log(`smp: cpu ${cpu}: ${e.stack ?? e.message}`); Atomics.store(this.ctl, DEAD + cpu, 1); },
+      onError: (cpu, e) => { this.log(`smp: cpu ${cpu}: ${e.stack ?? e.message}`); Atomics.store(this.ctl, DEAD + cpu, 1); Atomics.notify(this.ctl, READY + cpu); },
     });
     await Promise.all([...Array(this.ncpus - 1)].map((_, i) => this.pool.start(i + 1)));
-    while (![...Array(this.ncpus).keys()].slice(1).every((c) => Atomics.load(this.ctl, READY + c) || Atomics.load(this.ctl, DEAD + c))) await new Promise((r) => setTimeout(r, 1));
-    this.check();
-    this.log(`smp: ${this.ncpus} CPUs (${this.ncpus - 1} Workers ready)`);
+    if (waitReady) {
+      while (![...Array(this.ncpus).keys()].slice(1).every((c) => Atomics.load(this.ctl, READY + c) || Atomics.load(this.ctl, DEAD + c))) await new Promise((r) => setTimeout(r, 1));
+      this.check();
+    }
+    this.log(`smp: ${this.ncpus} CPUs (${this.ncpus - 1} Workers ${waitReady ? 'ready' : 'started'})`);
   }
   // others: instantiated; wait for cpu_start()
   waitForStart() {
     Atomics.store(this.ctl, READY + this.cpu, 1);
+    Atomics.notify(this.ctl, READY + this.cpu);
     while (!Atomics.load(this.ctl, START + this.cpu)) Atomics.wait(this.ctl, START + this.cpu, 0);
   }
   secondaryStart() {

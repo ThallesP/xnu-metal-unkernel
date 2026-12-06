@@ -111,9 +111,12 @@ export async function opfsCache(key, { keepOthers = false } = {}) {
         try { return await fh.createSyncAccessHandle(); } catch (e) { if (i >= 20) throw e; await new Promise((r) => setTimeout(r, 100)); }
       }
     };
-    const data = await open('data'), index = await open('index');
-    let quota = Infinity;
-    try { const e = await navigator.storage.estimate(); quota = (e.quota - e.usage) + data.getSize(); } catch {}
+    const [data, index, est] = await Promise.all([
+      open('data'),
+      open('index'),
+      navigator.storage.estimate().catch(() => null),
+    ]);
+    const quota = est ? (est.quota - est.usage) + data.getSize() : Infinity;
     return { data, index, room: quota };
   } catch { return null; }
 }
