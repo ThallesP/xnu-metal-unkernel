@@ -954,16 +954,10 @@ pmap_enter_options_addr(pmap_t pmap, vm_map_offset_t v, pmap_paddr_t pa, vm_prot
 			m->refmod |= VM_MEM_REFERENCED | ((prot & VM_PROT_WRITE) ? VM_MEM_MODIFIED : 0);
 		}
 		fl_count((prot & VM_PROT_EXECUTE) ? FL_ENTER_X : FL_ENTER, pmap, v, v + PAGE_SIZE, fl_changed);   /* executable: always flushed */
-#if XNU_WASM_SMP
 		/* an entry that was invalid is in no CPU's TLB (kwemu keeps no negative ones); executable: decoded code may be trusted */
 		if (fl_changed || (old != 0 && old != pn) || (prot & VM_PROT_EXECUTE)) {
 			user_flush(pmap, v, v + PAGE_SIZE);
 		}
-#else
-		if (fl_changed || (old != 0 && old != pn) || (prot & VM_PROT_EXECUTE)) {
-			user_flush(pmap, v, v + PAGE_SIZE);
-		}
-#endif
 	}
 	(void)flags;
 	PMAP_UNLOCK();

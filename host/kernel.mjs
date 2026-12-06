@@ -466,6 +466,9 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
       Object.assign(jitImports, aot.imports);
     }
     kw = await WebAssembly.instantiate(kwMod, { env: { memory: mem }, unkernel: jitImports }); // a Module gives the Instance
+    if (WebAssembly.Module.imports(kernelMod).some((i) => i.module === 'kwemu' && i.name === 'kw_code_changed') && typeof kw.exports.kw_code_changed !== 'function') {
+      throw new Error('kwemu.wasm does not export kw_code_changed (rebuild kwemu with validation-epoch patches)');
+    }
     kwTable = kw.exports.__indirect_function_table ?? null;
     aot?.attach(kw, mem, kwTable);
     smp?.kwemu(kw);

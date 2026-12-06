@@ -16,7 +16,7 @@ index 6ce4b09..a7229f8 100644
      /// it (tier.StopTier), and the start pc of the block that ran just
      /// before (of a compiled region, the member it left from, which the
 diff --git a/src/a64/tier_tests.zig b/src/a64/tier_tests.zig
-index 09c0bda..94db679 100644
+index 09c0bda..b176ba1 100644
 --- a/src/a64/tier_tests.zig
 +++ b/src/a64/tier_tests.zig
 @@ -219,9 +219,15 @@ test "a64 tier: kernel rewrite + flush, COW copy, set_pgd, and a rewrite made vi
@@ -36,12 +36,38 @@ index 09c0bda..94db679 100644
      try t.expectEqual(@as(u64, 4), try go(&m));
      // Without a flush, the decoded block stays (as on hardware without
      // IC IVAU); the guest's IC IVAU of the line makes it visible.
-@@ -1559,3 +1565,82 @@ test "a64 jit aot epoch: marks dropped by a cache reset are set again, so a gues
+@@ -1559,3 +1565,117 @@ test "a64 jit aot epoch: marks dropped by a cache reset are set again, so a gues
      try epochRun(&m, ep_code);
      try t.expectEqual(@as(u64, 2), m.regs.x[0]);
  }
 +
-+test "a64 block epoch: setPgd fast revalidation, kw_code_changed, and frame distinction" {
++test "a64 jit aot epoch: marks dropped by nursery reset invalidate chain_gen and are set again" {
++    if (!(jc.enabled and options.aot)) return error.SkipZigTest;
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    const mem = try t.allocator.alloc(u8, 48 << 20);
++    defer t.allocator.free(mem);
++    _ = try epochSetup(&m, mem, R | W | X);
++    m.code(0x30000, &.{ A.svc });
++    try epochRun(&m, ep_code);
++    try t.expectEqual(@as(u64, 1), m.regs.x[0]);
++    // Trigger resetNursery() (without resetCache or setPgd): clearMarks() must bump both code_epoch and chain_gen
++    // so the AOT entry cannot bypass re-validation (and re-marking) via chain_gen.
++    const e0 = m.cpu.priv.a64.code_epoch;
++    const g0 = m.cpu.priv.chain_gen;
++    m.cpu.priv.ops_used = m.cpu.priv.nursery;
++    m.regs.pc = 0x30000;
++    try expectEv(&m, mach.EV_SYSCALL, m.run(100));
++    try t.expect(m.cpu.priv.a64.code_epoch != e0);
++    try t.expect(m.cpu.priv.chain_gen != g0);
++    try epochRun(&m, ep_code);
++    try t.expectEqual(@as(u64, 1), m.regs.x[0]);
++    try epochRun(&m, ep_code + 0x200); // guest store over f's first word: addi x0, x0, 2
++    try epochRun(&m, ep_code);
++    try t.expectEqual(@as(u64, 2), m.regs.x[0]);
++}
++
++test "a64 tier block epoch: setPgd fast revalidation, kw_code_changed, and frame distinction" {
 +    var m = try Machine.init(t.allocator);
 +    defer m.deinit();
 +    const pa1 = m.frame();
@@ -88,7 +114,7 @@ index 09c0bda..94db679 100644
 +    try t.expectEqual(@as(u64, 33), try go(&m));
 +}
 +
-+test "a64 block epoch: guest store still seen after resetCache/clearMarks and setPgd" {
++test "a64 tier block epoch: guest store still seen after resetCache, resetNursery, and setPgd" {
 +    var m = try Machine.init(t.allocator);
 +    defer m.deinit();
 +    const pa = m.frame();
@@ -100,13 +126,22 @@ index 09c0bda..94db679 100644
 +        A.strw(1, 9, 0),
 +        A.svc,
 +    });
++    m.code(0x30000, &.{ A.svc });
 +    const w = [_]u32{ A.addi(0, 0, 5), A.svc };
 +    @memcpy(m.bytes(pa)[0..8], std.mem.sliceAsBytes(&w));
 +    m.regs.x[0] = 0;
 +    m.regs.pc = 0x10000;
 +    try expectEv(&m, mach.EV_SYSCALL, m.run(100));
 +    try t.expectEqual(@as(u64, 5), m.regs.x[0]);
-+    // Switch pgd (same root), then self-modify through guest store: mark must still be active.
++    // Exercise resetCache, nursery overflow (clearMarks), and setPgd: block must re-mark before guest store.
++    m.cpu.resetCache();
++    m.regs.x[0] = 0;
++    m.regs.pc = 0x10000;
++    try expectEv(&m, mach.EV_SYSCALL, m.run(100));
++    try t.expectEqual(@as(u64, 5), m.regs.x[0]);
++    m.cpu.priv.ops_used = m.cpu.priv.nursery;
++    m.regs.pc = 0x30000;
++    try expectEv(&m, mach.EV_SYSCALL, m.run(100));
 +    kwemu.setPgd(m.cpu, m.root);
 +    m.regs.x[0] = 0;
 +    m.regs.pc = 0x10000;
@@ -148,7 +183,7 @@ index 335f567..dab878c 100644
  /// JIT bookkeeping inside struct kw_cpu (empty without the JIT).
  pub const State = if (enabled) extern struct {
 diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
-index 6a4b985..6fd4849 100644
+index 6a4b985..5e0c6d8 100644
 --- a/src/emu/kwemu.zig
 +++ b/src/emu/kwemu.zig
 @@ -174,6 +174,7 @@ pub const Block = extern struct {
@@ -185,16 +220,24 @@ index 6a4b985..6fd4849 100644
          if (jc.enabled) jc.check(self);
      }
  
-@@ -806,7 +808,7 @@ pub const Cpu = extern struct {
+@@ -790,7 +792,6 @@ pub const Cpu = extern struct {
+     /// kw_set_isa, kw_host_reset, tests).
+     pub fn resetCache(self: *Cpu) void {
+         count(self, "resets", 1);
+-        self.codeChanged();
+         if (stats_on) for (&self.priv.blocks) |*b| a64_tier.axLost(self, b, true);
+         if (jc.enabled) jc.releaseAll(self);
+         // Volatile stores: no memset import in the wasm object.
+@@ -806,7 +807,7 @@ pub const Cpu = extern struct {
      }
  
      fn clearMarks(self: *Cpu) void {
 -        self.codeChanged(); // marked code stops being watched: whoever relied on the marks (aot.validate's fast path) must look again
-+        self.priv.a64.code_epoch +%= 1; // marked code stops being watched: whoever relied on the marks must look again
++        self.codeChanged(); // marked code stops being watched: bump both code_epoch and chain_gen (resetNursery must force AOT/JIT re-validation to re-mark)
          const ms: [*]volatile Mark = &self.priv.marks;
          for (0..nmarks) |i| {
              ms[i].key = 0;
-@@ -1049,17 +1051,48 @@ pub const Cpu = extern struct {
+@@ -1049,17 +1050,48 @@ pub const Cpu = extern struct {
          return self.lookupSlow(D, set, pc);
      }
  
@@ -248,7 +291,7 @@ index 6a4b985..6fd4849 100644
              }
          }
          count(self, "decoded", 1);
-@@ -1079,11 +1112,13 @@ pub const Cpu = extern struct {
+@@ -1079,11 +1111,13 @@ pub const Cpu = extern struct {
          if (stats_on) a64_tier.axDecode(self, b, pc, host);
          if (stats_on and heat == jc.never) a64_tier.axLost(self, b, false);
          if (jc.enabled) jc.drop(self, b); // its code belongs to the old contents
@@ -262,7 +305,7 @@ index 6a4b985..6fd4849 100644
          return b;
      }
  
-@@ -1132,6 +1167,7 @@ pub fn cpuInit(cpu: *Cpu) void {
+@@ -1132,6 +1166,7 @@ pub fn cpuInit(cpu: *Cpu) void {
      for (from + @sizeOf(@FieldType(Priv, "ops")) / 8..cpu_size / 8) |i| words[i] = 0;
      cpu.priv.hart = .{}; // no exclusive monitor open
      cpu.priv.gen = 1;
