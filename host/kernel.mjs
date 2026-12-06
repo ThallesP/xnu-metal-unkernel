@@ -110,6 +110,7 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
   }
   const blockedAt = new Map();
   let tsLineStart = true;
+  if (kernel instanceof WebAssembly.Module && !kernelSigs) throw new Error('createKernel: kernelSigs is required when kernel is a precompiled WebAssembly.Module');
   let sigCodes = kernelSigs;
   let diskScratch = null;
   // XNU_SEED=n: the kernel's entropy comes from a seeded generator, so that a boot can be repeated; else from crypto (the default:
@@ -182,11 +183,14 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
     // Scatter-gather UPL paging I/O (port/bsd-wasm/wasm_disk.c): one host disk call for up to 1 MiB of scattered pages.
     disk_readv(iovPtr, count, off, total) {
       const n = Number(total);
-      if (!disk || off + total > BigInt(disk.size)) return 1;
+      if (!disk || count < 0 || n < 0 || off + total > BigInt(disk.size)) return 1;
+      const dv = memDV(), u8 = memU8(), base = Number(iovPtr);
+      let sum = 0;
+      for (let i = 0; i < count; i++) sum += Number(dv.getBigUint64(base + i * 16 + 8, true));
+      if (sum !== n) return 1;
       if (!diskScratch || diskScratch.length < n) diskScratch = new Uint8Array(Math.max(n, 262144));
       const tmp = diskScratch.subarray(0, n);
       if (disk.read(tmp, Number(off)) !== n) return 1;
-      const dv = memDV(), u8 = memU8(), base = Number(iovPtr);
       let at = 0;
       for (let i = 0; i < count; i++) {
         const addr = Number(dv.getBigUint64(base + i * 16, true));
@@ -194,11 +198,11 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
         u8.set(tmp.subarray(at, at + len), addr);
         at += len;
       }
-      return 0;
+      return at === n ? 0 : 1;
     },
     disk_writev(iovPtr, count, off, total) {
       const n = Number(total);
-      if (!disk || disk.ro || off + total > BigInt(disk.size)) return 1;
+      if (!disk || disk.ro || count < 0 || n < 0 || off + total > BigInt(disk.size)) return 1;
       if (!diskScratch || diskScratch.length < n) diskScratch = new Uint8Array(Math.max(n, 262144));
       const tmp = diskScratch.subarray(0, n);
       const dv = memDV(), u8 = memU8(), base = Number(iovPtr);
@@ -206,9 +210,11 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
       for (let i = 0; i < count; i++) {
         const addr = Number(dv.getBigUint64(base + i * 16, true));
         const len = Number(dv.getBigUint64(base + i * 16 + 8, true));
+        if (at + len > n) return 1;
         tmp.set(u8.subarray(addr, addr + len), at);
         at += len;
       }
+      if (at !== n) return 1;
       return disk.write(tmp, Number(off)) === n ? 0 : 1;
     },
     irq_set(level) { sysregs.setIrq(level); return sysregs.pending() ? 1 : 0; },
@@ -358,11 +364,11 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
     };
   }
   if (smp) smp.timeRuns(kwImports, env);
-  // Compile primary kernel, primary kwemu, and (in background) secondary-CPU modules concurrently.
-  smp?.precompile?.();
+  // Compile primary kernel, primary kwemu, and secondary-CPU modules concurrently.
   const [kernelMod, kwMod] = await Promise.all([
     kernel instanceof WebAssembly.Module ? kernel : WebAssembly.compile(kernel),
     kwemu ? (kwemu instanceof WebAssembly.Module ? kwemu : WebAssembly.compile(kwemu)) : null,
+    smp?.precompile?.(),
   ]);
   ({ exports: ex } = await WebAssembly.instantiate(kernelMod, { xnu_host: host, kwemu: kwImports, ...(smp?.imports ?? {}) }));
   mem = ex.memory;

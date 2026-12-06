@@ -195,6 +195,8 @@ locked(int waited)
 		ME->n_handoff++;
 		ME->t_gap += ME->t_acq - ((smp_u64)S->pad[0] | (smp_u64)S->pad[1] << 32);
 	}
+#else
+	(void)waited;
 #endif
 	int same = (S->last_owner == 1 + self);
 	store(&S->lock_gen, S->lock_gen + 1);

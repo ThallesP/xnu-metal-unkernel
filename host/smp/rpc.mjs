@@ -22,8 +22,8 @@ export class Rpc {
   // wake: how a caller tells the server (default: XNU_SMP_RPC in CPU 0's pending word); a server that waits in its event loop
   // (host/smp/gpu-channel.mjs) is woken by Atomics.notify on the state word instead
   // slot: which BYTES-sized part of sab (RpcSet below: one per caller CPU)
-  constructor(sab, names, log = (s) => console.error(s), wake = null, slot = 0) {
-    this.wake = wake;
+  constructor(sab, names, log = (s) => console.error(s), wake = null, slot = 0, trace = RPC_TRACE) {
+    this.wake = wake; this.trace = !!trace;
     const o = slot * BYTES;
     this.ctl = new Int32Array(sab, o, 4);          // state, function, argument types (bit set: BigInt; bits 24..27 the count), result type
     this.val = new BigInt64Array(sab, o + 16, ARGS + 1);
@@ -61,7 +61,7 @@ export class Rpc {
       if (typeof x === 'bigint') { types |= 1 << i; this.val[i] = x; } else if (Number.isSafeInteger(x)) this.val[i] = BigInt(x); else { Atomics.store(this.ctl, 0, IDLE); throw new Error(`rpc ${this.names[id]}: argument ${x}`); }
     }
     this.ctl[1] = id; this.ctl[2] = types;
-    if (RPC_TRACE) {
+    if (this.trace) {
       const st = enc.encode(new Error().stack.split('\n').slice(2, 12).join('\n')).subarray(0, WHO);
       this.who.set(st); Atomics.store(this.meta, 3, st.length);
     } else if (Atomics.load(this.meta, 3) !== 0) {
@@ -129,8 +129,8 @@ export class Rpc {
 // A slot per caller CPU (slot c for CPU c; CPU 0's is unused): a CPU may then call without the kernel lock (host/smp/smp.mjs
 // drops it around the slow calls) while another one calls too. CPU 0 serves every slot.
 export class RpcSet {
-  constructor(sab, names, log = (s) => console.error(s), wake = null) {
-    this.slots = [...Array(Math.floor(sab.byteLength / BYTES))].map((_, i) => new Rpc(sab, names, log, wake, i));
+  constructor(sab, names, log = (s) => console.error(s), wake = null, trace = RPC_TRACE) {
+    this.slots = [...Array(Math.floor(sab.byteLength / BYTES))].map((_, i) => new Rpc(sab, names, log, wake, i, trace));
     this.names = names; this.error = null;
   }
   get calls() { return this.slots.reduce((a, s) => a + s.calls, 0); }

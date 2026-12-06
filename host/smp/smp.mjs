@@ -23,7 +23,8 @@ export class Smp {
     this.ctl = new Int32Array(this.shared.ctl);
     this.snap = new Int32Array(this.shared.snap, 0, 64);
     this.epoch = 0;
-    this.rpc = new RpcSet(this.shared.rpc, CPU0_CALLS, (t) => this.log(t));
+    const rpcTrace = o.env?.XNU_RPC_TRACE !== undefined ? o.env.XNU_RPC_TRACE === '1' : undefined;
+    this.rpc = new RpcSet(this.shared.rpc, CPU0_CALLS, (t) => this.log(t), null, rpcTrace);
     // host calls made without the kernel lock (XNU_SMP_HOST_UNLOCKED: a comma list, '' for none); see hook()
     this.unlockedCalls = new Set((o.env?.XNU_SMP_HOST_UNLOCKED ?? 'disk_read,disk_write,disk_readv,disk_writev').split(',').filter(Boolean));
     this.imports = o.memory ? { env: { memory: o.memory } } : {};
@@ -118,7 +119,8 @@ export class Smp {
     if (this.cpu !== 0 || this.ncpus < 2 || !this.others) return null;
     if (!this._compiledOthers) {
       const o = this.others;
-      const sigs = o.kernelSigs ?? (o.kernel instanceof WebAssembly.Module ? null : funcSigCodes(o.kernel));
+      if (o.kernel instanceof WebAssembly.Module && !o.kernelSigs) throw new Error('smp: kernelSigs is required when others.kernel is a precompiled WebAssembly.Module');
+      const sigs = o.kernelSigs ?? funcSigCodes(o.kernel);
       this._compiledOthers = Promise.all([
         o.kernel instanceof WebAssembly.Module ? o.kernel : WebAssembly.compile(o.kernel),
         o.kwemu instanceof WebAssembly.Module ? o.kwemu : WebAssembly.compile(o.kwemu),
