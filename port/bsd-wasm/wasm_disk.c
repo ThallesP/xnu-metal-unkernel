@@ -29,6 +29,7 @@
 #include <mach/memory_object_types.h>
 
 extern vm_offset_t phystokv(uint64_t pa);   /* wasm_pmap.c: where a physical page's bytes are now */
+extern void xnu_wasm_pmap_note_write_pn(ppnum_t pn);
 
 struct wd_iov {
 	uint64_t addr;
@@ -116,7 +117,11 @@ wd_strategy(struct buf *bp)
 			while (done < count && niov < 64) {
 				uint64_t at = uoff + done, in = at & PAGE_MASK;
 				uint64_t n = MIN(PAGE_SIZE - in, count - done);
-				uint64_t addr = (uint64_t)phystokv(ptoa_64(upl_phys_page(pl, (int)(at >> PAGE_SHIFT)))) + in;
+				ppnum_t pn = upl_phys_page(pl, (int)(at >> PAGE_SHIFT));
+				if (is_read) {
+					xnu_wasm_pmap_note_write_pn(pn);
+				}
+				uint64_t addr = (uint64_t)phystokv(ptoa_64(pn)) + in;
 				if (niov > 0 && iov[niov - 1].addr + iov[niov - 1].len == addr) {
 					iov[niov - 1].len += n;
 				} else {

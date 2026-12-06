@@ -94,6 +94,8 @@ KW(kw_run) extern uint32_t kw_run(struct kw_cpu *cpu, struct kw_regs *regs);
 KW(kw_set_pgd) extern void kw_set_pgd(struct kw_cpu *cpu, uint64_t pgd);
 KW(kw_flush_tlb_all) extern void kw_flush_tlb_all(struct kw_cpu *cpu);
 KW(kw_flush_tlb_range) extern void kw_flush_tlb_range(struct kw_cpu *cpu, uint64_t start, uint64_t end);
+KW(kw_flush_tlb_data) extern void kw_flush_tlb_data(struct kw_cpu *cpu, uint64_t start, uint64_t end);
+KW(kw_flush_tlb_range_keep) extern void kw_flush_tlb_range_keep(struct kw_cpu *cpu, uint64_t start, uint64_t end);
 #ifdef XNU_WASM_KW_PGD_FLUSH
 /* kwemu patches/kwemu/0025: a page-table change in any address space (the decoded blocks of a page that is mapped again at the same address stay valid over a switch) */
 KW(kw_flush_tlb_range_pgd) extern void kw_flush_tlb_range_pgd(struct kw_cpu *cpu, uint64_t pgd, uint64_t start, uint64_t end);
@@ -336,6 +338,54 @@ xnu_wasm_user_tlb_flush_current(uint64_t start, uint64_t end)
 #endif
 	if (wasm_kw_ready) {
 		kw_flush_tlb_range(wasm_kw_cpu, start, end);
+	}
+}
+
+void xnu_wasm_user_tlb_flush_data(uint64_t root, uint64_t start, uint64_t end);
+void
+xnu_wasm_user_tlb_flush_data(uint64_t root, uint64_t start, uint64_t end)
+{
+#if XNU_WASM_SMP
+	xnu_smp_shootdown(root, start, end);
+#endif
+	if (wasm_kw_ready && root == wasm_kw_pgd) {
+		kw_flush_tlb_data(wasm_kw_cpu, start, end);
+	}
+}
+
+void xnu_wasm_user_tlb_flush_data_current(uint64_t start, uint64_t end);
+void
+xnu_wasm_user_tlb_flush_data_current(uint64_t start, uint64_t end)
+{
+#if XNU_WASM_SMP
+	xnu_smp_shootdown(0, start, end);
+#endif
+	if (wasm_kw_ready) {
+		kw_flush_tlb_data(wasm_kw_cpu, start, end);
+	}
+}
+
+void xnu_wasm_user_tlb_flush_keep(uint64_t root, uint64_t start, uint64_t end);
+void
+xnu_wasm_user_tlb_flush_keep(uint64_t root, uint64_t start, uint64_t end)
+{
+#if XNU_WASM_SMP
+	xnu_smp_shootdown(root, start, end);
+#endif
+	if (wasm_kw_ready && root == wasm_kw_pgd) {
+		kw_flush_tlb_range_keep(wasm_kw_cpu, start, end);
+	}
+}
+
+void xnu_wasm_user_tlb_flush_keep_current(uint64_t start, uint64_t end);
+void
+xnu_wasm_user_tlb_flush_keep_current(uint64_t start, uint64_t end)
+{
+#if XNU_WASM_SMP
+	xnu_smp_shootdown(0, start, end);
+#endif
+	if (wasm_kw_ready) {
+		kw_flush_tlb_range_keep(wasm_kw_cpu, start, end);
 	}
 }
 

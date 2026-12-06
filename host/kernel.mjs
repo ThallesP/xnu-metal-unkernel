@@ -25,6 +25,20 @@ class Unimplemented extends Error {}
 class GuestHalt extends Error {}
 class FiberRestart { constructor(to) { this.to = to; } }
 
+// Native one-shot SHA-256 in Node (ARMv8/x86 hardware SHA instructions via OpenSSL); null in browsers (kernel falls back to C).
+let hostSha256 = undefined;
+async function initHostSha256() {
+  if (hostSha256 !== undefined) return;
+  hostSha256 = null;
+  if (typeof globalThis.process?.versions?.node !== 'string') return;
+  try {
+    const mod = 'node:crypto';
+    const c = await import(mod);
+    if (typeof c.hash === 'function') hostSha256 = (u8) => c.hash('sha256', u8, 'buffer');
+    else if (typeof c.createHash === 'function') hostSha256 = (u8) => c.createHash('sha256').update(u8).digest();
+  } catch {}
+}
+
 // The first HFS+ partition of a GPT disk (hdiutil UDRW/raw images), else the
 // whole device.
 export function hfsVolume(raw, name, print) {
@@ -74,6 +88,7 @@ export function hfsVolume(raw, name, print) {
 // gpu: the host GPU for the guest's Metal (host/gpu.mjs createGpu): { submit(haddr, len, arena, seq) } (BigInts);
 // it replays asynchronously, so the boot loop yields to the event loop as with net
 export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ramdisk = null, disk = null, env = {}, print, input = null, net = null, sleep = null, fb = null, planes = null, events = null, gpu = null, memoryLimitMiB = 0, smp: smpOpt = null }) {
+  await initHostSha256();
   const log = (s) => print(s + '\n');
   let mem, ex;
   let _buf = null, _u8 = null, _dv = null;
@@ -304,6 +319,13 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
         if (r !== part) part.set(r);
       }
     },
+    // Native one-shot SHA-256 for code-signature page validation (port/osfmk-wasm/wasm_crypto.c); 0 in browsers -> C fallback.
+    sha256(dataPtr, len, outPtr) {
+      if (!hostSha256) return 0;
+      const d = hostSha256(view(dataPtr, len));
+      memU8().set(d, Number(outPtr));
+      return 1;
+    },
     user_set_root(root) { if (env.XNU_TRACE_MMU) log(`[mmu] root 0x${root.toString(16)}`); },
     user_tlb_flush(root, s, e) { if (env.XNU_TRACE_MMU) log(`[mmu] flush 0x${root.toString(16)} [0x${s.toString(16)}, 0x${e.toString(16)})`); },
     tlbi(opPtr, operand) { if (env.XNU_TRACE_TLBI) log(`[tlbi] ${cstr(opPtr)} 0x${BigInt.asUintN(64, operand).toString(16)}`); },
@@ -326,11 +348,12 @@ export async function createKernel({ kernel, kwemu = null, kernelSigs = null, ra
   };
   if (smp) smp.hook(host, { sysregs, realtime, GuestHalt });
   let kw = null, aot = null;
-  const KW_FNS = ['kw_cpu_init', 'kw_run', 'kw_set_pgd', 'kw_flush_tlb_all', 'kw_flush_tlb_range', 'kw_flush_tlb_range_pgd',
+  const KW_FNS = ['kw_cpu_init', 'kw_run', 'kw_set_pgd', 'kw_flush_tlb_all', 'kw_flush_tlb_range', 'kw_flush_tlb_data', 'kw_flush_tlb_range_keep', 'kw_flush_tlb_range_pgd',
     'kw_clear_reservation', 'kw_code_changed', 'kw_abi_version', 'kw_set_pac_keys', 'kw_set_tpidrro', 'kw_set_counter', 'kw_set_isa', 'kw_isa_supported'];
   const kwImports = Object.fromEntries(KW_FNS.map((n) => [n, (...a) => {
     if (!kw) throw new Error(`kwemu not loaded (${n})`);
-    return kw.exports[n](...a);
+    const fn = kw.exports[n] ?? ((n === 'kw_flush_tlb_data' || n === 'kw_flush_tlb_range_keep') ? kw.exports.kw_flush_tlb_range : null);
+    return fn(...a);
   }]));
   // after each kw_run: background compile's turn (host/aot.mjs: snapshots out, finished modules in)
   { const run0 = kwImports.kw_run; kwImports.kw_run = (...a) => { const r = run0(...a); if (aot) aot.afterRun(); return r; }; }
