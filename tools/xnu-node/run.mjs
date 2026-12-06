@@ -62,15 +62,15 @@ const kernelBytes = fs.readFileSync(path), kwemuBytes = fs.existsSync(kwPath) ? 
 const cpus = Number(process.env.XNU_CPUS ?? 0);
 const cpuKernelBytes = cpus > 1 ? fs.readFileSync(path.replace(/[^/]*$/, 'xnu-cpu.wasm')) : null;
 const cpuKwemuBytes = cpus > 1 ? fs.readFileSync(path.replace(/[^/]*$/, 'kwemu-cpu.wasm')) : null;
-// what a saved machine belongs to (computed lazily: skips ~60 MiB SHA-256 on normal boots)
-let snapStampCache = null;
-const getSnapStamp = () => (snapStampCache ??= {
+// what a saved machine belongs to (only computed when --snapshot-save or --snapshot-load is used: skips ~60 MiB SHA-256 on normal boots, while still stamping the booted code upfront for saves)
+const snapStamp = (snapSave || snapLoad) ? {
   kernel: fileHash(kernelBytes), kwemu: kwemuBytes ? fileHash(kwemuBytes) : null, host: hostHash(), dramMiB: Number(process.env.XNU_DRAM_MIB || 1024),
   jit: process.env.XNU_JIT !== '0', net: argv.includes('--net') || !!opt('--wisp'), fb: !!process.env.XNU_FB, gpu: !!process.env.XNU_GPU, cpus,
   // several CPUs: the other CPUs' modules too (a machine saved with another build of them is another machine)
   smpBuild: cpus > 1 ? [cpuKernelBytes, cpuKwemuBytes].map((b) => fileHash(b)).join('+') : null,
   ro: !!process.env.XNU_DISK_RO, seed: process.env.XNU_SEED ?? null,
-});
+} : null;
+const getSnapStamp = () => snapStamp;
 let snap = null;   // a snapshot to resume (openSnapshot)
 if (snapLoad) {
   const s = openSnapshot(snapLoad, { stamp: getSnapStamp(), diskFile });

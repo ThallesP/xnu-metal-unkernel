@@ -103,14 +103,11 @@ export function diskCache({ data, index }, { size, gran = 256 * 1024, capBytes =
         if (cached) {
           st.memHits++;
           dst.set(cached.subarray(goff, goff + glen));
-        } else if (maxMem && glen < gran) {
-          // Small read within a granule: pull the whole granule into RAM once so neighboring reads avoid OPFS syscalls.
-          cached = new Uint8Array(gran);
-          data.read(cached, { at: slotOf[g] * gran });
-          memPut(g, cached);
-          dst.set(cached.subarray(goff, goff + glen));
         } else {
-          data.read(dst, { at: slotOf[g] * gran + goff });
+          // Read only the requested slice from OPFS (avoids 64x read amplification on cold sub-granule hits);
+          // cache full granules in RAM only when OPFS returns the full granule.
+          const n = data.read(dst, { at: slotOf[g] * gran + goff });
+          if (maxMem && glen === gran && n === gran) memPut(g, dst.slice());
         }
       }
     },

@@ -29,17 +29,22 @@ export function drive(gen) {
 // a memory's 16 KiB pages that are not zero, joined into runs of at most PART bytes: [offset, length]. touched (optional, a host that
 // knows which pages were ever written: one flag per page) skips the others without reading them.
 export function nonzeroRuns(u8, touched = null) {
-  const runs = [], len = u8.byteLength, wlen = len >>> 2;
-  const w = new Uint32Array(u8.buffer, u8.byteOffset, wlen), n = CHUNK >>> 2;
+  const runs = [], len = u8.byteLength, aligned = (u8.byteOffset & 3) === 0;
+  const wlen = aligned ? Math.floor(len / 4) : 0;
+  const w = aligned ? new Uint32Array(u8.buffer, u8.byteOffset, wlen) : null, n = CHUNK / 4;
   if (touched && (u8.byteOffset || touched.length !== Math.ceil(len / CHUNK))) touched = null;
   const isZero = (off) => {
     if (touched && !touched[off / CHUNK]) return true;
-    const a = off >>> 2, e = Math.min(wlen, a + n);
-    let i = a;
-    for (; i + 3 < e; i += 4) if ((w[i] | w[i + 1] | w[i + 2] | w[i + 3]) !== 0) return false;
-    for (; i < e; i++) if (w[i] !== 0) return false;
-    const b0 = e << 2, b1 = Math.min(len, off + CHUNK);
-    for (let j = b0; j < b1; j++) if (u8[j] !== 0) return false;
+    const b1 = Math.min(len, off + CHUNK);
+    if (w) {
+      const a = off / 4, e = Math.min(wlen, a + n);
+      let i = a;
+      for (; i + 3 < e; i += 4) if ((w[i] | w[i + 1] | w[i + 2] | w[i + 3]) !== 0) return false;
+      for (; i < e; i++) if (w[i] !== 0) return false;
+      for (let j = e * 4; j < b1; j++) if (u8[j] !== 0) return false;
+      return true;
+    }
+    for (let j = off; j < b1; j++) if (u8[j] !== 0) return false;
     return true;
   };
   for (let off = 0; off < len;) {

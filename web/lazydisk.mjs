@@ -216,9 +216,11 @@ export function lazyDisk(source, { name = null, ro = false, persist = null, cach
       if (!u8.length) return 0;
       const t0 = performance.now();
       const b0 = Math.floor(pos / BLOCK), b1 = Math.floor((pos + u8.length - 1) / BLOCK);
-      // Fast path for multi-block writes: batch index appends and contiguous slot writes into single OPFS calls
-      // instead of 3 synchronous OPFS calls (getSize + index.write + data.write) per 4 KiB block.
+      // Fast path for multi-block writes: stage updates, batch contiguous OPFS data + index writes,
+      // and commit to `over`/`slots`/`indexSize` only after OPFS writes succeed.
       const newIdx = persist ? [] : null;
+      const staged = [];
+      let nextSlots = slots;
       let runSlot = -1, runBlocks = null;
       const flushRun = () => {
         if (!runBlocks || !runBlocks.length) return;
@@ -231,22 +233,23 @@ export function lazyDisk(source, { name = null, ro = false, persist = null, cach
         runBlocks = null; runSlot = -1;
       };
       for (let b = b0; b <= b1; b++) {
-        let o = overlayGet(b);
+        let prev = overlayGet(b), o;
         const s = Math.max(pos, b * BLOCK), e = Math.min(pos + u8.length, (b + 1) * BLOCK);
-        if (!o) { o = new Uint8Array(BLOCK); if (e - s < BLOCK) readBaseC(o, b * BLOCK); }
+        if (!prev) { o = new Uint8Array(BLOCK); if (e - s < BLOCK) readBaseC(o, b * BLOCK); }
+        else o = persist ? prev.slice() : prev;
         o.set(u8.subarray(s - pos, e - pos), s - b * BLOCK);
-        let entry = over.get(b);
-        if (!entry) {
-          entry = { data: o };
-          if (persist) { entry.slot = slots++; newIdx.push(b, entry.slot); }
-          over.set(b, entry);
+        const existing = over.get(b);
+        let slot;
+        if (!existing) {
+          if (persist) { slot = nextSlots++; newIdx.push(b, slot); }
         } else {
-          entry.data = o;
-          if (persist && entry.slot < sealSlots) { entry.slot = slots++; newIdx.push(b, entry.slot); }
+          slot = existing.slot;
+          if (persist && slot < sealSlots) { slot = nextSlots++; newIdx.push(b, slot); }
         }
+        staged.push([b, o, slot]);
         if (persist) {
-          if (runBlocks && entry.slot === runSlot + runBlocks.length) runBlocks.push(o);
-          else { flushRun(); runSlot = entry.slot; runBlocks = [o]; }
+          if (runBlocks && slot === runSlot + runBlocks.length) runBlocks.push(o);
+          else { flushRun(); runSlot = slot; runBlocks = [o]; }
         }
       }
       if (persist) {
@@ -256,6 +259,13 @@ export function lazyDisk(source, { name = null, ro = false, persist = null, cach
           persist.index.write(new Uint8Array(ent.buffer), { at: indexSize });
           indexSize += ent.byteLength;
         }
+        slots = nextSlots;
+      }
+      for (let i = 0; i < staged.length; i++) {
+        const [b, o, slot] = staged[i];
+        const existing = over.get(b);
+        if (!existing) over.set(b, persist ? { data: o, slot } : { data: o });
+        else { existing.data = o; if (persist) existing.slot = slot; }
       }
       st.writeMs += performance.now() - t0;
       return u8.length;
