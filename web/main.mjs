@@ -220,8 +220,15 @@ export function startXnu(ui) {
     setState('running'); setPhase('browser');
     setStatus('Checking this browser', { phase: 'browser' });
     // a desktop needs WebGPU: stop before anything is downloaded, say what is missing (?force: boot anyway)
-    if (desktopBoot(q) && !q.has('force')) {
-      xnu.compat.gpu = await probeInWorker({ gpu: true });
+    // Run the GPU and (when explicitly asked via ?probe=memory) capability Worker probes concurrently.
+    // Normal boots run probeWorker() inside worker.mjs in parallel with kernel fetch/compile instead of spawning a throwaway Worker first.
+    const wantGpuProbe = desktopBoot(q) && !q.has('force');
+    const wantProbe = q.get('probe') !== '0';
+    const wantMemProbe = q.get('probe') === 'memory';
+    const gpuProbeP = wantGpuProbe ? probeInWorker({ gpu: true }) : null;
+    const memProbeP = wantMemProbe ? (capsProbe ??= probeInWorker({ memory: true })) : null;
+    if (gpuProbeP) {
+      xnu.compat.gpu = await gpuProbeP;
       const no = gpuBlocker(xnu.compat.gpu);
       if (no) {
         worker?.terminate(); worker = null;
@@ -231,10 +238,7 @@ export function startXnu(ui) {
         return;
       }
     }
-    // ?probe=0: skip the Worker probe; ?probe=memory: also measure how far memory64 grows (slow in WebKit).
-    // Normal boots run probeWorker() inside worker.mjs in parallel with kernel fetch/compile instead of spawning a throwaway Worker first.
-    const wantProbe = q.get('probe') !== '0';
-    xnu.compat.caps = q.get('probe') === 'memory' ? await (capsProbe ??= probeInWorker({ memory: true })) : (capsProbe || {});
+    xnu.compat.caps = memProbeP ? await memProbeP : (capsProbe || {});
     if (diskStats) new Float64Array(diskStats).fill(0);
     const mode = queryMode || ui.mode?.() || 'single';
     msg = { ...msg, diskStats, compat: page, caps: xnu.compat.caps, needProbe: wantProbe && !Object.keys(xnu.compat.caps).length,
